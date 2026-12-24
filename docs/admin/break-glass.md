@@ -109,7 +109,7 @@ Do steps 7 and 8 before step 9. Disabling break-glass or reaching `expiresAt` st
 nothing else: a session that is already open keeps working and can refresh for up to 30 days by
 default.
 
-If sign-in is refused, the error code names the cause:
+If sign-in is refused, the code after `error=` in the address bar names the cause:
 
 | Code                                                         | Fix                                                                                      |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |

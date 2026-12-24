@@ -58,6 +58,7 @@ from sibyl.auth.pages import (
 from sibyl.persistence.auth_runtime import (
     OAuthAuthorizationRecord,
     OAuthAuthorizationStore,
+    SessionGrantEndedError,
     authenticate_api_key,
     create_session_record,
     ensure_personal_organization,
@@ -333,14 +334,6 @@ class SibylMcpOAuthProvider(
     async def exchange_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: SibylAuthorizationCode
     ) -> OAuthToken:
-        if not await self._claim_authorization_code(
-            client_id=str(client.client_id), code=authorization_code.code
-        ):
-            raise TokenError(
-                error="invalid_grant",
-                error_description="authorization code was already used or has expired",
-            )
-
         user_id = UUID(authorization_code.user_id)
         org_id = (
             UUID(authorization_code.organization_id) if authorization_code.organization_id else None
@@ -365,17 +358,26 @@ class SibylMcpOAuthProvider(
         access_expires_at = datetime.now(UTC) + timedelta(
             minutes=config_module.settings.access_token_expire_minutes
         )
-        await self._create_session_record(
-            user_id=user_id,
-            token=access,
-            expires_at=access_expires_at,
-            session_id=session_id,
-            organization_id=org_id,
-            refresh_token=refresh,
-            refresh_token_expires_at=refresh_expires_at,
-            device_name="mcp_oauth",
-            device_type="mcp",
-        )
+        try:
+            await self._create_session_record(
+                user_id=user_id,
+                token=access,
+                expires_at=access_expires_at,
+                session_id=session_id,
+                organization_id=org_id,
+                refresh_token=refresh,
+                refresh_token_expires_at=refresh_expires_at,
+                device_name="mcp_oauth",
+                device_type="mcp",
+                grant=self._authorizations.code_grant(
+                    authorization_code.code, client_id=str(client.client_id)
+                ),
+            )
+        except SessionGrantEndedError as exc:
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code was already used or has expired",
+            ) from exc
         return OAuthToken(
             access_token=access,
             refresh_token=refresh,
@@ -556,16 +558,12 @@ class SibylMcpOAuthProvider(
             return None
         return await self._authorizations.load_request(request_id)
 
-    async def _claim_authorization_code(self, *, client_id: str, code: str) -> bool:
-        """Consume a code for this client; only one exchange of a code can win."""
-        claimed = await self._authorizations.consume_code(code)
-        return claimed is not None and claimed.client_id == client_id
-
     async def _issue_code(
         self,
         request_id: str,
         *,
         user_id: UUID,
+        session_id: UUID,
         organization_id: UUID,
         require_authenticated: bool,
     ) -> Response:
@@ -574,12 +572,14 @@ class SibylMcpOAuthProvider(
             request_id,
             code=code,
             user_id=user_id,
+            session_id=session_id,
             organization_id=organization_id,
             code_expires_at=_utcnow() + AUTHORIZATION_CODE_TTL,
             require_authenticated=require_authenticated,
         )
         if issued is None:
-            # The flow expired or another request already completed it.
+            # The flow expired, another request already completed it, or the
+            # session approving it was just ended.
             return HTMLResponse(_INVALID_LOGIN_REQUEST_HTML, status_code=400)
         return _code_redirect(issued, code)
 
@@ -636,11 +636,19 @@ class SibylMcpOAuthProvider(
         try:
             claims = verify_access_token(token)
             user_id = UUID(str(claims.get("sub", "")))
+            UUID(str(claims.get("sid", "")))
         except (JwtError, ValueError):
             return None
         if not await validate_access_session(token):
             return None
         return await self._get_user(user_id)
+
+    def _session_id(self, request: Request) -> UUID:
+        """The session behind a cookie ``_session_user`` accepted."""
+        from sibyl.api.routes import auth as auth_routes
+
+        token = request.cookies[auth_routes.ACCESS_TOKEN_COOKIE].strip()
+        return UUID(str(verify_access_token(token, verify_expiry=False)["sid"]))
 
     async def _local_login_offered(self) -> bool:
         from sibyl.api.routes import auth as auth_routes
@@ -842,6 +850,7 @@ class SibylMcpOAuthProvider(
             return await self._issue_code(
                 request_id,
                 user_id=user.id,
+                session_id=self._session_id(request),
                 organization_id=orgs[0].id,
                 require_authenticated=False,
             )
@@ -953,6 +962,7 @@ class SibylMcpOAuthProvider(
         return await self._issue_code(
             request_id,
             user_id=authed_user_id,
+            session_id=self._session_id(request),
             organization_id=org.id,
             require_authenticated=True,
         )

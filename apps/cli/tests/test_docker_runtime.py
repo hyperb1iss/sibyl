@@ -117,6 +117,17 @@ def test_the_default_server_is_an_api_a_web_app_and_a_database() -> None:
     assert environment["SIBYL_ANTHROPIC_API_KEY"] == "${SIBYL_ANTHROPIC_API_KEY:-}"
 
 
+def test_a_client_is_sent_to_sign_in_where_the_api_answers() -> None:
+    """The web app's port, where people open Sibyl, forwards none of the OAuth paths."""
+    api = docker_module.compose_config(image_tag="1.7.0", api_port=4334, web_port=4337)["services"][
+        "api"
+    ]
+
+    assert api["ports"] == ["127.0.0.1:4334:3334"]
+    assert api["environment"]["SIBYL_SERVER_URL"] == "http://localhost:4334"
+    assert api["environment"]["SIBYL_PUBLIC_URL"] == "http://localhost:4337"
+
+
 def test_a_worker_shares_the_apis_queue_database_and_keys() -> None:
     config = docker_module.compose_config(image_tag="1.7.0", with_worker=True)
     api, worker = (config["services"][name] for name in ("api", "worker"))
@@ -911,6 +922,89 @@ def test_an_upgrade_restores_password_sign_in(
     assert deployment.service("api")["environment"].get("SIBYL_LOCAL_AUTH_ENABLED") == after
 
 
+@pytest.mark.parametrize(
+    ("written", "after"),
+    [
+        ({}, "http://localhost:4334"),
+        ({"SIBYL_SERVER_URL": "http://sibyl.lan:4334"}, "http://sibyl.lan:4334"),
+        # Nobody but this machine can reach localhost.
+        ({"SIBYL_PUBLIC_URL": "https://sibyl.example.com"}, None),
+        # The provider only sends people back to the address it was given.
+        ({"SIBYL_OIDC__PROVIDERS": "[]"}, None),
+        ({"sibyl_oidc": "{}"}, None),
+        ({"SIBYL_GITHUB_CLIENT_ID": "id"}, None),
+        ({"GITHUB_CLIENT_ID": "id"}, None),
+    ],
+    ids=[
+        "as_written",
+        "own_address",
+        "public_server",
+        "sso",
+        "sso_lowercase",
+        "github",
+        "github_short_name",
+    ],
+)
+def test_an_upgrade_sends_clients_to_sign_in_where_the_api_answers(
+    docker: FakeDocker, written: dict[str, str], after: str | None
+) -> None:
+    deployment = install(docker)
+    environment = deployment.service("api")["environment"]
+    rewrite(
+        deployment,
+        "api",
+        environment={**environment, **written},
+        ports=["127.0.0.1:4334:3334"],
+    )
+
+    assert sibyl("docker", "upgrade").exit_code == 0
+    assert deployment.service("api")["environment"].get("SIBYL_SERVER_URL") == after
+
+
+@pytest.mark.parametrize(
+    ("ports", "after"),
+    [
+        (["9999:9999", "127.0.0.1:4334:3334"], "4334"),
+        (["4334:3334/tcp"], "4334"),
+        (["[::1]:4334:3334"], "4334"),
+        ([{"target": 3334, "published": "4334"}], "4334"),
+        ([{"target": 9999, "published": 9999}, {"target": 3334, "published": 4334}], "4334"),
+        # Compose fills in the variable in both places.
+        (["127.0.0.1:${SIBYL_API_PORT:-3334}:3334"], "${SIBYL_API_PORT:-3334}"),
+        ([{"target": 3334, "published": "${API_PORT-4334}"}], "${API_PORT-4334}"),
+        # The file does not say which port, or not surely that this is one.
+        (["${SIBYL_API_BIND:-127.0.0.1:4334}:3334"], None),
+        (["${SIBYL_API_PORT}:3334"], None),
+        (["127.0.0.1::3334"], None),
+        (["3334"], None),
+        (["4334-4335:3334-3335"], None),
+        (["5353:3334/udp"], None),
+        ([{"target": 3334}], None),
+        ([], None),
+    ],
+)
+def test_an_upgrade_names_the_port_that_reaches_the_api(
+    docker: FakeDocker, ports: list[Any], after: str | None
+) -> None:
+    deployment = install(docker)
+    rewrite(deployment, "api", ports=ports)
+
+    assert sibyl("docker", "upgrade").exit_code == 0
+    written = deployment.service("api")["environment"].get("SIBYL_SERVER_URL")
+    assert written == (after and f"http://localhost:{after}")
+
+
+def test_an_upgrade_adds_no_sign_in_settings_beside_an_env_file(docker: FakeDocker) -> None:
+    """Whatever the file sets, under any name, the compose file would override it."""
+    deployment = install(docker)
+    (deployment.directory / "sign-in.env").write_text("GITHUB_CLIENT_ID=id\n")
+    rewrite(deployment, "api", env_file=["sign-in.env"])
+
+    assert sibyl("docker", "upgrade").exit_code == 0
+    environment = deployment.service("api")["environment"]
+    assert not {"SIBYL_LOCAL_AUTH_ENABLED", "SIBYL_SERVER_URL"} & set(environment)
+
+
 def test_a_worker_from_before_1_5_gets_what_it_was_missing(docker: FakeDocker) -> None:
     deployment = install(docker)
     config = deployment.config()
@@ -1375,6 +1469,18 @@ def test_quickstart_compose_persists_generated_runtime_secrets() -> None:
     }
 
 
+def test_quickstart_sends_clients_to_sign_in_where_the_api_answers() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    api = yaml.safe_load((repo_root / "docker-compose.quickstart.yml").read_text())["services"][
+        "api"
+    ]
+
+    (published,) = api["ports"]
+    assert api["environment"]["SIBYL_SERVER_URL"] == (
+        f"http://localhost:{published.removesuffix(':3334')}"
+    )
+
+
 def test_quickstart_test_compose_replaces_base_ports() -> None:
     docker = shutil.which("docker")
     if docker is None:
@@ -1418,6 +1524,8 @@ def test_quickstart_test_compose_replaces_base_ports() -> None:
         return [str(port["published"]) for port in config["services"][service].get("ports", [])]
 
     assert published_ports("api") == ["3344"]
+    environment = config["services"]["api"]["environment"]
+    assert environment["SIBYL_SERVER_URL"] == "http://localhost:3344"
     assert published_ports("web") == ["3347"]
     assert published_ports("surrealdb") == ["8010"]
     assert config["networks"]["default"]["name"] == "sibyl-test"

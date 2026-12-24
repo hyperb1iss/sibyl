@@ -242,7 +242,8 @@ cookies are replaced. An API key cannot switch, because it belongs to one organi
 ## Change or Reset a Password
 
 A change ends every session except the one that made it. A reset ends them all, so sign in again
-afterward. Neither one ends an API key: if someone else may have used the account, also
+afterward. Both also end a device or MCP sign-in that you approved and the tool has not finished.
+Neither one ends an API key: if someone else may have used the account, also
 [revoke its keys](./auth-api-keys.md#replace-or-revoke-a-key).
 
 When you are signed in and know the password:
@@ -287,6 +288,10 @@ POST /api/users/password/reset/confirm
 
 Both ways return `204`. A new password takes 8 to 128 characters. A token that is invalid, used, or
 expired gets `400`.
+
+A `503` with the code `account_busy` means the password did not change, because something else kept
+changing the account at the same moment. Some sessions may have ended already. Send the request
+again: a reset token still works.
 
 ## What Is in a Token
 

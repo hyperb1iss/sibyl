@@ -112,6 +112,8 @@ export interface TelemetrySummaryResponse {
 
 export interface SetupStatus {
   needs_setup: boolean;
+  /** Setup is not done, and the first sign-in through the company provider does it. */
+  sso_first_run: boolean;
   has_users: boolean;
   has_orgs: boolean;
   setup_complete: boolean;

@@ -111,21 +111,14 @@ async def test_authenticate_local_user_burns_password_check_for_empty_password(
 @pytest.mark.asyncio
 async def test_replace_record_preserves_full_record_when_surreal_returns_id_only() -> None:
     record_id = uuid4()
-    client = _RecordingAuthClient([{"id": f"users:{record_id.hex}"}])
+    client = _RecordingAuthClient([{"id": f"teams:{record_id.hex}"}])
     repo = surreal_auth_runtime._SurrealRepository(client)
-    record = {
-        "uuid": str(record_id),
-        "email": "bliss@example.com",
-        "name": "Bliss",
-        "bio": None,
-        "timezone": "America/Los_Angeles",
-    }
+    record = {"uuid": str(record_id), "name": "Design", "description": None}
 
-    written = await repo.replace_record("users", uuid=record_id, record=record)
+    written = await repo.replace_record("teams", uuid=record_id, record=record)
 
-    assert written["email"] == "bliss@example.com"
-    assert written["bio"] is None
-    assert written["timezone"] == "America/Los_Angeles"
+    assert written["name"] == "Design"
+    assert written["description"] is None
 
 
 def test_auth_user_namespace_defaults_missing_optional_profile_fields() -> None:
@@ -859,11 +852,8 @@ async def test_request_user_deletion_schedules_private_memory_purge(
     }
     client = _SequenceAuthClient(
         [
-            [user_record],
-            [user_record],
-            [{**user_record, "deleted_at": now}],
-            [{"uuid": str(uuid4())}],
-            [{"uuid": str(session.id)}, {"uuid": str(uuid4())}],
+            [{"account": user_record, "sessions_ended": 2, "rows_alongside": 1}],
+            [],
             [],
             [],
         ]
@@ -898,10 +888,9 @@ async def test_request_user_deletion_schedules_private_memory_purge(
     assert soft_delete.await_args.kwargs["user_id"] == user_id
     assert soft_delete.await_args.kwargs["purge_after"] == result.purge_after
 
-    queries = [query for query, _params in client.calls]
-    assert any("UPSERT users CONTENT $record" in query for query in queries)
-    assert any("UPDATE api_keys" in query for query in queries)
-    assert any("UPDATE user_sessions" in query for query in queries)
+    lockout = client.calls[0][0]
+    for ended_together in ("UPDATE users", "UPDATE api_keys", "UPDATE user_sessions"):
+        assert ended_together in lockout
     audit_records = [
         params["record"]
         for query, params in client.calls
@@ -1063,18 +1052,13 @@ async def test_local_login_audits_break_glass_action(
 ) -> None:
     user_id = uuid4()
     org_id = uuid4()
-    user = SimpleNamespace(
-        id=user_id,
-        email="break-glass@example.com",
-        name="Break Glass",
-        avatar_url=None,
-        github_id=None,
-        is_admin=False,
-        bio=None,
-        timezone="UTC",
-        preferences={},
-    )
-    users = SimpleNamespace(authenticate_local=AsyncMock(return_value=user))
+    account = {
+        "uuid": str(user_id),
+        "email": "break-glass@example.com",
+        "name": "Break Glass",
+        "password_hash": "checked-hash",
+    }
+    users = SimpleNamespace(check_password=AsyncMock(return_value=account))
     issued = surreal_auth_runtime.IssuedAuthSession(
         user=SimpleNamespace(id=user_id),
         organization=SimpleNamespace(id=org_id),
@@ -1121,6 +1105,7 @@ async def test_local_login_audits_break_glass_action(
     assert result is issued
     issue_session.assert_awaited_once()
     assert issue_session.await_args.kwargs["action"] == "auth.break_glass.login"
+    assert issue_session.await_args.kwargs["grant"].params["password_hash"] == "checked-hash"
     details = issue_session.await_args.kwargs["details"]
     assert details["break_glass"] is True
     assert details["email"] == "break-glass@example.com"
@@ -1568,9 +1553,8 @@ async def test_revoke_all_sessions_uses_batch_update() -> None:
     count = await repo.revoke_all_sessions(user_id, exclude_session_id=kept)
 
     assert count == 2
-    assert len(client.calls) == 1
-    query, params = client.calls[0]
-    assert query.startswith("UPDATE user_sessions SET revoked_at = $revoked_at")
+    ((query, params),) = client.calls
+    assert "UPDATE user_sessions" in query
     assert "SELECT * FROM user_sessions" not in query
     assert "UPSERT user_sessions" not in query
     assert params["user_id"] == str(user_id)
@@ -1591,13 +1575,9 @@ async def test_update_auth_user_changes_password_without_repository_reload(
         "password_hash": password_state.hash_hex,
         "password_iterations": password_state.iterations,
     }
-    client = _SequenceAuthClient([[user_record], []])
-    written_record: dict[str, object] = {}
-
-    async def replace_record(_self, table, *, uuid, record):
-        written_record.update(record)
-        return record
-
+    client = _SequenceAuthClient(
+        [[user_record], [{"account": user_record, "sessions_ended": 0, "rows_alongside": 0}]]
+    )
     audit = AsyncMock()
 
     monkeypatch.setattr(
@@ -1609,11 +1589,6 @@ async def test_update_auth_user_changes_password_without_repository_reload(
         surreal_auth_runtime.SurrealUserRepository,
         "from_client",
         lambda client: (_ for _ in ()).throw(AssertionError("unexpected user repository")),
-    )
-    monkeypatch.setattr(
-        surreal_auth_runtime._SurrealRepository,
-        "replace_record",
-        replace_record,
     )
     monkeypatch.setattr(surreal_auth_runtime, "_log_audit_event", audit)
 
@@ -1628,10 +1603,12 @@ async def test_update_auth_user_changes_password_without_repository_reload(
     )
 
     assert updated.id == user_id
-    assert len(client.calls) == 2
     query, params = client.calls[0]
     assert "FROM users" in query
+    assert not any("FROM users" in later for later, _params in client.calls[1:])
     assert params == {"user_id": str(user_id)}
+    written_record = client.calls[1][1]["changes"]
+    assert isinstance(written_record, dict)
     assert written_record["password_hash"] != password_state.hash_hex
     assert written_record["password_salt"] != password_state.salt_hex
     assert verify_password(
@@ -1664,7 +1641,6 @@ async def test_update_auth_user_rejects_invalid_current_password_before_write(
         "password_iterations": password_state.iterations,
     }
     client = _SequenceAuthClient([[user_record]])
-    replace_record = AsyncMock(side_effect=AssertionError("unexpected user write"))
     audit = AsyncMock(side_effect=AssertionError("unexpected audit log"))
 
     monkeypatch.setattr(
@@ -1676,11 +1652,6 @@ async def test_update_auth_user_rejects_invalid_current_password_before_write(
         surreal_auth_runtime.SurrealUserRepository,
         "from_client",
         lambda client: (_ for _ in ()).throw(AssertionError("unexpected user repository")),
-    )
-    monkeypatch.setattr(
-        surreal_auth_runtime._SurrealRepository,
-        "replace_record",
-        replace_record,
     )
     monkeypatch.setattr(surreal_auth_runtime, "_log_audit_event", audit)
 
@@ -1698,12 +1669,11 @@ async def test_update_auth_user_rejects_invalid_current_password_before_write(
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == "Invalid current password"
     assert len(client.calls) == 1
-    replace_record.assert_not_awaited()
     audit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_patch_auth_user_returns_full_profile_when_write_returns_id_only(
+async def test_patch_auth_user_writes_only_the_given_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user_id = uuid4()
@@ -1713,11 +1683,11 @@ async def test_patch_auth_user_returns_full_profile_when_write_returns_id_only(
         "email": "bliss@example.com",
         "name": "Bliss",
         "bio": "existing bio",
-        "timezone": "UTC",
+        "timezone": "America/Los_Angeles",
         "email_verified_at": None,
         "created_at": created_at,
     }
-    client = _SequenceAuthClient([[user_record], [{"id": f"users:{user_id.hex}"}]])
+    client = _SequenceAuthClient([[user_record]])
     audit = AsyncMock()
 
     monkeypatch.setattr(
@@ -1740,10 +1710,10 @@ async def test_patch_auth_user_returns_full_profile_when_write_returns_id_only(
     assert updated.avatar_url is None
     assert updated.timezone == "America/Los_Angeles"
     assert updated.created_at == created_at
-    assert len(client.calls) == 2
-    written_record = client.calls[1][1]["record"]
-    assert isinstance(written_record, dict)
-    assert written_record["timezone"] == "America/Los_Angeles"
+    ((_query, params),) = client.calls
+    assert isinstance(params["changes"], dict)
+    assert params["changes"].keys() == {"timezone", "updated_at"}
+    assert params["changes"]["timezone"] == "America/Los_Angeles"
     audit.assert_awaited_once()
 
 
@@ -1909,7 +1879,7 @@ async def test_delete_project_record_batches_dependent_deletes(
 
 
 @pytest.mark.asyncio
-async def test_confirm_password_reset_batches_token_and_user_reads(
+async def test_confirm_password_reset_spends_the_link_with_the_new_password(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user_id = uuid4()
@@ -1931,10 +1901,8 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
     }
     client = _SequenceAuthClient(
         [
-            {"token": token_record, "user": user_record},
-            {**user_record, "password_hash": "new-hash"},
-            [],
-            {**token_record, "used_at": now},
+            [token_record],
+            [{"account": user_record, "sessions_ended": 1, "rows_alongside": 1}],
         ]
     )
     login_history = AsyncMock()
@@ -1944,23 +1912,20 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
         "_auth_client_scope",
         lambda: _StaticAuthClientScope(client),
     )
-    monkeypatch.setattr(
-        surreal_auth_runtime._SurrealRepository,
-        "select_one",
-        AsyncMock(side_effect=AssertionError("unexpected split reset lookup")),
-    )
     monkeypatch.setattr(surreal_auth_runtime, "_log_login_history", login_history)
 
     await surreal_auth_runtime.confirm_password_reset("reset-token", "new-password")
 
-    assert len(client.calls) == 4
-    read_query, read_params = client.calls[0]
-    assert "RETURN" in read_query
+    (read_query, read_params), (lockout, lockout_params) = client.calls
     assert "FROM password_reset_tokens" in read_query
-    assert "FROM users" in read_query
     assert read_params == {"token_hash": surreal_auth_runtime._hash_reset_token("reset-token")}
-    assert "UPSERT users CONTENT $record" in client.calls[1][0]
-    reset_user = client.calls[1][1]["record"]
+    for ended_together in (
+        "UPDATE users",
+        "UPDATE password_reset_tokens SET used_at",
+        "UPDATE user_sessions",
+    ):
+        assert ended_together in lockout
+    reset_user = lockout_params["changes"]
     assert isinstance(reset_user, dict)
     assert verify_password(
         "new-password",
@@ -1968,8 +1933,6 @@ async def test_confirm_password_reset_batches_token_and_user_reads(
         hash_hex=str(reset_user["password_hash"]),
         iterations=int(reset_user["password_iterations"]),
     )
-    assert "UPDATE user_sessions SET revoked_at" in client.calls[2][0]
-    assert "UPSERT password_reset_tokens CONTENT $record" in client.calls[3][0]
     login_history.assert_awaited_once()
 
 
@@ -2878,55 +2841,6 @@ async def test_list_memory_space_members_scopes_by_org_and_space(
 
 
 @pytest.mark.asyncio
-async def test_update_memory_space_preserves_manual_disabled_state(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    org_id = uuid4()
-    user_id = uuid4()
-    space_id = uuid4()
-    now = datetime(2026, 5, 14, 12, 0, tzinfo=UTC)
-    existing = {
-        "uuid": str(space_id),
-        "organization_id": str(org_id),
-        "memory_scope": "project",
-        "scope_key": "project_alpha",
-        "name": "Project memory",
-        "description": None,
-        "state": "disabled",
-        "disabled_reason": "manually_disabled",
-        "metadata": {},
-        "created_by_user_id": str(user_id),
-        "created_at": now,
-        "updated_at": now,
-    }
-    written_records: list[dict[str, object]] = []
-
-    async def execute_query(_query: str, **kwargs):
-        if "record" in kwargs:
-            written_records.append(kwargs["record"])
-            return [kwargs["record"]]
-        return [existing]
-
-    client = SimpleNamespace(execute_query=AsyncMock(side_effect=execute_query))
-    monkeypatch.setattr(
-        surreal_auth_runtime,
-        "_auth_client_scope",
-        lambda: _StaticAuthClientScope(client),
-    )
-
-    space = await surreal_auth_runtime.update_memory_space(
-        organization_id=org_id,
-        space_id=space_id,
-        metadata={"fresh": True},
-    )
-
-    assert space.state == "disabled"
-    assert space.disabled_reason == "manually_disabled"
-    assert written_records[0]["state"] == "disabled"
-    assert written_records[0]["disabled_reason"] == "manually_disabled"
-
-
-@pytest.mark.asyncio
 async def test_start_device_authorization_uses_shared_device_code_primitives(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3043,6 +2957,7 @@ async def test_approve_device_authorization_batches_user_and_request_lookup(
 
     approved = await surreal_auth_runtime.approve_device_authorization(
         user_id=user_id,
+        session_id=uuid4(),
         user_code="ABCD-EFGH",
         request=SimpleNamespace(),
     )
@@ -3078,7 +2993,7 @@ async def test_exchange_device_code_accepts_aware_datetime_rows(
     device_request_id = uuid4()
     user_id = uuid4()
     organization_id = uuid4()
-    fake_client = _RecordingAuthClient([{"uuid": str(device_request_id)}])
+    fake_client = _RecordingAuthClient([])
     create_session = AsyncMock()
     replace_record = AsyncMock()
     access_token_kwargs: dict[str, object] = {}
@@ -3139,14 +3054,12 @@ async def test_exchange_device_code_accepts_aware_datetime_rows(
     assert session_kwargs["session_id"] == access_token_kwargs["session_id"]
     assert session_kwargs["session_id"] == refresh_token_kwargs["session_id"]
     replace_record.assert_not_awaited()
-    assert len(fake_client.calls) == 1
-    query, params = fake_client.calls[0]
-    assert query.lstrip().startswith("UPDATE device_authorization_requests")
-    assert "UPSERT device_authorization_requests" not in query
-    assert params["uuid"] == str(device_request_id)
-    assert params["status"] == "consumed"
-    assert "status = 'approved'" in query
-    assert "RETURN BEFORE" in query
+    # Spending the code and creating the session are one query, so neither is seen alone.
+    assert fake_client.calls == []
+    grant = session_kwargs["grant"]
+    assert grant.params["uuid"] == str(device_request_id)
+    assert "SET status = 'consumed'" in grant.condition
+    assert "status = 'approved'" in grant.condition
 
 
 @pytest.mark.asyncio
@@ -3155,7 +3068,6 @@ async def test_exchange_device_code_mints_nothing_when_another_exchange_claimed_
 ) -> None:
     """The row read as approved, but the claim matched nothing: another won."""
     fake_client = _RecordingAuthClient([])
-    create_session = AsyncMock()
     select_one = AsyncMock(
         return_value={
             "uuid": str(uuid4()),
@@ -3176,17 +3088,11 @@ async def test_exchange_device_code_mints_nothing_when_another_exchange_claimed_
         lambda: _StaticAuthClientScope(fake_client),
     )
     monkeypatch.setattr(surreal_auth_runtime._SurrealRepository, "select_one", select_one)
-    monkeypatch.setattr(
-        surreal_auth_runtime.SurrealSessionRepository,
-        "from_client",
-        lambda client: SimpleNamespace(create_session=create_session),
-    )
 
     with pytest.raises(DeviceTokenError) as exc_info:
         await surreal_auth_runtime.exchange_device_code(device_code="device-code")
 
     assert exc_info.value.error == "invalid_grant"
-    create_session.assert_not_awaited()
 
 
 @pytest.mark.asyncio

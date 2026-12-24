@@ -10,7 +10,12 @@ repos:
       - id: check-toml
       - id: check-yaml
         args: [--allow-multiple-documents]
-        exclude: ^charts/.*/templates/
+        exclude: ^(charts/.*/templates/|docker-compose\.quickstart\.test\.yml$)
+      # Compose's own tags, such as !override, only parse with --unsafe.
+      - id: check-yaml
+        name: check yaml with Compose tags
+        args: [--unsafe]
+        files: ^docker-compose\.quickstart\.test\.yml$
       - id: end-of-file-fixer
       - id: mixed-line-ending
       - id: trailing-whitespace

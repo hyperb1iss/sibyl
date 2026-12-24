@@ -54,7 +54,7 @@ class Server:
         token = request.headers.get("Authorization", "").removeprefix("Bearer ")
         path = request.url.path.removeprefix("/api")
         self.requests.append((path, token))
-        if path == "/auth/refresh":
+        if path == "/auth/refresh" or path.endswith("/switch"):
             if not self.can_renew:
                 return httpx.Response(503, json={"detail": "Try again later"})
             return httpx.Response(
@@ -231,6 +231,32 @@ def test_login_that_cannot_be_saved_says_so_and_stops(
     assert "is read-only here" in message
     assert "unavailable" not in message
     assert "issued" not in message
+    assert store.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("command", "problem"),
+    [
+        (["auth", "logout"], "The login could not be cleared"),
+        (["auth", "logout", "--all"], "The login could not be cleared"),
+        (["org", "switch", "acme"], "The login could not be saved"),
+    ],
+    ids=["logout", "logout_all", "org_switch"],
+)
+def test_changing_the_login_in_a_read_only_home_fails_with_one_plain_line(
+    server: Server, make_read_only: Callable[..., None], command: list[str], problem: str
+) -> None:
+    store = _sign_in(expires_in=3600)
+    before = store.read_bytes()
+    make_read_only(store.parent)
+
+    result = CliRunner().invoke(app, command)
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    message = " ".join(result.output.split())
+    assert problem in message
+    assert "is read-only here" in message
     assert store.read_bytes() == before
 
 

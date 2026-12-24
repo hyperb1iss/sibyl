@@ -1,13 +1,21 @@
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx2
 import pytest
+from authlib.integrations.starlette_client import OAuth, OAuthError
+from fastapi.testclient import TestClient
+from joserfc import jwt as jose_jwt
+from joserfc.jwk import RSAKey
+from structlog.testing import capture_logs
 
 from sibyl import config as config_module
+from sibyl.api.app import create_api_app
 from sibyl.api.routes import auth as auth_routes
 from sibyl.auth import oidc
 from sibyl.config import OIDCProviderSettings, OIDCSettings
@@ -178,3 +186,187 @@ async def test_oidc_callback_sets_access_cookie_without_refresh_cookie(
         for header in headers
     )
     assert not any(header.startswith(f"{auth_routes.REFRESH_TOKEN_COOKIE}=") for header in headers)
+
+
+def _provider_answers(monkeypatch: pytest.MonkeyPatch, **answer: object) -> None:
+    client = SimpleNamespace(
+        authorize_access_token=AsyncMock(**answer), authorize_redirect=AsyncMock(**answer)
+    )
+    monkeypatch.setattr(oidc, "get_oauth_client", lambda _provider: client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "code", "reason"),
+    [
+        (
+            {"return_value": {"userinfo": {"sub": "subject"}}},
+            "oidc_missing_role",
+            "missing a Sibyl role",
+        ),
+        # The sign-in was left open too long, or finished twice.
+        (
+            {"side_effect": OAuthError("mismatching_state")},
+            "authentication_failed",
+            "mismatching_state",
+        ),
+        (
+            {"side_effect": httpx2.ConnectError("no route")},
+            "authentication_failed",
+            "ConnectError('no route')",
+        ),
+    ],
+    ids=["no_role", "stale", "provider_down"],
+)
+async def test_a_refused_provider_sign_in_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, object], code: str, reason: str
+) -> None:
+    """The person sees a code; whoever runs the server finds the reason in the log."""
+    _install_provider(monkeypatch)
+    _provider_answers(monkeypatch, **answer)
+    provision = AsyncMock()
+    monkeypatch.setattr(auth_routes, "provision_oidc_user", provision)
+    monkeypatch.setattr(config_module.settings, "frontend_url", "https://sibyl.example.com/")
+
+    with capture_logs() as logs:
+        response = await auth_routes.oidc_callback(
+            request=FakeRequest(query_params={"code": "auth-code"}), provider_name="entra"
+        )
+
+    (line,) = logs
+    assert (line["event"], line["log_level"]) == ("provider_sign_in_refused", "warning")
+    assert line["error"] == code
+    assert reason in line["reason"]
+    assert response.status_code == 302
+    assert response.headers["location"] == f"https://sibyl.example.com/login?error={code}"
+    assert _set_cookie_headers(response) == []
+    provision.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_the_provider_refuses_keeps_its_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_provider(monkeypatch)
+
+    response = await auth_routes.oidc_callback(
+        request=FakeRequest(query_params={"error": "access_denied"}), provider_name="entra"
+    )
+
+    assert response.headers["location"].endswith("/login?error=access_denied")
+
+
+@pytest.mark.asyncio
+async def test_a_callback_address_cannot_write_a_log_line_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_provider(monkeypatch)
+    forged = "denied\r\n12:00:00 | info | signed_in user=ada\x1b[2K\u2028"
+
+    with capture_logs() as logs:
+        await auth_routes.oidc_callback(
+            request=FakeRequest(query_params={"error": forged, "error_description": forged}),
+            provider_name="entra",
+        )
+
+    (line,) = logs
+    for written in (line["error"], line["reason"]):
+        assert "signed_in user=ada" in written
+        assert written.isascii()
+        assert written.isprintable()
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_the_provider_does_not_answer_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_provider(monkeypatch)
+    _provider_answers(monkeypatch, side_effect=httpx2.ConnectError("refused"))
+
+    response = await auth_routes.oidc_login(request=FakeRequest(), provider_name="entra")
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=authentication_failed")
+
+
+SIGNING_KEY = RSAKey.generate_key(2048, {"kid": "k"})
+
+
+def _provider_server(monkeypatch: pytest.MonkeyPatch, *, html: str = "", **claims: object) -> None:
+    """A provider authlib really talks to: ``html`` is the page it answers with a web page."""
+    provider = _install_provider(monkeypatch)
+    issuer = provider.issuer
+    nonces: list[str] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        page = request.url.path.rpartition("/")[2]
+        if page == html:
+            return httpx2.Response(200, html="<h1>please sign in to the wifi</h1>")
+        if page == "openid-configuration":
+            urls = {"token_endpoint": f"{issuer}/token", "jwks_uri": f"{issuer}/jwks"}
+            return httpx2.Response(
+                200, json={"issuer": issuer, "authorization_endpoint": f"{issuer}/auth", **urls}
+            )
+        if page == "jwks":
+            return httpx2.Response(200, json={"keys": [SIGNING_KEY.as_dict(private=False)]})
+        now = int(time.time())
+        token = {"iss": issuer, "aud": provider.client_id, "sub": "s", "iat": now, "exp": now + 300}
+        signed = jose_jwt.encode(
+            {"alg": "RS256", "kid": "k"}, {**token, "nonce": nonces[-1], **claims}, SIGNING_KEY
+        )
+        return httpx2.Response(
+            200, json={"access_token": "at", "token_type": "Bearer", "id_token": signed}
+        )
+
+    def client(_provider: OIDCProviderSettings):
+        app = OAuth().register(
+            name=provider.name,
+            client_id=provider.client_id,
+            client_secret="secret",
+            server_metadata_url=f"{issuer}/openid-configuration",
+            client_kwargs={"scope": "openid", "transport": httpx2.MockTransport(answer)},
+        )
+        create_url = app.create_authorization_url
+
+        async def remember_nonce(*args: object, **kwargs: object) -> dict[str, str]:
+            started = await create_url(*args, **kwargs)
+            nonces.append(started["nonce"])
+            return started
+
+        app.create_authorization_url = remember_nonce
+        return app
+
+    monkeypatch.setattr(oidc, "get_oauth_client", client)
+
+
+@pytest.mark.parametrize(
+    ("answers", "code"),
+    [
+        ({"iss": "https://elsewhere.example"}, "oidc_id_token_invalid"),
+        ({"aud": "another-app"}, "oidc_id_token_invalid"),
+        ({"exp": 1}, "oidc_id_token_invalid"),
+        ({"html": "openid-configuration"}, "authentication_failed"),
+        ({"html": "token"}, "authentication_failed"),
+        ({"html": "jwks"}, "authentication_failed"),
+    ],
+    ids=["issuer", "audience", "expired", "html_discovery", "html_token", "html_keys"],
+)
+def test_a_provider_answer_we_cannot_use_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, str], code: str
+) -> None:
+    _provider_server(monkeypatch, **answers)
+    # Not a `with` block, so the app's lifespan does not start.
+    browser = TestClient(
+        create_api_app(),
+        base_url="https://testserver",
+        follow_redirects=False,
+        raise_server_exceptions=False,
+    )
+
+    response = browser.get("/auth/oidc/entra/login")
+    if "/login?error=" not in response.headers["location"]:
+        state = httpx2.URL(response.headers["location"]).params["state"]
+        response = browser.get(f"/auth/oidc/entra/callback?code=c&state={state}")
+
+    assert response.status_code == 302, response.text
+    assert response.headers["location"].endswith(f"/login?error={code}")

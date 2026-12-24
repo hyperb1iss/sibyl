@@ -10,10 +10,14 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException, Response
+from fastapi.testclient import TestClient
 from surrealdb.errors import SurrealError
 
+from sibyl.api.app import create_api_app
 from sibyl.api.errors import http_exception_payload
+from sibyl.api.rate_limit import limiter
 from sibyl.api.routes import auth as auth_routes
+from sibyl.auth.oauth_state import issue_state
 from sibyl_core.auth import AuthContext, AuthOrganization, AuthUser, OrganizationRole, PrincipalKind
 
 
@@ -143,6 +147,29 @@ async def test_github_callback_uses_runtime_helper(monkeypatch: pytest.MonkeyPat
     assert response.status_code == 302
     assert response.headers["location"].endswith("/studio")
     login.assert_awaited_once_with(identity=identity, request=request)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [{"error": "access_denied", "state": "issued-state"}, {"code": "oauth-code", "state": "old"}],
+    ids=["cancelled", "stale"],
+)
+async def test_a_refused_github_sign_in_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, str]
+) -> None:
+    secret = "test-jwt-secret-key-for-api-tests"
+    monkeypatch.setattr(auth_routes, "_require_jwt_secret", lambda: secret)
+    cookie, issued = issue_state(secret=secret)
+    if answer["state"] == "issued-state":
+        answer = {**answer, "state": issued.state}
+
+    response = await auth_routes.github_callback(
+        request=FakeRequest(query_params=answer, cookies={auth_routes.OAUTH_STATE_COOKIE: cookie})
+    )
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=authentication_failed")
 
 
 @pytest.mark.asyncio
@@ -493,6 +520,22 @@ async def test_local_login_rejects_invalid_credentials(monkeypatch: pytest.Monke
 
 
 @pytest.mark.asyncio
+async def test_the_login_form_goes_back_to_its_page_after_a_wrong_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    form = {"email": "nova@example.com", "password": "wrong", "redirect": "/projects"}
+    monkeypatch.setattr(
+        auth_routes, "_require_jwt_secret", lambda: "test-jwt-secret-key-for-api-tests"
+    )
+    monkeypatch.setattr(auth_routes, "login_local_user", AsyncMock(return_value=None))
+
+    response = await _call_route(auth_routes.local_login, request=FakeRequest(form_data=form))
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=invalid_credentials")
+
+
+@pytest.mark.asyncio
 async def test_local_login_respects_enterprise_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     request = FakeRequest(
         json_data={
@@ -591,6 +634,63 @@ async def test_local_login_rejects_break_glass_window_over_four_hours(
     assert exc_info.value.status_code == 403
     assert exc_info.value.detail["code"] == "break_glass_expiry_too_long"
     login.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", [auth_routes.local_login, auth_routes.local_signup])
+async def test_a_password_form_refused_by_policy_ends_on_the_login_page(
+    monkeypatch: pytest.MonkeyPatch, route
+) -> None:
+    request = FakeRequest(
+        form_data={
+            "email": "nova@example.com",
+            "password": "super-secret",
+            "name": "Nova",
+            "redirect": "/",
+        }
+    )
+    settings = auth_routes.config_module.settings
+    monkeypatch.setattr(
+        auth_routes, "_require_jwt_secret", lambda: "test-jwt-secret-key-for-api-tests"
+    )
+    monkeypatch.setattr(settings, "local_auth_enabled", False)
+    monkeypatch.setattr(settings, "break_glass_enabled", True)
+    monkeypatch.setattr(
+        settings, "break_glass_expires_at", datetime.now(UTC) - timedelta(minutes=1)
+    )
+    monkeypatch.setattr(auth_routes, "is_setup_mode", AsyncMock(return_value=False))
+
+    response = await _call_route(route, request=request)
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=break_glass_expired")
+
+
+@pytest.mark.parametrize(
+    ("path", "refused"),
+    [
+        ("/auth/local/login", 403),
+        ("/auth/local/signup", 403),
+        # Policy has no say in these, and the body is as malformed.
+        ("/auth/device", 422),
+        ("/auth/device/token", 422),
+    ],
+)
+def test_a_malformed_body_is_refused_like_any_other(
+    monkeypatch: pytest.MonkeyPatch, path: str, refused: int
+) -> None:
+    settings = auth_routes.config_module.settings
+    monkeypatch.setattr(settings, "break_glass_enabled", False)
+    monkeypatch.setattr(auth_routes, "is_setup_mode", AsyncMock(return_value=False))
+    monkeypatch.setattr(limiter, "enabled", False)
+    malformed = {"email": "", "interval": "never"}
+
+    # Not a `with` block, so the app's lifespan does not start.
+    client = TestClient(create_api_app(), raise_server_exceptions=False)
+    monkeypatch.setattr(settings, "local_auth_enabled", False)
+    assert client.post(path, json=malformed).status_code == refused
+    monkeypatch.setattr(settings, "local_auth_enabled", True)
+    assert client.post(path, json=malformed).status_code == 422
 
 
 @pytest.mark.asyncio
@@ -1008,6 +1108,39 @@ async def test_device_verify_post_login_uses_runtime_helper(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("break_glass", "code", "said"),
+    [
+        (False, "local_auth_disabled", "Password sign-in is off on this server."),
+        (True, "break_glass_expired", "Emergency sign-in has ended."),
+    ],
+)
+async def test_a_device_sign_in_refused_by_policy_ends_on_the_device_page(
+    monkeypatch: pytest.MonkeyPatch, break_glass: bool, code: str, said: str
+) -> None:
+    settings = auth_routes.config_module.settings
+    monkeypatch.setattr(
+        auth_routes, "_require_jwt_secret", lambda: "test-jwt-secret-key-for-api-tests"
+    )
+    monkeypatch.setattr(settings, "local_auth_enabled", False)
+    monkeypatch.setattr(settings, "break_glass_enabled", break_glass)
+    monkeypatch.setattr(
+        settings, "break_glass_expires_at", datetime.now(UTC) - timedelta(minutes=1)
+    )
+    monkeypatch.setattr(auth_routes, "is_setup_mode", AsyncMock(return_value=False))
+    form = {"action": "login", "user_code": "ABCD-EFGH", "email": "a@b.co", "password": "x"}
+
+    response = await _call_route(
+        auth_routes.device_verify_post, request=FakeRequest(form_data=form)
+    )
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith(f"?user_code=ABCD-EFGH&error={code}")
+    page = auth_routes._render_device_verify_page(user_code="ABCD-EFGH", error_code=code)
+    assert said in page.body.decode()
+
+
+@pytest.mark.asyncio
 async def test_device_verify_post_login_accepts_break_glass_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1069,7 +1202,8 @@ async def test_device_verify_post_approve_uses_active_session_claims(
             "user_code": "ABCD-EFGH",
         }
     )
-    claims = AsyncMock(return_value={"sub": str(user_id)})
+    session_id = uuid4()
+    claims = AsyncMock(return_value={"sub": str(user_id), "sid": str(session_id)})
     get_user = AsyncMock(return_value=SimpleNamespace(id=user_id))
     approve = AsyncMock(return_value=(SimpleNamespace(id=uuid4()), SimpleNamespace(id=uuid4())))
 
@@ -1088,6 +1222,7 @@ async def test_device_verify_post_approve_uses_active_session_claims(
     get_user.assert_awaited_once_with(user_id)
     approve.assert_awaited_once_with(
         user_id=user_id,
+        session_id=session_id,
         user_code="ABCD-EFGH",
         request=request,
     )
@@ -1168,7 +1303,9 @@ async def test_device_verify_post_refuses_a_bot(
     # Approving would sign the bot in and mint it a personal org it owns.
     bot_id = uuid4()
     request = FakeRequest(form_data={"action": action, "user_code": "ABCD-EFGH"})
-    claims = AsyncMock(return_value={"sub": str(bot_id), "org": str(uuid4()), "typ": "access"})
+    claims = AsyncMock(
+        return_value={"sub": str(bot_id), "sid": str(uuid4()), "org": str(uuid4()), "typ": "access"}
+    )
     get_user = AsyncMock(return_value=SimpleNamespace(id=bot_id, kind=PrincipalKind.SERVICE))
     approve = AsyncMock()
     deny = AsyncMock()

@@ -61,6 +61,16 @@ _SENSITIVE_DETAIL_PATTERNS = (
     re.compile(r"[A-Za-z]:\\"),
     re.compile(r"\b(?:token|secret|password|credential|api[_-]?key)\b", re.IGNORECASE),
 )
+# Why a password was not changed. These name the word but carry nothing else, so
+# they pass as they are, and only as they are.
+_PASSWORD_REFUSALS = frozenset(
+    {
+        "A bot has no email or password.",
+        "Current password is required",
+        "Invalid current password",
+        "This account has no password to change",
+    }
+)
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 # Detail fields that carry a list of named settings rather than one string.
 # Each entry may only name a field and the variable that owns it, and both
@@ -422,6 +432,8 @@ def validation_error_payload(
 def sanitize_error_text(message: str) -> str:
     if not message:
         return VALIDATION_ERROR
+    if message in _PASSWORD_REFUSALS:
+        return message
     if len(message) > 200:
         return VALIDATION_ERROR
     for pattern in _SENSITIVE_DETAIL_PATTERNS:

@@ -201,7 +201,8 @@ export function useDeleteOrgInvitation() {
   return useMutation({
     mutationFn: ({ slug, invitationId }: { slug: string; invitationId: string }) =>
       orgsApi.invitations.delete(slug, invitationId),
-    onSuccess: (_data, variables) => {
+    // Also after a refusal: an invitation accepted meanwhile has to leave the list.
+    onSettled: (_data, _error, variables) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.orgs.invitations(variables.slug) });
     },
   });

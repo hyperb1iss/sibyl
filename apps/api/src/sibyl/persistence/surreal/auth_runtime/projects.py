@@ -26,6 +26,7 @@ from sibyl.persistence.surreal.auth_runtime._common import (
     _role_value,
     _SurrealRepository,
     is_service_record,
+    only_while,
 )
 from sibyl_core.auth import (
     AuthContext,
@@ -151,6 +152,11 @@ def _project_record_namespace(record: SurrealRecord) -> SimpleNamespace:
         default_role=ProjectRole(str(record.get("default_role") or ProjectRole.VIEWER.value)),
         owner_user_id=owner_user_id,
     )
+
+
+def _assignments(changes: SurrealRecord, param: str = "changes") -> str:
+    """``SET`` for these columns and no others. The names are fixed, the values bound."""
+    return ", ".join(f"{column} = ${param}.{column}" for column in changes)
 
 
 def _memory_space_state(memory_scope: str, state: str | None = None) -> tuple[str, str | None]:
@@ -630,35 +636,30 @@ async def update_memory_space(
         if existing is None:
             raise HTTPException(status_code=404, detail="memory_space_not_found")
 
-        updated: SurrealRecord = dict(existing)
+        # Only what the request names. Writing back the state read above could
+        # switch on a space that was disabled in the meantime.
+        changes: SurrealRecord = {"updated_at": _utcnow()}
         if name is not None:
-            updated["name"] = name[:200]
+            changes["name"] = name[:200]
         if description is not None:
-            updated["description"] = description[:2000] if description else None
+            changes["description"] = description[:2000] if description else None
         if metadata is not None:
-            updated["metadata"] = dict(metadata)
-        memory_scope = str(updated.get("memory_scope") or "private")
-        if state is None:
-            if memory_scope not in _ENABLED_MEMORY_SPACE_SCOPES:
-                next_state, disabled_reason = "disabled", "scope_not_enabled"
-            else:
-                next_state = str(updated.get("state") or "active")
-                disabled_reason = (
-                    _optional_str(updated.get("disabled_reason"))
-                    if next_state == "disabled"
-                    else None
-                )
-        else:
-            next_state, disabled_reason = _memory_space_state(memory_scope, state)
-        updated["state"] = next_state
-        updated["disabled_reason"] = disabled_reason
-        updated["updated_at"] = _utcnow()
-        saved = await repo.replace_record(
-            "memory_spaces",
-            uuid=_coerce_uuid(existing.get("uuid"), field_name="memory_spaces.uuid"),
-            record=updated,
+            changes["metadata"] = dict(metadata)
+        memory_scope = str(existing.get("memory_scope") or "private")
+        if state is not None or memory_scope not in _ENABLED_MEMORY_SPACE_SCOPES:
+            changes["state"], changes["disabled_reason"] = _memory_space_state(memory_scope, state)
+        saved = _normalize_records(
+            await client.execute_query(
+                f"UPDATE memory_spaces SET {_assignments(changes)} "  # noqa: S608
+                "WHERE organization_id = $organization_id AND uuid = $space_id;",
+                organization_id=str(organization_id),
+                space_id=str(space_id),
+                changes=changes,
+            )
         )
-        return _memory_space_namespace(saved)
+        if not saved:
+            raise HTTPException(status_code=404, detail="memory_space_not_found")
+        return _memory_space_namespace(saved[0])
 
 
 async def add_memory_space_member(
@@ -977,42 +978,47 @@ async def update_team_record(
         repo = _SurrealRepository(client)
         existing = await _get_team_record(repo, organization_id=organization_id, team_ref=team_ref)
         team_id = _coerce_uuid(existing.get("uuid"), field_name="teams.uuid")
-        updated = dict(existing)
+        # The team and its memory space change together, only where the request
+        # says so, and only while the team exists.
+        now = _utcnow()
+        team: SurrealRecord = {"updated_at": now}
+        space: SurrealRecord = {"updated_at": now}
         if name is not None:
-            updated["name"] = name[:200]
+            team["name"] = name[:200]
+            space["name"] = f"{name[:180]} memory"
         if slug is not None or name is not None:
-            updated["slug"] = await _normalize_team_slug(
+            team["slug"] = await _normalize_team_slug(
                 repo,
                 organization_id=organization_id,
-                name=str(updated.get("name") or name or "team"),
+                name=str(team.get("name") or existing.get("name") or "team"),
                 requested_slug=slug,
                 exclude_uuid=team_id,
             )
         if description is not None:
-            updated["description"] = description[:2000] if description else None
-        updated["updated_at"] = _utcnow()
-        saved = await repo.replace_record("teams", uuid=team_id, record=updated)
-        memory_space = await _get_team_memory_space(
-            repo,
-            organization_id=organization_id,
-            team_id=team_id,
-        )
-        if memory_space is not None:
-            memory_space_update = dict(memory_space)
-            if name is not None:
-                memory_space_update["name"] = f"{name[:180]} memory"
-            if description is not None:
-                memory_space_update["description"] = description[:2000] if description else None
-            metadata = _record_payload(memory_space_update.get("metadata"))
-            metadata.update({"team_id": str(team_id), "team_slug": str(saved.get("slug") or "")})
-            memory_space_update["metadata"] = metadata
-            memory_space_update["updated_at"] = updated["updated_at"]
-            memory_space = await repo.replace_record(
-                "memory_spaces",
-                uuid=_coerce_uuid(memory_space_update.get("uuid"), field_name="memory_spaces.uuid"),
-                record=memory_space_update,
+            team["description"] = space["description"] = description[:2000] or None
+        saved = _record_payload(
+            await client.execute_query(
+                only_while(
+                    f"UPDATE teams SET {_assignments(team, 'team')} "  # noqa: S608
+                    "WHERE organization_id = $organization_id AND uuid = $team_id",
+                    "{ team: $holds[0], space: (UPDATE memory_spaces "  # noqa: S608
+                    f"SET {_assignments(space, 'space')}, "
+                    "metadata.team_id = $team_id, metadata.team_slug = $holds[0].slug "
+                    "WHERE organization_id = $organization_id "
+                    "AND memory_scope = 'team' AND scope_key = $team_id)[0] }",
+                ),
+                organization_id=str(organization_id),
+                team_id=str(team_id),
+                team=team,
+                space=space,
             )
-        return _team_record_namespace(saved, memory_space=memory_space)
+        )
+        saved_team = _normalize_record(saved.get("team"))
+        if saved_team is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+        return _team_record_namespace(
+            saved_team, memory_space=_normalize_record(saved.get("space"))
+        )
 
 
 async def delete_team_record(*, organization_id: UUID, team_ref: str) -> bool:

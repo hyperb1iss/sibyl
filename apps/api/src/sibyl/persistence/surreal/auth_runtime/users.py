@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -18,8 +19,6 @@ from sibyl.auth.passwords import (
     verify_password,
     verify_password_timing_floor,
 )
-from sibyl.auth.session_cache import access_session_cache
-from sibyl.cache_invalidation import announce_sessions_invalidated
 from sibyl.persistence.auth_common import UserNotFoundError
 from sibyl.persistence.content_runtime import soft_delete_private_raw_captures_for_user
 from sibyl.persistence.surreal.auth import (
@@ -48,9 +47,14 @@ from sibyl.persistence.surreal.member_handles import (
     organization_handles,
 )
 from sibyl_core.backends.surreal.records import (
+    coerce_datetime as _coerce_datetime,
+    coerce_uuid as _coerce_uuid,
     utcnow as _utcnow,
 )
 
+logger = logging.getLogger(__name__)
+
+ACCOUNT_PURGE_AFTER = timedelta(days=30)
 _USER_BY_ID = "SELECT * FROM users WHERE uuid = $user_id LIMIT 1;"
 
 
@@ -60,7 +64,7 @@ def _apply_password_change(
     current_password: str | None,
     new_password: str,
 ) -> SurrealRecord:
-    updated = dict(record)
+    """The columns a new password is kept in, once ``current_password`` checks out."""
     has_local_password = bool(
         record.get("password_salt")
         and record.get("password_hash")
@@ -97,10 +101,11 @@ def _apply_password_change(
     except PasswordError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    updated["password_salt"] = password_state.salt_hex
-    updated["password_hash"] = password_state.hash_hex
-    updated["password_iterations"] = password_state.iterations
-    return updated
+    return {
+        "password_salt": password_state.salt_hex,
+        "password_hash": password_state.hash_hex,
+        "password_iterations": password_state.iterations,
+    }
 
 
 def _bot_credentials_refused() -> HTTPException:
@@ -247,63 +252,22 @@ async def request_user_deletion(
     request: Request | None,
 ) -> UserDeletionRequestResult:
     now = _utcnow()
-    purge_after = now + timedelta(days=30)
+    purge_after = now + ACCOUNT_PURGE_AFTER
     async with _auth_client_scope() as client:
-        repo = _SurrealRepository(client)
-        user_record = await repo.select_one(
-            "SELECT * FROM users WHERE uuid = $user_id AND deleted_at = NONE LIMIT 1;",
-            user_id=str(user_id),
+        deletion = await SurrealSessionRepository.from_client(client).change_account(
+            user_id,
+            {"deleted_at": now, "updated_at": now},
+            alongside=(
+                "UPDATE api_keys SET revoked_at = $now, updated_at = $now "
+                "WHERE user_id = $user_id AND revoked_at = NONE"
+            ),
         )
-        if user_record is None:
+        if deletion is None:
             msg = f"User not found: {user_id}"
             raise UserNotFoundError(msg)
-
-    private_memories_scheduled = await soft_delete_private_raw_captures_for_user(
-        user_id=user_id,
-        purge_after=purge_after,
-    )
-
-    async with _auth_client_scope() as client:
-        repo = _SurrealRepository(client)
-        user_record = await repo.select_one(
-            "SELECT * FROM users WHERE uuid = $user_id AND deleted_at = NONE LIMIT 1;",
-            user_id=str(user_id),
+        private_memories_scheduled = await schedule_private_memory_purge(
+            user_id=user_id, purge_after=purge_after
         )
-        if user_record is None:
-            msg = f"User not found: {user_id}"
-            raise UserNotFoundError(msg)
-
-        updated_user = {
-            **user_record,
-            "deleted_at": now,
-            "purge_after": purge_after,
-            "updated_at": now,
-        }
-        await repo.replace_record("users", uuid=user_id, record=updated_user)
-        api_key_rows = await repo.select_many(
-            """
-                UPDATE api_keys
-                SET revoked_at = $now,
-                    updated_at = $now
-                WHERE user_id = $user_id
-                    AND revoked_at = NONE;
-            """,
-            user_id=str(user_id),
-            now=now,
-        )
-        session_rows = await repo.select_many(
-            """
-                UPDATE user_sessions
-                SET revoked_at = $now,
-                    updated_at = $now
-                WHERE user_id = $user_id
-                    AND revoked_at = NONE;
-            """,
-            user_id=str(user_id),
-            now=now,
-        )
-        access_session_cache.invalidate_user(user_id)
-        await announce_sessions_invalidated(user_ids=[user_id])
         await _log_audit_event(
             client,
             action="auth.user.delete_requested",
@@ -313,32 +277,73 @@ async def request_user_deletion(
             details={
                 "purge_after": purge_after.isoformat(),
                 "private_memories_scheduled": private_memories_scheduled,
-                "api_keys_revoked": len(api_key_rows),
-                "sessions_revoked": len(session_rows),
+                "api_keys_revoked": deletion.rows_alongside,
+                "sessions_revoked": deletion.sessions_ended,
             },
         )
 
-    await log_memory_audit_event(
-        action="memory.delete.personal_scheduled",
-        user_id=user_id,
-        organization_id=organization_id,
-        request=request,
-        memory_scope="private",
-        scope_key=str(user_id),
-        policy_allowed=True,
-        policy_reason="user_deletion_requested",
-        details={
-            "purge_after": purge_after.isoformat(),
-            "private_memories_scheduled": private_memories_scheduled,
-        },
-    )
+    if private_memories_scheduled is not None:
+        await log_memory_audit_event(
+            action="memory.delete.personal_scheduled",
+            user_id=user_id,
+            organization_id=organization_id,
+            request=request,
+            memory_scope="private",
+            scope_key=str(user_id),
+            policy_allowed=True,
+            policy_reason="user_deletion_requested",
+            details={
+                "purge_after": purge_after.isoformat(),
+                "private_memories_scheduled": private_memories_scheduled,
+            },
+        )
     return UserDeletionRequestResult(
         user_id=user_id,
         purge_after=purge_after,
         private_memories_scheduled=private_memories_scheduled,
-        api_keys_revoked=len(api_key_rows),
-        sessions_revoked=len(session_rows),
+        api_keys_revoked=deletion.rows_alongside,
+        sessions_revoked=deletion.sessions_ended,
     )
+
+
+async def schedule_private_memory_purge(*, user_id: UUID, purge_after: datetime) -> int | None:
+    """Hide a deleted account's private memories until they are purged.
+
+    Only once the account is deleted: whoever hears that it was not must still
+    have them. Nobody can sign in to ask again by then, so ``purge_after`` on the
+    account says that this is done, and the hourly purge finishes an account that
+    has none. Returns how many it scheduled, or None if it failed.
+    """
+    try:
+        scheduled = await soft_delete_private_raw_captures_for_user(
+            user_id=user_id, purge_after=purge_after
+        )
+        async with _auth_client_scope() as client:
+            await client.execute_query(
+                "UPDATE users SET purge_after = $purge_after "
+                "WHERE uuid = $user_id AND deleted_at != NONE;",
+                user_id=str(user_id),
+                purge_after=purge_after,
+            )
+    except Exception as exc:
+        logger.warning(
+            "Private memories of deleted account %s wait for the next purge: %s", user_id, exc
+        )
+        return None
+    return scheduled
+
+
+async def list_unfinished_deletions() -> list[tuple[UUID, datetime]]:
+    """Deleted accounts whose private memories are not scheduled yet, with their purge date."""
+    async with _auth_client_scope() as client:
+        records = await _SurrealRepository(client).select_many(
+            "SELECT uuid, deleted_at FROM users WHERE deleted_at != NONE AND purge_after = NONE;"
+        )
+    return [
+        (_coerce_uuid(record["uuid"], field_name="users.uuid"), deleted_at + ACCOUNT_PURGE_AFTER)
+        for record in records
+        if (deleted_at := _coerce_datetime(record["deleted_at"])) is not None
+    ]
 
 
 async def update_auth_user(
@@ -354,8 +359,9 @@ async def update_auth_user(
     """Write the given account fields.
 
     The email is not one of them: password resets go to it, so a borrowed
-    session that could change it could keep the account. A new password ends every session but the one ``request`` came from:
-    whoever else knew the old one stays signed in otherwise.
+    session that could change it could keep the account. A new password ends
+    every session but the one ``request`` came from: whoever else knew the old
+    one stays signed in otherwise.
     """
     async with _auth_client_scope() as client:
         repo = _SurrealRepository(client)
@@ -364,41 +370,49 @@ async def update_auth_user(
             raise HTTPException(status_code=404, detail="User not found")
         if is_service_record(user) and new_password is not None:
             raise _bot_credentials_refused()
-        changes: list[str] = []
-        updated = dict(user)
+        changes: SurrealRecord = {}
         if name is not None:
             normalized_name = name.strip()
             if not normalized_name:
                 raise HTTPException(status_code=400, detail="Name is required")
-            updated["name"] = normalized_name
-            changes.append("name")
+            changes["name"] = normalized_name
         if avatar_url is not None:
-            updated["avatar_url"] = avatar_url.strip() or None
-            changes.append("avatar_url")
+            changes["avatar_url"] = avatar_url.strip() or None
+        profile_fields = list(changes)
         if new_password is not None:
-            updated = _apply_password_change(
-                updated,
+            changes |= _apply_password_change(
+                user,
                 current_password=current_password,
                 new_password=new_password,
             )
-            changes.append("password")
         if not changes:
             raise HTTPException(status_code=400, detail="No fields to update")
-        updated["updated_at"] = _utcnow()
-        written = await repo.replace_record("users", uuid=user_id, record=updated)
-        if any(change != "password" for change in changes):
+        changes["updated_at"] = _utcnow()
+        if new_password is None:
+            written = await SurrealUserRepository.from_client(client).update(user_id, changes)
+            if written is None:
+                raise HTTPException(status_code=404, detail="User not found")
+        else:
+            changed = await SurrealSessionRepository.from_client(client).change_account(
+                user_id,
+                changes,
+                only_if="password_hash = $checked_hash",
+                checked_hash=user["password_hash"],
+                exclude_session_id=request_session_id(request) if request else None,
+            )
+            if changed is None:
+                raise HTTPException(status_code=400, detail="Invalid current password")
+            written = changed.account
+        if profile_fields:
             await _log_audit_event(
                 client,
                 action="user.update_profile",
                 user_id=user_id,
                 organization_id=organization_id,
                 request=request,
-                details={"fields": [change for change in changes if change != "password"]},
+                details={"fields": profile_fields},
             )
-        if "password" in changes:
-            await SurrealSessionRepository.from_client(client).revoke_all_sessions(
-                user_id, exclude_session_id=request_session_id(request) if request else None
-            )
+        if new_password is not None:
             await _log_audit_event(
                 client,
                 action="user.change_password",
@@ -450,48 +464,39 @@ async def patch_auth_user(
     request,
 ):
     async with _auth_client_scope() as client:
-        repo = _SurrealRepository(client)
-        if not updates:
-            raise HTTPException(status_code=400, detail="No fields to update")
-
-        user = await repo.select_one(_USER_BY_ID, user_id=str(user_id))
-        if user is None:
-            raise HTTPException(status_code=404, detail="User not found")
-
-        updated = dict(user)
-        changes: list[str] = []
+        changes: SurrealRecord = {}
 
         if "name" in updates:
             name = str(updates["name"] or "").strip()
             if not name:
                 raise HTTPException(status_code=400, detail="Name is required")
-            updated["name"] = name
-            changes.append("name")
+            changes["name"] = name
         if "avatar_url" in updates:
             avatar_url = updates["avatar_url"]
-            updated["avatar_url"] = (
+            changes["avatar_url"] = (
                 str(avatar_url).strip() or None if avatar_url is not None else None
             )
-            changes.append("avatar_url")
         if "bio" in updates:
             bio = updates["bio"]
-            updated["bio"] = str(bio).strip() or None if bio is not None else None
-            changes.append("bio")
+            changes["bio"] = str(bio).strip() or None if bio is not None else None
         if "timezone" in updates:
             timezone = updates["timezone"]
-            updated["timezone"] = str(timezone).strip() or "UTC" if timezone is not None else "UTC"
-            changes.append("timezone")
+            changes["timezone"] = str(timezone).strip() or "UTC" if timezone is not None else "UTC"
         if not changes:
             raise HTTPException(status_code=400, detail="No fields to update")
 
-        updated["updated_at"] = _utcnow()
-        written = await repo.replace_record("users", uuid=user_id, record=updated)
+        fields = list(changes)
+        written = await SurrealUserRepository.from_client(client).update(
+            user_id, {**changes, "updated_at": _utcnow()}
+        )
+        if written is None:
+            raise HTTPException(status_code=404, detail="User not found")
         await _log_audit_event(
             client,
             action="user.update_profile",
             user_id=user_id,
             organization_id=organization_id,
             request=request,
-            details={"fields": changes},
+            details={"fields": fields},
         )
         return _auth_user_namespace(written)

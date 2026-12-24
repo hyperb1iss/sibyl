@@ -19,9 +19,12 @@ from sibyl.persistence.surreal.auth_runtime._common import (
     IssuedAuthSession,
     IssuedOidcSession,
     QueryClient,
+    SessionGrant,
+    SessionGrantEndedError,
     SurrealRecord,
     _auth_client_scope,
     _auth_org_namespace,
+    _auth_user_model,
     _auth_user_namespace,
     _ensure_personal_org_membership_record,
     _execute_raw_statement_records,
@@ -256,7 +259,6 @@ async def login_oidc_identity(
 
         safe_email = await _safe_oidc_email(client, email=email, user_id=user_id)
         display_name = name.strip() or safe_email or subject
-        is_admin = bool(user_record and user_record.get("is_admin"))
         if user_record is None:
             user_id = uuid4()
             create_result = await client.execute_query(
@@ -267,7 +269,7 @@ async def login_oidc_identity(
                     "name": display_name,
                     "avatar_url": avatar_url,
                     "github_id": None,
-                    "is_admin": is_admin,
+                    "is_admin": False,
                     "bio": None,
                     "timezone": "UTC",
                     "preferences": {},
@@ -290,34 +292,18 @@ async def login_oidc_identity(
             user_record = records[0]
         else:
             user_id = _coerce_uuid(user_record.get("uuid"), field_name="user.uuid")
-            update_email = safe_email if safe_email is not None else user_record.get("email")
-            update_result = await client.execute_query(
-                """
-                    UPDATE users
-                    SET email = $email,
-                        name = $name,
-                        avatar_url = $avatar_url,
-                        is_admin = $is_admin,
-                        last_login_at = $last_login_at,
-                        updated_at = $updated_at
-                    WHERE uuid = $uuid;
-                """,
-                uuid=str(user_id),
-                email=update_email,
-                name=display_name,
-                avatar_url=avatar_url,
-                is_admin=is_admin,
-                last_login_at=now,
-                updated_at=now,
-            )
-            error = _query_error(update_result)
-            if error is not None:
-                raise RuntimeError(error)
-            records = _normalize_records(update_result)
-            if not records:
-                msg = "Failed to update OIDC user"
-                raise RuntimeError(msg)
-            user_record = records[0]
+            changes: SurrealRecord = {
+                "name": display_name,
+                "avatar_url": avatar_url,
+                "last_login_at": now,
+                "updated_at": now,
+            }
+            if safe_email is not None:
+                changes["email"] = safe_email
+            user_record = await SurrealUserRepository.from_client(client).update(user_id, changes)
+            if user_record is None:
+                msg = "User is scheduled for deletion"
+                raise ValueError(msg)
 
         identity_id = (
             _coerce_uuid(identity.get("uuid"), field_name="user_identity.uuid")
@@ -489,6 +475,13 @@ def _break_glass_audit_details(
     return details
 
 
+# The account still opens with the password a sign-in was checked against.
+_ACCOUNT_UNCHANGED = (
+    "UPDATE users SET last_login_at = $now "
+    "WHERE uuid = $record.user_id AND password_hash = $password_hash AND deleted_at = NONE"
+)
+
+
 async def login_local_user(
     *,
     email: str,
@@ -498,8 +491,9 @@ async def login_local_user(
 ):
     async with _auth_client_scope() as client:
         users = SurrealUserRepository.from_client(client)
-        user = await users.authenticate_local(email=email, password=password)
-        if user is None:
+        account = await users.check_password(email=email, password=password)
+        user = _auth_user_model(account)
+        if account is None or user is None:
             return None
         organization = _require_namespace(
             _auth_org_namespace(await _ensure_personal_org_membership_record(client, user)),
@@ -512,26 +506,18 @@ async def login_local_user(
             if break_glass
             else {"break_glass": False, "email": user.email}
         )
-        return await _issue_auth_session(
-            client,
-            user=_require_namespace(
-                _auth_user_namespace(
-                    {
-                        "uuid": str(user.id),
-                        "email": user.email,
-                        "name": user.name,
-                        "avatar_url": user.avatar_url,
-                        "github_id": user.github_id,
-                        "is_admin": user.is_admin,
-                        "bio": user.bio,
-                        "timezone": user.timezone,
-                        "preferences": dict(user.preferences),
-                    }
+        try:
+            return await _issue_auth_session(
+                client,
+                user=_require_namespace(_auth_user_namespace(account), label="user"),
+                organization=organization,
+                request=request,
+                action="auth.break_glass.login" if break_glass else "auth.local.login",
+                details=details,
+                grant=SessionGrant(
+                    _ACCOUNT_UNCHANGED,
+                    {"password_hash": account["password_hash"], "now": _utcnow()},
                 ),
-                label="user",
-            ),
-            organization=organization,
-            request=request,
-            action="auth.break_glass.login" if break_glass else "auth.local.login",
-            details=details,
-        )
+            )
+        except SessionGrantEndedError:
+            return None

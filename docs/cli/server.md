@@ -43,7 +43,7 @@ when they are set. You can also enter keys in the web app.
 | `--with-worker`  | First start: run background jobs in their own container     |
 
 To change a first-start choice later, edit `~/.sibyl/docker/docker-compose.yml` and run `sibyl up`
-again.
+again. A new port also goes into the `http://localhost` addresses in that file.
 
 ::: warning Back up `~/.sibyl/docker/.env`
 

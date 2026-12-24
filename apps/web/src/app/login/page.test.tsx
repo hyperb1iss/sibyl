@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthProviders, useSetupStatus } from '@/lib/hooks';
 import { render, screen, within } from '@/test/utils';
 import LoginPage from './page';
@@ -48,6 +48,7 @@ vi.mock('@/lib/api', () => ({
 
 const setupStatus = {
   needs_setup: false,
+  sso_first_run: false,
   has_users: true,
   has_orgs: true,
   setup_complete: true,
@@ -65,6 +66,8 @@ function authProvidersResult(data: ReturnType<typeof useAuthProviders>['data']) 
 }
 
 describe('LoginPage', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   beforeEach(() => {
     routerReplace.mockClear();
     apiMocks.requestPasswordReset.mockReset();
@@ -139,6 +142,57 @@ describe('LoginPage', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('sends the first person to setup, which makes the first account', () => {
+    vi.mocked(useSetupStatus).mockReturnValue({
+      data: { ...setupStatus, needs_setup: true },
+      isLoading: false,
+    } as ReturnType<typeof useSetupStatus>);
+
+    render(<LoginPage />);
+
+    expect(routerReplace).toHaveBeenCalledWith('/setup');
+    expect(screen.getByRole('status', { name: 'Opening setup' })).toBeInTheDocument();
+  });
+
+  it('lets the first person sign in through the company provider instead of setup', () => {
+    vi.mocked(useSetupStatus).mockReturnValue({
+      data: { ...setupStatus, needs_setup: true, sso_first_run: true },
+      isLoading: false,
+    } as ReturnType<typeof useSetupStatus>);
+    // Like the real hook, it has nothing to show unless the page asks.
+    vi.mocked(useAuthProviders).mockImplementation(options =>
+      authProvidersResult(
+        options?.enabled === false
+          ? undefined
+          : {
+              local_auth_enabled: false,
+              break_glass_enabled: false,
+              providers: [
+                { name: 'entra', label: 'Entra', login_url: '/api/auth/oidc/entra/login' },
+              ],
+            }
+      )
+    );
+
+    render(<LoginPage />);
+
+    expect(screen.getByRole('link', { name: 'continue with Entra' })).toBeInTheDocument();
+    expect(routerReplace).not.toHaveBeenCalled();
+  });
+
+  it('offers another try, not a password form, when the ways to sign in did not load', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    vi.mocked(useAuthProviders).mockReturnValue(authProvidersResult(undefined));
+
+    const { container, user } = render(<LoginPage />);
+
+    expect(screen.getByRole('heading', { name: "the server isn't answering." })).toHaveFocus();
+    expect(container.querySelector('form')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'try again' }));
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
   it('preserves safe next redirects on OIDC links', () => {
     searchParams = new URLSearchParams({ next: '/studio' });
     vi.mocked(useAuthProviders).mockReturnValue(
@@ -171,6 +225,16 @@ describe('LoginPage', () => {
     expect(screen.getByLabelText('incident reason')).toHaveAttribute('name', 'break_glass_reason');
   });
 
+  it.each([
+    ['break_glass_expired', 'Break-glass access has ended.'],
+    ['break_glass_ip_denied', 'Break-glass access is not open to your address.'],
+  ])('says why break-glass login was refused for %s', (error, message) => {
+    searchParams = new URLSearchParams({ error });
+    render(<LoginPage />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+
   it('says what went wrong and never what the server sent', () => {
     searchParams = new URLSearchParams({ error: 'invalid_credentials' });
     const { unmount } = render(<LoginPage />);
@@ -180,6 +244,25 @@ describe('LoginPage', () => {
     searchParams = new URLSearchParams({ error: '<b>unknown</b>' });
     render(<LoginPage />);
     expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong. Please try again.');
+  });
+
+  it.each(['__proto__', 'constructor', 'toString'])(
+    'has a general message for %s, a name every object answers to',
+    error => {
+      searchParams = new URLSearchParams({ error });
+      render(<LoginPage />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Something went wrong. Please try again.'
+      );
+    }
+  );
+
+  it('tells someone the company provider let through what they still need', () => {
+    searchParams = new URLSearchParams({ error: 'oidc_missing_role' });
+    render(<LoginPage />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Ask whoever runs this server');
   });
 
   it('sends people to a page on this site only', () => {

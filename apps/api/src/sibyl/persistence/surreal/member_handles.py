@@ -113,34 +113,57 @@ async def first_member_handle(client: _Queries, user_id: str) -> str:
     return pick_handle(handle_base(email, name), ())
 
 
-async def create_membership(client: _Queries, record: Mapping[str, object]) -> object:
-    """Create a membership carrying the member's handle; returns the CREATE's result.
+# Writes a membership and takes its handle out of retirement, if it was there.
+JOIN = """
+    DELETE retired_member_handles
+        WHERE organization_id = $record.organization_id AND handle = $record.handle;
+    CREATE organization_members CONTENT $record;
+"""
+MEMBERSHIP = """
+    SELECT * FROM organization_members
+        WHERE organization_id = $record.organization_id AND user_id = $record.user_id
+"""
+
+
+async def create_membership(
+    client: _Queries,
+    record: Mapping[str, object],
+    *,
+    query: str = f"RETURN {{ {JOIN} RETURN {MEMBERSHIP}; }};",
+    **params: object,
+) -> object:
+    """Create a membership carrying the member's handle; returns the membership.
 
     A member rejoining takes back the handle they held when they left; anyone
     else gets a fresh one, past every handle held or retired in the
-    organization.
+    organization. A caller whose membership rests on another row, such as an
+    invitation, passes the transaction that runs ``JOIN`` and its ``params``.
+    That transaction may find the person already in, or leaving just then, so a
+    handle they still hold is theirs too.
     """
     organization_id = str(record["organization_id"])
     user_id = str(record["user_id"])
     async with handles_locked(organization_id):
+        # Leaving retires the handle first and then ends the membership, so in
+        # this order one of the two reads always has it.
+        members = await _members(client, organization_id)
         retired = await _retired(client, organization_id)
-        held = await _members(client, organization_id)
-        own = next((str(row["handle"]) for row in retired if row.get("user_id") == user_id), None)
+        held = [row for row in members if row.get("user_id") != user_id]
+        own = next(
+            (
+                str(row["handle"])
+                for row in (*retired, *members)
+                if row.get("user_id") == user_id and row.get("handle")
+            ),
+            None,
+        )
         if own is not None and own not in {str(row.get("handle")) for row in held}:
-            await client.execute_query(
-                "DELETE FROM retired_member_handles "
-                "WHERE organization_id = $organization_id AND handle = $handle;",
-                organization_id=organization_id,
-                handle=own,
-            )
             handle = own
         else:
             email, name = await _identity(client, user_id)
             taken = {str(row["handle"]) for row in (*held, *retired) if row.get("handle")}
             handle = pick_handle(handle_base(email, name), taken)
-        return await client.execute_query(
-            "CREATE organization_members CONTENT $record;", record={**record, "handle": handle}
-        )
+        return await client.execute_query(query, record={**record, "handle": handle}, **params)
 
 
 async def retire_member_handles(
@@ -249,6 +272,8 @@ async def handle_retired(client: _Queries, *, organization_id: str, handle: str)
 
 __all__ = [
     "HANDLES_LOCK_ENTITY",
+    "JOIN",
+    "MEMBERSHIP",
     "create_membership",
     "first_member_handle",
     "handle_owner",

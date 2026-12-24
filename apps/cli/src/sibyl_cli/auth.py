@@ -9,8 +9,7 @@ import secrets
 import threading
 import time
 import webbrowser
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
@@ -25,7 +24,6 @@ from sibyl_cli.auth_store import (
     normalize_api_url,
     read_server_credentials,
     set_tokens,
-    unwritable_store_problem,
 )
 from sibyl_cli.client import (
     SibylClient,
@@ -37,6 +35,7 @@ from sibyl_cli.client import (
 from sibyl_cli.client_transport import _environment_auth_token
 from sibyl_cli.common import (
     AlwaysJsonOption,
+    changing_login,
     console,
     create_table,
     error,
@@ -293,19 +292,6 @@ def _exchange_oauth_code(
     return token_resp.json()
 
 
-@contextmanager
-def _saving_login() -> Generator[None]:
-    """End the command plainly when the store refuses a finished login."""
-    try:
-        yield
-    except OSError as exc:
-        error(
-            f"The login could not be saved: {escape(unwritable_store_problem(exc))}. "
-            "Run the login again from a shell that can write there."
-        )
-        raise typer.Exit(1) from exc
-
-
 def _persist_tokens(
     *,
     api_url: str,
@@ -317,7 +303,7 @@ def _persist_tokens(
     """Persist access token and optionally refresh token for the server."""
     from sibyl_cli.pending_identity import warm_pending_replay_identity
 
-    with _saving_login():
+    with changing_login("saved"):
         set_tokens(
             api_url,
             access_token,
@@ -507,7 +493,7 @@ def _oauth_pkce_login(
     # the login method returns so one successful login creates one lineage.
     from sibyl_cli.auth_store import write_server_credentials
 
-    with _saving_login(), auth_file_lock():
+    with changing_login("saved"), auth_file_lock():
         write_server_credentials(
             api_url,
             {
@@ -972,11 +958,13 @@ def logout_cmd(
     from sibyl_cli.auth_store import clear_all_tokens
 
     if all_servers:
-        clear_all_tokens()
+        with changing_login("cleared"):
+            clear_all_tokens()
         success("All auth tokens cleared")
     else:
         api_url = _compute_api_url(server)
-        clear_tokens(api_url, credential_scope=_scope_for_server(api_url, server))
+        with changing_login("cleared"):
+            clear_tokens(api_url, credential_scope=_scope_for_server(api_url, server))
         success(f"Auth tokens cleared for {escape(api_url)}")
 
 

@@ -145,12 +145,12 @@ async def test_silent_refresh_role_removed_denies_without_minting_session(
     )
     monkeypatch.setattr(auth_routes, "provision_oidc_user", provision)
 
-    with pytest.raises(HTTPException) as exc_info:
-        await auth_routes.oidc_silent_refresh(
-            request=FakeRequest(query_params={"code": "auth-code"}),
-            provider_name="entra",
-        )
+    response = await auth_routes.oidc_silent_refresh(
+        request=FakeRequest(query_params={"code": "auth-code"}),
+        provider_name="entra",
+    )
 
-    assert exc_info.value.status_code == 403
-    assert exc_info.value.detail["code"] == "oidc_missing_role"
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/login?error=oidc_missing_role")
+    assert _set_cookie_headers(response) == []
     provision.assert_not_awaited()

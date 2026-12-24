@@ -65,9 +65,18 @@ _shared_auth_client_lock = asyncio.Lock()
 _UPSERT_RECORD = {
     "organization_members": "UPSERT organization_members CONTENT $record WHERE uuid = $uuid;",
     "organizations": "UPSERT organizations CONTENT $record WHERE uuid = $uuid;",
-    "users": "UPSERT users CONTENT $record WHERE uuid = $uuid;",
 }
 type SurrealRecord = dict[str, object]
+
+
+def account_write(changes: SurrealRecord) -> str:
+    """The statement that writes ``changes`` to a live account, and no other column.
+
+    Several requests can write one account at the same time. Writing back a whole
+    row read earlier would undo what changed since: a new password, or a deletion.
+    """
+    columns = ", ".join(f"{column} = $changes.{column}" for column in changes)
+    return f"UPDATE users SET {columns} WHERE uuid = $user_id AND deleted_at = NONE"  # noqa: S608
 
 
 def _object_mapping(value: object) -> Mapping[object, object]:
@@ -278,38 +287,47 @@ class SurrealUserRepository(_SurrealAuthRepository):
         if existing is not None and existing.get("deleted_at") is not None:
             raise ValueError("User is scheduled for deletion")
         now = _utcnow()
-        record: SurrealRecord
-        if existing is None:
-            record = {
-                "uuid": str(uuid4()),
-                "github_id": identity.github_id,
-                "email": identity.email.lower() if identity.email else None,
-                "name": identity.name or identity.login,
-                "avatar_url": identity.avatar_url,
-                "bio": None,
-                "timezone": "UTC",
-                "preferences": {},
-                "password_salt": None,
-                "password_hash": None,
-                "password_iterations": None,
-                "is_admin": is_admin,
-                "created_at": now,
-                "updated_at": now,
-            }
-        else:
-            record = {
-                **existing,
-                "email": identity.email.lower() if identity.email else existing.get("email"),
-                "name": identity.name or existing.get("name") or identity.login,
-                "avatar_url": identity.avatar_url or existing.get("avatar_url"),
-                "updated_at": now,
-            }
-        written = await self._replace(
-            "users",
-            uuid=_coerce_uuid(record.get("uuid"), field_name="user.uuid"),
-            record=record,
+        if existing is not None:
+            changes: SurrealRecord = {"updated_at": now}
+            if identity.email:
+                changes["email"] = identity.email.lower()
+            if identity.name or not existing.get("name"):
+                changes["name"] = identity.name or identity.login
+            if identity.avatar_url:
+                changes["avatar_url"] = identity.avatar_url
+            written = await self.update(
+                _coerce_uuid(existing.get("uuid"), field_name="user.uuid"), changes
+            )
+            if written is None:
+                raise ValueError("User is scheduled for deletion")
+            return _user_from_record(written)
+        record: SurrealRecord = {
+            "uuid": str(uuid4()),
+            "github_id": identity.github_id,
+            "email": identity.email.lower() if identity.email else None,
+            "name": identity.name or identity.login,
+            "avatar_url": identity.avatar_url,
+            "bio": None,
+            "timezone": "UTC",
+            "preferences": {},
+            "password_salt": None,
+            "password_hash": None,
+            "password_iterations": None,
+            "is_admin": is_admin,
+            "created_at": now,
+            "updated_at": now,
+        }
+        created = await self._select_one("CREATE users CONTENT $record;", record=record)
+        if created is None:
+            msg = "Failed to create GitHub user"
+            raise RuntimeError(msg)
+        return _user_from_record(created)
+
+    async def update(self, user_id: UUID, changes: SurrealRecord) -> SurrealRecord | None:
+        """Write ``changes`` to a live account; None if there is no such account."""
+        return await self._select_one(
+            f"{account_write(changes)};", user_id=str(user_id), changes=changes
         )
-        return _user_from_record(written)
 
     async def create_local_user(
         self, *, email: str, password: str, name: str, is_admin: bool = False
@@ -350,6 +368,11 @@ class SurrealUserRepository(_SurrealAuthRepository):
         return _user_from_record(created[0])
 
     async def authenticate_local(self, *, email: str, password: str) -> AuthUser | None:
+        record = await self.check_password(email=email, password=password)
+        return _user_from_record(record) if record is not None else None
+
+    async def check_password(self, *, email: str, password: str) -> SurrealRecord | None:
+        """The account ``password`` opens, as it was when the password was checked."""
         if not password:
             verify_password_timing_floor(
                 password,
@@ -388,7 +411,7 @@ class SurrealUserRepository(_SurrealAuthRepository):
             )
         except PasswordError:
             return None
-        return _user_from_record(record) if ok else None
+        return record if ok else None
 
 
 class SurrealOrganizationRepository(_SurrealAuthRepository):

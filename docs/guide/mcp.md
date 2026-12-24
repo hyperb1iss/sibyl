@@ -23,15 +23,14 @@ Your client needs two things:
 
 1. **The address**, which is your server's address followed by `/mcp`. For a team server that is
    `https://sibyl.example.com/mcp`, and for one on your own computer `http://localhost:3334/mcp`.
-2. **A way to sign in.** Each server suits one of them:
-   - **Team server: the browser.** Give the client only the address. It opens Sibyl in your browser,
-     where you sign in and approve it.
-   - **A server on your own computer: an [API key](#create-an-api-key).** The browser sign-in of a
-     server started with `sibyl up` leads to the web app's port, which does not answer it.
+2. **A way to sign in**, one of two:
+   - **The browser.** Give the client only the address. It opens Sibyl in your browser, where you
+     sign in and approve it.
+   - **An [API key](#create-an-api-key)**, for a client that cannot open a browser.
 
 ## Claude Code
 
-For a team server, add it and sign in:
+Add your server:
 
 ```bash
 claude mcp add --transport http sibyl https://sibyl.example.com/mcp
@@ -78,8 +77,8 @@ Put this in `~/.cursor/mcp.json` for all your projects, or in `.cursor/mcp.json`
 }
 ```
 
-Cursor reads the key from the environment variable `SIBYL_API_KEY`. For a team server, use its
-address and leave out `headers`; Cursor then asks you to sign in.
+Cursor reads the key from the environment variable `SIBYL_API_KEY`. Leave out `headers` to sign in
+through the browser instead.
 
 ## Claude Desktop
 

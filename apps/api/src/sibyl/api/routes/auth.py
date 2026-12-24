@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from html import escape
 from ipaddress import ip_address, ip_network
@@ -10,7 +11,9 @@ from urllib.parse import quote, urlencode, urlparse
 from uuid import UUID
 
 import httpx
+import httpx2
 import structlog
+from authlib.integrations.starlette_client import OAuthError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -86,6 +89,7 @@ GITHUB_API_URL = "https://api.github.com"
 ACCESS_TOKEN_COOKIE = "sibyl_access_token"  # noqa: S105
 REFRESH_TOKEN_COOKIE = "sibyl_refresh_token"  # noqa: S105
 OAUTH_STATE_COOKIE = "sibyl_oauth_state"
+INVALID_CREDENTIALS_DETAIL = "Invalid credentials"
 INVALID_INVITATION_DETAIL = "Invitation is not valid for this account"
 SIGNUP_DISABLED_DETAIL = {
     "code": "signup_disabled",
@@ -370,19 +374,23 @@ async def _read_auth_payload(request: Request) -> dict[str, str]:
         return {}
 
 
-async def _read_auth_body[BodyT: BaseModel](request: Request, model: type[BodyT]) -> BodyT:
+def _validated[BodyT: BaseModel](model: type[BodyT], data: dict[str, str]) -> BodyT:
     """Validate a JSON or form body, answering a bad field with the usual 422.
 
     These routes take both encodings, so FastAPI cannot parse the body for
     them, and a pydantic error raised inside a route reads as a server failure.
     """
     try:
-        return model.model_validate(await _read_auth_payload(request))
+        return model.model_validate(data)
     except ValidationError as exc:
         errors = exc.errors(include_url=False, include_context=False, include_input=False)
         raise RequestValidationError(
             [{**error, "loc": ("body", *error["loc"])} for error in errors]
         ) from None
+
+
+async def _read_auth_body[BodyT: BaseModel](request: Request, model: type[BodyT]) -> BodyT:
+    return _validated(model, await _read_auth_payload(request))
 
 
 def _require_jwt_secret() -> str:
@@ -447,9 +455,32 @@ def _auth_error_code(detail: object) -> str:
         code = detail.get("code")
         if code:
             return str(code)
-    if str(detail) == INVALID_INVITATION_DETAIL:
+    if detail == INVALID_INVITATION_DETAIL:
         return "invalid_invitation"
+    if detail == INVALID_CREDENTIALS_DETAIL:
+        return "invalid_credentials"
     return "authentication_failed"
+
+
+def _one_line(value: str) -> str:
+    """Escaped, so text from a callback address cannot start a log line of its own."""
+    return value.encode("unicode_escape").decode("ascii")
+
+
+async def _sign_in_or_login_page(sign_in: Awaitable[Response]) -> Response:
+    """Send a refused provider sign-in to the login page, which says why.
+
+    A person is looking at every answer these routes give, so none may be JSON.
+    """
+    try:
+        return await sign_in
+    except HTTPException as refused:
+        error, reason = _auth_error_code(refused.detail), str(refused.detail)
+    # A ValueError is an answer that is not JSON, or an account we cannot sign in.
+    except (OAuthError, httpx.HTTPError, httpx2.HTTPError, ValueError) as failed:
+        error, reason = "authentication_failed", repr(failed)
+    log.warning("provider_sign_in_refused", error=_one_line(error), reason=_one_line(reason))
+    return RedirectResponse(url=_frontend_login_url(error=error), status_code=302)
 
 
 async def _validate_invitation_for_email(*, token: str | None, email: str) -> None:
@@ -753,12 +784,21 @@ async def github_login() -> Response:
 
 @router.get("/oidc/{provider_name}/login")
 async def oidc_login(request: Request, provider_name: str) -> Response:
+    return await _sign_in_or_login_page(
+        _start_oidc_request(request, provider_name=provider_name, route="callback")
+    )
+
+
+async def _start_oidc_request(
+    request: Request, *, provider_name: str, route: str, prompt: str | None = None
+) -> Response:
     provider = get_oidc_provider(provider_name)
     _store_oidc_redirect(request, provider_name=provider.name)
     return await oidc_authorize_redirect(
         request,
         provider=provider,
-        redirect_uri=oidc_redirect_uri(provider, route="callback"),
+        redirect_uri=oidc_redirect_uri(provider, route=route),
+        prompt=prompt,
     )
 
 
@@ -773,7 +813,10 @@ async def _complete_oidc_request(
     if error:
         if is_soft_refresh_error(error):
             return silent_refresh_bounce(request, error=error)
-        return RedirectResponse(url=_frontend_login_url(error=error), status_code=302)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": error, "message": request.query_params.get("error_description")},
+        )
 
     identity = await oidc_callback_claims(request, provider=provider)
     issued = await provision_oidc_user(identity=identity, request=request, action=action)
@@ -794,10 +837,8 @@ async def _complete_oidc_request(
 
 @router.get("/oidc/{provider_name}/callback")
 async def oidc_callback(request: Request, provider_name: str) -> Response:
-    return await _complete_oidc_request(
-        request,
-        provider_name=provider_name,
-        action="auth.oidc.login",
+    return await _sign_in_or_login_page(
+        _complete_oidc_request(request, provider_name=provider_name, action="auth.oidc.login")
     )
 
 
@@ -808,24 +849,23 @@ async def oidc_silent_refresh(request: Request, provider_name: str) -> Response:
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "oidc_silent_refresh_disabled"},
         )
-    provider = get_oidc_provider(provider_name)
     if request.query_params.get("code") or request.query_params.get("error"):
-        return await _complete_oidc_request(
-            request,
-            provider_name=provider.name,
-            action="auth.oidc.refresh",
+        refresh = _complete_oidc_request(
+            request, provider_name=provider_name, action="auth.oidc.refresh"
         )
-    _store_oidc_redirect(request, provider_name=provider.name)
-    return await oidc_authorize_redirect(
-        request,
-        provider=provider,
-        redirect_uri=oidc_redirect_uri(provider, route="refresh"),
-        prompt="none",
-    )
+    else:
+        refresh = _start_oidc_request(
+            request, provider_name=provider_name, route="refresh", prompt="none"
+        )
+    return await _sign_in_or_login_page(refresh)
 
 
 @router.get("/github/callback")
 async def github_callback(request: Request) -> Response:
+    return await _sign_in_or_login_page(_complete_github_sign_in(request))
+
+
+async def _complete_github_sign_in(request: Request) -> Response:
     jwt_secret = _require_jwt_secret()
     try:
         verify_state(
@@ -863,12 +903,13 @@ async def github_callback(request: Request) -> Response:
 @limiter.limit("10/minute")
 async def local_signup(request: Request, response: Response):
     _ = _require_jwt_secret()
-    await require_local_auth_allowed(request)
-    body = await _read_auth_body(request, LocalSignupRequest)
-    invite_token = _auth_payload_invite_token(body.invite_token)
-    has_redirect = _auth_payload_has_redirect(body.redirect, request)
+    data = await _read_auth_payload(request)
+    invite_token = _auth_payload_invite_token(data.get("invite_token"))
+    has_redirect = _auth_payload_has_redirect(data.get("redirect"), request)
 
     try:
+        await require_local_auth_allowed(request)
+        body = _validated(LocalSignupRequest, data)
         invite_token = await _require_signup_allowed(body=body)
         issued = await signup_local_user(
             email=body.email,
@@ -940,40 +981,25 @@ async def local_signup(request: Request, response: Response):
 @limiter.limit("5/minute")  # Strict limit to prevent brute force
 async def local_login(request: Request, response: Response):
     _ = _require_jwt_secret()
-    await require_local_auth_allowed(request)
-    body = await _read_auth_body(request, LocalLoginRequest)
-    break_glass_reason = require_break_glass_reason(body.break_glass_reason)
-    invite_token = _auth_payload_invite_token(body.invite_token)
-    has_redirect = _auth_payload_has_redirect(body.redirect, request)
+    data = await _read_auth_payload(request)
+    invite_token = _auth_payload_invite_token(data.get("invite_token"))
+    has_redirect = _auth_payload_has_redirect(data.get("redirect"), request)
 
     try:
+        await require_local_auth_allowed(request)
+        body = _validated(LocalLoginRequest, data)
+        break_glass_reason = require_break_glass_reason(body.break_glass_reason)
         await _validate_invitation_for_email(token=invite_token, email=body.email)
-    except HTTPException as e:
-        if has_redirect:
-            return RedirectResponse(
-                url=_frontend_login_url(
-                    error=_auth_error_code(e.detail),
-                    invite_token=invite_token,
-                ),
-                status_code=status.HTTP_302_FOUND,
+        issued = await login_local_user(
+            email=body.email,
+            password=body.password,
+            request=request,
+            break_glass_reason=break_glass_reason,
+        )
+        if issued is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_CREDENTIALS_DETAIL
             )
-        raise
-
-    issued = await login_local_user(
-        email=body.email,
-        password=body.password,
-        request=request,
-        break_glass_reason=break_glass_reason,
-    )
-    if issued is None:
-        if has_redirect:
-            return RedirectResponse(
-                url=_frontend_login_url(error="invalid_credentials", invite_token=invite_token),
-                status_code=status.HTTP_302_FOUND,
-            )
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-
-    try:
         (
             access_token,
             refresh_token,
@@ -1091,6 +1117,11 @@ def _render_device_verify_page(
             "user_not_found": "That account doesn't exist.",
             "missing_user_code": "There is no code to approve.",
             "invalid_action": "That isn't something this page can do.",
+            "local_auth_disabled": "Password sign-in is off on this server. Use your company's sign-in.",
+            "break_glass_expired": "Emergency sign-in has ended.",
+            "break_glass_ip_denied": "Emergency sign-in is not open to your address.",
+            "break_glass_reason_required": "Emergency sign-in needs an incident reason.",
+            "break_glass_reason_too_long": "Keep the incident reason to 512 characters.",
         }.get(error_code, f"Something went wrong ({error_code}).")
         return page_response(
             render_page(
@@ -1247,16 +1278,20 @@ async def device_verify_post(request: Request) -> Response:
     verify_url = f"/api/auth/device/verify?user_code={user_code}"
 
     if action == "login":
-        await require_local_auth_allowed(request)
-        break_glass_reason = require_break_glass_reason(str(form.get("break_glass_reason") or ""))
-        email = str(form.get("email") or "").strip()
-        password = str(form.get("password") or "").strip()
-        login = await login_device_browser_user(
-            email=email,
-            password=password,
-            request=request,
-            break_glass_reason=break_glass_reason,
-        )
+        try:
+            await require_local_auth_allowed(request)
+            login = await login_device_browser_user(
+                email=str(form.get("email") or "").strip(),
+                password=str(form.get("password") or "").strip(),
+                request=request,
+                break_glass_reason=require_break_glass_reason(
+                    str(form.get("break_glass_reason") or "")
+                ),
+            )
+        except HTTPException as refused:
+            return RedirectResponse(
+                url=f"{verify_url}&error={_auth_error_code(refused.detail)}", status_code=302
+            )
         if login is None:
             return RedirectResponse(url=verify_url + "&error=invalid_credentials", status_code=302)
 
@@ -1275,6 +1310,7 @@ async def device_verify_post(request: Request) -> Response:
 
     try:
         user_id = UUID(str(claims.get("sub", "")))
+        session_id = UUID(str(claims.get("sid", "")))
     except ValueError:
         return RedirectResponse(url=verify_url + "&error=invalid_token", status_code=302)
 
@@ -1309,6 +1345,7 @@ async def device_verify_post(request: Request) -> Response:
 
     approved = await approve_device_authorization(
         user_id=user.id,
+        session_id=session_id,
         user_code=user_code,
         request=request,
     )

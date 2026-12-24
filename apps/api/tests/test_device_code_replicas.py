@@ -31,7 +31,10 @@ from sibyl.config import settings
 from sibyl.persistence.surreal import auth_runtime as surreal_auth_runtime
 from sibyl.persistence.surreal.auth import SurrealUserRepository
 from sibyl.persistence.surreal.auth_runtime import device_authorization
-from sibyl.persistence.surreal.auth_runtime._common import _SurrealRepository
+from sibyl.persistence.surreal.auth_runtime._common import (
+    SurrealSessionRepository,
+    _SurrealRepository,
+)
 from sibyl_core.backends.surreal import SurrealAuthClient, bootstrap_auth_schema
 from sibyl_core.backends.surreal.records import normalize_records, utcnow
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
@@ -195,6 +198,9 @@ async def test_a_stale_approval_cannot_re_arm_a_used_device_code(
     user = await SurrealUserRepository.from_client(store_clients[0]).create_local_user(
         email=f"{uuid4().hex}@example.com", password="replica-proof-password", name="Approver"
     )
+    browser = await SurrealSessionRepository.from_client(store_clients[0]).create_session(
+        user_id=user.id, token="browser", expires_at=utcnow() + timedelta(hours=1)
+    )
     request_row, device_code = await surreal_auth_runtime.start_device_authorization(
         client_name="replica-race",
         scope="mcp",
@@ -222,7 +228,10 @@ async def test_a_stale_approval_cannot_re_arm_a_used_device_code(
 
     async def approve():
         return await surreal_auth_runtime.approve_device_authorization(
-            user_id=user.id, user_code=request_row.user_code, request=None
+            user_id=user.id,
+            session_id=browser.id,
+            user_code=request_row.user_code,
+            request=None,
         )
 
     stale_tab = asyncio.create_task(approve())
@@ -242,7 +251,9 @@ async def test_a_stale_approval_cannot_re_arm_a_used_device_code(
     assert again.value.error == "invalid_grant"
     sessions = normalize_records(
         await store_clients[0].execute_query(
-            "SELECT uuid FROM user_sessions WHERE user_id = $user_id;", user_id=str(user.id)
+            "SELECT uuid FROM user_sessions WHERE user_id = $user_id AND uuid != $browser;",
+            user_id=str(user.id),
+            browser=str(browser.id),
         )
     )
     assert len(sessions) == 1

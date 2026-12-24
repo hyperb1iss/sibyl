@@ -12,7 +12,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
-from collections.abc import AsyncGenerator, Awaitable, Mapping
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -34,6 +35,7 @@ from sibyl.auth.session_cache import access_session_cache
 from sibyl.cache_invalidation import announce_sessions_invalidated
 from sibyl.persistence.surreal.auth import (
     SurrealAuthContextResolver,
+    account_write,
     surreal_auth_client_scope,
 )
 from sibyl.persistence.surreal.member_handles import create_membership
@@ -48,6 +50,7 @@ from sibyl_core.auth import (
 from sibyl_core.auth.models import coerce_principal_kind
 from sibyl_core.backends.surreal import SurrealAuthClient
 from sibyl_core.backends.surreal.connection import _is_transient_connection_error
+from sibyl_core.backends.surreal.dedicated_client import is_retryable_transaction_conflict
 from sibyl_core.backends.surreal.records import (
     coerce_datetime as _coerce_datetime,
     coerce_uuid as _coerce_uuid,
@@ -110,7 +113,6 @@ _DEVICE_DATETIME_FIELDS = {
 _PASSWORD_RESET_DATETIME_FIELDS = {"created_at", "expires_at", "used_at", "revoked_at"}
 _LOGIN_HISTORY_DATETIME_FIELDS = {"created_at"}
 _UPSERT_QUERY_BY_TABLE = {
-    "api_keys": "UPSERT api_keys CONTENT $record WHERE uuid = $uuid;",
     "device_authorization_requests": (
         "UPSERT device_authorization_requests CONTENT $record WHERE uuid = $uuid;"
     ),
@@ -118,7 +120,6 @@ _UPSERT_QUERY_BY_TABLE = {
     "oauth_client_registrations": (
         "UPSERT oauth_client_registrations CONTENT $record WHERE uuid = $uuid;"
     ),
-    "password_reset_tokens": "UPSERT password_reset_tokens CONTENT $record WHERE uuid = $uuid;",
     "memory_spaces": "UPSERT memory_spaces CONTENT $record WHERE uuid = $uuid;",
     "memory_space_members": ("UPSERT memory_space_members CONTENT $record WHERE uuid = $uuid;"),
     "projects": "UPSERT projects CONTENT $record WHERE uuid = $uuid;",
@@ -127,7 +128,6 @@ _UPSERT_QUERY_BY_TABLE = {
     "team_projects": "UPSERT team_projects CONTENT $record WHERE uuid = $uuid;",
     "user_identity": "UPSERT user_identity CONTENT $record WHERE uuid = $uuid;",
     "user_sessions": "UPSERT user_sessions CONTENT $record WHERE uuid = $uuid;",
-    "users": "UPSERT users CONTENT $record WHERE uuid = $uuid;",
 }
 _ENABLED_MEMORY_SPACE_SCOPES = {"private", "delegated", "project", "team"}
 _MEMORY_SPACE_SCOPES = {
@@ -192,7 +192,8 @@ class RefreshRotation:
 class UserDeletionRequestResult:
     user_id: UUID
     purge_after: datetime
-    private_memories_scheduled: int
+    # None when the hourly purge still has to schedule them.
+    private_memories_scheduled: int | None
     api_keys_revoked: int
     sessions_revoked: int
 
@@ -598,6 +599,94 @@ async def _execute_raw_statement_records(
     return _normalize_raw_statement_records(result, statement_index=statement_index)
 
 
+# The web app stops waiting for an answer after 30 seconds. A change that goes
+# through later than that has already been reported as failed.
+_CONFLICT_PATIENCE_SECONDS = 15.0
+
+
+async def _until_committed(
+    client: QueryClient,
+    query: str,
+    params: SurrealRecord,
+    *,
+    after_refusal: Callable[[], Awaitable[None]] | None = None,
+) -> object:
+    """Run one transaction until it commits, whoever else writes the same rows.
+
+    When transactions overlap on a row, SurrealDB refuses all but one of them.
+    A refused one wrote nothing, so it can run again. The client tries a few
+    times itself, but someone who writes the row without pause outlasts that.
+    """
+    give_up_at = time.monotonic() + _CONFLICT_PATIENCE_SECONDS
+    while True:
+        try:
+            return await client.execute_query(query, **params)
+        except Exception as exc:
+            if not is_retryable_transaction_conflict(exc) or time.monotonic() >= give_up_at:
+                raise
+        if after_refusal is not None:
+            await after_refusal()
+
+
+def only_while(condition: str, action: str) -> str:
+    """One transaction that runs ``action`` only if ``condition`` still writes a row.
+
+    ``condition`` writes the row ``action`` rests on: the account whose password
+    was checked, the code being exchanged, the session that approves. Whatever
+    ends that writes the same row, so the two cannot overlap. Either this commits
+    first, and what it made is there to be ended, or it makes nothing.
+    """
+    return (
+        f"RETURN {{ LET $holds = ({condition}); "
+        f"RETURN IF array::is_empty($holds) {{ [] }} ELSE {{ ({action}) }}; }};"
+    )
+
+
+# The session a person approves someone else's sign-in from.
+APPROVING_SESSION = (
+    "UPDATE user_sessions SET last_active_at = $now "
+    "WHERE uuid = $session_id AND user_id = $user_id AND revoked_at = NONE"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionGrant:
+    """What a new session rests on, as the ``only_while`` condition that must hold."""
+
+    condition: str
+    params: SurrealRecord
+
+
+class SessionGrantEndedError(Exception):
+    """What a session was about to rest on was spent, changed or taken back."""
+
+
+@dataclass(frozen=True, slots=True)
+class AccountChange:
+    """An account as a change left it, and how much ended with the change."""
+
+    account: SurrealRecord
+    sessions_ended: int
+    rows_alongside: int
+
+
+# In one transaction, because either could turn into the other between two: an
+# approved sign-in into a session, a session into one more approval.
+_END_ALL_SESSIONS = """
+    UPDATE device_authorization_requests
+        SET status = 'denied', denied_at = $now, updated_at = $now
+        WHERE user_id = $user_id AND status = 'approved';
+    DELETE oauth_authorization_requests
+        WHERE user_id = $user_id AND status = 'code_issued';
+    LET $ended = (
+        UPDATE user_sessions
+        SET revoked_at = $now, updated_at = $now, revocation_announced_at = $now
+        WHERE user_id = $user_id AND revoked_at = NONE
+            AND uuid != $exclude_session_id
+    );
+"""
+
+
 class SurrealSessionRepository(_SurrealRepository):
     @classmethod
     def from_client(cls, client: QueryClient) -> Self:
@@ -624,6 +713,7 @@ class SurrealSessionRepository(_SurrealRepository):
         ip_address: str | None = None,
         user_agent: str | None = None,
         location: str | None = None,
+        grant: SessionGrant | None = None,
     ) -> AuthSession:
         # Every session in the system is minted here, so a bot that reached a
         # sign-in path by any route stops here rather than holding a session.
@@ -656,14 +746,24 @@ class SurrealSessionRepository(_SurrealRepository):
             "created_at": now,
             "updated_at": now,
         }
+        create = "CREATE user_sessions CONTENT $record"
+        # Read first, so a session ended before we hear it was created is not
+        # cached as valid.
+        generation = access_session_cache.generation
         created = _normalize_records(
-            await self._client.execute_query("CREATE user_sessions CONTENT $record;", record=record)
+            await _until_committed(
+                self._client,
+                only_while(grant.condition, create) if grant else f"{create};",
+                {"record": record, **(grant.params if grant else {})},
+            )
         )
         if not created:
+            if grant is not None:
+                raise SessionGrantEndedError
             msg = "Failed to create session"
             raise RuntimeError(msg)
         session = self._auth_session_from_record(created[0])
-        access_session_cache.store_session(session)
+        access_session_cache.store_session(session, generation=generation)
         return session
 
     async def get_session_by_token(self, token: str) -> AuthSession | None:
@@ -711,6 +811,7 @@ class SurrealSessionRepository(_SurrealRepository):
         new_refresh_expires_at: datetime,
     ) -> AuthSession:
         now = _utcnow()
+        generation = access_session_cache.generation
         result = await self._client.execute_query(
             """
                 UPDATE user_sessions
@@ -746,7 +847,7 @@ class SurrealSessionRepository(_SurrealRepository):
             msg = f"Session not found: {session.id}"
             raise LookupError(msg)
         updated = self._auth_session_from_record(updated_records[0])
-        access_session_cache.store_session(updated)
+        access_session_cache.store_session(updated, generation=generation)
         return updated
 
     async def list_user_sessions(
@@ -885,28 +986,98 @@ class SurrealSessionRepository(_SurrealRepository):
     async def revoke_all_sessions(
         self, user_id: UUID, *, exclude_session_id: UUID | None = None
     ) -> int:
-        now = _utcnow()
-        params: SurrealRecord = {
-            "user_id": str(user_id),
-            "revoked_at": now,
-            "updated_at": now,
-        }
-        query = (
-            "UPDATE user_sessions SET revoked_at = $revoked_at, updated_at = $updated_at, "
-            "revocation_announced_at = $revoked_at "
-            "WHERE user_id = $user_id AND revoked_at = NONE"
+        """End a person's sessions, and the sign-ins that would still become one."""
+        ended = await self._end_all_sessions(
+            f"RETURN {{ {_END_ALL_SESSIONS} RETURN $ended; }};",
+            user_id,
+            exclude_session_id=exclude_session_id,
         )
-        if exclude_session_id:
-            query += " AND uuid != $exclude_session_id"
-            params["exclude_session_id"] = str(exclude_session_id)
-        result = await self._client.execute_query(query + ";", **params)
-        error = _query_error(result)
-        if error is not None:
-            raise RuntimeError(error)
-        records = _normalize_records(result)
+        return len(ended)
+
+    async def change_account(
+        self,
+        user_id: UUID,
+        changes: SurrealRecord,
+        *,
+        only_if: str = "true",
+        alongside: str = "[]",
+        exclude_session_id: UUID | None = None,
+        **params: object,
+    ) -> AccountChange | None:
+        """Write ``changes`` to an account, never without ending its sessions.
+
+        ``only_if`` is what must still be true of the account, such as the password
+        a person just proved. ``alongside`` is one more statement of the same
+        transaction, such as spending the link that allowed the change. None means
+        the account is gone or ``only_if`` is no longer true, and it was not written.
+        """
+        changed = await self._end_all_sessions(
+            only_while(
+                f"{account_write(changes)} AND ({only_if})",
+                f"{{ LET $alongside = ({alongside}); {_END_ALL_SESSIONS} RETURN [{{"
+                " account: $holds[0], sessions_ended: array::len($ended),"
+                " rows_alongside: array::len($alongside) }]; }",
+            ),
+            user_id,
+            changes=changes,
+            exclude_session_id=exclude_session_id,
+            **params,
+        )
+        if not changed:
+            return None
+        return AccountChange(
+            account=_record_payload(changed[0].get("account")),
+            sessions_ended=_coerce_int(changed[0]["sessions_ended"], field_name="sessions_ended"),
+            rows_alongside=_coerce_int(changed[0]["rows_alongside"], field_name="rows_alongside"),
+        )
+
+    async def _end_all_sessions(
+        self, query: str, user_id: UUID, *, exclude_session_id: UUID | None, **params: object
+    ) -> list[SurrealRecord]:
+        async def end_each() -> None:
+            # A stolen session that saves its profile in a loop writes faster than
+            # this transaction runs, and so wins every time. Ending one session is
+            # a write short enough to win, and the loop stops with its session.
+            for session in await self.select_many(
+                "SELECT uuid FROM user_sessions WHERE user_id = $user_id "
+                "AND revoked_at = NONE AND uuid != $exclude_session_id;",
+                user_id=str(user_id),
+                exclude_session_id=_uuid_str(exclude_session_id),
+            ):
+                await self.revoke_session(
+                    _coerce_uuid(session["uuid"], field_name="session.uuid"), user_id
+                )
+
+        try:
+            ended = await _until_committed(
+                self._client,
+                query,
+                {
+                    "user_id": str(user_id),
+                    "exclude_session_id": _uuid_str(exclude_session_id),
+                    "now": _utcnow(),
+                    **params,
+                },
+                after_refusal=end_each,
+            )
+        except Exception as exc:
+            if not is_retryable_transaction_conflict(exc):
+                raise
+            # The person may find themselves signed out by a change that never
+            # happened, so the answer says both.
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error": "account_busy",
+                    "message": (
+                        "Your account did not change, because something else kept changing it "
+                        "at the same moment. Some sessions may be signed out already. Try again."
+                    ),
+                },
+            ) from exc
         access_session_cache.invalidate_user(user_id)
         await announce_sessions_invalidated(user_ids=[user_id])
-        return len(records)
+        return _normalize_records(ended)
 
     def _is_session_active(
         self,
@@ -1076,6 +1247,7 @@ async def _issue_auth_session(
     request: Request | None,
     action: str,
     details: SurrealRecord,
+    grant: SessionGrant | None = None,
 ) -> IssuedAuthSession:
     session_id = uuid4()
     access_token = create_access_token(
@@ -1102,6 +1274,7 @@ async def _issue_auth_session(
         refresh_token_expires_at=refresh_expires,
         ip_address=request.client.host if request and request.client else None,
         user_agent=request.headers.get("user-agent") if request else None,
+        grant=grant,
     )
     await _log_audit_event(
         client,

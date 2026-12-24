@@ -242,7 +242,7 @@ async def test_live_a_bot_lives_inside_its_sponsor_s_access(  # noqa: PLR0915
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        bot_runtime, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
+        user_runtime, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
     )
     async with _live_auth_store() as client:
         world = await _seed(client)
@@ -825,7 +825,10 @@ async def test_live_a_bot_never_owns_an_organization_or_acts_above_member() -> N
         )
         with pytest.raises(HTTPException) as refused:
             await device_runtime.approve_device_authorization(
-                user_id=bot_id, user_code=device_request.user_code, request=None
+                user_id=bot_id,
+                session_id=uuid4(),
+                user_code=device_request.user_code,
+                request=None,
             )
         assert refused.value.detail["error"] == "bot_cannot_sign_in"
         with pytest.raises(HTTPException) as refused:

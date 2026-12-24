@@ -9,12 +9,11 @@ Every change a person makes to a bot is audited under that person.
 
 from __future__ import annotations
 
-from datetime import timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
 
-from sibyl.persistence.content_runtime import soft_delete_private_raw_captures_for_user
+from sibyl.persistence.surreal.auth import account_write
 from sibyl.persistence.surreal.auth_runtime._common import (
     _ORG_ADMIN_ROLE_VALUES,
     _PROJECT_ROLE_LEVELS,
@@ -29,6 +28,7 @@ from sibyl.persistence.surreal.auth_runtime._common import (
     _SurrealRepository,
     bot_role_ceiling_error,
     is_service_record,
+    only_while,
 )
 from sibyl.persistence.surreal.auth_runtime.api_keys import (
     _decorate_api_key_scopes,
@@ -39,6 +39,10 @@ from sibyl.persistence.surreal.auth_runtime.projects import (
     BOT_PROJECT_ROLE_CEILING,
     _resolve_project_for_team_link,
     verify_entity_project_access,
+)
+from sibyl.persistence.surreal.auth_runtime.users import (
+    ACCOUNT_PURGE_AFTER,
+    schedule_private_memory_purge,
 )
 from sibyl.persistence.surreal.member_handles import create_membership, retire_member_handles
 from sibyl_core.auth import AuthContext, OrganizationRole, PrincipalKind, ProjectRole
@@ -52,7 +56,6 @@ from sibyl_core.backends.surreal.records import (
     utcnow as _utcnow,
 )
 
-BOT_PURGE_AFTER = timedelta(days=30)
 # Roles a person can sponsor a bot from. A viewer cannot create one, and a
 # sponsor demoted to viewer later still caps the bot at what a viewer holds.
 _SPONSOR_ORG_ROLES = frozenset({"owner", "admin", "member"})
@@ -587,6 +590,19 @@ async def transfer_bot(
     )
 
 
+# In the transaction that deletes the bot. Without its membership nobody finds a
+# bot again, so one that lost it and stayed could never be deleted.
+_END_BOT_ACCESS = """{
+    DELETE project_members WHERE user_id = $user_id;
+    DELETE organization_members WHERE user_id = $user_id;
+    LET $revoked = (
+        UPDATE api_keys SET revoked_at = $now, updated_at = $now
+        WHERE user_id = $user_id AND revoked_at = NONE
+    );
+    RETURN [{ revoked_keys: array::len($revoked) }];
+}"""
+
+
 async def delete_bot(*, ctx: AuthContext, bot_id: UUID, request) -> dict[str, object]:
     """Delete a bot: revoke its keys, drop its memberships, schedule its private memory purge."""
     organization_id = _require_org(ctx)
@@ -596,32 +612,23 @@ async def delete_bot(*, ctx: AuthContext, bot_id: UUID, request) -> dict[str, ob
         )
         _require_manager(ctx, bot)
     now = _utcnow()
-    purge_after = now + BOT_PURGE_AFTER
-    private_memories_scheduled = await soft_delete_private_raw_captures_for_user(
-        user_id=bot_id, purge_after=purge_after
-    )
+    purge_after = now + ACCOUNT_PURGE_AFTER
+    changes: SurrealRecord = {"deleted_at": now, "updated_at": now}
     async with _auth_client_scope() as client:
-        revoked_keys = _normalize_records(
+        await retire_member_handles(client, user_id=str(bot_id))
+        deleted = _normalize_records(
             await client.execute_query(
-                "UPDATE api_keys SET revoked_at = $now, updated_at = $now "
-                "WHERE user_id = $bot_id AND revoked_at = NONE;",
+                only_while(account_write(changes), _END_BOT_ACCESS),
+                user_id=str(bot_id),
+                changes=changes,
                 now=now,
-                bot_id=str(bot_id),
             )
         )
-        await client.execute_query(
-            "DELETE FROM project_members WHERE user_id = $bot_id;", bot_id=str(bot_id)
-        )
-        await retire_member_handles(client, user_id=str(bot_id))
-        await client.execute_query(
-            "DELETE FROM organization_members WHERE user_id = $bot_id;", bot_id=str(bot_id)
-        )
-        await client.execute_query(
-            "UPDATE users SET deleted_at = $now, purge_after = $purge_after, updated_at = $now "
-            "WHERE uuid = $bot_id AND kind = 'service';",
-            now=now,
-            purge_after=purge_after,
-            bot_id=str(bot_id),
+        if not deleted:
+            raise _bot_not_found()
+        revoked_keys = deleted[0]["revoked_keys"]
+        private_memories_scheduled = await schedule_private_memory_purge(
+            user_id=bot_id, purge_after=purge_after
         )
         await _log_audit_event(
             client,
@@ -632,14 +639,14 @@ async def delete_bot(*, ctx: AuthContext, bot_id: UUID, request) -> dict[str, ob
             details={
                 "bot_user_id": str(bot_id),
                 "name": str(bot.get("name") or ""),
-                "api_keys_revoked": len(revoked_keys),
+                "api_keys_revoked": revoked_keys,
                 "private_memories_scheduled": private_memories_scheduled,
                 "purge_after": purge_after.isoformat(),
             },
         )
     return {
         "id": str(bot_id),
-        "api_keys_revoked": len(revoked_keys),
+        "api_keys_revoked": revoked_keys,
         "private_memories_scheduled": private_memories_scheduled,
         "purge_after": purge_after,
     }
@@ -728,7 +735,6 @@ async def revoke_bot_api_key(*, ctx: AuthContext, bot_id: UUID, api_key_id: UUID
 
 
 __all__ = [
-    "BOT_PURGE_AFTER",
     "bot_role_ceiling_error",
     "create_bot",
     "create_bot_api_key",

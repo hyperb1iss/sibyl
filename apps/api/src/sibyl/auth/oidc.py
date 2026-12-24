@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlsplit
 import jwt
 from authlib.integrations.starlette_client import OAuth
 from fastapi import HTTPException, Request, status
+from joserfc.errors import JoseError
 
 from sibyl import config as config_module
 from sibyl.config import OIDCProviderSettings
@@ -122,7 +123,10 @@ async def oidc_callback_claims(
     provider: OIDCProviderSettings,
 ) -> OIDCClaims:
     client = get_oauth_client(provider)
-    token = await client.authorize_access_token(request)
+    try:
+        token = await client.authorize_access_token(request)
+    except JoseError as exc:
+        raise _invalid_id_token(exc) from exc
     claims = _token_claims(token)
     id_token = token.get("id_token")
     if isinstance(id_token, str) and id_token:
@@ -151,6 +155,13 @@ def normalize_oidc_claims(
     )
 
 
+def _invalid_id_token(problem: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={"code": "oidc_id_token_invalid", "message": str(problem)},
+    )
+
+
 def verify_id_token(
     id_token: str,
     *,
@@ -172,10 +183,7 @@ def verify_id_token(
             issuer=provider.issuer,
         )
     except jwt.PyJWTError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "oidc_id_token_invalid", "message": str(exc)},
-        ) from exc
+        raise _invalid_id_token(exc) from exc
     return {str(key): _json_claim(value) for key, value in payload.items()}
 
 

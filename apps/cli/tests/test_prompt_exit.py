@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -140,6 +141,34 @@ def test_lookups_still_resolve_and_still_report_failure(monkeypatch: pytest.Monk
     assert lookup("known.test") == answer
     with pytest.raises(socket.gaierror, match="unknown host"):
         lookup("unknown.test")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot signal one thread")
+@pytest.mark.usefixtures("ctrl_c_works")
+def test_ctrl_c_stops_a_command_whose_event_loop_is_asleep() -> None:
+    """Python only marks a signal as received, so the loop has to be woken to see it.
+
+    One that arrives just before the loop goes to sleep, or on another thread,
+    does not interrupt the sleep.
+    """
+    asleep = threading.Event()
+
+    def press_ctrl_c() -> None:
+        asleep.wait()
+        signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+
+    @run_async
+    async def command() -> None:
+        # Runs once this coroutine sleeps, and then the loop has nothing left to do.
+        asyncio.get_running_loop().call_soon(asleep.set)
+        await asyncio.sleep(5)
+
+    threading.Thread(target=press_ctrl_c, daemon=True).start()
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        command()
+
+    assert time.monotonic() - started < 4
 
 
 @pytest.mark.asyncio

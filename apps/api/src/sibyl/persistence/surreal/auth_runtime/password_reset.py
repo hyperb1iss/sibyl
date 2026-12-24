@@ -10,7 +10,6 @@ from fastapi import HTTPException
 from sibyl.auth.passwords import hash_password
 from sibyl.email import PasswordResetEmail, get_email_client
 from sibyl.persistence.surreal.auth_runtime._common import (
-    SurrealRecord,
     SurrealSessionRepository,
     _auth_client_scope,
     _generate_reset_token,
@@ -135,40 +134,12 @@ async def request_password_reset(email: str) -> None:
 
 async def confirm_password_reset(token: str, new_password: str) -> None:
     async with _auth_client_scope() as client:
-        repo = _SurrealRepository(client)
-        payload = await client.execute_query(
-            """
-                RETURN {
-                    token: (
-                        SELECT * FROM password_reset_tokens
-                        WHERE token_hash = $token_hash
-                        LIMIT 1
-                    )[0],
-                    user: (
-                        SELECT * FROM users
-                        WHERE uuid IN (
-                            SELECT VALUE user_id FROM password_reset_tokens
-                            WHERE token_hash = $token_hash
-                            LIMIT 1
-                        )
-                        LIMIT 1
-                    )[0],
-                };
-            """,
-            token_hash=_hash_reset_token(token),
-        )
-        payload = _record_payload(payload)
-        token_record = _normalize_record(payload.get("token"))
-        if token_record is None:
-            await _log_login_history(
-                client,
-                user_id=None,
-                event_type="password_reset_confirm",
-                success=False,
-                failure_reason="token_not_found",
+        reset_token = _password_reset_namespace(
+            await _SurrealRepository(client).select_one(
+                "SELECT * FROM password_reset_tokens WHERE token_hash = $token_hash LIMIT 1;",
+                token_hash=_hash_reset_token(token),
             )
-            raise HTTPException(status_code=400, detail="Invalid or expired reset link")
-        reset_token = _password_reset_namespace(token_record)
+        )
         if reset_token is None:
             await _log_login_history(
                 client,
@@ -186,28 +157,24 @@ async def confirm_password_reset(token: str, new_password: str) -> None:
         if reset_token.expires_at is None or reset_token.expires_at < now:
             raise HTTPException(status_code=400, detail="This reset link has expired")
 
-        user = _normalize_record(payload.get("user"))
-        if user is None:
-            raise HTTPException(status_code=400, detail="User not found")
-
         password_state = hash_password(new_password)
-        updated_user = {
-            **user,
-            "password_salt": password_state.salt_hex,
-            "password_hash": password_state.hash_hex,
-            "password_iterations": password_state.iterations,
-            "updated_at": now,
-        }
-        await repo.replace_record("users", uuid=reset_token.user_id, record=updated_user)
-        # Before the link is spent, so a failure here leaves it good for another try.
-        await SurrealSessionRepository.from_client(client).revoke_all_sessions(reset_token.user_id)
-
-        updated_token: SurrealRecord = {**token_record, "used_at": now}
-        await repo.replace_record(
-            "password_reset_tokens",
-            uuid=reset_token.id,
-            record=updated_token,
+        changed = await SurrealSessionRepository.from_client(client).change_account(
+            reset_token.user_id,
+            {
+                "password_salt": password_state.salt_hex,
+                "password_hash": password_state.hash_hex,
+                "password_iterations": password_state.iterations,
+                "updated_at": now,
+            },
+            only_if=(
+                "array::len((SELECT uuid FROM password_reset_tokens WHERE uuid = $link_id "
+                "AND used_at = NONE AND revoked_at = NONE AND expires_at > $now)) = 1"
+            ),
+            alongside="UPDATE password_reset_tokens SET used_at = $now WHERE uuid = $link_id",
+            link_id=str(reset_token.id),
         )
+        if changed is None:
+            raise HTTPException(status_code=400, detail="Invalid or expired reset link")
         await _log_login_history(
             client,
             user_id=reset_token.user_id,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -63,6 +64,27 @@ legacy_local_app = typer.Typer(help="Use `sibyl docker` instead")
 
 API_IMAGE = "ghcr.io/hyperb1iss/sibyl-api"
 WEB_IMAGE = "ghcr.io/hyperb1iss/sibyl-web"
+
+
+# A number, or a variable whose default is one: `${SIBYL_API_PORT:-3334}`.
+_HOST_PORT = re.compile(r"(?:^|:)([1-9]\d*|\$\{\w+:?-\d+\})$")
+
+
+def published_port(service: dict[str, Any], container_port: int) -> str | None:
+    """The host port that reaches this port of the container, as the file writes it.
+
+    None when the file does not say: nothing publishes the port, Docker picks
+    one, or the entry is a range.
+    """
+    for entry in service.get("ports") or []:
+        if isinstance(entry, dict):
+            host = str(entry.get("published"))
+            target = f"{entry.get('target')}/{entry.get('protocol', 'tcp')}"
+        else:
+            host, _, target = str(entry).rpartition(":")
+        if target.removesuffix("/tcp") == str(container_port) and (port := _HOST_PORT.search(host)):
+            return port[1]
+    return None
 
 
 @dataclass(frozen=True)
@@ -142,12 +164,9 @@ class Deployment:
 
     def url(self, service: str) -> str:
         """Where this machine reaches a service, from the host port it publishes."""
-        ports = self.service(service).get("ports") or []
-        try:
-            port = int(str(ports[0]).split(":")[-2])
-        except (IndexError, ValueError):
-            port = {"api": 3334, "web": 3337}[service]
-        return f"http://localhost:{port}"
+        default = {"api": 3334, "web": 3337}[service]
+        port = published_port(self.service(service), default) or ""
+        return f"http://localhost:{port if port.isdigit() else default}"
 
     def wait_until_ready(self, timeout: int = 120) -> bool:
         return containers.wait_until_ready(f"{self.url('api')}/api/health/ready", timeout)
@@ -243,6 +262,8 @@ PROVIDER_ENV = {f"SIBYL_{key}": f"${{SIBYL_{key}:-}}" for key in PROVIDER_KEYS}
 # Password sign-in is off by default in production, and this deployment starts
 # with no other way to sign in.
 LOCAL_AUTH_ENV = {"SIBYL_LOCAL_AUTH_ENABLED": "true"}
+# Either name turns on sign-in with GitHub.
+GITHUB_SIGN_IN_ENV = ("SIBYL_GITHUB_CLIENT_ID", "GITHUB_CLIENT_ID")
 # Where the API and worker find the bundled Valkey. Settings read the host and
 # port; there is no URL setting, so a URL here would leave both on localhost.
 VALKEY_ADDRESS = {"SIBYL_REDIS_HOST": "valkey", "SIBYL_REDIS_PORT": "6379"}
@@ -308,6 +329,9 @@ def compose_config(
             "environment": {
                 **server_env,
                 "SIBYL_PUBLIC_URL": f"http://localhost:{web_port}",
+                # Where MCP clients are sent to sign in. The web app's port, the
+                # default, forwards none of the OAuth paths.
+                "SIBYL_SERVER_URL": f"http://localhost:{api_port}",
                 "SIBYL_SERVER_HOST": "0.0.0.0",
                 "SIBYL_SERVER_PORT": "3334",
                 **LOCAL_AUTH_ENV,
@@ -506,8 +530,9 @@ def _migrate_server_service(name: str, service: dict[str, Any]) -> None:
 
     Older files pointed both at Valkey through a URL setting Sibyl never read,
     gave the worker no keys, kept the settings key inside the API container,
-    pinned the model, and refused password sign-in once setup was done. Only
-    what the CLI wrote is rewritten; a value edited by hand stays.
+    pinned the model, refused password sign-in once setup was done, and sent MCP
+    clients to sign in at the web app's port. Only what the CLI wrote is
+    rewritten; a value edited by hand stays.
     """
     environment = service.get("environment")
     if not isinstance(environment, dict):
@@ -528,11 +553,21 @@ def _migrate_server_service(name: str, service: dict[str, Any]) -> None:
         return
 
     environment.setdefault(*next(iter(SETTINGS_KEY_ENV.items())))
+    # The server reads its own settings in either case.
+    named = {key.upper() for key in environment}
     # With SSO added by hand, or settings kept in a file of their own, an unset
     # value may be how the operator keeps passwords off.
-    if "env_file" not in service and not any(key.startswith("SIBYL_OIDC") for key in environment):
+    if "env_file" not in service and not any(key.startswith("SIBYL_OIDC") for key in named):
         for key, value in LOCAL_AUTH_ENV.items():
             environment.setdefault(key, value)
+        # A sign-in provider returns people only to the address it was given, and
+        # a server with a public address of its own is not on localhost.
+        if (
+            named.isdisjoint(GITHUB_SIGN_IN_ENV)
+            and str(environment.get("SIBYL_PUBLIC_URL")).startswith("http://localhost:")
+            and (port := published_port(service, 3334))
+        ):
+            environment.setdefault("SIBYL_SERVER_URL", f"http://localhost:{port}")
     probe = (service.get("healthcheck") or {}).get("test") or [""]
     if "localhost:3334/api/health" in str(probe[-1]):
         ours = deepcopy(API_HEALTHCHECK)

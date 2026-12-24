@@ -19,6 +19,7 @@ from sibyl.auth.api_key_common import ApiKeyAuth
 from sibyl.auth.jwt import create_access_token
 from sibyl.auth.mcp_oauth import SibylMcpOAuthProvider
 from sibyl.auth.oidc import EnabledOIDCProvider
+from sibyl.persistence.surreal.auth_runtime import SurrealSessionRepository
 from sibyl.persistence.surreal.auth_runtime.oauth_authorization import (
     SurrealOAuthAuthorizationStore,
 )
@@ -62,6 +63,15 @@ async def _pending(
             user_id=authed_user,
             authenticated_expires_at=utcnow() + timedelta(minutes=5),
         )
+
+
+async def _browser(store: SurrealOAuthAuthorizationStore, user: SimpleNamespace) -> UUID:
+    """The session of the browser this person approves from."""
+    async with store._client_scope() as client:
+        session = await SurrealSessionRepository(client).create_session(
+            user_id=user.id, token="browser", expires_at=utcnow() + timedelta(hours=1)
+        )
+    return session.id
 
 
 def _make_get_request(*, path: str, query: dict[str, str]) -> Request:
@@ -146,7 +156,9 @@ async def test_mcp_oauth_org_selection_issues_code(
     org2 = SimpleNamespace(id=uuid4(), name="Org Two", slug="org-two", is_personal=True)
 
     await _pending(store, "req123", authed_user=user.id)
+    browser = await _browser(store, user)
     monkeypatch.setattr(provider, "_session_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(provider, "_session_id", lambda _request: browser)
 
     monkeypatch.setattr(
         provider,
@@ -500,7 +512,8 @@ async def test_mcp_oauth_session_cookie_can_approve(
     monkeypatch.setattr(provider, "_list_user_orgs", AsyncMock(return_value=[who.org]))
     monkeypatch.setattr(provider, "_issue_code", issue)
     await _pending(store, "req123")
-    session = create_access_token(user_id=who.user.id, session_id=uuid4())
+    session_id = uuid4()
+    session = create_access_token(user_id=who.user.id, session_id=session_id)
 
     await provider.ui_login_post(
         _make_form_post_request(
@@ -512,6 +525,7 @@ async def test_mcp_oauth_session_cookie_can_approve(
 
     issue.assert_awaited_once()
     assert issue.await_args.kwargs["user_id"] == who.user.id
+    assert issue.await_args.kwargs["session_id"] == session_id
 
 
 @pytest.mark.asyncio
@@ -624,7 +638,9 @@ async def test_mcp_oauth_approve_from_its_own_page_issues_a_code(
     user = SimpleNamespace(id=uuid4(), name="Test User")
     org = SimpleNamespace(id=uuid4(), name="Org One", slug="org-one", is_personal=False)
     await _pending(store, "req123")
+    browser = await _browser(store, user)
     monkeypatch.setattr(provider, "_session_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(provider, "_session_id", lambda _request: browser)
     monkeypatch.setattr(provider, "_list_user_orgs", AsyncMock(return_value=[org]))
 
     resp = await provider.ui_login_post(

@@ -11,6 +11,7 @@ import {
   EntryHeading,
   EntryNotice,
   EntrySkeleton,
+  ServerNotAnswering,
 } from '@/components/entry/entry-parts';
 import { Textarea } from '@/components/ui/input';
 import { type AuthProvider, api } from '@/lib/api';
@@ -24,9 +25,12 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_credentials: 'Invalid email or password.',
   invalid_invitation: 'Invitation is not valid for this account.',
   local_auth_disabled: 'Use your organization sign-in provider.',
+  break_glass_expired: 'Break-glass access has ended.',
+  break_glass_ip_denied: 'Break-glass access is not open to your address.',
   break_glass_reason_required: 'Enter an incident reason for break-glass access.',
   break_glass_reason_too_long: 'Break-glass access reason must be 512 characters or fewer.',
   signup_disabled: 'Account creation requires an invitation.',
+  oidc_missing_role: 'Your account has no role in Sibyl yet. Ask whoever runs this server for one.',
 };
 
 /**
@@ -72,27 +76,30 @@ function LoginContent() {
   // Follows the person from one form to the next.
   const [email, setEmail] = useState('');
 
-  // Check if setup is needed (no users exist)
+  // A fresh server makes its first account in the setup wizard, unless people
+  // only sign in through a company provider. There, the first sign-in is the setup.
   const { data: setupStatus, isLoading: isCheckingSetup } = useSetupStatus();
+  const opensSetup = Boolean(setupStatus?.needs_setup && !setupStatus.sso_first_run);
   const { data: authProviders, isLoading: isCheckingProviders } = useAuthProviders({
-    enabled: setupStatus?.needs_setup !== true,
+    enabled: !opensSetup,
   });
 
-  // Redirect to /setup if this is a fresh install
   useEffect(() => {
-    if (setupStatus?.needs_setup) {
+    if (opensSetup) {
       router.replace('/setup');
     }
-  }, [setupStatus, router]);
+  }, [opensSetup, router]);
 
   const oidcProviders = authProviders?.providers ?? [];
   const localAuthEnabled = authProviders?.local_auth_enabled ?? true;
   const breakGlassEnabled = authProviders?.break_glass_enabled ?? false;
   const allowSignup =
     localAuthEnabled && Boolean(setupStatus?.public_signups_enabled || inviteToken);
-  const errorMessage = error
-    ? (ERROR_MESSAGES[error] ?? 'Something went wrong. Please try again.')
-    : null;
+  // The code is whatever the address says, so "constructor" must not find one.
+  const known = error !== null && Object.hasOwn(ERROR_MESSAGES, error);
+  const errorMessage = known
+    ? ERROR_MESSAGES[error]
+    : error && 'Something went wrong. Please try again.';
 
   useEffect(() => {
     if (inviteToken) {
@@ -106,8 +113,13 @@ function LoginContent() {
     }
   }, [allowSignup, mode]);
 
-  if (isCheckingSetup || isCheckingProviders || setupStatus?.needs_setup) {
-    return <EntrySkeleton label={setupStatus?.needs_setup ? 'Opening setup' : 'Loading'} />;
+  if (isCheckingSetup || isCheckingProviders || opensSetup) {
+    return <EntrySkeleton label={opensSetup ? 'Opening setup' : 'Loading'} />;
+  }
+
+  // A guess here would show a password form to people who have no password.
+  if (!authProviders) {
+    return <ServerNotAnswering />;
   }
 
   if (mode === 'reset') {

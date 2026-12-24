@@ -3,18 +3,26 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ switch: vi.fn(), changePassword: vi.fn() }));
+const api = vi.hoisted(() => ({
+  switch: vi.fn(),
+  changePassword: vi.fn(),
+  deleteInvitation: vi.fn(),
+}));
 
 vi.mock('../api/auth', async importOriginal => {
   const original = await importOriginal<typeof import('../api/auth')>();
   return {
     ...original,
-    orgsApi: { ...original.orgsApi, switch: api.switch },
+    orgsApi: {
+      ...original.orgsApi,
+      switch: api.switch,
+      invitations: { ...original.orgsApi.invitations, delete: api.deleteInvitation },
+    },
     securityApi: { ...original.securityApi, changePassword: api.changePassword },
   };
 });
 
-import { useChangePassword, useSwitchOrg } from './auth';
+import { useChangePassword, useDeleteOrgInvitation, useSwitchOrg } from './auth';
 import { queryKeys } from './query-keys';
 
 function NetChannels({ org }: { org: { current: string } }) {
@@ -76,6 +84,27 @@ describe('useSwitchOrg', () => {
 
     await waitFor(() => expect(screen.getByText('globex channels')).toBeInTheDocument());
     expect(screen.queryByText('acme channels')).toBeNull();
+  });
+});
+
+describe('useDeleteOrgInvitation', () => {
+  it('reads the invites again when one turns out to be accepted already', async () => {
+    api.deleteInvitation.mockRejectedValue(new Error('This invitation is no longer open.'));
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.orgs.invitations('acme'), { invitations: [{ id: 'ada' }] });
+    const { result } = renderHook(() => useDeleteOrgInvitation(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ slug: 'acme', invitationId: 'ada' })
+      ).rejects.toThrow('no longer open');
+    });
+
+    expect(client.getQueryState(queryKeys.orgs.invitations('acme'))?.isInvalidated).toBe(true);
   });
 });
 

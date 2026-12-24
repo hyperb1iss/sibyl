@@ -291,17 +291,6 @@ def _load_default_replay_scope(
     return _auth_replay_scope(stored_scope, auth_token)
 
 
-def _is_refresh_revoked(message: str | None) -> bool:
-    if not message:
-        return False
-    normalized = message.lower()
-    return (
-        "session not found" in normalized
-        or "revoked" in normalized
-        or "invalid refresh token" in normalized
-    )
-
-
 def _should_buffer_request(method: str, path: str) -> bool:
     if method.upper() not in BUFFERED_WRITE_METHODS:
         return False

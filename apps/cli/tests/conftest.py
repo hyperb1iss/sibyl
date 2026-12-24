@@ -1,9 +1,10 @@
 """Keep CLI tests independent of the invoking shell's server credentials."""
 
 import shutil
+import signal
 import subprocess
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,14 @@ def isolated_cli_environment(
     # ~/.sibyl/config.toml; a developer's real config must not decide whether
     # a test sees a refusal. Tests that need a legacy default patch it back in.
     monkeypatch.setattr("sibyl_cli.project_scope.get_default_project", lambda: "")
+
+
+@pytest.fixture
+def ctrl_c_works() -> Iterator[None]:
+    """A shell starts background jobs with Ctrl-C ignored, which every child inherits."""
+    inherited = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, inherited)
 
 
 class FakeDocker:

@@ -76,7 +76,7 @@ machine.
 | `Invitation is not valid for this account.`                        | Use the email address the invitation was made for. It may also have expired; ask for a new one     |
 | `Use your organization sign-in provider.`                          | This server does not take passwords. Use the company button. On your own Docker install, see below |
 | `No sign-in providers are configured.`                             | Nobody can sign in with a password or a company account. On your own Docker install, see below     |
-| `OIDC identity is missing a Sibyl role claim`                      | Your company account has no Sibyl role. Ask your administrator to assign one                       |
+| `Your account has no role in Sibyl yet.`                           | Your company account has no Sibyl role. Ask your administrator to assign one                       |
 | `Something went wrong. Please try again.` after the company button | Your company's sign-in refused. Ask your administrator whether your account may use Sibyl          |
 | The company button is missing                                      | The administrator has not [turned it on](../deployment/single-sign-on.md)                          |
 | `No auth token found` from `sibyl auth status`                     | Run `sibyl auth login`                                                                             |

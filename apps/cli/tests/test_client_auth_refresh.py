@@ -30,13 +30,6 @@ def test_empty_auth_token_disables_stored_auth(monkeypatch: pytest.MonkeyPatch) 
     assert "Authorization" not in client._default_headers()
 
 
-def test_invalid_refresh_token_message_is_recoverable() -> None:
-    assert (
-        client_module._is_refresh_revoked("Invalid refresh token: Signature verification failed")
-        is True
-    )
-
-
 def test_replay_scope_falls_back_to_loaded_token_when_credential_slot_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -67,95 +60,6 @@ async def test_refresh_skips_manual_auth_token() -> None:
 
     assert refreshed is False
     assert failure == "Automatic renewal is only available for stored CLI login tokens."
-
-
-@pytest.mark.asyncio
-async def test_silent_local_relogin_switches_back_to_the_scoped_organization(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    requests: list[tuple[str, dict[str, object]]] = []
-    writes: list[dict[str, object]] = []
-
-    class FakeResponse:
-        def __init__(self, data: dict[str, object]) -> None:
-            self.status_code = 200
-            self._data = data
-
-        def json(self) -> dict[str, object]:
-            return self._data
-
-    class FakeAsyncClient:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            pass
-
-        async def __aenter__(self) -> FakeAsyncClient:
-            return self
-
-        async def __aexit__(self, *_args: object) -> None:
-            return None
-
-        async def post(self, path: str, **kwargs: object) -> FakeResponse:
-            requests.append((path, kwargs))
-            if path == "/auth/local/login":
-                return FakeResponse({"access_token": "personal-token"})
-            assert path == "/orgs/work/switch"
-            return FakeResponse(
-                {
-                    "access_token": "work-token",
-                    "refresh_token": "work-refresh",
-                    "expires_in": 3600,
-                    "organization": {"slug": "work"},
-                }
-            )
-
-    monkeypatch.setattr(client_auth_module.httpx, "AsyncClient", FakeAsyncClient)
-    monkeypatch.setattr(
-        client_auth_module,
-        "set_tokens",
-        lambda *args, **kwargs: writes.append({"args": args, **kwargs}),
-    )
-
-    client = SibylClient(base_url="http://example.test/api", auth_token="old-token")
-    client.credential_scope = "context:local:org:work"
-    client._replay_scope = "credential:work-lineage"
-    relogged, failure = await client._silent_local_relogin(
-        {"local_login_email": "bliss@example.test", "local_login_password": "secret"}
-    )
-
-    assert relogged is True
-    assert failure is None
-    assert client.auth_token == "work-token"
-    assert client._replay_scope == "credential:work-lineage"
-    assert requests == [
-        (
-            "/auth/local/login",
-            {"json": {"email": "bliss@example.test", "password": "secret"}},
-        ),
-        (
-            "/orgs/work/switch",
-            {"headers": {"Authorization": "Bearer personal-token"}},
-        ),
-    ]
-    assert writes[0]["pending_replay_scope"] == "credential:work-lineage"
-
-
-@pytest.mark.asyncio
-async def test_silent_local_relogin_refuses_an_unscoped_organization(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class UnexpectedAsyncClient:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("unscoped relogin must not contact the login endpoint")
-
-    monkeypatch.setattr(client_auth_module.httpx, "AsyncClient", UnexpectedAsyncClient)
-    client = SibylClient(base_url="http://example.test/api", auth_token="old-token")
-
-    relogged, failure = await client._silent_local_relogin(
-        {"local_login_email": "bliss@example.test", "local_login_password": "secret"}
-    )
-
-    assert relogged is False
-    assert failure == "Silent local re-login requires an organization-scoped context."
 
 
 @pytest.mark.asyncio
