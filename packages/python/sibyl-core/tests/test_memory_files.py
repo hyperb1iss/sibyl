@@ -213,7 +213,12 @@ def test_manifest_digests_match_the_written_files(tmp_path: Path) -> None:
     manifest = json.loads((root / MANIFEST_PATH).read_text(encoding="utf-8"))
     assert manifest["schema_version"] == MEMORY_FILES_SCHEMA_VERSION
     assert manifest["project"]["id"] == "project_demo"
-    assert manifest["counts"] == {"notes": 2, "tasks": 1, "files": len(bundle.files)}
+    assert manifest["counts"] == {
+        "notes": 2,
+        "tasks": 1,
+        "private": 0,
+        "files": len(bundle.files),
+    }
 
     listed = {entry["path"] for entry in manifest["files"]}
     assert listed == set(bundle.files) - {MANIFEST_PATH}

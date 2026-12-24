@@ -54,6 +54,12 @@ class MemoryRecord:
     project_id: str | None = None
     tags: tuple[str, ...] = ()
     attributes: tuple[tuple[str, str], ...] = ()
+    memory_scope: str | None = None
+
+    @property
+    def private(self) -> bool:
+        """Whether only the person who exported this record can read it in Sibyl."""
+        return self.memory_scope == "private"
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,11 @@ class MemorySnapshot:
     notes: tuple[MemoryRecord, ...] = ()
     tasks: tuple[MemoryRecord, ...] = ()
     handbook: str | None = None
+
+    @property
+    def private_count(self) -> int:
+        """How many exported memories and tasks nobody else can read in Sibyl."""
+        return sum(record.private for record in (*self.notes, *self.tasks))
 
 
 @dataclass(frozen=True)
@@ -117,6 +128,7 @@ def memory_record_from_entity(payload: Mapping[str, Any]) -> MemoryRecord:
         project_id=_text(metadata.get("project_id")) or _text(payload.get("project_id")),
         tags=_string_tuple(metadata.get("tags")),
         attributes=attributes,
+        memory_scope=_text(metadata.get("memory_scope")) or _text(payload.get("memory_scope")),
     )
 
 
@@ -516,6 +528,8 @@ def _note_document(snapshot: MemorySnapshot, record: MemoryRecord) -> str:
         ("sibyl_entity_type", record.entity_type),
         ("sibyl_project_id", record.project_id or snapshot.project_id),
     ]
+    if record.memory_scope:
+        frontmatter.append(("sibyl_memory_scope", record.memory_scope))
     if record.tags:
         frontmatter.append(("sibyl_tags", list(record.tags)))
     frontmatter.extend((f"sibyl_{key}", value) for key, value in record.attributes)
@@ -554,6 +568,7 @@ def _manifest_document(
         "counts": {
             "notes": len(notes),
             "tasks": len(tasks),
+            "private": snapshot.private_count,
             "files": len(entries) + 1,
         },
         "handbook": snapshot.handbook is not None,
