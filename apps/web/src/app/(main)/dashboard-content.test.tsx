@@ -1,32 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrgMetricsResponse, StatsResponse } from '@/lib/api';
-import { render, screen, within } from '@/test/utils';
+import { render, screen } from '@/test/utils';
 
 const hooks = vi.hoisted(() => ({
-  useEntities: vi.fn(),
   useHealth: vi.fn(),
   useMe: vi.fn(),
   useOrgMetrics: vi.fn(),
-  useProjects: vi.fn(),
   useSetupStatus: vi.fn(),
   useStats: vi.fn(),
-  useTasks: vi.fn(),
-  useTeamActivity: vi.fn(),
   useCaptureMemory: vi.fn(),
   useProjectFilters: vi.fn(),
 }));
 
 vi.mock('@/lib/hooks', () => hooks);
-vi.mock('@/lib/hooks/activity', () => hooks);
 vi.mock('@/lib/project-context', () => hooks);
 vi.mock('@/components/layout/capture-memory-context', () => hooks);
 vi.mock('@/components/dashboard', () => ({
-  WelcomeBanner: () => <div data-testid="welcome-banner" />,
   ConnectAgentModal: ({ open }: { open: boolean }) =>
     open ? <div data-testid="connect-modal" /> : null,
 }));
-// The live strip fetches its own messages; its logic is tested beside it.
-vi.mock('@/components/home/live-team', () => ({ LiveTeam: () => null }));
+// The lanes fetch their own work and are tested beside it.
+vi.mock('@/components/streams/streams-view', () => ({
+  StreamsView: ({ projectIds }: { projectIds?: string[] }) => (
+    <div data-testid="streams">{projectIds?.join()}</div>
+  ),
+}));
 
 import { DashboardContent } from './dashboard-content';
 
@@ -72,73 +70,15 @@ describe('DashboardContent', () => {
     hooks.useMe.mockReturnValue(me(true));
     hooks.useSetupStatus.mockReturnValue({ data: { providers_configured: true } });
     hooks.useOrgMetrics.mockReturnValue({ data: orgMetrics });
-    hooks.useTeamActivity.mockReturnValue({ data: undefined });
     hooks.useCaptureMemory.mockReturnValue({ openCaptureMemory });
-    hooks.useProjects.mockReturnValue({
-      data: {
-        entities: [
-          { id: 'orders', name: 'Orders' },
-          { id: 'mobile', name: 'Mobile' },
-        ],
-      },
-    });
-    hooks.useEntities.mockReturnValue({
-      data: {
-        entities: [
-          { id: 'p1', entity_type: 'pattern', name: 'Size every pool', metadata: {} },
-          { id: 't1', entity_type: 'task', name: 'Not a memory', metadata: {} },
-        ],
-      },
-    });
-    hooks.useTasks.mockImplementation((params: { status: string }) => ({
-      data: {
-        entities:
-          params.status === 'blocked'
-            ? [{ id: 'task_1', name: 'Add the constraint', metadata: { project_id: 'orders' } }]
-            : [],
-      },
-    }));
   });
 
-  it('leads with what got done, and links what could use a person', () => {
-    render(<DashboardContent initialStats={stats} />);
-
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('four done this week.');
-    expect(screen.getByRole('link', { name: /add the constraint/i })).toHaveAttribute(
-      'href',
-      '/tasks/task_1'
-    );
-  });
-
-  it('counts only the projects in view', () => {
+  it('shows the streams of the projects in view', () => {
     hooks.useProjectFilters.mockReturnValue(['mobile']);
     render(<DashboardContent initialStats={stats} />);
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('two things moving.');
-    const open = within(screen.getByRole('list', { name: 'Open work' }));
-    expect(open.getAllByRole('link').map(link => link.textContent)).toEqual([
-      '2moving',
-      '1to review',
-      '2up next',
-    ]);
-  });
-
-  it('shows what was learned, not the work items around it', () => {
-    render(<DashboardContent initialStats={stats} />);
-
-    expect(screen.getByRole('link', { name: /size every pool/i })).toHaveAttribute(
-      'href',
-      '/entities/p1'
-    );
-    expect(screen.queryByText('Not a memory')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'all 3' })).toHaveAttribute('href', '/memory');
-  });
-
-  it('saves a memory from home', async () => {
-    const { user } = render(<DashboardContent initialStats={stats} />);
-
-    await user.click(screen.getByRole('button', { name: 'save a memory' }));
-    expect(openCaptureMemory).toHaveBeenCalledWith('dashboard');
+    expect(screen.getByTestId('streams')).toHaveTextContent('mobile');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('says so when the server cannot reach its database', () => {
@@ -157,7 +97,7 @@ describe('DashboardContent', () => {
     render(<DashboardContent />);
 
     expect(screen.queryByText('connect your tools')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'all of it' })).toBeInTheDocument();
+    expect(screen.getByTestId('streams')).toBeInTheDocument();
   });
 
   describe('first run', () => {
@@ -186,24 +126,5 @@ describe('DashboardContent', () => {
       await screen.findByRole('button', { name: /connect/i });
       expect(screen.queryByText(/AI models/i)).not.toBeInTheDocument();
     });
-  });
-
-  it('says why when the task counts never arrive', () => {
-    const body = { error: 'too_large', message: 'Too many tasks to count' };
-    hooks.useOrgMetrics.mockReturnValue({ error: new Error(JSON.stringify(body)) });
-    render(<DashboardContent initialStats={stats} />);
-
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      "couldn't count your tasks."
-    );
-    expect(screen.getByText('Too many tasks to count.')).toBeInTheDocument();
-  });
-
-  it("doesn't say nothing was learned when the newest things are all work", () => {
-    const task = { id: 't1', entity_type: 'task', name: 'Work', metadata: {} };
-    hooks.useEntities.mockReturnValue({ data: { entities: [task], total: 2 } });
-    render(<DashboardContent initialStats={stats} />);
-    expect(screen.getByText(/^Only tasks and projects lately/)).toBeInTheDocument();
-    expect(screen.queryByText(/^Nothing saved here yet/)).toBeNull();
   });
 });

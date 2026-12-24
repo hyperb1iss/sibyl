@@ -1,0 +1,247 @@
+'use client';
+
+import Link from 'next/link';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { MemoryArticle } from '@/components/memory/memory-article';
+import { RelativeTime, SafeText } from '@/components/net/net-primitives';
+import { statusLook } from '@/components/tasks/task-state';
+import { X } from '@/components/ui/icons';
+import { StatusHex } from '@/components/ui/kind-hex';
+import type { TaskStatus } from '@/lib/api/work-items';
+import { entityHref } from '@/lib/constants/entities';
+import { useEntity, useTaskUpdateStatus } from '@/lib/hooks';
+import { useSay } from '@/lib/hooks/net';
+import { HappeningHex } from './stream-lane';
+import type { Happening, Stream } from './streams';
+
+const STATUSES: TaskStatus[] = ['todo', 'doing', 'review', 'blocked', 'done'];
+
+function Shell({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={title} className="flex min-h-0 flex-col gap-1 lg:h-full">
+      <div className="flex shrink-0 items-center gap-4 bg-sc-bg-elevated py-2 pr-2 pl-6">
+        <h2 className="min-w-0 flex-1 truncate text-xl font-bold font-wide">
+          <SafeText text={title} />
+        </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="flex size-11 items-center justify-center text-sc-fg-muted hover:text-sc-fg-primary"
+        >
+          <X width={22} height={22} />
+        </button>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** Says something in the conversation, where every agent in it reads it. */
+function Say({
+  channel,
+  thread,
+  onSaid,
+}: {
+  channel: string;
+  thread: string;
+  onSaid: (said: { id: string; words: string }) => void;
+}) {
+  const [words, setWords] = useState('');
+  const say = useSay();
+  const send = (event: FormEvent) => {
+    event.preventDefault();
+    const body = words.trim();
+    if (!body) return;
+    say.mutate(
+      { channel, thread: thread || null, body },
+      {
+        onSuccess: ({ message }) => {
+          setWords('');
+          onSaid({ id: message.id, words: body });
+        },
+      }
+    );
+  };
+  return (
+    <form onSubmit={send} className="flex shrink-0 flex-col gap-1">
+      <textarea
+        value={words}
+        onChange={event => setWords(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) send(event);
+        }}
+        rows={2}
+        aria-label={`Say something in ${channel}`}
+        placeholder="steer it: everyone in here reads this"
+        className="w-full resize-none bg-sc-bg-elevated px-6 py-4 text-lg placeholder:text-sc-fg-muted"
+      />
+      <button
+        type="submit"
+        disabled={!words.trim() || say.isPending}
+        className="min-h-13 bg-fill-magenta px-6 text-lg font-bold text-fill-ink disabled:bg-sc-bg-surface disabled:text-sc-fg-muted"
+      >
+        {say.isPending ? 'saying it…' : 'say it'}
+      </button>
+      {say.isError && (
+        <p role="alert" className="bg-sc-bg-elevated px-6 py-3 text-sc-red">
+          That didn't go through. Try it again.
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** Everything in one stream, word for word, and a way to step in. */
+export function StreamPanel({
+  stream,
+  onPick,
+  onClose,
+}: {
+  stream: Stream;
+  onPick: (happening: Happening) => void;
+  onClose: () => void;
+}) {
+  const end = useRef<HTMLLIElement>(null);
+  // The feed brings a new message a few seconds later. Until then this stands in for it.
+  const [said, setSaid] = useState<{ id: string; words: string } | null>(null);
+  const waiting = said && !stream.happenings.some(({ id }) => id === said.id) ? said : null;
+  const count = stream.happenings.length + (waiting ? 1 : 0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follows what arrives
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'nearest' });
+  }, [count]);
+  return (
+    <Shell title={stream.name} onClose={onClose}>
+      <ol className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto bg-sc-bg-elevated px-6 py-6">
+        {stream.happenings.map((happening, index) => (
+          <li key={happening.id} ref={index === count - 1 ? end : undefined} className="flex gap-4">
+            <HappeningHex happening={happening} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sc-fg-muted">
+                <span className="font-semibold text-sc-fg-primary">
+                  <SafeText text={happening.doer.name} />
+                </span>
+                <SafeText
+                  text={[
+                    happening.doer.agent && ` with ${happening.doer.agent}`,
+                    happening.look && ` ${happening.verb}`,
+                    ', ',
+                  ]
+                    .filter(Boolean)
+                    .join('')}
+                />
+                <RelativeTime iso={new Date(happening.at).toISOString()} />
+              </p>
+              {happening.opens ? (
+                <button
+                  type="button"
+                  onClick={() => onPick(happening)}
+                  className="mt-0.5 text-left text-lg leading-snug font-semibold break-words hover:underline"
+                >
+                  <SafeText text={happening.words} />
+                </button>
+              ) : (
+                <p className="mt-0.5 text-lg leading-snug break-words whitespace-pre-wrap">
+                  <SafeText text={happening.words} />
+                </p>
+              )}
+            </div>
+          </li>
+        ))}
+        {waiting && (
+          <li ref={end} className="ml-14">
+            <p className="text-sc-fg-muted">you, just now</p>
+            <p className="mt-0.5 text-lg leading-snug break-words whitespace-pre-wrap">
+              {waiting.words}
+            </p>
+          </li>
+        )}
+      </ol>
+      {stream.talk && <Say {...stream.talk} onSaid={setSaid} />}
+    </Shell>
+  );
+}
+
+function TaskBody({ id, name }: { id: string; name: string }) {
+  const { data: task } = useEntity(id);
+  const update = useTaskUpdateStatus();
+  const status = String(update.variables?.status ?? task?.metadata?.status ?? '');
+  return (
+    <div className="flex flex-col gap-6 bg-sc-bg-elevated px-6 py-7">
+      <h3 className="text-2xl leading-tight font-extrabold font-wider break-words">
+        {task?.name ?? name}
+      </h3>
+      {task?.description && <p className="text-lg break-words">{task.description}</p>}
+      <fieldset className="flex flex-col gap-1">
+        <legend className="mb-2 text-sc-fg-muted">where it stands</legend>
+        {STATUSES.map(each => (
+          <button
+            key={each}
+            type="button"
+            aria-pressed={each === status}
+            disabled={!task || update.isPending}
+            onClick={() => update.mutate({ id, status: each })}
+            className={`flex min-h-12 items-center gap-3.5 px-3 text-left font-semibold transition-colors duration-100 ${each === status ? 'bg-fill-magenta text-fill-ink' : 'bg-sc-bg-dark hover:bg-sc-bg-surface'}`}
+          >
+            <StatusHex status={each} size="sm" labelled={false} onFill={each === status} />
+            {statusLook(each).label}
+          </button>
+        ))}
+        {update.isError && (
+          <p role="alert" className="mt-2 text-sc-red">
+            That didn't change. Try it again.
+          </p>
+        )}
+      </fieldset>
+      <Link href={entityHref(id, 'task')} className="text-lg underline underline-offset-4">
+        everything about it
+      </Link>
+    </div>
+  );
+}
+
+/** One thing somebody saved or finished, open to be put right. */
+export function HappeningPanel({
+  happening,
+  stream,
+  onClose,
+}: {
+  happening: Happening & { opens: NonNullable<Happening['opens']> };
+  stream: Stream;
+  onClose: () => void;
+}) {
+  const { opens, words, doer } = happening;
+  const isTask = opens.kind === 'task';
+  const { data: memory, isError } = useEntity(isTask ? '' : opens.id);
+  return (
+    <Shell title={stream.name} onClose={onClose}>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {isTask ? (
+          <TaskBody id={opens.id} name={words} />
+        ) : memory ? (
+          <MemoryArticle
+            narrow
+            memory={memory}
+            projectName={stream.about ? undefined : stream.name}
+            authorName={doer.name}
+            detailHref={opens.href}
+            onDeleted={onClose}
+          />
+        ) : (
+          <p className="bg-sc-bg-elevated px-6 py-8 text-lg text-sc-fg-muted">
+            {isError ? "That memory isn't here any more." : 'opening it…'}
+          </p>
+        )}
+      </div>
+    </Shell>
+  );
+}

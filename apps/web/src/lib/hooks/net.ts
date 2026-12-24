@@ -1,6 +1,12 @@
 'use client';
 
-import { type QueryClient, type QueryKey, useQuery } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  type QueryKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   NET_SETTLE_MS,
   NET_STREAM_LIMIT,
@@ -138,6 +144,20 @@ export function useNetFeed(
       ),
     staleTime: TIMING.STALE_TIME,
     refetchInterval: NET_SAFETY_REFETCH_MS,
+  });
+}
+
+/** Says something in a conversation. It shows up once the feed has settled on it. */
+export function useSay() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: netApi.say,
+    onSuccess: (_said, { channel, thread }) => {
+      setTimeout(() => {
+        for (const queryKey of netQueriesForPost(channel, thread ?? ''))
+          void queryClient.invalidateQueries({ queryKey });
+      }, NET_REFETCH_DELAY_MS);
+    },
   });
 }
 

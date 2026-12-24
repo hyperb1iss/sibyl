@@ -142,6 +142,13 @@ export const netApi = {
   channels: (options?: RequestOptions) =>
     fetchApi<NetChannelsResponse>('/net/channels', { signal: options?.signal }),
 
+  /** Says something as the person signed in. Agents reading the conversation get it. */
+  say: (message: { channel: string; thread: string | null; body: string }) =>
+    fetchApi<{ message: NetMessage }>('/net/messages', {
+      method: 'POST',
+      body: JSON.stringify(message),
+    }),
+
   /** The newest `limit` messages, oldest first. */
   feed: (params: NetFeedParams, options?: RequestOptions) => {
     const query = new URLSearchParams({ limit: String(params.limit ?? NET_STREAM_LIMIT) });

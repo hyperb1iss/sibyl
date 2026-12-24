@@ -375,6 +375,41 @@ html[data-sidebar="collapsed"]:not([data-sidebar-hydrated]) [data-sidebar-conten
   animation: map-news 300ms ease-out;
 }
 
+/* A stream flows left between ticks. What just happened drops into its lane. */
+.stream-hex {
+  transition: transform 4000ms linear;
+}
+
+@keyframes stream-landing {
+  from {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(0.86);
+  }
+}
+
+.stream-landing {
+  animation: stream-landing 620ms cubic-bezier(0.2, 0.9, 0.3, 1) backwards;
+}
+
+.stream-words {
+  animation: map-news 300ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-hex {
+    transition: none;
+  }
+
+  .stream-landing,
+  .stream-words {
+    animation: none;
+  }
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;

@@ -1,44 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
-import { WelcomeBanner } from '@/components/dashboard';
+import { useEffect, useState } from 'react';
 import { FirstRun } from '@/components/home/first-run';
-import { headlineFor, type OpenWork, savedToday } from '@/components/home/home-format';
-import { Learned } from '@/components/home/learned';
-import { LiveTeam } from '@/components/home/live-team';
-import { MemoryHexes, projectHexes } from '@/components/home/memory-hexes';
-import { NeedsYou } from '@/components/home/needs-you';
-import { WorkTiles } from '@/components/home/work-tiles';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
+import { StreamsView } from '@/components/streams/streams-view';
 import type { StatsResponse } from '@/lib/api';
-import { failureReason } from '@/lib/api/failure-reason';
-import type { OrgMetricsResponse } from '@/lib/api/work-items';
-import { countMemories, isMemoryType } from '@/lib/constants/entities';
-import {
-  useEntities,
-  useHealth,
-  useMe,
-  useOrgMetrics,
-  useProjects,
-  useSetupStatus,
-  useStats,
-  useTasks,
-} from '@/lib/hooks';
-import { useTeamActivity } from '@/lib/hooks/activity';
+import { useHealth, useMe, useOrgMetrics, useSetupStatus, useStats } from '@/lib/hooks';
 import { useProjectFilters } from '@/lib/project-context';
-
-/** Open work across the organization, or only in the projects in view. */
-function openWork(
-  metrics: OrgMetricsResponse | undefined,
-  projectIds: string[] | undefined
-): OpenWork | null {
-  if (!metrics) return null;
-  if (!projectIds?.length) return metrics.status_distribution;
-  const inView = metrics.projects_summary.filter(project => projectIds.includes(project.id));
-  const sum = (key: keyof OpenWork) => inView.reduce((total, project) => total + project[key], 0);
-  return { todo: sum('todo'), doing: sum('doing'), blocked: sum('blocked'), review: sum('review') };
-}
 
 export function DashboardContent({ initialStats }: { initialStats?: StatsResponse }) {
   const [mounted, setMounted] = useState(false);
@@ -50,46 +19,7 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
   const { data: stats } = useStats(initialStats);
   const { data: me } = useMe();
   const { data: setupStatus } = useSetupStatus();
-  const { data: metrics, error: metricsError } = useOrgMetrics();
-  const { data: projectsData } = useProjects();
-  const { data: activity } = useTeamActivity({ window: '24h', projectIds });
-  const { data: recent } = useEntities({
-    project_ids: projectIds,
-    page_size: 100,
-    sort_by: 'created_at',
-    sort_order: 'desc',
-  });
-
-  const work = useMemo(() => openWork(metrics, projectIds), [metrics, projectIds]);
-  // The weekly count covers every project, so it only speaks for all of them.
-  const finished = projectIds?.length ? null : (metrics?.tasks_completed_last_7d ?? null);
-  const { data: reviewTasks } = useTasks(
-    { project_ids: projectIds, status: 'review' },
-    { enabled: (work?.review ?? 0) > 0 }
-  );
-  const { data: blockedTasks } = useTasks(
-    { project_ids: projectIds, status: 'blocked' },
-    { enabled: (work?.blocked ?? 0) > 0 }
-  );
-  const { data: movingTasks } = useTasks(
-    { project_ids: projectIds, status: 'doing' },
-    { enabled: (work?.doing ?? 0) > 0 }
-  );
-
-  const projects = useMemo(() => {
-    const all = projectsData?.entities ?? [];
-    return projectIds?.length ? all.filter(project => projectIds.includes(project.id)) : all;
-  }, [projectsData, projectIds]);
-  const projectNames = useMemo(
-    () => new Map((projectsData?.entities ?? []).map(project => [project.id, project.name])),
-    [projectsData]
-  );
-  const people = useMemo(() => activity?.people ?? [], [activity]);
-  const memories = useMemo(
-    () => (recent?.entities ?? []).filter(entity => isMemoryType(entity.entity_type)),
-    [recent]
-  );
-  const hexes = useMemo(() => projectHexes(projects, memories), [projects, memories]);
+  const { data: metrics } = useOrgMetrics();
 
   // An organization with nothing in it gets the steps that fill it.
   if (mounted && stats?.total_entities === 0 && metrics?.total_tasks === 0) {
@@ -130,50 +60,7 @@ export function DashboardContent({ initialStats }: { initialStats?: StatsRespons
         </div>
       )}
 
-      <div
-        className={`grid items-start gap-x-12 gap-y-10 ${hexes.length > 0 ? 'xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]' : ''}`}
-      >
-        <div className="min-w-0">
-          <h1 className="text-display text-balance">
-            {work ? (
-              headlineFor(work, finished)
-            ) : metricsError ? (
-              "couldn't count your tasks."
-            ) : (
-              <span role="status" aria-label="Loading" className="block h-[1.9em]" />
-            )}
-          </h1>
-          {work && <WorkTiles work={work} />}
-          {!work && metricsError && (
-            <p className="mt-6 max-w-[27em] text-xl text-sc-fg-muted">
-              {failureReason(metricsError)}
-            </p>
-          )}
-          {work && (
-            <NeedsYou
-              review={reviewTasks?.entities ?? []}
-              blocked={blockedTasks?.entities ?? []}
-              count={work.review + work.blocked}
-              projectNames={projectNames}
-            />
-          )}
-        </div>
-        {hexes.length > 0 && recent && (
-          <MemoryHexes projects={hexes} caption={savedToday(people)} />
-        )}
-      </div>
-
-      {stats && <WelcomeBanner totalEntities={stats.total_entities} />}
-
-      <LiveTeam people={people} moving={movingTasks?.entities ?? []} projectNames={projectNames} />
-
-      <Learned
-        memories={memories}
-        older={recent !== undefined && recent.total > recent.entities.length}
-        total={projectIds?.length || !stats ? undefined : countMemories(stats.entity_counts)}
-        projectNames={projectNames}
-        onSave={() => openCaptureMemory('dashboard')}
-      />
+      <StreamsView projectIds={projectIds} />
     </div>
   );
 }
