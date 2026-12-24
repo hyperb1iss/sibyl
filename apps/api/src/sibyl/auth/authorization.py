@@ -4,7 +4,7 @@ This module implements project RBAC on top of the existing org RBAC.
 It provides:
 - Resolution of graph project IDs through the active auth runtime
 - Project access verification through the active auth runtime
-- FastAPI dependencies for route protection
+- FastAPI dependencies that hold an API key to its bindings
 
 Inheritance rules:
 - Org owner/admin: implicit project_owner on all projects
@@ -12,29 +12,20 @@ Inheritance rules:
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Protocol
 from uuid import UUID
 
-import structlog
 from fastapi import Depends, HTTPException, Request, status
 
 from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context
 from sibyl.persistence.auth_runtime import (
-    get_project_record_by_graph_id,
     get_project_record_by_id,
     list_accessible_project_graph_ids as list_runtime_accessible_project_graph_ids,
     verify_entity_project_access as verify_runtime_entity_project_access,
 )
 from sibyl_core.auth import ProjectRole
 from sibyl_core.models.memory_scope import MemoryScope
-
-log = structlog.get_logger()
-
-
-class ProjectRecord(Protocol):
-    graph_project_id: str
 
 
 def _request_project_id(request: Request, project_id_param: str) -> str | None:
@@ -44,32 +35,6 @@ def _request_project_id(request: Request, project_id_param: str) -> str | None:
 
     query_value = request.query_params.get(project_id_param)
     return query_value or None
-
-
-def _entity_project_id(entity: object) -> str | None:
-    project_id = getattr(entity, "project_id", None)
-    return project_id if isinstance(project_id, str) else None
-
-
-# =============================================================================
-# Role Hierarchy
-# =============================================================================
-
-# Map project roles to permission levels (higher = more access)
-PROJECT_ROLE_LEVELS: dict[ProjectRole, int] = {
-    ProjectRole.VIEWER: 10,
-    ProjectRole.CONTRIBUTOR: 20,
-    ProjectRole.MAINTAINER: 30,
-    ProjectRole.OWNER: 40,
-}
-
-
-def _max_role(*roles: ProjectRole | None) -> ProjectRole | None:
-    """Return the highest-privilege role from the given roles."""
-    valid = [r for r in roles if r is not None]
-    if not valid:
-        return None
-    return max(valid, key=lambda r: PROJECT_ROLE_LEVELS[r])
 
 
 async def list_accessible_project_graph_ids(
@@ -89,11 +54,6 @@ async def list_accessible_project_graph_ids(
     """
     del session
     return await list_runtime_accessible_project_graph_ids(ctx) or set()
-
-
-# =============================================================================
-# FastAPI Dependencies
-# =============================================================================
 
 
 class ProjectAuthorizationError(HTTPException):
@@ -131,124 +91,6 @@ class ApiKeyProjectScopeError(ProjectAuthorizationError):
         HTTPException.__init__(
             self, status_code=status.HTTP_403_FORBIDDEN, detail="project_scope_denied"
         )
-
-
-def require_project_role(
-    *allowed_roles: ProjectRole,
-    project_id_param: str = "project_id",
-    use_graph_id: bool = True,
-) -> Callable[..., Awaitable[ProjectRecord]]:
-    """Create a dependency that requires a minimum project role.
-
-    Args:
-        allowed_roles: One or more ProjectRole values that are allowed
-        project_id_param: Name of the path/query parameter containing the project ID
-        use_graph_id: If True, param contains graph_project_id; if False, storage UUID
-
-    Returns:
-        FastAPI dependency function
-
-    Example:
-        @router.get("/projects/{project_id}/tasks")
-        async def list_tasks(
-            project_id: str,
-            _: None = Depends(require_project_role(ProjectRole.VIEWER)),
-        ):
-            ...
-    """
-
-    async def dependency(
-        request: Request,
-        ctx: AuthContext = Depends(get_auth_context),
-    ) -> ProjectRecord:
-        if ctx.organization is None:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="No organization context",
-            )
-
-        project_id_value = _request_project_id(request, project_id_param)
-        if project_id_value is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Missing required parameter: {project_id_param}",
-            )
-
-        required_role = min(allowed_roles, key=lambda r: PROJECT_ROLE_LEVELS[r])
-
-        if use_graph_id:
-            project = await get_project_record_by_graph_id(
-                organization_id=ctx.organization.id,
-                graph_project_id=project_id_value,
-            )
-        else:
-            try:
-                project_uuid = UUID(project_id_value)
-            except ValueError as e:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Invalid project ID format: {project_id_value}",
-                ) from e
-            project = await get_project_record_by_id(
-                organization_id=ctx.organization.id,
-                project_id=project_uuid,
-            )
-
-        graph_project_id = str(project.graph_project_id or "").strip()
-        if not graph_project_id:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Project record is missing graph_project_id",
-            )
-
-        effective_role = await verify_runtime_entity_project_access(
-            ctx=ctx,
-            entity_project_id=graph_project_id,
-            required_role=required_role,
-        )
-        log.debug(
-            "project_access_granted",
-            project_id=project_id_value,
-            user_id=str(ctx.user.id),
-            effective_role=effective_role.value,
-        )
-        return project
-
-    return dependency
-
-
-# Convenience shortcuts
-def require_project_read(project_id_param: str = "project_id", use_graph_id: bool = True):
-    """Require at least viewer access to the project."""
-    return require_project_role(
-        ProjectRole.VIEWER,
-        ProjectRole.CONTRIBUTOR,
-        ProjectRole.MAINTAINER,
-        ProjectRole.OWNER,
-        project_id_param=project_id_param,
-        use_graph_id=use_graph_id,
-    )
-
-
-def require_project_write(project_id_param: str = "project_id", use_graph_id: bool = True):
-    """Require at least contributor access to the project."""
-    return require_project_role(
-        ProjectRole.CONTRIBUTOR,
-        ProjectRole.MAINTAINER,
-        ProjectRole.OWNER,
-        project_id_param=project_id_param,
-        use_graph_id=use_graph_id,
-    )
-
-
-def require_project_admin(project_id_param: str = "project_id", use_graph_id: bool = True):
-    """Require maintainer or owner access to the project."""
-    return require_project_role(
-        ProjectRole.MAINTAINER,
-        ProjectRole.OWNER,
-        project_id_param=project_id_param,
-        use_graph_id=use_graph_id,
-    )
 
 
 # =============================================================================
