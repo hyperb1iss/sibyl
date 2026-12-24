@@ -181,8 +181,8 @@ class _TransactionDeleteClient:
 
     async def execute_query_raw(self, query: str, **params: object) -> object:
         self.calls.append((query, params))
-        if "uuids" in params:
-            deleted = [{"uuid": identity} for identity in cast(list[str], params["uuids"])]
+        if "uuids_0" in params:
+            deleted = [{"uuid": identity} for identity in cast(list[str], params["uuids_0"])]
             return {
                 "result": [
                     {"status": "OK", "result": None},
@@ -2783,17 +2783,19 @@ async def test_native_relationship_delete_runs_raw_transaction(retire_relationsh
     assert len(client.calls) == 1
     query, params = client.calls[0]
     assert "BEGIN TRANSACTION;" in query
-    assert "UPDATE array::filter($edge_targets" in query
+    assert "FROM relates_to WHERE uuid IN $uuids_0" in query
+    assert "FROM mentions WHERE uuid IN $uuids_0" in query
+    assert "UPDATE $edge_targets" in query
     assert "SET invalid_at = time::now(), expired_at = time::now()" in query
     assert "operational_derivation_required = true OR operational_source_binding != NONE" in query
     assert "AND invalid_at = NONE AND expired_at = NONE" in query
-    assert "DELETE array::filter($edge_targets" in query
+    assert "DELETE $edge_targets" in query
     assert "operational_derivation_required != true AND operational_source_binding = NONE" in query
-    assert "DELETE array::filter($mention_targets" in query
+    assert "DELETE $mention_targets" in query
     assert "WHERE group_id = $group_id RETURN BEFORE;" in query
     assert "DELETE FROM entity" not in query
     assert "COMMIT TRANSACTION;" in query
-    assert params == {"group_id": client.group_id, "uuids": ["rel_delete"]}
+    assert params == {"group_id": client.group_id, "uuids_0": ["rel_delete"]}
 
 
 def test_entity_from_surreal_row_hydrates_legacy_shaped_rows() -> None:
@@ -3769,7 +3771,7 @@ class _RelationshipBulkWriteClient:
     async def execute_query(self, query: str, **params: object) -> list[dict[str, object]]:
         self.calls.append((query, params))
         if "AS record_id" in query and "FROM entity" in query:
-            uuids = cast("list[str]", params["uuids"])
+            uuids = cast("list[str]", params["uuids_0"])
             return [
                 {"uuid": uuid, "group_id": self.group_id, "record_id": f"entity:{uuid}"}
                 for uuid in uuids
@@ -3810,10 +3812,11 @@ async def test_native_relationship_bulk_writes_in_one_surreal_query() -> None:
     assert len(write_calls) == 1
     assert len(endpoint_lookups) == 1
 
-    lookup_query, _ = endpoint_lookups[0]
-    # `uuid IN $list` is never index-served; the lookup must map per-uuid.
-    assert "uuid IN" not in lookup_query
-    assert "$uuids.map" in lookup_query
+    lookup_query, lookup_params = endpoint_lookups[0]
+    # Endpoints resolve through client-parameter IN lists too.
+    assert "FROM entity WHERE uuid IN $uuids_0" in lookup_query
+    assert ".map(" not in lookup_query
+    assert set(lookup_params) == {"uuids_0"}
 
     write_query, write_params = write_calls[0]
     # Stored edges are read through client-parameter IN lists, which SurrealDB
