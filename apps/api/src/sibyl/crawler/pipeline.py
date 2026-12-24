@@ -27,6 +27,7 @@ from sibyl.crawler.graph_integration import (
     GraphIntegrationService,
     create_graph_integration_service,
     guide_entity_id,
+    remove_documents_from_graph,
 )
 from sibyl.crawler.local import LocalFileCrawler
 from sibyl.crawler.service import CrawlerService
@@ -37,8 +38,10 @@ from sibyl.persistence.content_common import (
     DocumentChunkRecord,
 )
 from sibyl.persistence.content_runtime import (
+    delete_document_chunks_for_document,
     get_content_read_session,
     get_crawl_source_by_id,
+    get_crawled_document_for_org,
     get_document_by_url_for_org,
     list_source_documents,
     save_crawl_source_record,
@@ -519,6 +522,9 @@ class IngestionPipeline:
         if source_type == SourceType.LOCAL:
             await self._create_guidance_entity(stored_document)
 
+        if await self._cleared_after_delete(stored_document):
+            return
+
         log.debug(
             "Processed document",
             url=stored_document.url,
@@ -526,6 +532,27 @@ class IngestionPipeline:
             embeddings=len(embeddings) if embeddings else 0,
             entities=stats.entities_extracted,
         )
+
+    async def _cleared_after_delete(self, document: CrawledDocumentRecord) -> bool:
+        """Whether the document was deleted while it was read; then nothing of it stays.
+
+        Embedding a file takes seconds, and its source can be deleted in that
+        time. Asked after the last write: a delete that comes later finds
+        everything itself.
+        """
+        organization_id = UUID(self.organization_id)
+        async with get_content_read_session() as session:
+            stored = await get_crawled_document_for_org(
+                session, document_id=document.id, organization_id=organization_id
+            )
+            if stored is not None:
+                return False
+            await delete_document_chunks_for_document(
+                session, document_id=document.id, organization_id=organization_id
+            )
+        await remove_documents_from_graph(self.organization_id, [document.id])
+        log.info("Document was deleted while it was read", url=document.url)
+        return True
 
     async def ingest_url(
         self,

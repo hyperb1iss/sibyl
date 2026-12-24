@@ -12,9 +12,14 @@ from uuid import UUID, uuid4
 import pytest
 
 from sibyl.api.routes import crawler as crawler_routes
-from sibyl.crawler.graph_integration import GraphIntegrationService
-from sibyl.crawler.pipeline import IngestionPipeline
-from sibyl.persistence.content_common import CrawledDocumentRecord
+from sibyl.crawler.chunker import Chunk
+from sibyl.crawler.graph_integration import GraphIntegrationService, IntegrationStats
+from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats
+from sibyl.persistence.content_common import (
+    CrawledDocumentRecord,
+    CrawlSourceRecord,
+    DocumentChunkRecord,
+)
 from sibyl.persistence.surreal import content as surreal_content
 from sibyl_core.models import SourceType
 from sibyl_core.models.entities import Entity, EntityType
@@ -66,9 +71,8 @@ async def test_an_unknown_status_names_the_known_ones(world: SimpleNamespace) ->
     assert answered.status_code == 200
 
 
-async def crawl_folder(world: SimpleNamespace) -> SimpleNamespace:
-    """A local source with one long file, its guide with passages, and linked knowledge."""
-    source = await surreal_content.create_crawl_source_record(
+async def add_folder(world: SimpleNamespace) -> CrawlSourceRecord:
+    return await surreal_content.create_crawl_source_record(
         None,
         name="Handbook",
         url=f"file:///handbook-{uuid4().hex}",
@@ -79,21 +83,37 @@ async def crawl_folder(world: SimpleNamespace) -> SimpleNamespace:
         include_patterns=[],
         exclude_patterns=[],
     )
-    document = await surreal_content.save_crawled_document_record(
-        None,
-        document=CrawledDocumentRecord(
-            source_id=source.id,
-            organization_id=source.organization_id,
-            url=f"{source.url}/release-steps.md",
-            title="Release steps",
-            content="\n\n".join(
-                f"## Step {step}\n\n" + f"Quasarwombat checks gate {step} before the tag. " * 12
-                for step in range(12)
-            ),
-            raw_content="",
-            content_hash=uuid4().hex,
+
+
+def long_file(source: CrawlSourceRecord) -> CrawledDocumentRecord:
+    return CrawledDocumentRecord(
+        source_id=source.id,
+        organization_id=source.organization_id,
+        url=f"{source.url}/release-steps.md",
+        title="Release steps",
+        content="\n\n".join(
+            f"## Step {step}\n\n" + f"Quasarwombat checks gate {step} before the tag. " * 12
+            for step in range(12)
         ),
+        raw_content="",
+        content_hash=uuid4().hex,
     )
+
+
+async def add_topic(world: SimpleNamespace) -> str:
+    graph = await get_surreal_graph_runtime(world.id)
+    topic = f"topic_{uuid4().hex[:12]}"
+    await graph.entity_manager.create_direct(
+        Entity(id=topic, entity_type=EntityType.TOPIC, name="Release tag"),
+        generate_embedding=False,
+    )
+    return topic
+
+
+async def crawl_folder(world: SimpleNamespace) -> SimpleNamespace:
+    """A local source with one long file, its guide with passages, and linked knowledge."""
+    source = await add_folder(world)
+    document = await surreal_content.save_crawled_document_record(None, document=long_file(source))
     graph = await get_surreal_graph_runtime(world.id)
     pipeline = IngestionPipeline(world.id, generate_embeddings=False)
     pipeline._entity_manager = graph.entity_manager
@@ -108,11 +128,7 @@ async def crawl_folder(world: SimpleNamespace) -> SimpleNamespace:
     )
     assert projected.passages > 1
 
-    topic = f"topic_{uuid4().hex[:12]}"
-    await graph.entity_manager.create_direct(
-        Entity(id=topic, entity_type=EntityType.TOPIC, name="Release tag"),
-        generate_embedding=False,
-    )
+    topic = await add_topic(world)
     linked = await GraphIntegrationService(
         graph.client, world.id, extract_entities=False
     ).create_doc_relationships(document.id, [topic], document_title=document.title)
@@ -123,6 +139,7 @@ async def crawl_folder(world: SimpleNamespace) -> SimpleNamespace:
         guide_id=guide_id,
         topic=topic,
         graph=graph,
+        pipeline=pipeline,
     )
 
 
@@ -159,6 +176,68 @@ async def test_a_deleted_crawl_leaves_nothing_in_the_graph(
     assert await rows_from_the_crawl(world, crawled) == set()
     assert await crawled.graph.entity_manager.search(query="quasarwombat") == []
     assert (await crawled.graph.entity_manager.get(crawled.topic)).name == "Release tag"
+
+
+async def test_a_source_deleted_while_a_file_is_read_leaves_nothing(
+    world: SimpleNamespace,
+) -> None:
+    source = await add_folder(world)
+    topic = await add_topic(world)
+    graph = await get_surreal_graph_runtime(world.id)
+    graph_links = GraphIntegrationService(graph.client, world.id, extract_entities=False)
+
+    async def embed(chunks: list[Chunk]) -> tuple[list[list[float]], dict[str, str]]:
+        async with client_for(world, world.ada) as client:
+            assert (await client.delete(f"/api/sources/{source.id}")).status_code == 200
+        return [], {}
+
+    async def find_topic(chunks: list[DocumentChunkRecord], **_: object) -> IntegrationStats:
+        chunks[0].entity_ids = [topic]
+        return IntegrationStats(entities_linked=1)
+
+    pipeline = IngestionPipeline(world.id)
+    pipeline._embedder = SimpleNamespace(embed_chunks_with_metadata=embed)
+    pipeline._entity_manager = graph.entity_manager
+    pipeline._graph_integration = SimpleNamespace(
+        process_chunks=find_topic,
+        create_doc_relationships=graph_links.create_doc_relationships,
+    )
+    stats = IngestionStats(source_id=source.id, source_name=source.name)
+
+    await pipeline._process_document(long_file(source), stats, SourceType.LOCAL)
+
+    assert stats.chunks_created > 1
+    assert stats.entities_linked == 1
+    assert await rows_from_the_crawl(world, SimpleNamespace(graph=graph, topic=topic)) == set()
+    assert await world.content.execute_query("SELECT uuid FROM document_chunks;") == []
+    assert (await graph.entity_manager.get(topic)).name == "Release tag"
+
+
+@pytest.mark.parametrize("what", ["source", "document"])
+async def test_a_file_read_to_its_end_during_the_delete_leaves_nothing(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """Its row is still there when the reader looks, and its graph rows are already gone."""
+    crawled = await crawl_folder(world)
+    name, path = (
+        ("delete_crawl_source_record", f"/api/sources/{crawled.source.id}")
+        if what == "source"
+        else ("delete_crawled_document_record", f"/api/sources/documents/{crawled.document.id}")
+    )
+    delete_rows = getattr(crawler_routes, name)
+
+    async def after_the_reader(*args: object, **kwargs: object) -> object:
+        assert await rows_from_the_crawl(world, crawled) == set()
+        assert await crawled.pipeline._create_guidance_entity(crawled.document)
+        assert not await crawled.pipeline._cleared_after_delete(crawled.document)
+        return await delete_rows(*args, **kwargs)
+
+    monkeypatch.setattr(crawler_routes, name, after_the_reader)
+
+    async with client_for(world, world.ada) as client:
+        assert (await client.delete(path)).status_code == 200
+
+    assert await rows_from_the_crawl(world, crawled) == set()
 
 
 async def test_a_document_id_deletes_no_other_entity(world: SimpleNamespace) -> None:

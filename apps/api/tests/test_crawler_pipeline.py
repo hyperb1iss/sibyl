@@ -73,6 +73,10 @@ async def test_process_document_uses_runtime_persistence_helpers() -> None:
             "sibyl.crawler.pipeline.save_document_chunks",
             AsyncMock(side_effect=passthrough_chunks),
         ) as save_chunks,
+        patch(
+            "sibyl.crawler.pipeline.get_crawled_document_for_org",
+            AsyncMock(return_value=document),
+        ),
     ):
         await pipeline._process_document(document, stats)
 

@@ -300,6 +300,8 @@ async def delete_document(
         if deleted is None:
             raise HTTPException(status_code=404, detail=f"Document not found: {document_id}")
         _doc, chunks_deleted = deleted
+        # A crawl still reading this document can have written to the graph in between.
+        await remove_documents_from_graph(str(org.id), [document_uuid])
 
         log.info(
             "Deleted document",
@@ -538,6 +540,8 @@ async def delete_source(
         )
         if source is None:
             raise HTTPException(status_code=404, detail=f"Source not found: {source_id}")
+        # A crawl still reading a document can have written to the graph in between.
+        await remove_documents_from_graph(str(org.id), document_ids)
 
         log.info("Deleted crawl source", id=source_id, name=source.name)
 
