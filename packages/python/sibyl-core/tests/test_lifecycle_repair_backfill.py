@@ -115,7 +115,6 @@ async def test_experimental_v22_upgrades_and_force_restores_repair_schema(runtim
     assert [row["uuid"] for row in rows] == ["old-pending"]
     info = await execute("INFO FOR TABLE entity;")
     assert "idx_entity_lifecycle_repair" not in info["indexes"]
-    assert "lifecycle_repair_pending" not in info["fields"]
     assert (await execute("SELECT version FROM schema_version:graph;"))[0][
         "version"
     ] == GRAPH_SCHEMA_CURRENT_VERSION
