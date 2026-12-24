@@ -119,14 +119,14 @@ row does not have to spell it out.
 
 | When you need                          | Copy                                                       |
 | -------------------------------------- | ---------------------------------------------------------- |
-| a list led by what kind of thing it is | `components/home/learned.tsx`                              |
-| a task on one line                     | `components/home/task-line.tsx`                            |
-| numbers you take in at a glance        | `components/home/work-tiles.tsx`, `team/did-marks.tsx`     |
+| a list led by what kind of thing it is | `components/entities/memory-row.tsx`                       |
+| a task on one line                     | `components/tasks/task-rows.tsx`                           |
+| numbers you take in at a glance        | `components/team/did-marks.tsx`                            |
 | a count that heads a column            | `components/tasks/kanban-board.tsx`                        |
 | a list with the item beside it         | `components/memory/memory-reader.tsx`                      |
 | one thing, set large on its color      | `components/memory/memory-article.tsx`                     |
-| something that needs a person          | `components/home/needs-you.tsx`                            |
-| people and what they are saying        | `components/home/live-team.tsx`                            |
+| what happened, along a line of time    | `components/streams/stream-lane.tsx`                       |
+| something opened beside the page       | `components/streams/stream-panel.tsx`                      |
 | an empty page that starts something    | `components/home/first-run.tsx`                            |
 | tabs between pages of one section      | `components/layout/section-tabs.tsx` (from the nav config) |
 

@@ -1,11 +1,20 @@
 'use client';
 
-import { type QueryClient, type QueryKey, useQuery } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  type QueryKey,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   NET_SETTLE_MS,
   NET_STREAM_LIMIT,
   NET_THREAD_LIMIT,
   type NetPresenceResponse,
+  type NetThread,
+  type NetThreadsResponse,
   netApi,
 } from '../api/net';
 import { TIMING } from '../constants/app';
@@ -24,6 +33,10 @@ export const NET_REFETCH_DELAY_MS = NET_SETTLE_MS + 500;
  * gets if one is lost.
  */
 const NET_SAFETY_REFETCH_MS = 30_000;
+const THREAD_STARTS_MS = 60 * 60_000;
+
+const allThreads = (answers: { data?: NetThreadsResponse }[]) =>
+  answers.flatMap(({ data }) => data?.threads ?? []);
 
 /** A reader stops counting as listening two minutes after its last read. */
 const NET_PRESENCE_REFETCH_MS = 30_000;
@@ -121,23 +134,50 @@ export function useNetChannels() {
 export function useNetFeed(
   channel: string | null,
   thread: string | null,
-  options?: { enabled?: boolean }
+  options?: { enabled?: boolean; limit?: number }
 ) {
   const scopedThread = channel ? thread : null;
   return useQuery({
     enabled: options?.enabled ?? true,
-    queryKey: queryKeys.net.feed(channel, scopedThread),
+    queryKey: queryKeys.net.feed(channel, scopedThread, options?.limit),
     queryFn: ({ signal }) =>
       netApi.feed(
         {
           channel,
           thread: scopedThread,
-          limit: scopedThread ? NET_THREAD_LIMIT : NET_STREAM_LIMIT,
+          limit: options?.limit ?? (scopedThread ? NET_THREAD_LIMIT : NET_STREAM_LIMIT),
         },
         { signal }
       ),
     staleTime: TIMING.STALE_TIME,
     refetchInterval: NET_SAFETY_REFETCH_MS,
+  });
+}
+
+/** Says something in a conversation. It shows up once the feed has settled on it. */
+export function useSay() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: netApi.say,
+    onSuccess: (_said, { channel, thread }) => {
+      setTimeout(() => {
+        for (const queryKey of netQueriesForPost(channel, thread ?? ''))
+          void queryClient.invalidateQueries({ queryKey });
+      }, NET_REFETCH_DELAY_MS);
+    },
+  });
+}
+
+/** When the threads of these channels began. One that began since the last look is left out. */
+export function useNetThreadStarts(channels: string[]): NetThread[] {
+  return useQueries({
+    queries: channels.map(channel => ({
+      queryKey: queryKeys.net.threadStarts(channel),
+      queryFn: ({ signal }: { signal: AbortSignal }) => netApi.threads(channel, { signal }),
+      staleTime: THREAD_STARTS_MS,
+      refetchInterval: THREAD_STARTS_MS,
+    })),
+    combine: allThreads,
   });
 }
 

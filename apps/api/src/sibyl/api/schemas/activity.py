@@ -85,6 +85,15 @@ class TeamActivityItem(BaseModel):
     href: str
 
 
+class ActivityProjectTotal(BaseModel):
+    """How many readable events one project had in the window."""
+
+    project_id: str | None = Field(
+        default=None, description="Null for events that belong to no project"
+    )
+    events: int
+
+
 class TeamActivityResponse(BaseModel):
     """Per-member activity for the caller's current organization."""
 
@@ -100,4 +109,11 @@ class TeamActivityResponse(BaseModel):
     )
     people: list[TeamActivityPerson]
     recent: list[TeamActivityItem]
+    project_totals: list[ActivityProjectTotal] = Field(
+        default_factory=list,
+        description=(
+            "Every project with events in the window, listed in `recent` or not;"
+            " with `actor_id`, that member's events"
+        ),
+    )
     truncated: bool = Field(default=False, description="More events existed than `recent` holds")

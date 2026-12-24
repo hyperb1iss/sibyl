@@ -195,17 +195,9 @@ export interface PasswordResetConfirmRequest {
   new_password: string;
 }
 
-// Onboarding checklist state
-export interface OnboardingChecklist {
-  connected_agent?: boolean;
-  added_source?: boolean;
-  tried_search?: boolean;
-}
-
 // User Preferences (flexible dict stored on user)
 export interface UserPreferences {
   is_onboarded?: boolean; // Has user completed onboarding wizard
-  onboarding_checklist?: OnboardingChecklist;
   [key: string]: unknown; // Allow additional preferences
 }
 

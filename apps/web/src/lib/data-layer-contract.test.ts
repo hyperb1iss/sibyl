@@ -86,7 +86,6 @@ const HOOK_EXPORTS = [
   'useNetFeed',
   'useNetPresence',
   'useNetThreads',
-  'useOnboardingProgress',
   'useOrgInvitations',
   'useOrgMembers',
   'useOrgMetrics',

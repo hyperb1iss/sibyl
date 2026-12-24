@@ -145,6 +145,7 @@ export function MemoryArticle({
   authorName,
   detailHref,
   partial = false,
+  narrow = false,
   onDeleted,
   children,
 }: {
@@ -155,6 +156,8 @@ export function MemoryArticle({
   detailHref?: string;
   /** Only a list row so far, with its text cut short. Saving that would lose the rest. */
   partial?: boolean;
+  /** In a panel beside something else, where a poster of a title has no room. */
+  narrow?: boolean;
   onDeleted: () => void;
   children?: ReactNode;
 }) {
@@ -210,9 +213,21 @@ export function MemoryArticle({
           />
         ) : (
           <>
-            <h1 className={headTitle(memory.name)}>{memory.name}</h1>
+            <h1
+              className={
+                narrow
+                  ? 'text-2xl leading-tight font-extrabold font-wider break-words'
+                  : headTitle(memory.name)
+              }
+            >
+              {memory.name}
+            </h1>
             {lead && lead !== memory.name && (
-              <p className="max-w-[26em] text-xl leading-snug font-medium break-words">{lead}</p>
+              <p
+                className={`max-w-[26em] leading-snug font-medium break-words ${narrow ? 'text-lg' : 'text-xl'}`}
+              >
+                {lead}
+              </p>
             )}
             <div className="mt-auto flex flex-wrap gap-x-14 gap-y-5 pt-6">
               {(authorName || savedAt) && (

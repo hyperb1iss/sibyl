@@ -53,6 +53,13 @@ export interface TeamActivityItem {
   href: string;
 }
 
+/** How much one project had in the window, listed in `recent` or not. */
+export interface TeamActivityProjectTotal {
+  /** Null for what belongs to no project. */
+  project_id: string | null;
+  events: number;
+}
+
 export interface TeamActivityRange {
   since: string;
   until: string;
@@ -69,8 +76,13 @@ export interface TeamActivityResponse {
   actor_id: string | null;
   /** Every member, zero activity included, sorted by activity. */
   people: TeamActivityPerson[];
-  /** Newest first, at most 100 items, one member's when `actor_id` is set. */
+  /**
+   * Newest first, one member's when `actor_id` is set. The newest 100, or the
+   * newest `per_project` of every project.
+   */
   recent: TeamActivityItem[];
+  /** One member's too, when `actor_id` is set. */
+  project_totals: TeamActivityProjectTotal[];
   truncated: boolean;
 }
 
@@ -78,8 +90,10 @@ export interface TeamActivityParams {
   window: TeamActivityWindow;
   /** Activity in any of these projects. Omit for every project the viewer can read. */
   project_ids?: string[];
-  /** Narrow `recent` to one member; `people` still lists everyone. */
+  /** Narrow `recent` and `project_totals` to one member; `people` still lists everyone. */
   actor_id?: string;
+  /** List this many of every project's events, not the newest overall. */
+  per_project?: number;
 }
 
 export const activityApi = {
@@ -87,6 +101,7 @@ export const activityApi = {
     const query = new URLSearchParams({ window: params.window });
     for (const projectId of params.project_ids ?? []) query.append('project_id', projectId);
     if (params.actor_id) query.set('actor_id', params.actor_id);
+    if (params.per_project) query.set('per_project', String(params.per_project));
     return fetchApi<TeamActivityResponse>(`/activity/team?${query.toString()}`, {
       signal: options?.signal,
     });

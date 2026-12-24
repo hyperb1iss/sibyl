@@ -32,6 +32,10 @@ describe('teamActivityParams', () => {
     expect(
       teamActivityParams({ window: '24h', projectIds: ['p2', 'p1', 'p2'], actorId: 'user_ada' })
     ).toEqual({ window: '24h', project_ids: ['p1', 'p2'], actor_id: 'user_ada' });
+    expect(teamActivityParams({ window: '24h', perProject: 40 })).toEqual({
+      window: '24h',
+      per_project: 40,
+    });
   });
 });
 

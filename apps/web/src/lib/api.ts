@@ -76,7 +76,6 @@ export type {
   AuthMeResponse,
   AuthProvider,
   AuthProvidersResponse,
-  OnboardingChecklist,
   OrgCreateRequest,
   OrgCreateResponse,
   OrgInvitation,

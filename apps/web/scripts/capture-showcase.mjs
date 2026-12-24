@@ -27,7 +27,8 @@ const CAPTURES = [
   {
     route: '/',
     output: 'docs/public/screenshots/web-dashboard.png',
-    readyText: 'your team, right now',
+    // The headings are there before the lanes are.
+    readySelector: '.stream-hex',
   },
   {
     route: '/projects',
@@ -375,6 +376,11 @@ async function waitForCaptureSurface(page, capture, forbiddenTerms) {
       .filter({ hasText: capture.project })
       .click();
     await page.getByRole('heading', { name: capture.project, exact: true }).waitFor({
+      state: 'visible',
+      timeout: 20_000,
+    });
+  } else if (capture.readySelector) {
+    await page.locator(capture.readySelector).first().waitFor({
       state: 'visible',
       timeout: 20_000,
     });

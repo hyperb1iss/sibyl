@@ -266,6 +266,7 @@ export function fixtureTeamActivity(
     actor_id: null,
     people: fixturePeople(now),
     recent: fixtureRecent(now),
+    project_totals: [],
     truncated: false,
     ...overrides,
   };

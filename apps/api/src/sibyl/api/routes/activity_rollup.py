@@ -9,6 +9,7 @@ web app shows it.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,7 @@ from uuid import UUID
 from sibyl.api.schemas.activity import (
     ActivityCounts,
     ActivityKind,
+    ActivityProjectTotal,
     ActivityWindow,
     ActivityWindowLabel,
     PrincipalKindLabel,
@@ -36,6 +38,8 @@ WINDOW_SPANS: Final[dict[str, timedelta]] = {
 }
 DEFAULT_WINDOW: Final = "7d"
 RECENT_LIMIT: Final = 100
+# A caller that asks for the newest few of every project gets no more than this.
+PER_PROJECT_RECENT_LIMIT: Final = 1000
 
 # Rows the server derives rather than rows a person authored. Counting them
 # would credit the projection pipeline's output to whoever wrote the source,
@@ -386,6 +390,21 @@ def capture_event(
     )
 
 
+def newest_per_project(ordered: Iterable[ActivityEvent], each: int) -> list[ActivityEvent]:
+    """The first ``each`` events of every project, in the order given.
+
+    One busy project fills a plain newest-first list, and hides that anything
+    else moved. Events outside every project count as one more project.
+    """
+    listed: Counter[str | None] = Counter()
+    kept: list[ActivityEvent] = []
+    for item in ordered:
+        listed[item.project_id] += 1
+        if listed[item.project_id] <= each:
+            kept.append(item)
+    return kept
+
+
 def summarize(
     events: Iterable[ActivityEvent],
     *,
@@ -394,13 +413,15 @@ def summarize(
     project_ids: Sequence[str] | None = None,
     project_names: Mapping[str, str] | None = None,
     actor_filter: str | None = None,
-    recent_limit: int = RECENT_LIMIT,
+    per_project: int | None = None,
 ) -> TeamActivityResponse:
     """Every member with their counts, and the newest events across everyone.
 
-    ``actor_filter`` narrows ``recent`` to one member without touching the
-    counts. ``project_names`` must hold only projects the caller can read; an
-    event in any other project carries no name.
+    ``actor_filter`` narrows ``recent`` and ``project_totals`` to one member
+    without touching the counts. ``per_project`` lists that many of each
+    project's events instead of the newest overall. ``project_names`` must
+    hold only projects the caller can read; an event in any other project
+    carries no name.
     """
     counts: dict[str, dict[str, int]] = {user_id: {} for user_id in members}
     last_active: dict[str, datetime] = {}
@@ -440,6 +461,15 @@ def summarize(
     if actor_filter is not None:
         ordered = [item for item in ordered if item.actor_id == actor_key]
     ordered.sort(key=lambda item: (item.at, item.kind, item.id), reverse=True)
+    totals = Counter(item.project_id for item in ordered)
+    if per_project is None:
+        listed = ordered[:RECENT_LIMIT]
+    else:
+        listed = newest_per_project(ordered, per_project)
+        if len(listed) > PER_PROJECT_RECENT_LIMIT:
+            # Each lists fewer, so that the project that moved longest ago stays.
+            each = max(1, PER_PROJECT_RECENT_LIMIT // len(totals))
+            listed = newest_per_project(ordered, each)[:PER_PROJECT_RECENT_LIMIT]
     names = project_names or {}
     requested = list(project_ids) if project_ids else None
     return TeamActivityResponse(
@@ -463,7 +493,11 @@ def summarize(
                 at=item.at,
                 href=item.href,
             )
-            for item in ordered[:recent_limit]
+            for item in listed
         ],
-        truncated=len(ordered) > recent_limit,
+        project_totals=[
+            ActivityProjectTotal(project_id=project_id, events=count)
+            for project_id, count in totals.most_common()
+        ],
+        truncated=len(ordered) > len(listed),
     )

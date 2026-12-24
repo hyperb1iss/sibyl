@@ -130,7 +130,7 @@ models and backups. [The Web App](docs/guide/web-app.md) shows you around.
 <table>
   <tr>
     <td align="center">
-      <img src="docs/public/screenshots/web-dashboard.png" alt="The home page: each project as a hexagon" width="400"><br>
+      <img src="docs/public/screenshots/web-dashboard.png" alt="The home page: what is going on in each project and conversation" width="400"><br>
       <sub>Home</sub>
     </td>
     <td align="center">

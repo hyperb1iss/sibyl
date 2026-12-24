@@ -42,7 +42,6 @@ export {
   useDeleteOrg,
   useDeleteOrgInvitation,
   useMe,
-  useOnboardingProgress,
   useOrgInvitations,
   useOrgMembers,
   useOrgs,

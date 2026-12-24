@@ -152,9 +152,11 @@ export const queryKeys = {
     all: ['net'] as const,
     channels: ['net', 'channels'] as const,
     /** A null channel is the whole organization; a null thread, the whole channel. */
-    feed: (channel: string | null, thread: string | null) =>
-      ['net', 'feed', channel, thread] as const,
+    feed: (channel: string | null, thread: string | null, limit?: number) =>
+      ['net', 'feed', channel, thread, ...(limit ? [limit] : [])] as const,
     threads: (channel: string) => ['net', 'threads', channel] as const,
+    /** Apart from `threads`, because a message never moves the start of one. */
+    threadStarts: (channel: string) => ['net', 'thread-starts', channel] as const,
     presence: ['net', 'presence'] as const,
     directory: ['net', 'directory'] as const,
   },
