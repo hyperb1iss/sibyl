@@ -12,27 +12,6 @@ GRAPH_RESOLUTION_DETAIL = "detail"
 
 
 @dataclass
-class ClusterSummary:
-    """Lightweight cluster summary for visualization.
-
-    Attributes:
-        id: Cluster identifier.
-        member_count: Number of entities in cluster.
-        dominant_type: Most common entity type.
-        type_distribution: Entity type -> count mapping.
-        member_ids: List of member entity IDs.
-        level: Hierarchy level (0 = finest).
-    """
-
-    id: str
-    member_count: int
-    dominant_type: str
-    type_distribution: dict[str, int]
-    member_ids: list[str]
-    level: int = 0
-
-
-@dataclass
 class OverviewLevel:
     """The domain map: one aggregate bubble per large community plus the
     edges between them. Carried inside a detail response so a client that

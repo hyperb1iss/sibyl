@@ -10,7 +10,6 @@ from types import ModuleType
 
 import sibyl_core.services.graph_communities as community_api
 from sibyl_core.services import (
-    graph_community_clusters,
     graph_community_detection,
     graph_community_hierarchy,
     graph_community_managers,
@@ -21,11 +20,6 @@ from sibyl_core.services import (
 )
 
 PUBLIC_EXPORTS = [
-    "CLUSTER_CACHE",
-    "CLUSTER_CACHE_TTL",
-    "CLUSTER_DETAIL_MAX_EDGES",
-    "CLUSTER_DETAIL_MAX_NODES",
-    "CLUSTER_SUMMARY_MEMBER_SAMPLE",
     "DETECTION_MAX_ENTITIES",
     "DETECTION_MAX_RELATIONSHIPS",
     "GRAPH_LOD_CACHE",
@@ -39,7 +33,6 @@ PUBLIC_EXPORTS = [
     "HIERARCHICAL_CACHE_TTL",
     "OVERVIEW_MAX_CLUSTERS",
     "OVERVIEW_NODE_THRESHOLD",
-    "ClusterSummary",
     "CommunityConfig",
     "DetectedCommunity",
     "GraphSnapshot",
@@ -47,15 +40,12 @@ PUBLIC_EXPORTS = [
     "detect_communities",
     "detect_communities_louvain",
     "export_to_networkx",
-    "get_cluster_nodes",
-    "get_clusters_for_visualization",
     "get_hierarchical_graph",
     "link_hierarchy",
     "partition_to_communities",
 ]
 
 MODULES: dict[str, ModuleType] = {
-    "graph_community_clusters": graph_community_clusters,
     "graph_community_detection": graph_community_detection,
     "graph_community_hierarchy": graph_community_hierarchy,
     "graph_community_managers": graph_community_managers,
@@ -66,13 +56,6 @@ MODULES: dict[str, ModuleType] = {
 }
 
 ALLOWED_IMPORTS = {
-    "graph_community_clusters": {
-        "graph_community_detection",
-        "graph_community_managers",
-        "graph_community_models",
-        "graph_community_selection",
-        "graph_community_snapshot",
-    },
     "graph_community_detection": {
         "graph_community_managers",
         "graph_community_models",
@@ -101,11 +84,6 @@ ALLOWED_IMPORTS = {
 }
 
 PUBLIC_OWNERS = {
-    "CLUSTER_CACHE": graph_community_clusters,
-    "CLUSTER_CACHE_TTL": graph_community_clusters,
-    "CLUSTER_DETAIL_MAX_EDGES": graph_community_selection,
-    "CLUSTER_DETAIL_MAX_NODES": graph_community_selection,
-    "CLUSTER_SUMMARY_MEMBER_SAMPLE": graph_community_selection,
     "DETECTION_MAX_ENTITIES": graph_community_selection,
     "DETECTION_MAX_RELATIONSHIPS": graph_community_selection,
     "GRAPH_LOD_CACHE": graph_community_hierarchy,
@@ -119,7 +97,6 @@ PUBLIC_OWNERS = {
     "HIERARCHICAL_CACHE_TTL": graph_community_hierarchy,
     "OVERVIEW_MAX_CLUSTERS": graph_community_selection,
     "OVERVIEW_NODE_THRESHOLD": graph_community_selection,
-    "ClusterSummary": graph_community_models,
     "CommunityConfig": graph_community_models,
     "DetectedCommunity": graph_community_models,
     "GraphSnapshot": graph_community_models,
@@ -127,8 +104,6 @@ PUBLIC_OWNERS = {
     "detect_communities": graph_community_detection,
     "detect_communities_louvain": graph_community_detection,
     "export_to_networkx": graph_community_detection,
-    "get_cluster_nodes": graph_community_clusters,
-    "get_clusters_for_visualization": graph_community_clusters,
     "get_hierarchical_graph": graph_community_hierarchy,
     "link_hierarchy": graph_community_detection,
     "partition_to_communities": graph_community_detection,
@@ -163,7 +138,6 @@ def test_public_facade_has_an_explicit_ordered_contract() -> None:
 def test_private_helpers_are_not_facade_patch_seams() -> None:
     private_owners = {
         "_build_cluster_detail_graph_from_snapshot": graph_community_selection,
-        "_create_type_based_clusters": graph_community_clusters,
         "_entity_manager_factory": graph_community_managers,
         "_get_graph_snapshot": graph_community_snapshot,
         "_list_all_entities": graph_community_managers,

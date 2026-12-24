@@ -35,7 +35,7 @@ from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.config import settings
 from sibyl_core.models.entities import Entity, EntityType
-from sibyl_core.services import content_client, graph_community_clusters
+from sibyl_core.services import content_client
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, normalize_records
 from sibyl_core.services.graph_client import prepare_graph_schema
 from sibyl_core.services.surreal_content import list_principal_raw_memory_digests
@@ -192,22 +192,6 @@ async def test_denormalized_field_backfill_scans_the_organization(graph, monkeyp
         )
     )
     assert rows == [{"project_id": "project-backfill"}]
-
-
-async def test_type_clusters_sample_members_on_the_native_path(graph) -> None:
-    older = await _create_entity(graph, entity_type=EntityType.PATTERN, name="older")
-    newer = await _create_entity(graph, entity_type=EntityType.PATTERN, name="newer")
-    await graph.client.execute_query(
-        "UPDATE entity SET updated_at = time::now() - 1h WHERE uuid = $uuid;", uuid=older
-    )
-
-    clusters = await graph_community_clusters._native_type_based_clusters(
-        graph.client, graph.group_id
-    )
-
-    assert clusters is not None
-    by_type = {cluster.dominant_type: cluster for cluster in clusters}
-    assert by_type[EntityType.PATTERN.value].member_ids == [newer, older]
 
 
 # SurrealDB's write planner (3.2.4, 3.2.5 and 3.3.0) can serve an UPDATE,

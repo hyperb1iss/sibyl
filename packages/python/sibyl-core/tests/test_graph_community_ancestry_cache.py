@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services import graph_community_clusters as clusters
 from sibyl_core.services import graph_community_hierarchy as hierarchy
 from sibyl_core.services.graph_community_models import GraphSnapshot
 from sibyl_core.services.graph_community_snapshot import _snapshot_fingerprint
@@ -40,15 +39,12 @@ def test_snapshot_fingerprint_ignores_order_but_tracks_content() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("surface", ["clusters", "hierarchy"])
 @pytest.mark.parametrize("networkx_available", [True, False])
 async def test_derived_cache_reuses_only_current_visible_input(
-    monkeypatch, surface, networkx_available
+    monkeypatch, networkx_available
 ) -> None:
-    clusters.CLUSTER_CACHE.clear()
     hierarchy.GRAPH_LOD_CACHE.clear()
     hierarchy.HIERARCHICAL_CACHE.clear()
-    module = clusters if surface == "clusters" else hierarchy
     initial = snapshot()
     replacement = GraphSnapshot(
         [initial.entities[0].model_copy(update={"name": "replacement"}), initial.entities[1]],
@@ -61,31 +57,23 @@ async def test_derived_cache_reuses_only_current_visible_input(
     convert = Mock(return_value=object())
     if not networkx_available:
         convert.side_effect = ImportError("NetworkX is optional")
-    monkeypatch.setattr(module, "_get_visible_graph_snapshot", visible)
-    monkeypatch.setattr(module, "_detect_communities_from_graph", detect)
-    monkeypatch.setattr(module, "_snapshot_to_networkx", convert)
-    call = (
-        clusters.get_clusters_for_visualization
-        if surface == "clusters"
-        else hierarchy.get_hierarchical_graph
-    )
+    monkeypatch.setattr(hierarchy, "_get_visible_graph_snapshot", visible)
+    monkeypatch.setattr(hierarchy, "_detect_communities_from_graph", detect)
+    monkeypatch.setattr(hierarchy, "_snapshot_to_networkx", convert)
+    call = hierarchy.get_hierarchical_graph
     first = await call(object(), "org-cache")
     assert await call(object(), "org-cache") is first
     assert convert.call_count == 1
     assert detect.call_count == (1 if networkx_available else 0)
     updated = await call(object(), "org-cache")
     assert updated is not first
-    if surface == "hierarchy":
-        assert next(node for node in updated.nodes if node["id"] == "one")["name"] == "replacement"
+    assert next(node for node in updated.nodes if node["id"] == "one")["name"] == "replacement"
     assert convert.call_count == 2
     assert detect.call_count == (2 if networkx_available else 0)
     retired = await call(object(), "org-cache")
     assert convert.call_count == 3
     assert detect.call_count == (3 if networkx_available else 0)
-    if surface == "clusters":
-        assert retired == []
-    else:
-        assert not retired.nodes
-        assert not retired.edges
-        assert retired.total_nodes == 0
+    assert not retired.nodes
+    assert not retired.edges
+    assert retired.total_nodes == 0
     assert visible.await_count == 4

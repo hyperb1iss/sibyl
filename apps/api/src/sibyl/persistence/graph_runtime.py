@@ -862,52 +862,6 @@ class GraphQueryAdapter:
             limit=limit,
         )
 
-    async def get_clusters_for_visualization(
-        self,
-        *,
-        force_refresh: bool = False,
-        principal_id: str | None = None,
-        accessible_projects: set[str] | None = None,
-        allowed_memory_scope_keys: set[str] | None = None,
-        accessible_teams: set[str] | None = None,
-        accessible_delegations: set[str] | None = None,
-    ) -> list[Any]:
-        from sibyl_core.services.graph_communities import get_clusters_for_visualization
-
-        return await get_clusters_for_visualization(
-            self._client,
-            self._group_id,
-            force_refresh=force_refresh,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        )
-
-    async def get_cluster_nodes(
-        self,
-        cluster_id: str,
-        *,
-        principal_id: str | None = None,
-        accessible_projects: set[str] | None = None,
-        allowed_memory_scope_keys: set[str] | None = None,
-        accessible_teams: set[str] | None = None,
-        accessible_delegations: set[str] | None = None,
-    ) -> dict[str, Any]:
-        from sibyl_core.services.graph_communities import get_cluster_nodes
-
-        return await get_cluster_nodes(
-            self._client,
-            self._group_id,
-            cluster_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        )
-
     async def get_hierarchical_graph(
         self,
         *,

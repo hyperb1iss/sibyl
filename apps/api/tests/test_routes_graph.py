@@ -310,45 +310,6 @@ class TestGraphRoutes:
         )
 
     @pytest.mark.asyncio
-    async def test_get_clusters_uses_runtime_client(self) -> None:
-        runtime = SimpleNamespace(client=object())
-        with (
-            patch(
-                "sibyl.api.routes.graph.get_entity_graph_runtime",
-                AsyncMock(return_value=runtime),
-            ),
-            patch(
-                "sibyl.api.routes.graph.get_clusters_for_visualization",
-                AsyncMock(
-                    return_value=[
-                        SimpleNamespace(
-                            id="cluster-1",
-                            member_count=3,
-                            dominant_type="task",
-                            type_distribution={"task": 3},
-                            level=0,
-                        )
-                    ]
-                ),
-            ) as get_clusters,
-            _accessible_projects(),
-        ):
-            result = await graph_routes.get_clusters(org=_org(), ctx=_ctx(), refresh=True)
-
-        assert result["total_nodes"] == 3
-        assert result["total_clusters"] == 1
-        get_clusters.assert_awaited_once_with(
-            runtime.client,
-            str(_org().id),
-            force_refresh=True,
-            principal_id=str(_ctx().user.id),
-            accessible_projects=set(),
-            allowed_memory_scope_keys=None,
-            accessible_teams=set(),
-            accessible_delegations=set(),
-        )
-
-    @pytest.mark.asyncio
     async def test_get_full_graph_uses_entity_graph_runtime(self) -> None:
         runtime = SimpleNamespace(
             entity_manager=SimpleNamespace(
@@ -673,21 +634,13 @@ class TestGraphRoutes:
         assert [node.id for node in nodes] == ["episode_shared"]
 
     @pytest.mark.asyncio
-    async def test_cluster_routes_authorize_as_the_reader(self) -> None:
-        """The cluster funnels return an entity's description, not just its id."""
+    async def test_the_hierarchical_route_authorizes_as_the_reader(self) -> None:
+        """The hierarchy returns an entity's description, not just its id."""
         runtime = SimpleNamespace(client=object())
-        adapter_calls: dict[str, dict] = {}
-
-        async def _clusters(_client, group_id, **kwargs):
-            adapter_calls["clusters"] = kwargs
-            return []
-
-        async def _nodes(_client, group_id, cluster_id, **kwargs):
-            adapter_calls["nodes"] = kwargs
-            return {"nodes": [], "edges": []}
+        reads: list[dict] = []
 
         async def _hierarchical(_client, group_id, **kwargs):
-            adapter_calls["hierarchical"] = kwargs
+            reads.append({key: kwargs[key] for key in ("principal_id", "accessible_projects")})
             return SimpleNamespace(
                 nodes=[],
                 edges=[],
@@ -707,13 +660,9 @@ class TestGraphRoutes:
                 "sibyl.api.routes.graph.get_entity_graph_runtime",
                 AsyncMock(return_value=runtime),
             ),
-            patch("sibyl.api.routes.graph.get_clusters_for_visualization", _clusters),
-            patch("sibyl.api.routes.graph.get_cluster_nodes", _nodes),
             patch("sibyl.api.routes.graph.get_hierarchical_graph", _hierarchical),
             _accessible_projects("proj-1"),
         ):
-            await graph_routes.get_clusters(org=_org(), ctx=_ctx(), refresh=False)
-            await graph_routes.get_cluster_detail("cluster-1", org=_org(), ctx=_ctx())
             await graph_routes.get_hierarchical_graph_data(
                 org=_org(),
                 ctx=_ctx(),
@@ -726,9 +675,7 @@ class TestGraphRoutes:
             )
 
         reader = str(_ctx().user.id)
-        for surface in ("clusters", "nodes", "hierarchical"):
-            assert adapter_calls[surface]["principal_id"] == reader, surface
-            assert adapter_calls[surface]["accessible_projects"] == {"proj-1"}, surface
+        assert reads == [{"principal_id": reader, "accessible_projects": {"proj-1"}}]
 
     @pytest.mark.asyncio
     async def test_edges_drop_an_edge_naming_a_private_endpoint(self) -> None:
