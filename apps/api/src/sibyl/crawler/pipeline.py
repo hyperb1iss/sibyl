@@ -44,6 +44,7 @@ from sibyl.persistence.content_runtime import (
     save_crawled_document_record,
     save_document_chunks,
 )
+from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.sources import SourceType
 
@@ -314,7 +315,7 @@ class IngestionPipeline:
                 },
             )
 
-            entity_id = await self._entity_manager.create_direct(entity)
+            entity_id = await self._entity_manager.create_direct(entity, generate_embedding=False)
             log.debug("Created guidance entity", entity_id=entity_id, name=file_name)
             return entity_id
 
@@ -448,10 +449,13 @@ class IngestionPipeline:
                     ) = await self._embedder.embed_chunks_with_metadata(chunks)
                     stats.embeddings_generated += len(embeddings)
                 except Exception as e:
+                    # A stamp without a vector is what the embedding sweep
+                    # looks for once the provider answers again.
+                    embedding_metadata, _ = await self._embedder.chunk_embedding_metadata()
                     log.warning(
                         "Failed to generate embeddings",
                         url=document.url,
-                        error=str(e),
+                        **provider_error_fields(e),
                     )
 
             # Store chunks
@@ -470,11 +474,7 @@ class IngestionPipeline:
                     heading_path=chunk.heading_path,
                     language=chunk.language,
                     embedding=embeddings[i] if embeddings and i < len(embeddings) else None,
-                    embedding_metadata=(
-                        dict(embedding_metadata)
-                        if embedding_metadata and embeddings and i < len(embeddings)
-                        else None
-                    ),
+                    embedding_metadata=(dict(embedding_metadata) if embedding_metadata else None),
                     is_complete=True,
                     has_entities=False,
                     entity_ids=[],

@@ -2,13 +2,15 @@
 
 import json
 import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import wraps
 from typing import Any
 
 import structlog
 
 from sibyl_core.errors import EntityNotFoundError, InvalidTransitionError
-from sibyl_core.models.entities import EntityType, Relationship, RelationshipType
+from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.tasks import EpicStatus, Task, TaskStatus
 from sibyl_core.tasks.completion import completion_updates
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
@@ -39,12 +41,68 @@ def _task_metadata(value: object) -> dict[str, Any]:
     return metadata
 
 
+def _after_save[**ArgsT, ResultT](
+    follow_up: Callable[ArgsT, Awaitable[ResultT]],
+) -> Callable[ArgsT, Awaitable[ResultT | None]]:
+    """Log a failed follow-up instead of raising it.
+
+    The task is already saved when these run, so an error would tell the
+    caller to repeat a write that landed.
+    """
+
+    @wraps(follow_up)
+    async def best_effort(*args: ArgsT.args, **kwargs: ArgsT.kwargs) -> ResultT | None:
+        try:
+            return await follow_up(*args, **kwargs)
+        except Exception as exc:
+            log.warning(
+                "task_follow_up_failed", step=getattr(follow_up, "__name__", None), error=str(exc)
+            )
+            return None
+
+    return best_effort
+
+
+@_after_save
+async def start_planned_epic(
+    entity_manager: Any, task_id: str, epic_id: str | None, task_status: str
+) -> Entity | None:
+    """Start an epic that is still in planning, once one of its tasks moves forward.
+
+    Returns:
+        The started epic, or None when it was not started
+    """
+    if not epic_id or task_status not in FORWARD_PROGRESS_STATUSES:
+        return None
+    try:
+        epic = await entity_manager.get(epic_id)
+    except (EntityNotFoundError, KeyError):
+        log.warning(
+            "Epic referenced by task no longer exists; skipping auto-start",
+            epic_id=epic_id,
+            task_id=task_id,
+        )
+        return None
+    if epic.metadata.get("status", "planning") != "planning":
+        return None
+
+    started = await entity_manager.update(
+        epic_id,
+        {"status": EpicStatus.IN_PROGRESS, "started_at": datetime.now(UTC)},
+    )
+    log.info("Epic auto-started", epic_id=epic_id, task_id=task_id, task_status=str(task_status))
+    return started
+
+
 # =============================================================================
 # State Machine Definition
 # =============================================================================
 
 # All statuses except ARCHIVED (which is terminal)
 ALL_STATUSES = {s for s in TaskStatus if s != TaskStatus.ARCHIVED}
+
+# Work has begun on a task in one of these, blocked included
+FORWARD_PROGRESS_STATUSES = frozenset({TaskStatus.DOING, TaskStatus.REVIEW, TaskStatus.BLOCKED})
 
 
 def is_valid_transition(from_status: TaskStatus, to_status: TaskStatus) -> bool:
@@ -233,7 +291,7 @@ class TaskWorkflowEngine:
     async def start_task(
         self,
         task_id: str,
-        assignee: str,
+        assignee: str | None = None,
         *,
         expected_revision: int | None = None,
     ) -> Task:
@@ -241,7 +299,8 @@ class TaskWorkflowEngine:
 
         Args:
             task_id: Task UUID
-            assignee: User starting the task
+            assignee: Name to add to the task's assignees. A task already
+                assigned to ``@ada`` is not assigned to ``ada`` as well.
 
         Returns:
             Updated task
@@ -264,8 +323,8 @@ class TaskWorkflowEngine:
             "started_at": datetime.now(UTC),
         }
 
-        # Add assignee if not already assigned
-        if assignee not in task.assignees:
+        assigned = {name.removeprefix("@") for name in task.assignees} | {*task.assignees}
+        if assignee and assignee not in assigned:
             updates["assignees"] = [*task.assignees, assignee]
 
         # Auto-suggest branch name if not set
@@ -289,9 +348,9 @@ class TaskWorkflowEngine:
             await self.update_project_activity(task.project_id)
 
         # Auto-start epic if still in planning
-        epic_started = await self._maybe_start_epic(updated_task)
-        if epic_started:
-            log.info("Epic auto-started", epic_id=task.epic_id, task_id=task_id)
+        await start_planned_epic(
+            self._entity_manager, task_id, updated_task.epic_id, updated_task.status
+        )
 
         log.info("Task started successfully", task_id=task_id, branch=updated_task.branch_name)
         return updated_task
@@ -347,9 +406,9 @@ class TaskWorkflowEngine:
             await self.update_project_activity(task.project_id)
 
         # Auto-start epic if still in planning
-        epic_started = await self._maybe_start_epic(updated_task)
-        if epic_started:
-            log.info("Epic auto-started", epic_id=task.epic_id, task_id=task_id)
+        await start_planned_epic(
+            self._entity_manager, task_id, updated_task.epic_id, updated_task.status
+        )
 
         log.info("Task submitted for review", task_id=task_id, commits=len(commit_shas))
         return updated_task
@@ -479,9 +538,9 @@ class TaskWorkflowEngine:
             await self.update_project_activity(task.project_id)
 
         # Auto-start epic if still in planning (blocked = still working on it)
-        epic_started = await self._maybe_start_epic(updated_task)
-        if epic_started:
-            log.info("Epic auto-started", epic_id=task.epic_id, task_id=task_id)
+        await start_planned_epic(
+            self._entity_manager, task_id, updated_task.epic_id, updated_task.status
+        )
 
         log.info("Task blocked", task_id=task_id, blocker=blocker_description)
         return updated_task
@@ -674,6 +733,7 @@ class TaskWorkflowEngine:
             for rel in task_relationships
         ]
 
+    @_after_save
     async def update_project_activity(self, project_id: str) -> None:
         """Update project's last_activity_at timestamp.
 
@@ -734,61 +794,8 @@ class TaskWorkflowEngine:
         except Exception:
             log.warning("Project progress update failed", project_id=project_id, exc_info=True)
 
-    async def _maybe_start_epic(self, task: Task) -> bool:
-        """Auto-start epic if a task moves to a forward-progress state.
-
-        Epics should transition from 'planning' to 'in_progress' when any
-        task starts active work (doing, review, blocked).
-
-        Args:
-            task: The task that just transitioned to a forward-progress state
-
-        Returns:
-            True if epic was auto-started, False otherwise
-        """
-        epic_id = task.epic_id
-        if not epic_id:
-            return False
-
-        # Only trigger on forward-progress states
-        forward_progress_states = {TaskStatus.DOING, TaskStatus.REVIEW, TaskStatus.BLOCKED}
-        if task.status not in forward_progress_states:
-            return False
-
-        log.debug("Checking epic auto-start", epic_id=epic_id, task_id=task.id)
-
-        try:
-            epic = await self._entity_manager.get(epic_id)
-        except (EntityNotFoundError, KeyError):
-            log.warning(
-                "Epic referenced by task no longer exists; skipping auto-start",
-                epic_id=epic_id,
-                task_id=task.id,
-            )
-            return False
-        current_status = epic.metadata.get("status", "planning")
-
-        # Only auto-start if epic is in planning
-        if current_status != "planning":
-            return False
-
-        log.info(
-            "Auto-starting epic - task in progress",
-            epic_id=epic_id,
-            task_id=task.id,
-            task_status=task.status.value,
-        )
-
-        await self._entity_manager.update(
-            epic_id,
-            {
-                "status": EpicStatus.IN_PROGRESS,
-                "started_at": datetime.now(UTC),
-            },
-        )
-        return True
-
-    async def _maybe_complete_epic(self, task: Task) -> bool:
+    @_after_save
+    async def _maybe_complete_epic(self, task: Task) -> bool | None:
         """Auto-complete epic if all its tasks are done.
 
         Epics are organizational containers - they auto-complete when all
@@ -798,7 +805,7 @@ class TaskWorkflowEngine:
             task: The task that was just completed/archived
 
         Returns:
-            True if epic was auto-completed, False otherwise
+            True if epic was auto-completed, False if not, None if it could not be tried
         """
         epic_id = task.epic_id
         if not epic_id:
@@ -865,8 +872,7 @@ class TaskWorkflowEngine:
         Returns:
             Generated branch name
         """
-        # Use first 8 chars of task ID
-        task_num = task.id[:8]
+        task_num = task.id.removeprefix("task_")[:8]
 
         # Slugify title
         slug = task.title.lower()

@@ -159,7 +159,6 @@ class ClientGraphMixin:
         types: list[str] | None = None,
         entity_id: str | None = None,
         relationship_types: list[str] | None = None,
-        depth: int = 1,
         language: str | None = None,
         category: str | None = None,
         project: str | None = None,
@@ -176,7 +175,7 @@ class ClientGraphMixin:
         replay_pending: bool = True,
     ) -> dict[str, Any]:
         """Explore and traverse the knowledge graph."""
-        data: dict[str, Any] = {"mode": mode, "limit": limit, "offset": offset, "depth": depth}
+        data: dict[str, Any] = {"mode": mode, "limit": limit, "offset": offset}
         if types:
             data["types"] = types
         if entity_id:

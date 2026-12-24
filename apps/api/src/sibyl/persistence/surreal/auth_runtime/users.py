@@ -403,6 +403,38 @@ async def update_auth_user(
         return _auth_user_namespace(written)
 
 
+async def merge_user_preferences(
+    *,
+    user_id: UUID,
+    preferences: SurrealRecord,
+    organization_id: UUID | None,
+) -> SurrealRecord:
+    """Merge the given keys into the stored preferences, and return all of them.
+
+    The database does the merge, and no other column is written: pages save
+    preferences in the background, so a save often overlaps another one.
+    """
+    async with _auth_client_scope() as client:
+        written = await _SurrealRepository(client).select_one(
+            "UPDATE users MERGE { preferences: $preferences, updated_at: time::now() } "
+            "WHERE uuid = $user_id RETURN preferences;",
+            user_id=str(user_id),
+            preferences=preferences,
+        )
+        if written is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        await _log_audit_event(
+            client,
+            action="user.update_profile",
+            user_id=user_id,
+            organization_id=organization_id,
+            request=None,
+            details={"fields": ["preferences"]},
+        )
+        merged = written.get("preferences")
+        return dict(merged) if isinstance(merged, dict) else {}
+
+
 async def patch_auth_user(
     *,
     user_id: UUID,
@@ -442,12 +474,6 @@ async def patch_auth_user(
             timezone = updates["timezone"]
             updated["timezone"] = str(timezone).strip() or "UTC" if timezone is not None else "UTC"
             changes.append("timezone")
-        if "preferences" in updates:
-            preferences = updates["preferences"]
-            if not isinstance(preferences, dict):
-                raise HTTPException(status_code=400, detail="Preferences must be an object")
-            updated["preferences"] = dict(preferences)
-            changes.append("preferences")
         if not changes:
             raise HTTPException(status_code=400, detail="No fields to update")
 

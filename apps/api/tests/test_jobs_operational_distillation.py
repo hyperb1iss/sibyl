@@ -84,12 +84,11 @@ async def test_distillation_writes_current_notes_and_removes_stale_kind(
         delete=AsyncMock(side_effect=lambda entity_id: entity_id.endswith("irrelevant")),
     )
     runtime = SimpleNamespace(entity_manager=entity_manager)
+    provider = object()
+    bind = AsyncMock(return_value=runtime)
     monkeypatch.setattr(operational_distillation, "entity_lock", _acquired_lock)
-    monkeypatch.setattr(
-        operational_distillation,
-        "get_surreal_graph_runtime",
-        AsyncMock(return_value=runtime),
-    )
+    monkeypatch.setattr(operational_distillation, "get_surreal_graph_runtime", bind)
+    monkeypatch.setattr(operational_distillation, "configured_embedding_provider", lambda: provider)
     monkeypatch.setattr(
         operational_distillation,
         "operational_note_distiller",
@@ -105,6 +104,9 @@ async def test_distillation_writes_current_notes_and_removes_stale_kind(
         max_tokens=512,
     )
 
+    # The notes are written with their vectors, which takes a provider.
+    bind.assert_awaited_once_with("org-1", embedding_provider=provider)
+    assert entity_manager.create_direct_bulk.await_args.kwargs == {"generate_embeddings": True}
     assert result["status"] == "complete"
     assert result["provider"] == "openai"
     assert result["model"] == "gpt-5.4-nano"

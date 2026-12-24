@@ -31,6 +31,7 @@ from sibyl.api.schemas import (
     RAGSearchResponse,
     SourcePagesResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     get_auth_context,
@@ -38,7 +39,7 @@ from sibyl.auth.dependencies import (
     require_unbound_credential,
 )
 from sibyl.auth.errors import NoOrgContextError
-from sibyl.crawler.embedder import embed_query_with_metadata
+from sibyl.crawler.embedder import embed_query_with_metadata, get_embedding_service
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.persistence.content_runtime import (
     get_content_read_session,
@@ -57,8 +58,33 @@ from sibyl_core.auth.memory_policy import (
     memory_row_project_id,
     private_scope_granted_for,
 )
+from sibyl_core.embeddings.provenance import provider_error_fields
 
 log = structlog.get_logger()
+
+
+async def _query_embedding(query: str) -> tuple[list[float], dict[str, str | int]] | None:
+    """The query's vector and its space, or None when the provider gives no vector."""
+    try:
+        return await embed_query_with_metadata(query)
+    except Exception as exc:
+        log.warning("rag_query_embedding_failed", **provider_error_fields(exc))
+        return None
+
+
+async def _required_query_embedding(query: str) -> tuple[list[float], dict[str, str | int]]:
+    """The query's vector, for a search that has nothing else to go on."""
+    embedded = await _query_embedding(query)
+    if embedded is None:
+        space, _ = await get_embedding_service().chunk_embedding_metadata()
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"The embedding provider ({space['provider']}) gave no vector for this query, "
+                "so search by meaning is unavailable. Hybrid search still finds text by its words."
+            ),
+        )
+    return embedded
 
 
 async def get_entity_graph_runtime(group_id: str):
@@ -112,12 +138,7 @@ async def rag_search(
     if not auth.organization_id:
         raise NoOrgContextError("access this resource")
 
-    # Generate query embedding
-    try:
-        query_embedding, embedding_metadata = await embed_query_with_metadata(request.query)
-    except Exception as e:
-        log.exception("Failed to generate query embedding", error=str(e))
-        raise HTTPException(status_code=500, detail="Failed to generate query embedding") from e
+    query_embedding, embedding_metadata = await _required_query_embedding(request.query)
 
     async with get_content_read_session() as session:
         source_filter_name = None
@@ -222,12 +243,7 @@ async def search_code_examples(
     if not auth.organization_id:
         raise NoOrgContextError("access this resource")
 
-    # Generate query embedding
-    try:
-        query_embedding, embedding_metadata = await embed_query_with_metadata(request.query)
-    except Exception as e:
-        log.exception("Failed to generate query embedding", error=str(e))
-        raise HTTPException(status_code=500, detail="Failed to generate query embedding") from e
+    query_embedding, embedding_metadata = await _required_query_embedding(request.query)
 
     async with get_content_read_session() as session:
         if request.source_id:
@@ -478,12 +494,8 @@ async def hybrid_search(
     if not auth.organization_id:
         raise NoOrgContextError("access this resource")
 
-    # Generate query embedding
-    try:
-        query_embedding, embedding_metadata = await embed_query_with_metadata(request.query)
-    except Exception as e:
-        log.exception("Failed to generate query embedding", error=str(e))
-        raise HTTPException(status_code=500, detail="Failed to generate query embedding") from e
+    # The words alone still answer when the provider does not.
+    query_embedding, embedding_metadata = await _query_embedding(request.query) or (None, None)
 
     async with get_content_read_session() as session:
         source_filter_name = None
@@ -580,6 +592,7 @@ def _estimate_token_count(content: str) -> int:
             )
         ),
         Depends(require_unbound_credential("Changing documentation sources")),
+        Depends(readable_body),
     ],
 )
 async def update_document(

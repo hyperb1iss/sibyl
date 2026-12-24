@@ -24,7 +24,7 @@ import structlog
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from sibyl import config as config_module
-from sibyl.api.event_types import WSEvent
+from sibyl.api.event_types import WSEvent, client_payload
 from sibyl.auth.websocket import resolve_active_websocket_claims
 from sibyl.persistence.read_memo import invalidate_org_read_memos
 from sibyl_core.observability import telemetry_registry
@@ -197,6 +197,10 @@ class ConnectionManager:
     async def broadcast(self, event: str, data: dict[str, Any], org_id: str) -> None:
         """Queue an event for the clients in the same organization and return.
 
+        Every event passes here on its way to a browser, whether a route, a job
+        or another pod announced it, so here is where its data is cut down to
+        the fields the event may carry.
+
         Args:
             event: Event type name.
             data: Event payload.
@@ -210,7 +214,7 @@ class ConnectionManager:
 
         message = {
             "event": event,
-            "data": data,
+            "data": client_payload(event, data),
             "timestamp": datetime.now(UTC).isoformat(),
         }
 
@@ -377,6 +381,9 @@ async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str) -> N
     and each pod forwards them to local connections. Otherwise, broadcasts directly
     to local connections only.
 
+    The change it announces is already saved, so a failure to announce it is
+    logged and never raised.
+
     Args:
         event: Event type name.
         data: Event payload.
@@ -390,43 +397,18 @@ async def broadcast_event(event: str, data: dict[str, Any], *, org_id: str) -> N
         - ingest_progress: Ingestion progress update
         - ingest_complete: Ingestion finished
     """
-    if _pubsub_enabled:
-        # Multi-pod mode: publish to Redis, all pods receive and broadcast locally
-        from sibyl.api.pubsub import publish_event
+    try:
+        if _pubsub_enabled:
+            # Multi-pod mode: publish to Redis, all pods receive and broadcast locally
+            from sibyl.api.pubsub import publish_event
 
-        await publish_event(event, data, org_id=org_id)
-    else:
-        # Single-pod mode: broadcast directly to local connections
-        manager = get_manager()
-        await manager.broadcast(event, data, org_id=org_id)
-
-
-# An entity's own prose. A broadcast reaches connections that may not be
-# authorized for the row, so none of these may ride along with the notification.
-ENTITY_CONTENT_FIELDS = frozenset(
-    {"name", "title", "description", "content", "summary", "metadata"}
-)
-
-
-def entity_change_payload(entity_id: str, entity_type: str, **fields: Any) -> dict[str, Any]:
-    """Reduce an entity change to what a broadcast may carry.
-
-    A broadcast fans out to every connection in the organization, and a
-    connection is authenticated as an org, not as a reader, so there is no
-    identity here to run the scope rule against. Rather than reimplement
-    authorization for the fan-out, the channel stops carrying memory: clients
-    receive that a row changed and refetch it through the REST endpoint, which
-    authorizes them individually.
-
-    Workflow signals a caller passes through (action, status, revision) are
-    kept — they are not the entity's prose — while its own text is dropped
-    here rather than at each call site.
-    """
-    payload: dict[str, Any] = {"id": entity_id, "entity_type": entity_type}
-    payload.update(
-        {key: value for key, value in fields.items() if key not in ENTITY_CONTENT_FIELDS}
-    )
-    return payload
+            await publish_event(event, data, org_id=org_id)
+        else:
+            # Single-pod mode: broadcast directly to local connections
+            manager = get_manager()
+            await manager.broadcast(event, data, org_id=org_id)
+    except Exception as exc:
+        log.warning("broadcast_failed", ws_event=event, error=str(exc))
 
 
 async def local_broadcast(event: str, data: dict[str, Any], org_id: str | None) -> None:

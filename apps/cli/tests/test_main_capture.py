@@ -1535,7 +1535,7 @@ def test_synthesis_names_each_source_by_its_kind(mock_get_client: MagicMock) -> 
     mock_client = MagicMock()
     mock_client.synthesis_plan = AsyncMock(return_value={})
     mock_get_client.return_value = _FakeClientContext(mock_client)
-    sources = "decision_1,task_2,artifact_3,artifact:abc:0123456789ab,6f1d2c3b,pattern_4"
+    sources = "decision_1,task_2,artifact_3,artifact:abc:0123456789ab,raw_memory:6f1d,pattern_4"
 
     result = CliRunner().invoke(
         app, ["synthesis", "draft", "Goal", "--outline", "--all", "--from", sources]
@@ -1545,8 +1545,12 @@ def test_synthesis_names_each_source_by_its_kind(mock_get_client: MagicMock) -> 
     request = mock_client.synthesis_plan.await_args.kwargs
     assert request["decision_ids"] == ["decision_1"]
     assert request["task_ids"] == ["task_2"]
-    assert request["artifact_ids"] == ["artifact_3", "artifact:abc:0123456789ab"]
-    assert request["entity_ids"] == ["6f1d2c3b", "pattern_4"]
+    assert request["artifact_ids"] == [
+        "artifact_3",
+        "artifact:abc:0123456789ab",
+        "raw_memory:6f1d",
+    ]
+    assert request["entity_ids"] == ["pattern_4"]
 
 
 @patch("sibyl_cli.synthesis.resolve_project_from_cwd", return_value="project_123")
@@ -3041,6 +3045,38 @@ def test_raw_remember_in_project_scope_fills_the_linked_project_key(
     assert result.exit_code == 0, result.stdout
     payload = mock_client.remember_raw_memory.await_args.kwargs
     assert (payload["memory_scope"], payload["scope_key"]) == ("project", "project_123")
+
+
+@pytest.mark.parametrize("raw", [True, False], ids=["raw", "graph"])
+@pytest.mark.parametrize("scope_key", ["project_other", "Other Project"], ids=["id", "name"])
+@patch("sibyl_cli.memory.resolve_project_from_cwd", return_value="project_checkout")
+@patch("sibyl_cli.memory.get_client")
+def test_a_project_scope_key_decides_the_project_from_any_checkout(
+    mock_get_client: MagicMock,
+    _mock_resolve_project_from_cwd: MagicMock,
+    scope_key: str,
+    raw: bool,
+) -> None:
+    mock_client = _mock_capture_client()
+    mock_client.explore = AsyncMock(
+        return_value={"entities": [{"id": "project_other", "name": "Other Project"}]}
+    )
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+
+    result = CliRunner().invoke(
+        app,
+        ["remember", "Rotation", "Rotate the key.", "--scope", "project", "--scope-key", scope_key]
+        + (["--raw"] if raw else ["--no-active-task"]),
+    )
+
+    assert result.exit_code == 0, result.stdout
+    raw_payload = mock_client.remember_raw_memory.await_args.kwargs
+    assert raw_payload["scope_key"] == "project_other"
+    assert raw_payload["metadata"]["project_id"] == "project_other"
+    if not raw:
+        graph_metadata = mock_client.create_entity.await_args.kwargs["metadata"]
+        assert graph_metadata["project_id"] == "project_other"
+        assert graph_metadata["scope_key"] == "project_other"
 
 
 async def test_raw_remember_client_sends_expiry_only_when_given() -> None:

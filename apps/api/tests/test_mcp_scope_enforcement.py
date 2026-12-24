@@ -21,6 +21,7 @@ from sibyl.mcp_tools.context import (
     optional_org_id as _optional_mcp_org_id,
     require_context as _require_mcp_context,
 )
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.mcp_tools.management import _manage_mcp_action
 from sibyl.mcp_tools.memory import (
     _add_mcp_entity,
@@ -310,7 +311,7 @@ async def test_a_narrowed_key_cannot_change_documentation_sources(
             AsyncMock(return_value={"project_alpha"}),
         ),
         patch("sibyl_core.tools.manage.manage", manage),
-        pytest.raises(ValueError, match="unrestricted API key"),
+        pytest.raises(ToolRefusedError, match="unrestricted API key"),
     ):
         await _manage_mcp_action(
             action=action, entity_id="source_1", data={"url": "https://docs.example.test"}

@@ -8,7 +8,10 @@ from uuid import UUID
 import structlog
 
 from sibyl_core.embeddings import content as content_embeddings
-from sibyl_core.embeddings.provenance import document_chunk_embedding_metadata
+from sibyl_core.embeddings.provenance import (
+    document_chunk_embedding_metadata,
+    provider_error_fields,
+)
 from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
     create_embedding_provider,
@@ -19,7 +22,6 @@ from sibyl_core.retrieval.candidates import (
     candidate_contract_metadata,
     merge_candidate_signals,
 )
-from sibyl_core.retrieval.dedup import cosine_similarity
 from sibyl_core.services.surreal_content import (
     lexical_score_from_tokens,
     load_search_scope,
@@ -315,13 +317,6 @@ def _build_document_results_from_rows(
     ]
 
 
-def _chunk_embedding(chunk: DocumentSearchChunk) -> list[float] | None:
-    value = getattr(chunk, "embedding", None)
-    if not isinstance(value, Sequence):
-        return None
-    return [float(item) for item in value]
-
-
 def _search_documents_from_scope(
     *,
     query: str,
@@ -329,7 +324,6 @@ def _search_documents_from_scope(
     limit: int,
     include_content: bool,
     content_max_chars: int,
-    query_embedding: list[float] | None,
     sources_by_id: Mapping[str, DocumentSearchSource],
     documents_by_id: Mapping[str, DocumentSearchDocument],
     chunks: Sequence[DocumentSearchChunk],
@@ -348,31 +342,6 @@ def _search_documents_from_scope(
             == "code"
             and (chunk.language or "").lower() == language_filter
         ]
-
-    vector_rows_raw: list[DocumentSearchRow] = []
-    if query_embedding is not None:
-        for chunk in chunks:
-            embedding = _chunk_embedding(chunk)
-            if not embedding:
-                continue
-            similarity = cosine_similarity(embedding, query_embedding)
-            if similarity < 0.5:
-                continue
-            document = documents_by_id.get(str(chunk.document_id))
-            if document is None:
-                continue
-            source = sources_by_id.get(str(document.source_id))
-            if source is None:
-                continue
-            vector_rows_raw.append((chunk, document, source.name, source.id, similarity))
-
-    vector_results = _build_document_results_from_rows(
-        vector_rows_raw,
-        limit=limit,
-        include_content=include_content,
-        content_max_chars=content_max_chars,
-        signal=CandidateSignal.DOCUMENT_VECTOR,
-    )
 
     lexical_rows_raw: list[DocumentSearchRow] = []
     for chunk in chunks:
@@ -401,7 +370,7 @@ def _search_documents_from_scope(
         signal=CandidateSignal.DOCUMENT_FULLTEXT,
     )
 
-    return _merge_document_results(vector_results, lexical_results, limit)
+    return _merge_document_results([], lexical_results, limit)
 
 
 async def _search_documents_surreal_scan(
@@ -414,7 +383,6 @@ async def _search_documents_surreal_scan(
     limit: int,
     include_content: bool,
     content_max_chars: int,
-    query_embedding: list[float] | None,
 ) -> list[SearchResult]:
     _, sources_by_id, documents_by_id, chunks = await load_search_scope(
         organization_id=organization_id,
@@ -427,7 +395,6 @@ async def _search_documents_surreal_scan(
         limit=limit,
         include_content=include_content,
         content_max_chars=content_max_chars,
-        query_embedding=query_embedding,
         sources_by_id=sources_by_id,
         documents_by_id=documents_by_id,
         chunks=chunks,
@@ -456,7 +423,7 @@ async def search_documents(
         )
         query_embedding, query_metadata = embedded.vector, embedded.embedding_metadata
     except Exception as exc:
-        log.warning("document_vector_embedding_failed", error_type=type(exc).__name__)
+        log.warning("document_vector_embedding_failed", **provider_error_fields(exc))
 
     try:
         vector_rows_raw, lexical_rows_raw = await search_document_chunks(
@@ -485,7 +452,6 @@ async def search_documents(
             limit=limit,
             include_content=include_content,
             content_max_chars=content_max_chars,
-            query_embedding=query_embedding,
         )
 
     if query_embedding is None and not vector_rows_raw and not lexical_rows_raw:
@@ -503,7 +469,6 @@ async def search_documents(
             limit=limit,
             include_content=include_content,
             content_max_chars=content_max_chars,
-            query_embedding=None,
         )
 
     vector_results = _build_document_results_from_rows(

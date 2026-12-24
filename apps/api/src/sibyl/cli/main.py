@@ -89,12 +89,7 @@ def serve(
     port: int | None = typer.Option(
         None, "--port", "-p", help="Port to listen on (env: SIBYL_SERVER_PORT)"
     ),
-    transport: str = typer.Option(
-        "streamable-http",
-        "--transport",
-        "-t",
-        help="Transport type (streamable-http, sse, stdio)",
-    ),
+    transport: str = typer.Option("streamable-http", "--transport", "-t", hidden=True),
     reload: Annotated[
         bool, typer.Option("--reload", "-r", help="Enable hot reload (dev mode)")
     ] = False,
@@ -106,17 +101,22 @@ def serve(
         ),
     ] = False,
 ) -> None:
-    """Start the Sibyl MCP server daemon.
+    """Start the Sibyl server: the REST API and the MCP endpoint.
 
     Examples:
         sibyld serve                   # Production mode
         sibyld serve --reload          # Dev mode with hot reload
         sibyld serve -p 9000           # Custom port
-        sibyld serve -t stdio          # Legacy subprocess mode
     """
-    if embedded and reload:
-        from sibyl.cli.common import error
+    from sibyl.cli.common import error
 
+    # Service files that `sibyl serve --install` wrote name this transport, and
+    # nothing rewrites them on an upgrade, so the option has to stay.
+    if transport != "streamable-http":
+        error("sibyld serves MCP over streamable HTTP only. Leave out --transport.")
+        raise typer.Exit(1)
+
+    if embedded and reload:
         error("--embedded cannot be combined with --reload")
         raise typer.Exit(1)
 
@@ -142,11 +142,11 @@ def serve(
 
     try:
         if embedded_lock is None:
-            run_server(host=host, port=port, transport=transport)
+            run_server(host=host, port=port)
         else:
             with embedded_lock:
                 console.print(f"[{NEON_CYAN}]Embedded SurrealDB:[/{NEON_CYAN}] {embedded_data_dir}")
-                run_server(host=host, port=port, transport=transport)
+                run_server(host=host, port=port)
     except KeyboardInterrupt:
         console.print(f"\n[{NEON_CYAN}]Shutting down...[/{NEON_CYAN}]")
 

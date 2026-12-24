@@ -94,6 +94,33 @@ def test_every_core_knn_clause_takes_its_effort_from_the_helper() -> None:
     assert knn_clause_offenders(root, {"knn.py", "query_plan_probes.py"}) == []
 
 
+def _assert_index_bound(plan: object, index: str, group_id: str, *, scans: int) -> None:
+    """Require one scan per partition, each bound to every column of the index.
+
+    The bound key is what limits the read. SurrealDB 4 gives each branch of a
+    union the row count of the whole union, so counting rows proves nothing.
+    """
+
+    def nodes(value: object):
+        if isinstance(value, dict):
+            yield value
+            for child in value.values():
+                yield from nodes(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from nodes(child)
+
+    operators = [node for node in nodes(plan) if isinstance(node.get("operator"), str)]
+    found = [node["attributes"] for node in operators if node["operator"] == "IndexScan"]
+    assert [scan["index"] for scan in found] == [index] * scans, plan
+    keys = {scan["access"] for scan in found}
+    assert len(keys) == scans, plan
+    columns = 5 if index == "idx_entity_typed_vector_space" else 4
+    for key in keys:
+        assert key.count(", ") == columns - 1 and key.endswith(f"'{group_id}']"), key
+    assert not any(node["operator"] == "TableScan" for node in operators), plan
+
+
 async def _seed_entities(
     client: SurrealGraphClient, count: int, *, stamp: dict[str, object] | None = None
 ) -> None:
@@ -765,18 +792,7 @@ async def test_entity_vector_completion_preserves_eligible_random_cohort(
     if attempt == 0 and client._url != "memory://":
         plan = await execute(query.rstrip().removesuffix(";") + " EXPLAIN FULL;", **params)
 
-        def indexed_slice(value: object) -> bool:
-            if isinstance(value, dict):
-                attributes = value.get("attributes", {})
-                if (
-                    value.get("operator") == "IndexScan"
-                    and attributes.get("index") == "idx_entity_vector_space"
-                ):
-                    return value.get("metrics", {}).get("output_rows") == 11
-                return any(indexed_slice(child) for child in value.values())
-            return isinstance(value, list) and any(indexed_slice(child) for child in value)
-
-        assert indexed_slice(plan), plan
+        _assert_index_bound(plan, "idx_entity_vector_space", client.group_id, scans=1)
 
 
 async def test_entity_vector_space_index_registered_upgrade_retains_sources(
@@ -1286,27 +1302,12 @@ async def test_adopted_vector_completion_bounds_all_stamp_partitions(
     if client._url != "memory://":
         plan = await execute(query.rstrip().removesuffix(";") + " EXPLAIN FULL;", **params)
 
-        def nodes(value: object):
-            if isinstance(value, dict):
-                yield value
-                for child in value.values():
-                    yield from nodes(child)
-            elif isinstance(value, list):
-                for child in value:
-                    yield from nodes(child)
-
-        scans = [node for node in nodes(plan) if node.get("operator") == "IndexScan"]
-        assert len(scans) == 8 * (len(requested) or 1), plan
-        assert all(
-            node.get("attributes", {}).get("index")
-            == ("idx_entity_typed_vector_space" if requested else "idx_entity_vector_space")
-            for node in scans
-        ), plan
-        assert (
-            sum(node["metrics"]["output_rows"] for node in scans)
-            == sum(not requested or row["entity_type"] in requested for row in rows) + 1
-        ), plan
-        assert not any(node.get("operator") == "TableScan" for node in nodes(plan)), plan
+        _assert_index_bound(
+            plan,
+            "idx_entity_typed_vector_space" if requested else "idx_entity_vector_space",
+            client.group_id,
+            scans=8 * (len(requested) or 1),
+        )
 
 
 @pytest.mark.parametrize("admit_unstamped", [False, True])
@@ -1519,24 +1520,12 @@ async def test_typed_vector_completion_bounds_wrong_type_growth(
         if client._url != "memory://":
             plan = await execute(query.rstrip().removesuffix(";") + " EXPLAIN FULL;", **params)
 
-            def nodes(value: object):
-                if isinstance(value, dict):
-                    yield value
-                    for child in value.values():
-                        yield from nodes(child)
-                elif isinstance(value, list):
-                    for child in value:
-                        yield from nodes(child)
-
-            scans = [node for node in nodes(plan) if node.get("operator") == "IndexScan"]
-            assert len(scans) == len(requested) * (8 if admit_unstamped else 1), plan
-            assert all(
-                node["attributes"]["index"] == "idx_entity_typed_vector_space" for node in scans
-            ), plan
-            assert sum(node["metrics"]["output_rows"] for node in scans) == len(eligible) + len(
-                requested
-            ), plan
-            assert not any(node.get("operator") == "TableScan" for node in nodes(plan)), plan
+            _assert_index_bound(
+                plan,
+                "idx_entity_typed_vector_space",
+                client.group_id,
+                scans=len(requested) * (8 if admit_unstamped else 1),
+            )
 
 
 async def test_entity_typed_vector_space_index_upgrade_retains_sources_and_associations(

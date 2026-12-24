@@ -14,7 +14,6 @@ class ExploreRequest(BaseModel):
     types: list[str] | None = Field(default=None, description="Entity types to explore")
     entity_id: str | None = Field(default=None, description="Starting entity for traversal")
     relationship_types: list[str] | None = Field(default=None, description="Filter relationships")
-    depth: int = Field(default=1, ge=1, le=3, description="Traversal depth")
     language: str | None = None
     category: str | None = None
     project: str | None = Field(default=None, description="Filter by project ID (for tasks)")

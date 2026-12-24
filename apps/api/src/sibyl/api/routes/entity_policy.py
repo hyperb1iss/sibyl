@@ -23,6 +23,7 @@ from sibyl.persistence.auth_runtime import (
     list_accessible_project_graph_ids,
 )
 from sibyl.persistence.content_common import RawCaptureRecord
+from sibyl.services.work_item_workflow import epic_refusal
 from sibyl_core.auth import MemoryPolicyContext, ProjectRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyAction,
@@ -32,6 +33,7 @@ from sibyl_core.auth.memory_policy import (
     memory_metadata_read_allowed,
     private_scope_granted_for,
 )
+from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.models.entities import EntityType, Relationship, RelationshipType
 from sibyl_core.models.relations import (
@@ -308,6 +310,33 @@ def reader_filter(ctx: AuthContext, accessible_projects: set[str]) -> Callable[[
     )
 
 
+async def verify_epic(
+    ctx: AuthContext, entity_manager: Any, epic_id: str, project_id: str | None
+) -> None:
+    """Confirm that a row of ``project_id`` may be filed under an epic.
+
+    An epic the caller may not read gets the 404 of a missing one: naming the
+    project it lives in would say that it exists. A 400 is for a row the
+    caller can read, but that such a row cannot belong to.
+    """
+    missing = HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
+    try:
+        epic = await entity_manager.get(epic_id)
+    except (EntityNotFoundError, KeyError) as exc:
+        raise missing from exc
+    if epic is None or not related_entity_visible(
+        epic,
+        reader_user_id=reader_user_id(ctx),
+        accessible_projects=await accessible_project_ids_for_read(ctx),
+        allowed_memory_scope_keys=reader_memory_grants(ctx),
+        accessible_teams=set(ctx.accessible_teams),
+        accessible_delegations=set(ctx.accessible_delegations),
+    ):
+        raise missing
+    if refusal := epic_refusal(epic, epic_id, project_id):
+        raise HTTPException(status_code=400, detail=refusal)
+
+
 async def require_entity_scope_visible(
     ctx: AuthContext,
     entity: Any,
@@ -425,20 +454,25 @@ async def authorized_graph_scope_key(
 
     Undeclared, private and project writes key to the project the request
     already verified, so a payload never addresses a row at a project its
-    writer has not proved access to. An API key bound to memory spaces proves
-    the declared space too, because the project check knows nothing of those.
-    Every other declared scope names its own audience: it is authorized
+    writer has not proved access to. A project write that names another project
+    as its key is refused, because keying it to the verified one would show the
+    row to readers its writer did not choose. An API key bound to memory spaces
+    proves the declared space too, because the project check knows nothing of
+    those. Every other declared scope names its own audience: it is authorized
     exactly as ``POST /memory/raw`` authorizes it, and the key it names is
     stamped only after that passes. A refused scope raises before anything is
     written.
     """
     fields = metadata or {}
     declared = fields.get("memory_scope")
-    project_keyed = isinstance(declared, str) and declared in _PROJECT_KEYED_SCOPES
-    if declared is None or (project_keyed and ctx.api_key_memory_scope_keys is None):
-        return verified_project_id
     declared_key = fields.get("scope_key")
-    if project_keyed:
+    project_keyed = isinstance(declared, str) and declared in _PROJECT_KEYED_SCOPES
+    if declared is None or project_keyed:
+        memory_auth.refuse_project_scope_key_mismatch(
+            memory_scope=declared, scope_key=declared_key, project_id=verified_project_id
+        )
+        if declared is None or ctx.api_key_memory_scope_keys is None:
+            return verified_project_id
         declared_key = verified_project_id if declared == "project" else None
     decision = await memory_auth.authorize_memory_policy(
         ctx=ctx,

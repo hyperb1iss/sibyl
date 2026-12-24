@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services.graph_community_models import DetectedCommunity
+from sibyl_core.models.entities import Entity, Relationship, RelationshipType
 from sibyl_core.services.graph_compute import compute_rows
 
 if TYPE_CHECKING:
@@ -18,7 +16,6 @@ type _ManagerFactory = Callable[[Any, str], Any]
 
 _entity_manager_factory: _ManagerFactory | None = None
 _relationship_manager_factory: _ManagerFactory | None = None
-_COMMUNITY_PAGE_SIZE = 500
 
 
 def _entity_summary(entity: Entity) -> str:
@@ -26,71 +23,6 @@ def _entity_summary(entity: Entity) -> str:
     if isinstance(summary, str) and summary:
         return summary
     return entity.description or ""
-
-
-def _community_name(community: DetectedCommunity) -> str:
-    return f"Community L{community.level} ({community.member_count} members)"
-
-
-def _community_metadata(entity: Entity) -> dict[str, Any]:
-    return entity.metadata if isinstance(entity.metadata, dict) else {}
-
-
-def _community_level(entity: Entity) -> int:
-    level = _community_metadata(entity).get("level")
-    return level if isinstance(level, int) else 0
-
-
-def _community_member_count(entity: Entity) -> int:
-    member_count = _community_metadata(entity).get("member_count")
-    return member_count if isinstance(member_count, int) else 0
-
-
-def _build_community_entity(community: DetectedCommunity, *, created_at: datetime) -> Entity:
-    summary = ""
-    return Entity(
-        id=community.id,
-        entity_type=EntityType.COMMUNITY,
-        name=_community_name(community),
-        description=summary,
-        content=summary,
-        created_at=created_at,
-        metadata={
-            "member_ids": list(community.member_ids),
-            "member_count": community.member_count,
-            "level": community.level,
-            "resolution": community.resolution,
-            "modularity": community.modularity,
-            "parent_community_id": community.parent_id,
-            "child_community_ids": list(community.child_ids),
-            "summary": summary,
-        },
-    )
-
-
-async def _list_community_entities(
-    entity_manager: Any,
-) -> list[Entity]:
-    communities: list[Entity] = []
-    offset = 0
-
-    while True:
-        kwargs: dict[str, Any] = {
-            "limit": _COMMUNITY_PAGE_SIZE,
-            "offset": offset,
-            "include_archived": True,
-        }
-        if getattr(entity_manager, "supports_lightweight_entity_list", False):
-            kwargs["include_content"] = False
-        batch = await entity_manager.list_by_type(EntityType.COMMUNITY, **kwargs)
-        if not batch:
-            break
-        communities.extend(batch)
-        if len(batch) < _COMMUNITY_PAGE_SIZE:
-            break
-        offset += _COMMUNITY_PAGE_SIZE
-
-    return communities
 
 
 def _attached_manager(client: Any, name: str) -> Any | None:

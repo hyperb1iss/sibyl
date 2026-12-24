@@ -298,7 +298,9 @@ async def test_a_failed_graph_write_gives_the_claimed_capture_back() -> None:
     outcome, add, mark, release, save_capture, _logs = await _create_remembered(
         _remember_entity("raw-1"),
         claimed=_claimed_row("raw-1"),
-        add_result=SimpleNamespace(success=False, id=None, message="writer refused"),
+        add_result=SimpleNamespace(
+            success=False, id=None, message="writer refused", failure="refused"
+        ),
     )
 
     assert isinstance(outcome, HTTPException)
@@ -587,7 +589,7 @@ _TEAM = "0f8b6c52-4d2e-4a7a-9c1d-6e5b2a9f3d10"
     ("memory_scope", "scope_key"),
     [
         ("private", "project_forged"),
-        ("project", "project_forged"),
+        ("project", "project_abc"),
         # A team the writer belongs to: the graph row is keyed to it, the sidecar is not.
         ("team", _TEAM),
     ],

@@ -30,14 +30,6 @@ async def assert_graph_reads(runtime, token, *, allowed):
         assert response.status_code == 200, response.text
         endpoints = {row[field] for row in response.json() for field in ("source", "target")}
         assert (targets <= endpoints) if allowed else not (targets & endpoints), response.text
-        response = await client.get("/api/graph/clusters")
-        assert response.status_code == 200, response.text
-        for cluster in response.json()["clusters"]:
-            detail = await client.get(f"/api/graph/clusters/{cluster['id']}")
-            assert detail.status_code == 200, detail.text
-            ids = {row["id"] for row in detail.json()["nodes"]}
-            if not allowed:
-                assert not (targets & ids), detail.text
 
 
 @pytest.mark.asyncio

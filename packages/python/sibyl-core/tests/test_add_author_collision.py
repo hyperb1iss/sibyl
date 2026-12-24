@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -86,6 +87,33 @@ async def _write(
     )
 
 
+async def test_a_refusal_and_a_broken_write_say_which_they_are(
+    runtime: GraphRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    title = "Use Temporal for workflows"
+    homeless = await _write(title, "Its reasoning", principal=ALICE, entity_type="task")
+    unreadable = await add(
+        title,
+        "Its reasoning",
+        metadata={"organization_id": GROUP},
+        retrieval_keys=["bell\x07"],
+        check_conflicts=False,
+    )
+    monkeypatch.setattr(
+        type(runtime.entity_manager),
+        "create_direct",
+        AsyncMock(side_effect=ConnectionError("no close frame received or sent")),
+    )
+    broken = await _write(title, "Its reasoning", principal=ALICE)
+
+    assert (homeless.success, homeless.failure) == (False, "refused")
+    assert (unreadable.success, unreadable.failure) == (False, "refused")
+    assert (broken.success, broken.failure) == (False, "unfinished")
+    assert broken.message == (
+        "The write did not finish. It may already be saved, so look for it before adding it again."
+    )
+
+
 async def _content(graph: GraphRuntime, entity_id: str) -> str:
     return (await graph.entity_manager.get(entity_id)).content
 
@@ -149,6 +177,7 @@ async def test_a_second_authors_project_of_the_same_name_is_refused(
 
     assert first.success, first.message
     assert not second.success
+    assert second.failure == "name_taken"
     assert "already exists" in second.message
     assert await _content(runtime, str(first.id)) == "Alice's project"
 

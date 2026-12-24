@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import inspect
 import json
 import time
 from collections import OrderedDict
@@ -475,40 +474,6 @@ def _fingerprinted_visible_snapshot(
     return visible
 
 
-async def _current_graph_entities(
-    client: Any,
-    organization_id: str,
-    ids: list[str],
-    *,
-    source_visible: Callable[[Any], bool] | None = None,
-) -> dict[str, Entity]:
-    """Keep current-row and ancestry reads on the supplied graph owner."""
-    from sibyl_core.services.graph_community_managers import _runtime_for_client
-    from sibyl_core.services.graph_read_availability import available_graph_entities
-
-    return await available_graph_entities(
-        organization_id,
-        ids,
-        runtime=_runtime_for_client(client, organization_id),
-        source_visible=source_visible,
-        include_embeddings=False,
-    )
-
-
-async def _current_graph_relationships(
-    client: Any, organization_id: str, ids: list[str]
-) -> dict[str, Relationship]:
-    """Validate current edge bodies and generations on the supplied graph."""
-    from sibyl_core.services.graph_community_managers import _runtime_for_client
-    from sibyl_core.services.graph_read_availability import available_graph_relationships
-
-    return await available_graph_relationships(
-        organization_id,
-        ids,
-        runtime=_runtime_for_client(client, organization_id),
-    )
-
-
 async def _current_graph_snapshot(
     client: Any,
     organization_id: str,
@@ -633,76 +598,3 @@ def _snapshot_fingerprint(snapshot: GraphSnapshot) -> str:
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     return snapshot.fingerprint
-
-
-def _count_int(value: object) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int | float | str):
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return 0
-    return 0
-
-
-async def _native_rows(
-    client: Any,
-    organization_id: str,
-    query: str,
-    **params: object,
-) -> list[dict[str, object]] | None:
-    execute_query = getattr(client, "execute_query", None)
-    if not callable(execute_query):
-        return None
-
-    try:
-        result = execute_query(query, group_id=organization_id, **params)
-        if not inspect.isawaitable(result):
-            return None
-        from sibyl_core.services.graph_common import normalize_graph_records
-
-        return normalize_graph_records(await result)
-    except Exception as exc:
-        log.warning("native_graph_query_failed", org_id=organization_id, error=str(exc))
-        return None
-
-
-async def _graph_totals(
-    client: Any,
-    organization_id: str,
-) -> tuple[int, int] | None:
-    from sibyl_core.services.graph_client import SurrealGraphClient
-    from sibyl_core.services.graph_common import normalize_graph_records
-
-    if not isinstance(client, SurrealGraphClient):
-        return None
-
-    try:
-        rows = normalize_graph_records(
-            await client.execute_query(
-                """
-                RETURN {
-                    total_nodes: count(
-                        SELECT VALUE uuid
-                        FROM entity
-                        WHERE group_id = $group_id
-                    ),
-                    total_edges: count(
-                        SELECT VALUE uuid
-                        FROM relates_to
-                        WHERE group_id = $group_id
-                    )
-                };
-                """,
-                group_id=organization_id,
-            )
-        )
-    except Exception as exc:
-        log.warning("graph_totals_failed", org_id=organization_id, error=str(exc))
-        return None
-
-    if not rows:
-        return None
-    row = rows[0]
-    return _count_int(row.get("total_nodes")), _count_int(row.get("total_edges"))

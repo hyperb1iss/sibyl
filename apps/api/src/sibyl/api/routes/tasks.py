@@ -6,7 +6,7 @@ Dedicated endpoints for task lifecycle operations with proper event broadcasting
 import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any, cast
 
 import structlog
@@ -14,11 +14,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
 from sibyl.api.decorators import handle_workflow_errors
-from sibyl.api.errors import entity_locked
+from sibyl.api.errors import entity_locked, revision_conflict
 from sibyl.api.event_types import WSEvent
 from sibyl.api.idempotency import (
     idempotent_progress,
     mutation_receipt,
+    note_saved_progress,
     record_idempotent_progress,
     replay_idempotent_response,
     save_idempotent_response,
@@ -38,7 +39,8 @@ from sibyl.api.routes.net import (
 )
 from sibyl.api.schemas import EntityCreate, EntityResponse, MutationReceipt
 from sibyl.api.schemas.net import NetAgentLabels, NetMessage
-from sibyl.api.websocket import broadcast_event, entity_change_payload
+from sibyl.api.stored_text import readable_body
+from sibyl.api.websocket import broadcast_event
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
@@ -53,6 +55,7 @@ from sibyl.services.work_item_workflow import (
     WorkItemAction,
     WorkItemTransition,
     status_edit_completion,
+    transition_once,
     transition_work_item,
 )
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole, ProjectRole
@@ -61,10 +64,11 @@ from sibyl_core.auth.memory_policy import (
     memory_metadata_read_allowed,
     private_scope_granted_for,
 )
-from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError, WriteRefusedError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.tasks import AuthorType, TaskComplexity, TaskPriority, TaskStatus
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
     new_message_id,
@@ -72,7 +76,8 @@ from sibyl_core.services.net import (
     normalize_channel,
 )
 from sibyl_core.tasks.notes import readable_task_notes, task_note_audience, write_task_note
-from sibyl_core.tools.helpers import _project_id_for_policy
+from sibyl_core.tasks.workflow import start_planned_epic
+from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
 log = structlog.get_logger()
 _REQUEST_AUTO_INJECT_SENTINEL: Request = cast("Request", None)
@@ -168,6 +173,11 @@ async def address_task_note(
     if entity.entity_type != EntityType.NOTE or not task_id:
         return entity
     task = await _verify_task_access(task_id, org, ctx)
+    if entity.metadata.get("memory_scope") == MemoryScope.PROJECT and entity.metadata.get(
+        "scope_key"
+    ) not in (None, "", _project_id_for_policy(task)):
+        # The task's own readers are not the ones this writer chose.
+        raise HTTPException(status_code=400, detail="project_scope_key_mismatch")
     from_task = {"project_id"}
     if entity.metadata.get("memory_scope") in (None, MemoryScope.PROJECT):
         from_task |= MEMORY_OWNER_METADATA_KEYS
@@ -176,10 +186,22 @@ async def address_task_note(
     return entity.model_copy(update={"metadata": {**metadata, "task_id": task_id}})
 
 
+async def _verify_dependencies(
+    depends_on: list[str], org: AuthOrganization, auth: AuthContext
+) -> None:
+    """Refuse a task that would wait for one the caller cannot read.
+
+    Runs before the write, because the edges are written after the task and a
+    refusal at that point would leave the task behind.
+    """
+    for dep_id in dict.fromkeys(depends_on):
+        await _verify_task_access(dep_id, org, auth, required_role=ProjectRole.VIEWER)
+
+
 router = APIRouter(
     prefix="/tasks",
     tags=["tasks"],
-    dependencies=[Depends(require_org_role(*_WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*_WRITE_ROLES)), Depends(readable_body)],
 )
 
 
@@ -247,7 +269,7 @@ class UpdateTaskRequest(BaseModel):
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
     complexity: TaskComplexity | None = None
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_TITLE_LENGTH)
     description: str | None = None
     assignees: list[str] | None = None
     epic_id: str | None = None
@@ -271,7 +293,7 @@ class UpdateTaskRequest(BaseModel):
 class CreateTaskRequest(BaseModel):
     """Request to create a new task."""
 
-    title: str
+    title: str = Field(max_length=MAX_TITLE_LENGTH)
     description: str | None = None
     project_id: str
     priority: TaskPriority = TaskPriority.MEDIUM
@@ -324,8 +346,13 @@ async def create_task(
     if replayed is not None:
         return replayed
 
+    await _verify_dependencies(request.depends_on, org, auth)
     runtime = await get_task_graph_runtime(str(org.id))
-    task_id, task = await _create_task_under_epic(runtime, request, user)
+    plan, interrupted = await _planned_write(http_request, {"task_id": str(uuid.uuid4())})
+    task_id = plan["task_id"]
+    task = await _create_task_under_epic(
+        runtime, request, user, auth, task_id=task_id, interrupted=interrupted
+    )
 
     log.info(
         "create_task_success",
@@ -335,7 +362,7 @@ async def create_task(
 
     await broadcast_event(
         WSEvent.ENTITY_CREATED,
-        entity_change_payload(task_id, "task"),
+        {"id": task_id, "entity_type": "task"},
         org_id=str(org.id),
     )
 
@@ -377,22 +404,59 @@ async def _broadcast_task_update(
     """Broadcast task update event (scoped to org)."""
     await broadcast_event(
         WSEvent.ENTITY_UPDATED,
-        entity_change_payload(task_id, "task", action=action, **data),
+        {"id": task_id, "entity_type": "task", "action": action, "fields": list(data)},
         org_id=org_id,
     )
 
 
-async def _create_task_under_epic(runtime: Any, request: Any, user: Any) -> tuple[str, Any]:
+async def _planned_write(
+    http_request: Request, plan: dict[str, str]
+) -> tuple[dict[str, str], bool]:
+    """The IDs this request writes under, and whether an earlier run may have used them.
+
+    They are kept with the ``Idempotency-Key`` claim before anything is
+    written, so a retry finishes the row an interrupted run left behind
+    instead of adding a second one.
+    """
+    earlier = idempotent_progress(http_request)
+    if earlier:
+        return {key: str(value) for key, value in earlier.items()}, True
+    await record_idempotent_progress(http_request, dict(plan))
+    return plan, False
+
+
+async def _create_or_resume(entity_manager: Any, entity: Any, *, interrupted: bool) -> Any:
+    """Write a new row, unless the interrupted run before this one already did.
+
+    A row found here is returned as it stands: somebody may have changed it
+    since.
+    """
+    if interrupted:
+        with suppress(EntityNotFoundError):
+            return await entity_manager.get(entity.id)
+    await entity_manager.create_direct(entity)
+    return entity
+
+
+async def _create_task_under_epic(
+    runtime: Any,
+    request: Any,
+    user: AuthUser,
+    auth: AuthContext,
+    *,
+    task_id: str,
+    interrupted: bool,
+) -> Any:
     """Write a task and its edges, under an epic that exists right now."""
     from sibyl_core.models.entities import Relationship, RelationshipType
     from sibyl_core.models.tasks import Task, TaskComplexity, TaskPriority, TaskStatus
 
     if request.epic_id:
-        await _verify_epic_exists(runtime.entity_manager, request.epic_id)
+        await policy.verify_epic(auth, runtime.entity_manager, request.epic_id, request.project_id)
 
     # Create task entity with actor attribution
     task = Task(
-        id=str(uuid.uuid4()),
+        id=task_id,
         name=request.title,
         title=request.title,
         description=request.description or "",
@@ -410,7 +474,7 @@ async def _create_task_under_epic(runtime: Any, request: Any, user: Any) -> tupl
     )
 
     # Create in graph
-    task_id = await runtime.entity_manager.create_direct(task)
+    stored = await _create_or_resume(runtime.entity_manager, task, interrupted=interrupted)
 
     relationships = [
         Relationship(
@@ -442,17 +506,16 @@ async def _create_task_under_epic(runtime: Any, request: Any, user: Any) -> tupl
     )
 
     await _write_task_relationships(runtime.relationship_manager, relationships)
-    return task_id, task
+    return stored
 
 
-async def _write_task_update(
-    runtime: Any, task_id: str, request: Any, update_data: dict[str, Any]
-) -> tuple[Any, dict[str, Any] | None]:
-    """Write a task update and its edges, under an epic that exists right now."""
-    from sibyl_core.models.entities import Relationship, RelationshipType
-
-    if request.epic_id:
-        await _verify_epic_exists(runtime.entity_manager, request.epic_id)
+async def _write_task_row(
+    runtime: Any,
+    task_id: str,
+    request: Any,
+    update_data: dict[str, Any],
+) -> Any:
+    """Write a task's changed fields."""
     if "status" in update_data:
         update_data.update(
             await status_edit_completion(
@@ -473,6 +536,17 @@ async def _write_task_update(
         )
     if not updated:
         raise HTTPException(status_code=500, detail="Update failed")
+    return updated
+
+
+async def _link_updated_task(
+    runtime: Any, task_id: str, request: Any, updated: Any
+) -> dict[str, Any] | None:
+    """Write the edges an update asked for, and start its epic if the work began.
+
+    Doing it twice changes nothing, so a retry can always run it again.
+    """
+    from sibyl_core.models.entities import Relationship, RelationshipType
 
     # Create relationship manager if any relationship changes needed
     needs_rel_mgr = (
@@ -509,34 +583,12 @@ async def _write_task_update(
     epic_started: dict[str, Any] | None = None
     if request.status:
         epic_id = request.epic_id or updated.metadata.get("epic_id")
-        started = await _maybe_start_epic(runtime.entity_manager, task_id, epic_id, request.status)
-        if started is not None:
+        started = await start_planned_epic(runtime.entity_manager, task_id, epic_id, request.status)
+        if started is not None and type(started.revision) is int:
             # The epic moved because of this write; a client that
             # tracks its own writes needs that revision too.
-            epic_started = {"epic_id": epic_id, "revision": started}
-    return updated, epic_started
-
-
-async def _verify_epic_exists(entity_manager: Any, epic_id: str) -> None:
-    """Confirm an epic exists before linking a task to it.
-
-    Prevents creating ghost-epic references. Raises HTTPException 404 if missing.
-    """
-    from sibyl_core.errors import EntityNotFoundError
-    from sibyl_core.models.entities import EntityType
-
-    try:
-        epic = await entity_manager.get(epic_id)
-    except (EntityNotFoundError, KeyError) as exc:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Epic not found: {epic_id}",
-        ) from exc
-    if not epic or epic.entity_type != EntityType.EPIC:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Entity {epic_id} is not an epic",
-        )
+            epic_started = {"epic_id": epic_id, "revision": started.revision}
+    return epic_started
 
 
 def _task_principal_id(auth: AuthContext) -> str:
@@ -575,12 +627,15 @@ async def _task_transition_response(
     if replayed is not None:
         return replayed
 
-    result = await transition_work_item(
+    result = await transition_once(
+        http_request,
+        transition_work_item,
         str(org.id),
         task_id,
         workflow_action,
         payload=transition_payload,
         expected_revision=expected_revision,
+        actor_id=auth.user_id,
     )
     details = transition_payload or {}
     notices = await announce_transition(
@@ -618,53 +673,6 @@ async def _task_transition_response(
     return response
 
 
-async def _maybe_start_epic(
-    entity_manager: Any,
-    task_id: str,
-    epic_id: str | None,
-    task_status: str,
-) -> int | None:
-    """Auto-start epic if task moves to forward-progress state.
-
-    Args:
-        entity_manager: Entity manager for graph operations
-        task_id: Task ID for logging
-        epic_id: Epic ID to potentially start
-        task_status: New task status
-
-    Returns:
-        The epic's revision after the start, or None when it was not started
-    """
-    from datetime import UTC, datetime
-
-    from sibyl_core.errors import EntityNotFoundError
-    from sibyl_core.models.tasks import EpicStatus
-
-    forward_progress_states = {"doing", "review", "blocked"}
-    if task_status not in forward_progress_states or not epic_id:
-        return None
-
-    try:
-        epic = await entity_manager.get(epic_id)
-    except (EntityNotFoundError, KeyError):
-        log.warning(
-            "Epic referenced by task no longer exists; skipping auto-start",
-            epic_id=epic_id,
-            task_id=task_id,
-        )
-        return None
-    if not epic or epic.metadata.get("status") != "planning":
-        return None
-
-    started = await entity_manager.update(
-        epic_id,
-        {"status": EpicStatus.IN_PROGRESS, "started_at": datetime.now(UTC)},
-    )
-    log.info("Epic auto-started", epic_id=epic_id, task_id=task_id, task_status=task_status)
-    revision = getattr(started, "revision", None)
-    return revision if type(revision) is int else None
-
-
 @router.post("/{task_id}/start", response_model=TaskActionResponse)
 @handle_workflow_errors("start_task")
 @serialize_idempotent_request
@@ -689,7 +697,7 @@ async def start_task(
         workflow_action=WorkItemAction.START_TASK,
         message="Task started",
         request_body=request.model_dump(mode="json") if request else None,
-        transition_payload={"assignee": assignee or "system"},
+        transition_payload={"assignee": assignee},
         expected_revision=request.expected_revision if request else None,
     )
 
@@ -839,7 +847,9 @@ async def complete_task(
     }
     if request and request.expected_revision is not None:
         transition_kwargs["expected_revision"] = request.expected_revision
-    result = await transition_work_item(
+    result = await transition_once(
+        http_request,
+        transition_work_item,
         group_id,
         task_id,
         WorkItemAction.COMPLETE_TASK,
@@ -855,6 +865,10 @@ async def complete_task(
             principal_id=principal_id,
             project_id=project_id,
             source_surface="task_complete",
+            accessible_projects=await list_accessible_project_graph_ids(auth),
+            accessible_teams=auth.accessible_teams,
+            accessible_delegations=auth.accessible_delegations,
+            allowed_memory_scope_keys=auth.api_key_memory_scope_keys,
             request_metadata={
                 "task_id": task_id,
                 "has_learnings": bool(learnings),
@@ -986,14 +1000,17 @@ async def update_task(
     By default, enqueues the update to the background worker and returns
     immediately (async fast path). Pass ``?sync=true`` to wait for the
     update to complete inline — useful when the caller needs confirmation.
+    An update that names ``expected_revision`` always runs inline: the caller
+    asked to hear about a conflict, and a queued write has nobody to tell.
     """
     from sibyl.jobs.queue import enqueue_update_task as enqueue_update_task_async
 
-    await _verify_task_access(task_id, org, auth)
+    task = await _verify_task_access(task_id, org, auth)
+    project_id = _project_id_for_policy(task)
 
     group_id = str(org.id)
     # A status change's completion record is decided under the entity lock,
-    # from the status read there: in _write_task_update for a sync write and in
+    # from the status read there: in _write_task_row for a sync write and in
     # the update_task job for a queued one.
     update_data = _build_update_data(request, str(user.id))
     idempotency_path = f"/tasks/{task_id}"
@@ -1030,25 +1047,21 @@ async def update_task(
     if len(update_data) <= 1 and not has_dep_changes:  # only modified_by
         raise HTTPException(status_code=400, detail="No fields to update")
 
+    await _verify_dependencies(request.add_depends_on, org, auth)
     if request.epic_id:
         runtime = await get_task_graph_runtime(group_id)
-        await _verify_epic_exists(runtime.entity_manager, request.epic_id)
+        await policy.verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
 
     # --- Async fast path (default) ---
-    if not sync:
-        enqueue_kwargs: dict[str, Any] = {
-            "epic_id": request.epic_id,
-            "new_status": request.status.value if request.status else None,
-            "add_depends_on": request.add_depends_on,
-            "remove_depends_on": request.remove_depends_on,
-        }
-        if request.expected_revision is not None:
-            enqueue_kwargs["expected_revision"] = request.expected_revision
+    if not sync and request.expected_revision is None:
         job_id = await enqueue_update_task_async(
             task_id,
             update_data,
             group_id,
-            **enqueue_kwargs,
+            epic_id=request.epic_id,
+            new_status=request.status.value if request.status else None,
+            add_depends_on=request.add_depends_on,
+            remove_depends_on=request.remove_depends_on,
         )
         response = TaskActionResponse(
             success=True,
@@ -1076,18 +1089,25 @@ async def update_task(
         )
         return response
 
-    # --- Sync path (?sync=true) — existing inline behaviour ---
+    # --- Inline path (?sync=true, or a guarded update) ---
     async with _locked_task_write(group_id, task_id) as runtime:
-        updated, epic_started = await _write_task_update(runtime, task_id, request, update_data)
+        updated_revision = idempotent_progress(http_request).get("revision")
+        if updated_revision is None:
+            if request.epic_id:
+                # Again under the lock: the epic has to exist as the task joins it.
+                await policy.verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
+            updated = await _write_task_row(runtime, task_id, request, update_data)
+            updated_revision = getattr(updated, "revision", 1)
+            await note_saved_progress(http_request, {"revision": updated_revision})
+        else:
+            # An interrupted run of this request saved the row. The revision it
+            # made would refuse the same write now.
+            updated = await runtime.entity_manager.get(task_id)
+        epic_started = await _link_updated_task(runtime, task_id, request, updated)
+        await enqueue_owed_embedding(updated, group_id)
 
-        await _broadcast_task_update(
-            task_id,
-            "update_task",
-            {"name": updated.name, **update_data},
-            org_id=group_id,
-        )
+        await _broadcast_task_update(task_id, "update_task", update_data, org_id=group_id)
 
-        updated_revision = getattr(updated, "revision", 1)
         response = TaskActionResponse(
             success=True,
             action="update_task",
@@ -1136,10 +1156,10 @@ async def _locked_task_write(group_id: str, task_id: str) -> AsyncGenerator[Any]
             yield await get_task_graph_runtime(group_id)
     except LockAcquisitionError as e:
         raise entity_locked() from e
-    except HTTPException:
+    except (HTTPException, WriteRefusedError):
         raise
     except RevisionConflictError as e:
-        raise HTTPException(status_code=409, detail=e.details) from e
+        raise revision_conflict(e) from e
     except Exception as e:
         log.exception("update_task_failed", task_id=task_id, error=str(e))
         raise HTTPException(
@@ -1280,10 +1300,8 @@ async def _change_assignees(
         await before_write()
         request = UpdateTaskRequest(assignees=wanted)
         update_data = _build_update_data(request, user_id)
-        updated, _ = await _write_task_update(runtime, task_id, request, update_data)
-        await _broadcast_task_update(
-            task_id, "update_task", {"name": updated.name, **update_data}, org_id=group_id
-        )
+        updated = await _write_task_row(runtime, task_id, request, update_data)
+        await _broadcast_task_update(task_id, "update_task", update_data, org_id=group_id)
         return updated, True
 
 
@@ -1662,8 +1680,12 @@ async def create_note(
     if replayed is not None:
         return replayed
 
-    note_id = f"note_{uuid.uuid4()}"
-    created_at = datetime.now(UTC)
+    plan, _ = await _planned_write(
+        http_request,
+        {"note_id": f"note_{uuid.uuid4()}", "created_at": datetime.now(UTC).isoformat()},
+    )
+    note_id = plan["note_id"]
+    created_at = datetime.fromisoformat(plan["created_at"])
 
     # Check if task is still being created asynchronously
     pending = await is_pending(task_id)
@@ -1732,7 +1754,7 @@ async def create_note(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
 
-    note = await write_task_note(
+    stored = await write_task_note(
         task,
         entity_manager=runtime.entity_manager,
         relationship_manager=runtime.relationship_manager,
@@ -1767,7 +1789,7 @@ async def create_note(
         mutation_receipt=mutation_receipt(
             http_request,
             applied=True,
-            revision=note.revision,
+            revision=stored.revision,
             affected_records=[f"entity:{note_id}"],
         ),
     )

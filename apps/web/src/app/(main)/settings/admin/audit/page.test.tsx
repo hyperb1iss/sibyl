@@ -112,6 +112,7 @@ describe('AdminAuditPage', () => {
         action: 'memory.recall',
         user_id: 'user-2',
         resource: 'project:alpha',
+        limit: 5000,
         offset: undefined,
         format: 'json',
       })

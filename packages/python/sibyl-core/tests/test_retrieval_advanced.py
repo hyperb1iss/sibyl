@@ -2157,8 +2157,8 @@ class TestGraphTraversal:
         assert [entity.id for entity, _score in results] == ["near", "far"]
         assert results[0][1] > results[1][1]
         assert relationship_manager.get_related_entities.await_args_list == [
-            call(entity_id="seed", max_depth=1, limit=50),
-            call(entity_id="near", max_depth=1, limit=50),
+            call(entity_id="seed", limit=50),
+            call(entity_id="near", limit=50),
         ]
 
     @pytest.mark.asyncio
@@ -2190,8 +2190,8 @@ class TestGraphTraversal:
 
         relationship_manager_cls.assert_called_once_with(client, group_id="org-123")
         assert relationship_manager.get_related_entities.await_args_list == [
-            call(entity_id="id1", max_depth=1, limit=50),
-            call(entity_id="id2", max_depth=1, limit=50),
+            call(entity_id="id1", limit=50),
+            call(entity_id="id2", limit=50),
         ]
 
     @pytest.mark.asyncio
@@ -2537,7 +2537,7 @@ class TestGraphTraversal:
         await graph_traversal(["id1"], client, depth=2, group_id="org-123")  # type: ignore[arg-type]
 
         assert relationship_manager.get_related_entities.await_args_list == [
-            call(entity_id="id1", max_depth=1, limit=50)
+            call(entity_id="id1", limit=50)
         ]
 
     @pytest.mark.asyncio
@@ -3690,7 +3690,6 @@ class TestHybridSearch:
         relationship_manager_cls.assert_called_once_with(client, group_id=manager._group_id)
         relationship_manager.get_related_entities.assert_awaited_once_with(
             entity_id="id1",
-            max_depth=1,
             limit=50,
         )
 

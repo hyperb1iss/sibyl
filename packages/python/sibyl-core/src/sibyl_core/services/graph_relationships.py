@@ -12,6 +12,7 @@ from surrealdb import RecordID
 from sibyl_core.backends.surreal.connection import _is_transient_connection_error
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.embeddings.providers import EmbeddingProvider
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.memory_pipeline.quality import expand_memory_quality_storage_metadata
 from sibyl_core.migrate.source_integrity import ArchiveDatetime, native_archive_parameters
 from sibyl_core.models.entities import Entity, Relationship, RelationshipType
@@ -33,8 +34,9 @@ from sibyl_core.services.graph_common import (
     select_one as _select_one,
 )
 from sibyl_core.services.graph_embeddings import (
-    _relationship_with_native_embedding,
     _relationships_with_native_embeddings,
+    relationship_left_without_a_vector,
+    withheld_entity_ids,
 )
 from sibyl_core.services.graph_records import (
     _metadata_datetime,
@@ -103,13 +105,13 @@ IF array::len($existing.filter(|$entry| $entry.stored.source_bound = true)) > 0 
 
 
 _RETIRE_OR_DELETE_RELATIONSHIPS = """
-UPDATE array::filter($edge_targets, |$t| $t != NONE)
+UPDATE $edge_targets
     SET invalid_at = time::now(), expired_at = time::now()
     WHERE group_id = $group_id
       AND (operational_derivation_required = true OR operational_source_binding != NONE)
       AND invalid_at = NONE AND expired_at = NONE
     RETURN BEFORE;
-DELETE array::filter($edge_targets, |$t| $t != NONE)
+DELETE $edge_targets
     WHERE group_id = $group_id
       AND operational_derivation_required != true AND operational_source_binding = NONE
     RETURN BEFORE;
@@ -171,11 +173,17 @@ class RelationshipManager:
         if not prepared:
             return []
         if generate_embeddings:
-            prepared = await _relationships_with_native_embeddings(
-                prepared,
-                self._embedding_provider,
-                batch_size=embedding_batch_size,
-            )
+            size = max(int(embedding_batch_size), 1)
+            prepared = [
+                relationship
+                for start in range(0, len(prepared), size)
+                for relationship in await self._embedded(prepared[start : start + size])
+            ]
+        else:
+            prepared = [
+                relationship_left_without_a_vector(relationship, self._embedding_provider)
+                for relationship in prepared
+            ]
 
         created_ids: list[str] = []
         batch_size = max(int(write_batch_size), 1)
@@ -187,11 +195,37 @@ class RelationshipManager:
             created_ids.extend(written)
         return created_ids
 
-    async def create(self, relationship: Relationship) -> str:
-        relationship = await _relationship_with_native_embedding(
-            relationship,
-            self._embedding_provider,
+    async def _embedded(self, relationships: Sequence[Relationship]) -> list[Relationship]:
+        """Embed one batch, keeping back a fact quoted from a memory that is retired by now.
+
+        A correction stamps the entities and leaves their edges alone, so an
+        edge is judged by its endpoints as they are stored. An edge without a
+        fact is embedded from its ids and type, which quote nothing.
+        """
+        if self._embedding_provider is None:
+            return list(relationships)
+        quoting = [edge for edge in relationships if (edge.metadata or {}).get("fact")]
+        withheld = await withheld_entity_ids(
+            self._client,
+            [endpoint for edge in quoting for endpoint in (edge.source_id, edge.target_id)],
+            group_id=self._group_id,
+            projecting=True,
         )
+        return await _relationships_with_native_embeddings(
+            relationships,
+            self._embedding_provider,
+            batch_size=len(relationships),
+            withheld={
+                edge.id
+                for edge in quoting
+                if edge.source_id in withheld
+                or edge.target_id in withheld
+                or graph_metadata_retired(edge.metadata)
+            },
+        )
+
+    async def create(self, relationship: Relationship) -> str:
+        [relationship] = await self._embedded([relationship])
         await _replace_relationship(self._client, relationship, group_id=self._group_id)
         return relationship.id
 
@@ -206,30 +240,28 @@ class RelationshipManager:
         )
         if not unique_ids:
             return 0
+        # The targets resolve through index-served clumps first (in_clumps) and
+        # the DELETE addresses records directly; RETURN BEFORE still yields the
+        # deleted rows. The group guard lives on the DELETE, where it evaluates
+        # per addressed record.
+        edges, clumps = clumped(
+            "SELECT VALUE id FROM relates_to WHERE uuid IN $uuids", "uuids", unique_ids
+        )
+        mentions, _ = clumped(
+            "SELECT VALUE id FROM mentions WHERE uuid IN $uuids", "uuids", unique_ids
+        )
         rows = await _execute_graph_transaction(
             self._client,
-            # `uuid IN $list` is never index-served, so the targets resolve
-            # through per-uuid indexed lookups first and the DELETE addresses
-            # records directly; RETURN BEFORE still yields the deleted rows.
-            # The closures reference nothing but their own argument (any other
-            # binding silently evaluates to nothing on at least one engine),
-            # so the group guard lives on the DELETE, where it still evaluates
-            # per addressed record.
-            """
+            f"""
             BEGIN TRANSACTION;
-            LET $edge_targets = $uuids.map(|$u|
-                (SELECT VALUE id FROM relates_to WHERE uuid = $u LIMIT 1)[0]);
-            """
-            + _RETIRE_OR_DELETE_RELATIONSHIPS
-            + """
-            LET $mention_targets = $uuids.map(|$u|
-                (SELECT VALUE id FROM mentions WHERE uuid = $u LIMIT 1)[0]);
-            DELETE array::filter($mention_targets, |$t| $t != NONE)
-                WHERE group_id = $group_id RETURN BEFORE;
+            LET $edge_targets = {edges};
+            {_RETIRE_OR_DELETE_RELATIONSHIPS}
+            LET $mention_targets = {mentions};
+            DELETE $mention_targets WHERE group_id = $group_id RETURN BEFORE;
             COMMIT TRANSACTION;
             """,
             group_id=self._group_id,
-            uuids=unique_ids,
+            **clumps,
         )
         deleted = {str(row.get("uuid")) for row in rows if row.get("uuid") is not None}
         return len(deleted & set(unique_ids))
@@ -327,14 +359,15 @@ class RelationshipManager:
         self,
         entity_id: str,
         relationship_types: Sequence[RelationshipType] | None = None,
-        max_depth: int = 1,
         limit: int = 50,
+        *,
+        include_own_passages: bool = True,
     ) -> list[tuple[Entity, Relationship]]:
-        del max_depth
         related_by_seed = await self.get_related_entities_batch(
             [entity_id],
             relationship_types=relationship_types,
             limit_per_entity=limit,
+            include_own_passages=include_own_passages,
         )
         return related_by_seed.get(entity_id, [])
 
@@ -343,7 +376,16 @@ class RelationshipManager:
         entity_ids: Sequence[str],
         relationship_types: Sequence[RelationshipType] | None = None,
         limit_per_entity: int = 50,
+        *,
+        include_own_passages: bool = True,
     ) -> dict[str, list[tuple[Entity, Relationship]]]:
+        """The entities linked to each seed, at most ``limit_per_entity`` of them.
+
+        A long memory has up to 64 passages, all linked to it. A caller that
+        wants the memory's links to other things leaves them out here, before
+        the limit, or its own passages fill the whole answer. A passage of
+        another memory is a link like any other.
+        """
         seed_ids = list(dict.fromkeys(str(entity_id) for entity_id in entity_ids if entity_id))
         if not seed_ids:
             return {}
@@ -356,6 +398,7 @@ class RelationshipManager:
             type_clause=type_clause,
             type_values=type_values,
             limit=per_seed_limit,
+            include_own_passages=include_own_passages,
         )
 
         results: dict[str, list[tuple[Entity, Relationship]]] = {
@@ -389,7 +432,14 @@ class RelationshipManager:
         type_clause: str,
         type_values: Sequence[str],
         limit: int,
+        include_own_passages: bool,
     ) -> list[SurrealRecord]:
+        def side_clause(related_side: str) -> str:
+            if include_own_passages:
+                return type_clause
+            return f"""{type_clause} AND !({related_side}.entity_type = 'passage'
+                AND {related_side}.attributes.parent_entity_id = $entity_id)"""
+
         outgoing_rows, incoming_rows = await asyncio.gather(
             self._get_native_related_entity_direction_rows(
                 seed_ids,
@@ -397,7 +447,7 @@ class RelationshipManager:
                 endpoint_alias="source_uuid",
                 related_side="out",
                 direction="outgoing",
-                type_clause=type_clause,
+                type_clause=side_clause("out"),
                 type_values=type_values,
                 limit=limit,
             ),
@@ -407,7 +457,7 @@ class RelationshipManager:
                 endpoint_alias="target_uuid",
                 related_side="in",
                 direction="incoming",
-                type_clause=type_clause,
+                type_clause=side_clause("in"),
                 type_values=type_values,
                 limit=limit,
             ),
@@ -722,24 +772,12 @@ async def _record_ids(
     unique = list(dict.fromkeys(uuid for uuid in uuids if uuid))
     if not unique:
         return {}
-    rows = normalize_records(
-        await client.execute_query(
-            # `uuid IN $list` is never index-served (a whole-table scan per
-            # capture batch), so each uuid gets its own indexed lookup. The
-            # closure body may reference nothing but its own argument: any
-            # other binding silently evaluates to nothing on at least one
-            # engine, so the group guard is applied to the returned rows
-            # instead (uuid is unique table-wide). A missing uuid yields a
-            # NONE entry, which normalize_records drops.
-            """
-            RETURN $uuids.map(|$u|
-                (SELECT uuid, group_id, id AS record_id FROM entity
-                 WHERE uuid = $u LIMIT 1)[0]
-            );
-            """,
-            uuids=unique,
-        )
+    # uuid is unique table-wide, so the lookup names nothing but the uuid
+    # index and the group guard is applied to the returned rows.
+    endpoints, clumps = clumped(
+        "SELECT uuid, group_id, id AS record_id FROM entity WHERE uuid IN $uuids", "uuids", unique
     )
+    rows = normalize_records(await client.execute_query(f"RETURN {endpoints};", **clumps))
     resolved: dict[str, object] = {}
     for row in rows:
         uuid = row.get("uuid")
@@ -834,7 +872,6 @@ def _relationship_bulk_payloads(rows: Sequence[SurrealRecord]) -> dict[str, Any]
     for uuid, row in unique.items():
         update = {key: row.get(key) for key in fields}
         for key, default in (
-            ("episodes", []),
             ("attributes", {}),
             ("operational_derivation_required", False),
         ):
@@ -902,7 +939,7 @@ def _relationship_record(
         "group_id": group_id,
         "source_id": relationship.source_id,
         "target_id": relationship.target_id,
-        "episodes": _metadata_str_list(metadata.get("episodes")),
+        "episodes": _metadata_str_list(metadata.get("episodes")) or [],
         "attributes": attributes,
         "created_at": relationship.created_at,
         "expired_at": _relationship_datetime(metadata.get("expired_at")),

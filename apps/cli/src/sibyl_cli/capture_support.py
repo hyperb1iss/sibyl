@@ -185,9 +185,7 @@ async def write_memory_capture(
         related_ids=related_ids,
         active_task=active_task,
     )
-    raw_scope_key = scope_key
-    if memory_scope == "project" and raw_scope_key is None:
-        raw_scope_key = resolved_project
+    raw_scope_key = resolved_project if memory_scope == "project" else scope_key
 
     request = MemoryCaptureRequest(
         title=title,

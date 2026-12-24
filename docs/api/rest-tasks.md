@@ -104,8 +104,9 @@ POST /api/tasks
 ```
 
 Every change on this page returns a `mutation_receipt` like this one. The other examples leave it
-out. A project, epic, or dependency that does not exist gets `404`, and an `epic_id` that is not an
-epic gets `400`.
+out. A project, epic, or dependency that does not exist gets `404`, and so does an epic that you may
+not read. An `epic_id` that is not an epic, or is an epic of another project, gets `400`. Nothing is
+saved in either case.
 
 ## Change the Status
 
@@ -147,8 +148,8 @@ POST /api/tasks/{task_id}/start
 }
 ```
 
-`start` suggests a Git branch in `branch_name`. Send an `assignee`, because without one Sibyl adds
-`system` to the task's assignees. The other actions return the field you sent in `data`.
+`start` suggests a Git branch in `branch_name` and adds the `assignee` to the task's assignees.
+Without one, it adds your own handle. The other actions return the field you sent in `data`.
 
 If the task is assigned to a [sibylnet](../guide/sibylnet.md#handing-work-to-another-agent) channel,
 each of these calls also posts a line in its thread there. A status changed with `PATCH` or over MCP
@@ -239,8 +240,8 @@ these:
 ::: warning Send `sync=true` when it matters that the update worked
 
 Without it, the update is only queued. You get `200` and `Update queued`, and `mutation_receipt` has
-`applied: false`. If the update then fails, for example because `expected_revision` is old, nothing
-tells you.
+`applied: false`. If the update then fails, nothing tells you. An update with `expected_revision` is
+never queued: it always answers after the write, or with `409` if the task has changed.
 
 :::
 
@@ -362,9 +363,9 @@ any note you may not read.
 ## Changes at the Same Time
 
 Every change to a task raises its `revision`. Send the revision you last read as
-`expected_revision`, and the change is refused with `409` `conflict` if someone else has changed the
-task since. If another request is writing the task at that moment, you get `409` `entity_locked`.
-Retry that one shortly.
+`expected_revision`, and the change is refused with `409` `revision_conflict` if someone else has
+changed the task since. If another request is writing the task at that moment, you get `409`
+`entity_locked`. Retry that one shortly.
 
 Every endpoint here that changes a task accepts an [`Idempotency-Key`](./index.md#retries) header,
 so a retry after a timeout does not repeat the change.

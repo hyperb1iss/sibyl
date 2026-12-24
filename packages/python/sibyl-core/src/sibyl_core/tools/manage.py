@@ -18,11 +18,12 @@ Task and epic workflow actions are soft-deprecated in favor of the RESTful
 analysis actions have no REST equivalent and are not deprecated.
 """
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, cast, get_args
-from uuid import uuid4
+from uuid import NAMESPACE_OID, uuid4, uuid5
 
 import structlog
 
@@ -32,7 +33,14 @@ from sibyl_core.auth.memory_policy import (
     memory_row_project_id,
     private_scope_granted_for,
 )
-from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
+from sibyl_core.errors import (
+    EntityNotFoundError,
+    InvalidTransitionError,
+    RevisionConflictError,
+    ValidationError,
+    WriteRefusedError,
+)
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.models.entities import EntityType
 from sibyl_core.runtime_ports import (
     get_audit_port,
@@ -49,10 +57,11 @@ from sibyl_core.services.crawl_sources import (
     list_unlinked_document_chunks,
 )
 from sibyl_core.services.link_graph_status import get_link_graph_status_data
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.dependencies import detect_dependency_cycles
 from sibyl_core.tasks.notes import write_task_note
-from sibyl_core.tools.helpers import _project_id_for_policy
+from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
 log = structlog.get_logger()
 MEMORY_POLICY_CONTEXT_DATA_KEY = "_memory_policy_context"
@@ -105,9 +114,9 @@ async def get_graph_client(group_id: str | None = None) -> Any:
 
 async def get_graph_runtime(group_id: str) -> ManageGraphRuntime:
     if _entity_manager_factory is None and _relationship_manager_factory is None:
-        from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+        from sibyl_core.services import graph_runtime
 
-        runtime = await get_surreal_graph_runtime(str(group_id))
+        runtime = await graph_runtime.get_graph_runtime(str(group_id))
         return ManageGraphRuntime(
             client=runtime.client,
             entity_manager=runtime.entity_manager,
@@ -333,6 +342,10 @@ async def _record_task_completion_citations(
         principal_id=principal_id or (policy_context.actor_user_id if policy_context else None),
         project_id=task_project_id or policy_project_id,
         source_surface="manage_complete_task",
+        accessible_projects=policy_context.accessible_projects if policy_context else None,
+        accessible_teams=policy_context.accessible_teams if policy_context else None,
+        accessible_delegations=policy_context.accessible_delegations if policy_context else None,
+        allowed_memory_scope_keys=None,
         request_metadata={
             "action": "complete_task",
             "actual_hours": actual_hours,
@@ -546,13 +559,27 @@ async def manage(
             accessible_delegations=accessible_delegations,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
+    except (
+        EntityNotFoundError,
+        InvalidTransitionError,
+        RevisionConflictError,
+        ValidationError,
+        WriteRefusedError,
+    ) as e:
+        return ManageResponse(
+            success=False,
+            action=valid_action,
+            entity_id=entity_id,
+            message=f"Action failed: {e}",
+        )
     except Exception as e:
         log.exception("manage_failed", action=valid_action, error=str(e))
         return ManageResponse(
             success=False,
             action=valid_action,
             entity_id=entity_id,
-            message=f"Action failed: {e}",
+            message="The action did not finish. It may already have changed something, so look "
+            "before you repeat it.",
         )
 
     if deprecation is not None:
@@ -651,7 +678,6 @@ async def _handle_task_action(
     relationship_manager = runtime.relationship_manager
 
     # Use workflow engine for state-validated transitions
-    from sibyl_core.errors import InvalidTransitionError
     from sibyl_core.tasks.workflow import TaskWorkflowEngine
 
     workflow = TaskWorkflowEngine(entity_manager, relationship_manager, client, organization_id)
@@ -685,8 +711,7 @@ async def _handle_task_action(
     try:
         if action == "start_task":
             assert entity_id is not None  # validated above
-            assignee = data.get("assignee", "system")
-            task = await workflow.start_task(entity_id, assignee, **revision_kwargs)
+            task = await workflow.start_task(entity_id, data.get("assignee"), **revision_kwargs)
             return ManageResponse(
                 success=True,
                 action=action,
@@ -878,6 +903,11 @@ async def _task_for_status_edit(
         return None
 
 
+def _title_too_long(updates: Mapping[str, Any]) -> bool:
+    """Whether the stored row could not be loaded as a task again."""
+    return len(str(updates.get("title") or "")) > MAX_TITLE_LENGTH
+
+
 async def _update_task(
     entity_manager: Any,
     entity_id: str | None,
@@ -892,7 +922,9 @@ async def _update_task(
         entity_manager: task entity manager
         entity_id: Task ID to update
         data: Dict containing fields to update plus optional control flags:
-            - sync: If False, queue update via arq worker (default: True)
+            - sync: If False, queue update via arq worker (default: True). An
+              update that names expected_revision always runs here, so its
+              caller hears about a conflict
             - All other fields are update values
         organization_id: Organization ID (required for async mode)
     """
@@ -947,6 +979,13 @@ async def _update_task(
             entity_id=entity_id,
             message=f"No valid fields to update. Allowed: {sorted(allowed_fields)}",
         )
+    if _title_too_long(updates):
+        return ManageResponse(
+            success=False,
+            action="update_task",
+            entity_id=entity_id,
+            message=f"Title exceeds {MAX_TITLE_LENGTH} characters",
+        )
 
     # The caller is the editor. The completion record a status change keeps
     # (completed_at, completed_by) is decided where the write happens, against
@@ -957,7 +996,7 @@ async def _update_task(
         updates["modified_by"] = principal_id
 
     # Async mode: queue via arq worker
-    if not sync:
+    if not sync and expected_revision is None:
         if not organization_id:
             return ManageResponse(
                 success=False,
@@ -966,12 +1005,7 @@ async def _update_task(
                 message="organization_id required for async update",
             )
 
-        job_id = await get_queue_port().enqueue_update_task(
-            entity_id,
-            updates,
-            organization_id,
-            expected_revision=expected_revision,
-        )
+        job_id = await get_queue_port().enqueue_update_task(entity_id, updates, organization_id)
         return ManageResponse(
             success=True,
             action="update_task",
@@ -1026,6 +1060,8 @@ async def _update_task(
             data=e.details,
         )
     if result:
+        if organization_id:
+            await enqueue_owed_embedding(result, organization_id)
         revision = getattr(result, "revision", None)
         revision = revision if isinstance(revision, int) else None
         return ManageResponse(
@@ -1051,6 +1087,15 @@ async def _update_task(
         entity_id=entity_id,
         message="Failed to update task",
     )
+
+
+def _note_id(task_id: str, data: Mapping[str, Any]) -> str:
+    """A new note's ID; the same one each time a keyed request is sent again."""
+    key = data.get("idempotency_key")
+    if not key:
+        return f"note_{uuid4()}"
+    request = [data.get("user_id"), task_id, key, data.get("content")]
+    return f"note_{uuid5(NAMESPACE_OID, json.dumps(request, default=str))}"
 
 
 async def _add_note(
@@ -1098,7 +1143,7 @@ async def _add_note(
                 entity_id=task_id,
                 message=f"Task not found: {task_id}",
             )
-    except Exception:
+    except (KeyError, EntityNotFoundError):
         return ManageResponse(
             success=False,
             action="add_note",
@@ -1115,11 +1160,8 @@ async def _add_note(
 
     author_name = data.get("author_name", "")
 
-    # Create note entity
-    note_id = f"note_{uuid4()}"
-    created_at = datetime.now(UTC)
-
-    note = await write_task_note(
+    note_id = _note_id(task_id, data)
+    stored = await write_task_note(
         task,
         entity_manager=entity_manager,
         relationship_manager=relationship_manager,
@@ -1127,7 +1169,7 @@ async def _add_note(
         content=content,
         author_type=author_type,
         author_name=author_name,
-        created_at=created_at,
+        created_at=datetime.now(UTC),
     )
 
     log.info(
@@ -1147,12 +1189,12 @@ async def _add_note(
             "task_id": task_id,
             "author_type": author_type.value,
             "author_name": author_name,
-            "created_at": created_at.isoformat(),
-            "revision": note.revision,
+            "created_at": stored.created_at.isoformat(),
+            "revision": stored.revision,
             "mutation_receipt": _manage_mutation_receipt(
                 data,
                 applied=True,
-                revision=note.revision,
+                revision=stored.revision,
                 affected_records=[f"entity:{note_id}"],
             ),
         },
@@ -1209,7 +1251,7 @@ async def _handle_epic_action(
                 entity_id=entity_id,
                 message=f"Entity is not an epic: {entity_id}",
             )
-    except Exception:
+    except (KeyError, EntityNotFoundError):
         return ManageResponse(
             success=False,
             action=action,
@@ -1768,6 +1810,21 @@ def _reader_visible_entities(
     ]
 
 
+async def _task_to_search_with(entity_manager: Any, task_manager: Any, task_id: str) -> Any | None:
+    """The task whose text becomes a search query, or None when there is none to show.
+
+    The query goes to the embedding provider, so a row readers are no longer
+    served is not found here either.
+    """
+    try:
+        entity = await entity_manager.get(task_id)
+    except (KeyError, EntityNotFoundError):
+        return None
+    if not graph_metadata_recallable(entity.metadata):
+        return None
+    return task_manager._entity_to_task(entity)
+
+
 async def _estimate_effort(
     entity_manager: Any,
     relationship_manager: Any,
@@ -1782,11 +1839,8 @@ async def _estimate_effort(
 
     task_manager = TaskManager(entity_manager, relationship_manager)
 
-    # Get the task
-    try:
-        entity = await entity_manager.get(task_id)
-        task = task_manager._entity_to_task(entity)
-    except Exception:
+    task = await _task_to_search_with(entity_manager, task_manager, task_id)
+    if task is None:
         return ManageResponse(
             success=False,
             action="estimate",
@@ -1949,11 +2003,8 @@ async def _suggest_knowledge(
 
     task_manager = TaskManager(entity_manager, relationship_manager)
 
-    # Get the task
-    try:
-        entity = await entity_manager.get(task_id)
-        task = task_manager._entity_to_task(entity)
-    except Exception:
+    task = await _task_to_search_with(entity_manager, task_manager, task_id)
+    if task is None:
         return ManageResponse(
             success=False,
             action="suggest",

@@ -22,6 +22,7 @@ from sibyl.api.schemas import (
     SourceImportStartRequest,
     SourceImportStatusResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
 from sibyl.config import settings
@@ -64,6 +65,7 @@ router = APIRouter(
                 OrganizationRole.MEMBER,
             )
         ),
+        Depends(readable_body),
     ],
 )
 

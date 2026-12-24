@@ -1846,6 +1846,43 @@ async def test_create_entity_drops_project_scope_key_without_a_verified_project(
     assert "scope_key" not in graph_metadata
 
 
+_OTHER_PROJECT_KEY = {
+    "memory_scope": "project",
+    "scope_key": "project_chosen",
+    "project_id": "project_checkout",
+}
+
+
+@pytest.mark.asyncio
+async def test_create_entity_refuses_a_scope_key_for_another_project() -> None:
+    """Keying the row to the verified project would show it to the wrong readers."""
+    entity = EntityCreate(
+        name="Rotation note",
+        content="Only the chosen project may read this.",
+        entity_type=EntityType.DECISION,
+        metadata={"capture_mode": "remember", **_OTHER_PROJECT_KEY},
+    )
+    add_mock = AsyncMock()
+
+    with (
+        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl_core.tools.core.add", add_mock),
+        patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await create_entity(
+            request=_request(),
+            entity=entity,
+            org=_org(),
+            ctx=_ctx(),
+            content_session=None,
+            sync=False,
+        )
+
+    assert (refused.value.status_code, refused.value.detail) == (400, "project_scope_key_mismatch")
+    add_mock.assert_not_awaited()
+
+
 _TEAM = "0f8b6c52-4d2e-4a7a-9c1d-6e5b2a9f3d10"
 _OTHER_TEAM = "7d1e0c44-2b9a-4f63-8e15-3a6c9b2d4f80"
 
@@ -2009,7 +2046,7 @@ async def test_create_entity_holds_a_key_to_its_memory_spaces(scope: str, grante
         nullcontext() if granted else pytest.raises(HTTPException) as exc,
     ):
         await _create_with_scope(
-            _team_remember("project_elsewhere", scope=scope),
+            _team_remember("project_cwd", scope=scope),
             ctx=ctx,
             teams=set(),
             add_mock=add_mock,
@@ -2040,6 +2077,25 @@ async def test_create_entity_refuses_a_team_the_api_key_was_not_granted() -> Non
     assert exc.value.status_code == 403
     assert exc.value.detail == "api_key_memory_space_denied"
     add_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_entities_bulk_refuses_a_scope_key_for_another_project() -> None:
+    runtime = _bulk_runtime(["episode_1"])
+    batch = EntityBulkCreateRequest(entities=[_bulk_entry("Note", dict(_OTHER_PROJECT_KEY))])
+
+    with (
+        patch("sibyl.api.routes.entity_bulk.verify_entity_project_access", AsyncMock()),
+        patch(
+            "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
+            AsyncMock(return_value=runtime),
+        ),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await create_entities_bulk(batch=batch, org=_org(), ctx=_ctx(), content_session=None)
+
+    assert (refused.value.status_code, refused.value.detail) == (400, "project_scope_key_mismatch")
+    runtime.entity_manager.create_direct_bulk.assert_not_awaited()
 
 
 def _bulk_runtime(created: list[str]) -> SimpleNamespace:
@@ -2073,7 +2129,7 @@ async def test_create_entities_bulk_keys_each_row_to_its_authorized_audience() -
             ),
             _bulk_entry(
                 "Project note",
-                {"memory_scope": "project", "scope_key": _TEAM, "project_id": "project_cwd"},
+                {"memory_scope": "project", "project_id": "project_cwd"},
             ),
         ]
     )
@@ -2861,6 +2917,46 @@ async def test_update_entity_withdraws_a_receipt_about_a_body_that_is_gone() -> 
 
 
 @pytest.mark.asyncio
+async def test_update_entity_queues_a_vector_for_the_text_it_changed() -> None:
+    org = _org()
+    ctx = _ctx()
+    owner = str(ctx.user.id)
+    updated = Entity(
+        id="decision_spanned",
+        entity_type=EntityType.DECISION,
+        name="Spanned decision",
+        content="new words",
+        metadata={"embedding_metadata": {"provider": "openai", "model": "small"}},
+    )
+    runtime = SimpleNamespace(
+        entity_manager=SimpleNamespace(
+            get=AsyncMock(return_value=_spanned_memory_entity(owner=owner)),
+            update=AsyncMock(return_value=updated),
+        ),
+        relationship_manager=SimpleNamespace(),
+    )
+    queue = AsyncMock()
+
+    with (
+        _update_patches(runtime, passages=2),
+        patch("sibyl_core.services.memory_embedding.get_queue_port", lambda: queue),
+    ):
+        await update_entity(
+            entity_id="decision_spanned",
+            update=EntityUpdate(content="new words"),
+            request=_request(),
+            org=org,
+            ctx=ctx,
+            content_session=None,
+        )
+
+    queue.enqueue_entity_embedding_backfill.assert_awaited_once()
+    payload = queue.enqueue_entity_embedding_backfill.await_args.kwargs
+    assert payload["group_id"] == str(org.id)
+    assert [row["content"] for row in payload["entities_data"]] == ["new words"]
+
+
+@pytest.mark.asyncio
 async def test_update_entity_stores_content_stripped_like_the_writer_does() -> None:
     """Validation strips, so storing the padded body would abandon the plan."""
     org = _org()
@@ -3187,7 +3283,6 @@ def _note_for_a_task(**readers: object) -> EntityCreate:
             "author_name": "Ada",
             "project_id": "project_mine",
             "memory_scope": "project",
-            "scope_key": "project_mine",
             **readers,
         },
     )
@@ -4030,3 +4125,42 @@ async def test_a_synchronous_create_refuses_a_missing_epic(sync: bool) -> None:
             await call
 
     assert add.await_count == (0 if sync else 1)
+
+
+@pytest.mark.asyncio
+async def test_a_synchronous_create_refuses_an_epic_of_another_project() -> None:
+    epic = SimpleNamespace(
+        id="epic-2", entity_type=EntityType.EPIC, metadata={"project_id": "project-2"}
+    )
+    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=AsyncMock(return_value=epic)))
+
+    with (
+        patch("sibyl_core.tools.core.add", AsyncMock()) as add,
+        patch(
+            "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
+            AsyncMock(return_value=runtime),
+        ),
+        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch(
+            "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
+            AsyncMock(return_value={"project-1", "project-2"}),
+        ),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await create_entity(
+            request=_request(),
+            entity=EntityCreate(
+                name="Filed under a stranger",
+                content="c",
+                entity_type=EntityType.TASK,
+                metadata={"project_id": "project-1", "epic_id": "epic-2"},
+            ),
+            org=_org(),
+            ctx=_ctx(),
+            content_session=None,
+            sync=True,
+        )
+
+    assert refused.value.status_code == 400
+    assert refused.value.detail == "Epic epic-2 belongs to another project"
+    add.assert_not_awaited()

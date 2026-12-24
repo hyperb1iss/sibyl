@@ -30,6 +30,7 @@ _NON_ERROR_STATUSES = {
     "ok",
     "partial",
     "queued",
+    "refused",
     "slow",
     "skipped",
     "sync",
@@ -202,7 +203,8 @@ class TelemetryRegistry:
         duration_ms: float,
     ) -> None:
         status_family = f"{int(status_code / 100)}xx" if status_code else "unknown"
-        status = "error" if status_code >= 400 else "ok"
+        # A 4xx tells the caller what to change; the status label counts it.
+        status = "error" if status_code >= 500 else "ok"
         labels = {
             "method": method.upper(),
             "route": route,
@@ -279,6 +281,12 @@ class TelemetryRegistry:
         if result_count is not None:
             self.observe("sibyl_search_operation_results", result_count, labels=labels)
         self.record_event("search", status=status, duration_ms=duration_ms, labels=labels)
+
+    def record_tool_call(self, *, tool: str, status: str, duration_ms: float) -> None:
+        labels = {"tool": tool, "status": status}
+        self.increment("sibyl_mcp_tool_calls_total", labels=labels)
+        self.observe("sibyl_mcp_tool_call_duration_ms", duration_ms, labels=labels)
+        self.record_event("mcp", status=status, duration_ms=duration_ms, labels=labels)
 
     def record_job_enqueued(self, *, function: str, created: bool) -> None:
         labels = {"function": function, "status": "created" if created else "duplicate"}
@@ -625,6 +633,7 @@ def _summaries(events: list[TelemetryEvent]) -> dict[str, dict[str, float | int]
         by_category[event.category].append(event)
     categories = (
         "api",
+        "mcp",
         "surreal",
         "memory",
         "search",

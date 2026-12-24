@@ -29,8 +29,8 @@ from tests.validation_policy import memory_model_factory, offline_policy
 
 
 @pytest.fixture
-async def content_store(monkeypatch):
-    client = SurrealContentClient(url="memory://")
+async def content_store(monkeypatch, store_connection):
+    client = SurrealContentClient(**store_connection.content)
     try:
         await bootstrap_content_schema(client, reset=True)
 
@@ -153,6 +153,28 @@ async def test_ordinary_cohort_actual_stage_replay_and_critic(
     assert replay.success and replay.promoted_id == promoted.promoted_id
 
 
+async def test_a_cohort_with_a_capture_sidecar_reaches_no_model(
+    cohort_sources, monkeypatch, content_store
+):
+    """No correction reaches that copy, so it may hold text its author deleted."""
+    install_proposal(monkeypatch, cohort_sources)
+    resolver = AsyncMock(return_value=SourceReadAuthority("owner"))
+    ids = [source.id for source in cohort_sources]
+    # The cohort can be read as it is, so the change below is what refuses it.
+    assert await service.prepare_stored_cohort("org", "owner", ids, resolver)
+    await content_store.execute_query(
+        "UPDATE raw_captures SET entity_type='decision', entity_id='decision_1' "
+        "WHERE uuid=$sidecar;",
+        sidecar=ids[1],
+    )
+
+    with pytest.raises(SourceUnavailableError):
+        await service.propose_stored_cohort("org", "owner", ids, resolver, authorize=AsyncMock())
+
+    procedure_validation.validation_extractor.assert_not_awaited()
+    assert not await content_store.execute_query("SELECT * FROM memory_validation_executions;")
+
+
 async def test_ordinary_cohort_source_change_fences_returned_usage(
     cohort_sources, monkeypatch, content_store
 ):
@@ -231,13 +253,8 @@ async def test_ordinary_cohort_metadata_cannot_grant_confidence_policy():
 
 @pytest.mark.parametrize("raced", [False, True])
 async def test_ordinary_cohort_native_candidate_source_race(
-    cohort_sources, content_store, monkeypatch, raced
+    live_namespace, cohort_sources, content_store, monkeypatch, raced
 ):
-    import asyncio
-    import os
-
-    if not os.environ.get("SIBYL_COHORT_NATIVE_URL"):
-        pytest.skip("native multi-connection transaction control")
     install_proposal(monkeypatch, cohort_sources)
     execute = content_store.execute_query
     mutated = False

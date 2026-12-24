@@ -465,7 +465,7 @@ class CoreConfig(BaseSettings):
     temporal_decay_days: float = Field(
         default=365.0,
         gt=0,
-        description="Default decay half-life in days for temporal boosting (1 year default).",
+        description="Age in days at which the bonus for recent memories has fallen to 37% (1/e).",
     )
 
     # Ingestion configuration

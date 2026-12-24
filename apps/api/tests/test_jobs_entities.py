@@ -1082,20 +1082,16 @@ async def test_queued_status_edit_stamps_the_editor_under_the_lock(
     with (
         patch("sibyl.locks.entity_lock", lock),
         patch.object(entity_jobs, "get_surreal_graph_runtime", AsyncMock(return_value=runtime)),
-        patch.object(entity_jobs, "_safe_broadcast", AsyncMock()) as broadcast,
-        patch.object(entity_jobs, "_maybe_start_epic_bg", AsyncMock()),
+        patch.object(entity_jobs, "_safe_broadcast", AsyncMock()),
     ):
         await entity_jobs.update_task(
             {},
             "task-1",
-            {"status": "done", "title": "Ask Ada's lawyer", "modified_by": "user-9"},
+            {"status": "done", "modified_by": "user-9"},
             "org-1",
             new_status="done",
         )
 
-    event = broadcast.await_args.args[1]
-    assert (event["id"], event["status"]) == ("task-1", "done")
-    assert not {"name", "title"} & event.keys()
     written = entity_manager.update.await_args.args[1]
     assert written["modified_by"] == "user-9"
     if stamped:

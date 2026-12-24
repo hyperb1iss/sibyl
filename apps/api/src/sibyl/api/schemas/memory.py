@@ -282,11 +282,11 @@ class MemorySpaceAccessPreviewResponse(BaseModel):
 
 
 class MemoryDerivedRecordResponse(BaseModel):
-    """Derived memory record summarized from audit receipts."""
+    """A graph entity made from a memory."""
 
     id: str = Field(..., description="Derived record ID")
     record_type: str = Field(..., description="Derived record type")
-    source_action: str = Field(..., description="Audit action that exposed the record")
+    source_action: str = Field(..., description="Audit action that made the record")
 
 
 class MemorySourceInspectResponse(BaseModel):
@@ -362,7 +362,7 @@ class MemorySourceInspectResponse(BaseModel):
     derived_types: list[str] = Field(default_factory=list, description="Derived record types")
     derived_records: list[MemoryDerivedRecordResponse] = Field(
         default_factory=list,
-        description="Derived records summarized from audit receipts",
+        description="Graph entities made from this memory",
     )
     recent_audit_events: list[MemoryAuditEventResponse] = Field(
         default_factory=list,

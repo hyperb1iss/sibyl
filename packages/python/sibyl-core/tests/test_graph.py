@@ -87,6 +87,12 @@ class _EmbeddingWriteClient:
             return [{"uuid": row["uuid"]} for row in rows]
         if "RELATE $src->$rel->$tgt" in query:
             return [{"uuid": params["uuid"], "fact_embedding": params["fact_embedding"]}]
+        if query.startswith("RETURN ") and "group_id, attributes FROM entity" in query:
+            return [
+                {"uuid": uuid, "group_id": self.group_id}
+                for uuids in params.values()
+                for uuid in cast("list[str]", uuids)
+            ]
         return []
 
 
@@ -181,8 +187,8 @@ class _TransactionDeleteClient:
 
     async def execute_query_raw(self, query: str, **params: object) -> object:
         self.calls.append((query, params))
-        if "uuids" in params:
-            deleted = [{"uuid": identity} for identity in cast(list[str], params["uuids"])]
+        if "uuids_0" in params:
+            deleted = [{"uuid": identity} for identity in cast(list[str], params["uuids_0"])]
             return {
                 "result": [
                     {"status": "OK", "result": None},
@@ -1851,7 +1857,9 @@ async def test_native_entity_manager_bulk_writes_without_embedding_on_provider_f
     assert rows[0]["uuid"] == "entity_embed_failure"
     assert rows[0]["name_embedding"] is None
     attributes = cast(dict[str, object], rows[0]["attributes"])
-    assert "embedding_metadata" not in attributes
+    # The stamp without a vector is how the embedding sweep finds the row again.
+    stamp = cast("dict[str, object]", attributes["embedding_metadata"])
+    assert stamp["model"] == "failing-unit-test"
 
 
 @pytest.mark.asyncio
@@ -2394,7 +2402,7 @@ async def test_native_embedding_backfill_batches_indexed_updates() -> None:
     query, params = client.calls[0]
     assert "WHERE group_id = $group_id AND uuid IN $uuids" in query
     assert f"<array<float, {EMBEDDING_DIM}>>" in query
-    assert cast("list[str]", params["uuids"]) == [entity.id for entity in entities]
+    assert cast("list[str]", params["uuids_0"]) == [entity.id for entity in entities]
     assert len(cast("dict[str, object]", params["rows_by_uuid"])) == len(entities)
 
 
@@ -2542,6 +2550,40 @@ async def test_native_embedding_backfill_accepts_metadata_content_fallback() -> 
     assert original_ids == [raw.id]
     assert hydrated_ids == [raw.id]
     assert stored.embedding
+
+
+@pytest.mark.asyncio
+async def test_writing_a_relationship_again_replaces_it() -> None:
+    client = SurrealGraphClient(group_id="org-native-rel-again", url="memory://")
+    try:
+        await prepare_graph_schema(client)
+        await EntityManager(client, group_id=client.group_id).create_direct_bulk(
+            [
+                Entity(
+                    id=entity_id,
+                    entity_type=EntityType.TASK,
+                    name=entity_id,
+                    organization_id=client.group_id,
+                )
+                for entity_id in ("task_src", "task_tgt")
+            ]
+        )
+        manager = RelationshipManager(client, group_id=client.group_id)
+        edge = Relationship(
+            id="rel_depends",
+            source_id="task_src",
+            target_id="task_tgt",
+            relationship_type=RelationshipType.DEPENDS_ON,
+        )
+        await manager.create(edge)
+        await manager.create(edge.model_copy(update={"metadata": {"fact": "Source needs target."}}))
+        stored = await manager.get("rel_depends")
+        outgoing = await manager.get_for_entity("task_src", direction="outgoing")
+    finally:
+        await client.close()
+
+    assert stored.metadata["fact"] == "Source needs target."
+    assert [relationship.id for relationship in outgoing] == ["rel_depends"]
 
 
 @pytest.mark.asyncio
@@ -2761,7 +2803,7 @@ async def test_native_relationship_manager_generates_fact_embeddings() -> None:
     )
 
     assert created_id == "rel_embed"
-    write_params = client.calls[2][1]
+    write_params = client.calls[-1][1]
     assert len(cast(list[float], write_params["fact_embedding"])) == 4
     attributes = cast(dict[str, object], write_params["attributes"])
     assert attributes["embedding_metadata"] == provider.metadata.to_dict()
@@ -2783,17 +2825,19 @@ async def test_native_relationship_delete_runs_raw_transaction(retire_relationsh
     assert len(client.calls) == 1
     query, params = client.calls[0]
     assert "BEGIN TRANSACTION;" in query
-    assert "UPDATE array::filter($edge_targets" in query
+    assert "FROM relates_to WHERE uuid IN $uuids_0" in query
+    assert "FROM mentions WHERE uuid IN $uuids_0" in query
+    assert "UPDATE $edge_targets" in query
     assert "SET invalid_at = time::now(), expired_at = time::now()" in query
     assert "operational_derivation_required = true OR operational_source_binding != NONE" in query
     assert "AND invalid_at = NONE AND expired_at = NONE" in query
-    assert "DELETE array::filter($edge_targets" in query
+    assert "DELETE $edge_targets" in query
     assert "operational_derivation_required != true AND operational_source_binding = NONE" in query
-    assert "DELETE array::filter($mention_targets" in query
+    assert "DELETE $mention_targets" in query
     assert "WHERE group_id = $group_id RETURN BEFORE;" in query
     assert "DELETE FROM entity" not in query
     assert "COMMIT TRANSACTION;" in query
-    assert params == {"group_id": client.group_id, "uuids": ["rel_delete"]}
+    assert params == {"group_id": client.group_id, "uuids_0": ["rel_delete"]}
 
 
 def test_entity_from_surreal_row_hydrates_legacy_shaped_rows() -> None:
@@ -3769,7 +3813,7 @@ class _RelationshipBulkWriteClient:
     async def execute_query(self, query: str, **params: object) -> list[dict[str, object]]:
         self.calls.append((query, params))
         if "AS record_id" in query and "FROM entity" in query:
-            uuids = cast("list[str]", params["uuids"])
+            uuids = cast("list[str]", params["uuids_0"])
             return [
                 {"uuid": uuid, "group_id": self.group_id, "record_id": f"entity:{uuid}"}
                 for uuid in uuids
@@ -3810,10 +3854,11 @@ async def test_native_relationship_bulk_writes_in_one_surreal_query() -> None:
     assert len(write_calls) == 1
     assert len(endpoint_lookups) == 1
 
-    lookup_query, _ = endpoint_lookups[0]
-    # `uuid IN $list` is never index-served; the lookup must map per-uuid.
-    assert "uuid IN" not in lookup_query
-    assert "$uuids.map" in lookup_query
+    lookup_query, lookup_params = endpoint_lookups[0]
+    # Endpoints resolve through client-parameter IN lists too.
+    assert "FROM entity WHERE uuid IN $uuids_0" in lookup_query
+    assert ".map(" not in lookup_query
+    assert set(lookup_params) == {"uuids_0"}
 
     write_query, write_params = write_calls[0]
     # Stored edges are read through client-parameter IN lists, which SurrealDB
@@ -5575,13 +5620,15 @@ async def test_native_embedding_bulk_hydration_keeps_atomic_currency_fence(mutat
         if mutation == "delete":
             await manager.delete(original.id)
         else:
-            await manager.create_direct(original.model_copy(update={"content": "new capture"}))
+            await manager.create_direct(
+                original.model_copy(update={"content": "new capture"}), generate_embedding=False
+            )
         return await embed_texts(texts, input_kind=input_kind)
 
     provider.embed_texts = mutate_then_embed  # type: ignore[method-assign]
     try:
         await prepare_graph_schema(client)
-        await manager.create_direct(original)
+        await manager.create_direct(original, generate_embedding=False)
         hydrated = await manager.get(original.id)
         assert await manager.backfill_embeddings_if_current([hydrated]) == []
         if mutation == "delete":
@@ -5630,7 +5677,7 @@ async def test_native_embedding_bulk_hydration_preserves_stored_cas_fields(
     )
     try:
         await prepare_graph_schema(client)
-        await manager.create_direct(original)
+        await manager.create_direct(original, generate_embedding=False)
         if stored_shape == "null":
             await client.execute_query(
                 "UPDATE entity SET description = NONE, content = NONE WHERE uuid = $uuid;",

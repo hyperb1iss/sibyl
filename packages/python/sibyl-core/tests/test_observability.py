@@ -34,6 +34,23 @@ def test_api_request_metrics_include_summary_and_prometheus_output() -> None:
     assert prometheus.count("# TYPE sibyl_api_requests_total counter") == 1
 
 
+def test_an_answer_that_blames_the_request_is_not_a_failure() -> None:
+    registry = TelemetryRegistry()
+    for status_code in (200, 401, 404, 409, 422, 429, 503):
+        registry.record_api_request(
+            method="get", route="/api/tasks", status_code=status_code, duration_ms=1.0
+        )
+    registry.record_search_operation(surface="search", status="refused", duration_ms=1.0)
+    registry.record_search_operation(surface="search", status="error", duration_ms=1.0)
+
+    snapshot = registry.snapshot()
+
+    assert snapshot["summaries"]["api"]["count"] == 7
+    assert snapshot["summaries"]["api"]["errors"] == 1
+    assert snapshot["summaries"]["search"]["errors"] == 1
+    assert snapshot["trends"][-1]["error_rate"] == round(1 / 7, 4)
+
+
 def test_surreal_query_metrics_do_not_expose_query_text_or_params() -> None:
     registry = TelemetryRegistry()
 

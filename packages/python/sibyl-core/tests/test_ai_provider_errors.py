@@ -1,7 +1,7 @@
 """Provider refusals become bounded receipts that never carry request text."""
 
 import pytest
-from pydantic_ai.exceptions import UnexpectedModelBehavior
+from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 
 from sibyl_core.ai.errors import (
     PROVIDER_ERROR_MESSAGE_LIMIT,
@@ -58,6 +58,20 @@ def test_provider_error_detail_keeps_only_type_and_message():
 
     assert set(detail) == {"status_code", "type", "message"}
     assert "SECRET" not in repr(detail)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("as_text", [False, True])
+def test_provider_error_detail_does_not_quote_a_refused_key(status, as_text):
+    said = "Incorrect API key provided: sk-abc***wxyz"
+    body = said if as_text else {"error": {"type": "invalid_request_error", "message": said}}
+    failure = classify_llm_exception(ModelHTTPError(status, "gpt-5", body))
+
+    assert provider_error_detail(failure) == {
+        "status_code": status,
+        "type": None if as_text else "invalid_request_error",
+        "message": None,
+    }
 
 
 def test_provider_error_detail_truncates_long_messages():

@@ -52,6 +52,7 @@ from sibyl_core.services.source_state_store import source_snapshot_from_records
 # An empty list reads nothing (in_clumps), which matters here: most snapshots
 # carry no relationship ids.
 _TARGET_LOOKUP = "SELECT {fields} FROM entity WHERE group_id=$org AND uuid IN $snapshot_ids"
+_STORED_TARGET_LOOKUP = "SELECT * FROM entity WHERE uuid IN $snapshot_ids"
 _ASSOCIATION_LOOKUP = (
     f"SELECT * FROM memory_derivations WITH INDEX {DERIVATION_TARGET_ID_INDEX}"
     " WHERE organization_id=$org AND target_kind='graph_entity' AND target_id IN $snapshot_ids"
@@ -95,12 +96,8 @@ def snapshot_statement(
         "snapshot_ids",
         ordered_ids,
     )
-    associations, _ = clumped(_ASSOCIATION_LOOKUP, "snapshot_ids", ordered_ids)
-    relationships, relationship_params = clumped(
-        _RELATIONSHIP_LOOKUP.format(omit="" if vectors else " OMIT fact_embedding"),
-        "snapshot_relationship_ids",
-        sorted(relationship_ids),
-    )
+    associations, _ = association_rows(ordered_ids)
+    relationships, relationship_params = relationship_rows(relationship_ids, vectors=vectors)
     statement = f"""
 LET $targets = SELECT * FROM {targets} ORDER BY uuid;
 LET $associations = SELECT * OMIT validation_write_witness FROM {associations} ORDER BY target_id;
@@ -112,10 +109,52 @@ LET $relationships = SELECT * FROM {relationships} ORDER BY uuid;
     return statement, {
         **id_params,
         **relationship_params,
-        "snapshot_state_identities": [
-            [organization_id, "graph_entity", identity] for identity in ordered_ids
-        ],
+        "snapshot_state_identities": _state_identities(organization_id, ordered_ids),
     }
+
+
+def target_snapshot_statement(
+    organization_id: str, ids: Iterable[str]
+) -> tuple[str, dict[str, Any]]:
+    """The LETs over the stored rows an entity publication replaces, and their params.
+
+    Binds `$targets`, `$associations` and `$states`, and reads `$org` like
+    `snapshot_statement`. Entities are looked up whatever their group: uuid is
+    unique table-wide, so the upsert would overwrite another group's row, and
+    the publisher has to see that row to refuse it.
+    """
+    ordered_ids = list(dict.fromkeys(sorted(ids)))
+    targets, id_params = clumped(_STORED_TARGET_LOOKUP, "snapshot_ids", ordered_ids)
+    associations, _ = association_rows(ordered_ids)
+    statement = f"""
+LET $targets = SELECT * FROM {targets} ORDER BY uuid;
+LET $associations = SELECT * FROM {associations} ORDER BY target_id;
+LET $states = SELECT * FROM ({_STATE_LOOKUP}) ORDER BY source_id;
+"""
+    return statement, {
+        **id_params,
+        "snapshot_state_identities": _state_identities(organization_id, ordered_ids),
+    }
+
+
+def _state_identities(organization_id: str, ids: Iterable[str]) -> list[list[str]]:
+    return [[organization_id, "graph_entity", identity] for identity in ids]
+
+
+def association_rows(target_ids: Iterable[str]) -> tuple[str, dict[str, list]]:
+    """An array of the stored associations of `$org` with these targets, and its params."""
+    return clumped(_ASSOCIATION_LOOKUP, "snapshot_ids", list(target_ids))
+
+
+def relationship_rows(
+    relationship_ids: Iterable[str], *, vectors: bool = True
+) -> tuple[str, dict[str, list]]:
+    """An array of the stored edges of `$org` with their endpoint uuids, and its params."""
+    return clumped(
+        _RELATIONSHIP_LOOKUP.format(omit="" if vectors else " OMIT fact_embedding"),
+        "snapshot_relationship_ids",
+        sorted(relationship_ids),
+    )
 
 
 _ENDPOINT_WRITE_WITNESS = (

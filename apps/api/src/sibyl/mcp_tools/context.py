@@ -13,6 +13,7 @@ from sibyl.auth.mcp_auth import (
     insufficient_mcp_scope_message,
     mcp_scopes_allow,
 )
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.persistence.auth_runtime import (
     InvalidAuthClaimsError,
     UserNotFoundError,
@@ -226,7 +227,7 @@ def authorize_scope(ctx: McpContext, *, write: bool) -> None:
     """Enforce API-key scopes for an MCP tool call.
 
     Raises:
-        ValueError: If the key lacks the scope this tool requires.
+        ToolRefusedError: If the key lacks the scope this tool requires.
     """
     if not ctx.is_api_key:
         return
@@ -239,7 +240,7 @@ def authorize_scope(ctx: McpContext, *, write: bool) -> None:
         write=write,
         scopes=sorted(scopes),
     )
-    raise ValueError(insufficient_mcp_scope_message(scopes, write=write))
+    raise ToolRefusedError(insufficient_mcp_scope_message(scopes, write=write))
 
 
 async def require_context(*, write: bool = False) -> McpContext:
@@ -250,17 +251,19 @@ async def require_context(*, write: bool = False) -> McpContext:
             `api:write` scope from any key that carries granular REST scopes.
 
     Raises:
-        ValueError: If no context is available or its scopes are insufficient.
+        ToolRefusedError: If no context is available or its scopes are insufficient.
 
     Returns:
         McpContext with org_id and user_id.
     """
     ctx = await get_context()
     if not ctx:
-        raise ValueError("Organization context required. Authenticate with an org-scoped token.")
+        raise ToolRefusedError(
+            "Organization context required. Authenticate with an org-scoped token."
+        )
     authorize_scope(ctx, write=write)
     if write and ctx.org_role not in {"owner", "admin", "member"}:
-        raise ValueError("organization_write_forbidden")
+        raise ToolRefusedError("organization_write_forbidden")
     return ctx
 
 
@@ -297,10 +300,10 @@ async def resolve_project_scope(
         return None
     if project:
         if project not in accessible_projects:
-            raise ValueError(f"Project access denied: {project}")
+            raise ToolRefusedError(f"Project access denied: {project}")
         return {project}
     if require_project_when_restricted:
-        raise ValueError("Project is required when MCP credentials are project-scoped.")
+        raise ToolRefusedError("Project is required when MCP credentials are project-scoped.")
     return accessible_projects
 
 
@@ -308,7 +311,7 @@ async def require_org_id() -> str:
     """Require organization ID from MCP context.
 
     Raises:
-        ValueError: If no organization context is available.
+        ToolRefusedError: If no organization context is available.
 
     Returns:
         The organization ID string.

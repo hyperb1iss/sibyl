@@ -169,7 +169,7 @@ class HybridConfig:
         rrf_k: RRF constant (higher = more uniform).
         graph_depth: Maximum depth for graph traversal.
         apply_temporal: Whether to apply temporal boosting.
-        temporal_decay_days: Decay half-life for temporal boosting.
+        temporal_decay_days: Age in days at which the temporal boost is 1/e.
         apply_reranking: Whether to apply cross-encoder reranking after RRF.
             Optional: requires the `reranking` extra (sentence-transformers);
             no-ops with a clean fallback when the extra is absent.
@@ -590,7 +590,6 @@ async def _graph_traversal_via_relationship_manager(
             for entity_id in frontier:
                 related_by_seed[entity_id] = await relationship_manager.get_related_entities(
                     entity_id=entity_id,
-                    max_depth=1,
                     limit=max(limit * 2, 50),
                 )
 

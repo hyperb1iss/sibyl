@@ -18,6 +18,7 @@ from sibyl.persistence.auth_runtime import (
     UserNotFoundError,
     confirm_password_reset as confirm_password_reset_token,
     list_user_sessions,
+    merge_user_preferences,
     patch_auth_user,
     request_password_reset as request_password_reset_token,
     request_user_deletion,
@@ -191,18 +192,15 @@ async def update_preferences(
     auth: AuthContext = Depends(get_auth_context),
 ) -> PreferencesResponse:
     """Update current user's preferences (merge)."""
-    current = dict(auth.user.preferences or {})
-    current.update(data.preferences)
-    user = await patch_auth_user(
+    preferences = await merge_user_preferences(
         user_id=auth.user.id,
-        updates={"preferences": current},
+        preferences=data.preferences,
         organization_id=auth.organization.id if auth.organization else None,
-        request=None,
     )
 
-    log.info("preferences_updated", user_id=str(user.id))
+    log.info("preferences_updated", user_id=str(auth.user.id))
 
-    return PreferencesResponse(preferences=user.preferences or {})
+    return PreferencesResponse(preferences=preferences)
 
 
 # ============================================================================

@@ -8,6 +8,7 @@ import pytest
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.content_schema import EMBEDDING_DIM, bootstrap_content_schema
 from sibyl_core.models.memory_scope import MemoryScope
+from sibyl_core.services import content_raw_recall
 from sibyl_core.services.content_raw_persistence import remember_raw_memory
 from sibyl_core.services.content_raw_recall import list_reflection_dream_neighbours
 
@@ -92,6 +93,19 @@ async def test_neighbours_share_the_seed_owner_scope_and_embedding_space(store):
     await _source(store, "unembedded")
     await _source(store, "derived", {0: 1.0}, capture_surface="synthesis_artifact")
     assert await _ids(seed, 10) == [sibling.id]
+
+
+async def test_neighbours_leave_out_the_copy_kept_beside_a_memory(store, monkeypatch):
+    monkeypatch.setattr(content_raw_recall, "DREAM_NEIGHBOUR_POOL_FACTOR", 1)
+    seed = await _source(store, "seed", {0: 1.0})
+    sibling = await _source(store, "sibling", {0: 1.0, 1: 0.4})
+    for name in ("copy-a", "copy-b", "copy-c"):
+        copy = await _source(store, name, {0: 1.0}, entity_type="decision")
+        await store.execute_query(
+            "UPDATE raw_captures SET entity_id='decision_1' WHERE uuid=$uuid;", uuid=copy.id
+        )
+    # A pool of one is enough only if no copy takes the place.
+    assert await _ids(seed, 1) == [sibling.id]
 
 
 async def test_neighbours_pass_over_sources_that_are_not_pending(store):

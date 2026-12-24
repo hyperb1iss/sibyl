@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from sibyl.api.idempotency import idempotency_key, idempotency_request_hash
 from sibyl.api.routes.entity_contracts import READ_ROLES, WRITE_ROLES
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     get_auth_context,
@@ -69,7 +70,11 @@ def _snapshot(response: Response, snapshot: ArtifactSnapshot | None) -> Artifact
     return snapshot
 
 
-@router.post("", status_code=201, dependencies=[Depends(require_org_role(*WRITE_ROLES))])
+@router.post(
+    "",
+    status_code=201,
+    dependencies=[Depends(require_org_role(*WRITE_ROLES)), Depends(readable_body)],
+)
 async def publish_artifact(
     body: ArtifactCreateRequest,
     request: Request,

@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import replace
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -21,7 +22,7 @@ from sibyl.api.idempotency import (
 )
 from sibyl.mcp_tools import serialization
 from sibyl.mcp_tools.completion import uninterruptible
-from sibyl.mcp_tools.contracts import DeclaredRelatedTo, MemoryKind
+from sibyl.mcp_tools.contracts import DeclaredRelatedTo, MemoryKind, ToolRefusedError
 from sibyl.persistence import content_runtime
 from sibyl.persistence.auth_runtime import create_project_record, resolve_accessible_team_scope_keys
 from sibyl.persistence.content_common import ApiIdempotencyRecord
@@ -32,6 +33,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     source_revision_bindings,
 )
 from sibyl_core.services.memory_expiry import capture_expiry_metadata, resolve_capture_expiry
+from sibyl_core.services.surreal_content import RawMemory, get_raw_memory
 
 log = structlog.get_logger()
 
@@ -56,7 +58,7 @@ async def _claim_remember_idempotency(
     if claimed:
         return record, None
     if record.request_hash != idempotency_request_hash(payload):
-        raise ValueError("idempotency_key was already used for a different request")
+        raise ToolRefusedError("idempotency_key was already used for a different request")
     if idempotency_record_pending(record):
         # The request serializer holds this key's lock, so no executor is
         # live. Adopt the interrupted reservation and complete its receipt.
@@ -73,12 +75,41 @@ async def _claim_remember_idempotency(
     return None, replayed
 
 
+async def _raw_memory_of_unfinished_run(claim: ApiIdempotencyRecord | None) -> RawMemory | None:
+    """The raw memory an earlier run under this key saved before it broke off."""
+    raw_memory_id = claim.response_body.get("raw_memory_id") if claim else None
+    if claim is None or not raw_memory_id:
+        return None
+    return await get_raw_memory(
+        organization_id=str(claim.organization_id), memory_id=str(raw_memory_id)
+    )
+
+
+async def _settle_remember_claim(claim: ApiIdempotencyRecord, payload: dict[str, Any]) -> None:
+    """Store the answer under its key, unless the graph write broke off.
+
+    An unfinished run leaves the claim open, so the same key runs again rather
+    than replaying the failure. The claim names the raw memory saved by then,
+    and the next run finishes that one instead of saving a second copy.
+    """
+    if payload.get("failure") != "unfinished":
+        await complete_idempotency_record(
+            claim, response_status_code=200, response_body=payload, content_session=None
+        )
+        return
+    noted = replace(claim, response_body={"raw_memory_id": payload.get("raw_memory_id")})
+    try:
+        await content_runtime.complete_api_idempotency_record(None, record=noted)
+    except Exception as exc:
+        log.warning("mcp_remember_progress_not_noted", error=str(exc))
+
+
 def _normalized_idempotency_key(idempotency_key: str | None) -> str | None:
     if idempotency_key is None:
         return None
     key = idempotency_key.strip()
     if not key or len(key) > 255:
-        raise ValueError("idempotency_key must be a non-empty string up to 255 characters")
+        raise ToolRefusedError("idempotency_key must be a non-empty string up to 255 characters")
     return key
 
 
@@ -113,7 +144,7 @@ async def _remember_mcp_memory(
         require_project_when_restricted=True,
     )
     if not ctx.user_id:
-        raise ValueError("User context required to remember raw source material.")
+        raise ToolRefusedError("User context required to remember raw source material.")
     principal_id = ctx.user_id
     idempotency_key = _normalized_idempotency_key(idempotency_key)
     expires_at = resolve_capture_expiry(expires_in=expires)
@@ -220,21 +251,23 @@ async def _remember_mcp_memory(
         nonlocal raw_revision
         if request.source_id is None:
             raise ValueError("Memory capture source_id is required.")
-        raw_memory = await remember_raw_memory(
-            organization_id=ctx.org_id,
-            principal_id=principal_id,
-            source_id=request.source_id,
-            raw_content=request.content,
-            title=request.title,
-            memory_scope=memory_scope,
-            scope_key=request.scope_key,
-            tags=list(request.tags) if request.tags is not None else None,
-            metadata=dict(request.metadata),
-            provenance=dict(request.provenance),
-            capture_surface=request.capture_surface,
-            **source_context,
-            **({} if expires_at is None else {"expires_at": expires_at}),
-        )
+        raw_memory = await _raw_memory_of_unfinished_run(idempotency_claim)
+        if raw_memory is None:
+            raw_memory = await remember_raw_memory(
+                organization_id=ctx.org_id,
+                principal_id=principal_id,
+                source_id=request.source_id,
+                raw_content=request.content,
+                title=request.title,
+                memory_scope=memory_scope,
+                scope_key=request.scope_key,
+                tags=list(request.tags) if request.tags is not None else None,
+                metadata=dict(request.metadata),
+                provenance=dict(request.provenance),
+                capture_surface=request.capture_surface,
+                **source_context,
+                **({} if expires_at is None else {"expires_at": expires_at}),
+            )
         raw_revision = getattr(raw_memory, "revision", 1)
         return {
             "id": raw_memory.id,
@@ -319,12 +352,7 @@ async def _remember_mcp_memory(
         affected_records=affected_records,
     )
     if idempotency_claim is not None:
-        await complete_idempotency_record(
-            idempotency_claim,
-            response_status_code=200,
-            response_body=payload,
-            content_session=None,
-        )
+        await _settle_remember_claim(idempotency_claim, payload)
     return payload
 
 
@@ -414,6 +442,10 @@ async def _reflect_mcp_memory(
                 principal_id=ctx.user_id,
                 project_id=project,
                 source_surface="mcp_reflect",
+                accessible_projects=await mcp_context.get_accessible_projects(ctx),
+                accessible_teams=ctx.accessible_teams,
+                accessible_delegations=ctx.accessible_delegations,
+                allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
                 request_metadata={
                     "active_task": active_task,
                     "intent": intent,
@@ -484,14 +516,18 @@ async def _add_mcp_entity(
         and ctx.authority.is_service
     ):
         # A project's creator owns it, and a bot never owns a project.
-        raise ValueError("bot_forbidden: bots cannot create projects")
+        raise ToolRefusedError("bot_forbidden: bots cannot create projects")
     if normalized_entity_type == "note" and (metadata or {}).get("task_id"):
         # Only that action checks the task and gives the note the task's readers.
-        raise ValueError("Use manage with action add_note to write a note on a task.")
+        raise ToolRefusedError("Use manage with action add_note to write a note on a task.")
     accessible_projects = await mcp_context.resolve_project_scope(
         ctx,
         project,
-        require_project_when_restricted=True,
+        # A new project belongs to no other one. A key that is bound to
+        # projects may still not reach outside them.
+        require_project_when_restricted=(
+            normalized_entity_type != "project" or ctx.api_key_project_ids is not None
+        ),
     )
     if normalized_entity_type in _UNSCOPED_ENTITY_TYPES:
         # Work items carry no scope; the project is their audience, so the
@@ -514,6 +550,9 @@ async def _add_mcp_entity(
         related_to=related_to,
         accessible_projects=accessible_projects,
     )
+    epic_id = (metadata or {}).get("epic_id")
+    if normalized_entity_type == "task" and epic_id:
+        await mcp_policy.validate_task_epic(ctx=ctx, epic_id=str(epic_id), project=project)
 
     authorized_scope = None if normalized_entity_type in _UNSCOPED_ENTITY_TYPES else memory_scope
     full_metadata = stamp_memory_scope_metadata(
@@ -560,7 +599,7 @@ async def _add_mcp_entity(
     payload = serialization.to_dict(result)
     if normalized_entity_type == "project" and payload.get("success") and payload.get("id"):
         if not ctx.user_id:
-            raise ValueError("user_context_required")
+            raise ToolRefusedError("user_context_required")
         await create_project_record(
             organization_id=UUID(ctx.org_id),
             owner_user_id=UUID(ctx.user_id),
@@ -638,7 +677,8 @@ def register_memory_tools(mcp: MCPServer) -> None:
                 "requires:<id>", "supports:<id>", "decides:<id>". The memory
                 being written is always the subject.
             metadata: Additional structured metadata (stored as JSON)
-            project: Project ID (REQUIRED for tasks). Use explore(types=["project"]) to find projects.
+            project: Project ID, required for everything except a new project.
+                Use explore(types=["project"]) to find projects.
             priority: Task priority - critical, high, medium (default), low, someday
             assignees: List of assignee names for tasks
             due_date: Due date for tasks (ISO format: 2024-03-15)

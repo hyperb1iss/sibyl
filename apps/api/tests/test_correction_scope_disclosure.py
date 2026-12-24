@@ -288,6 +288,31 @@ async def test_mcp_never_calls_a_partial_correction_done(
     assert ("may still be readable" in payload["message"]) is partial
 
 
+@pytest.mark.parametrize("applied", [True, False], ids=["left-copies-behind", "refused"])
+async def test_mcp_repeats_the_answer_to_a_correction_that_was_made(monkeypatch, applied):
+    ctx = McpContext(org_id=str(uuid4()), user_id="owner", scopes=["mcp"])
+    monkeypatch.setattr(context, "require_context", AsyncMock(return_value=ctx))
+    monkeypatch.setattr(context, "get_accessible_projects", AsyncMock(return_value={"project-a"}))
+    monkeypatch.setattr(management, "_authorize_mcp_manage_action", AsyncMock(return_value=None))
+    answer = {"success": False, "data": {"applied": applied, "partially_applied": applied}}
+    monkeypatch.setattr(management, "_manage_memory_correction", AsyncMock(return_value=answer))
+    monkeypatch.setattr(
+        management, "reserve_idempotency_record", AsyncMock(return_value=(object(), True))
+    )
+    complete = AsyncMock()
+    monkeypatch.setattr(management, "complete_idempotency_record", complete)
+
+    await management._manage_mcp_action.__wrapped__(
+        action="correct_memory",
+        entity_id="root",
+        data={"action": "redact", "reason": "outdated", "idempotency_key": "once"},
+    )
+
+    assert [call.kwargs["response_body"] for call in complete.await_args_list] == (
+        [answer] if applied else []
+    )
+
+
 @pytest.mark.parametrize("surface", ["rest-preview", "rest-apply", "mcp"])
 async def test_correction_scope_fresh_entry_points_forward_grants(
     correction_disclosure_rows, monkeypatch, surface
@@ -586,6 +611,9 @@ async def test_correction_mcp_entry_rejects_readable_project_without_write_role(
     root = correction_disclosure_rows
     ctx = McpContext(org_id=root.organization_id, user_id="owner", scopes=["mcp"])
     monkeypatch.setattr(management, "get_raw_memory", AsyncMock(return_value=root))
+    monkeypatch.setattr(
+        management.mcp_context, "get_accessible_projects", AsyncMock(return_value={"project-a"})
+    )
     role = AsyncMock(side_effect=ValueError("project_write_not_allowed"))
     monkeypatch.setattr(management, "_require_correction_project_write", role)
     with pytest.raises(ValueError, match="project_write_not_allowed"):

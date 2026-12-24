@@ -126,6 +126,7 @@ For example, a fix that must be found by its error code:
 interface RememberResponse {
   success: boolean;
   id: string | null; // The graph entity
+  failure: "refused" | "name_taken" | "unfinished" | null; // Why success is false
   message: string; // "Queued: ...", or "Added: ..." when you sent probes
   timestamp: string;
   conflicts: ConflictWarning[]; // Similar memories. See the add page
@@ -144,6 +145,10 @@ interface RememberResponse {
 The graph entity is stored a moment after the call returns. To mark a memory wrong or out of date,
 or to replace it, call `manage` with [`correct_memory`](./mcp-manage.md#memory-corrections) and the
 `raw_memory_id`.
+
+When `failure` is `unfinished`, the raw memory is saved and the graph entity may not be. If you sent
+an `idempotency_key`, call again with the same one, and the server finishes that memory.
+[`add`](./mcp-add.md#result) explains the other values.
 
 ## Errors
 

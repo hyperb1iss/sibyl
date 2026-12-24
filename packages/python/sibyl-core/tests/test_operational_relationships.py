@@ -240,13 +240,10 @@ async def test_operational_relationship_body_tamper_denied(runtime, content_stor
 @pytest.mark.parametrize("raced", [False, True])
 @pytest.mark.parametrize("mutation", ["entity", "association"])
 async def test_operational_relationship_native_late_source_race(
-    runtime, content_store, authority, monkeypatch, raced, mutation
+    live_namespace, runtime, content_store, authority, monkeypatch, raced, mutation
 ):
     import asyncio
-    import os
 
-    if not os.environ.get("SIBYL_COHORT_NATIVE_URL"):
-        pytest.skip("native multi-connection transaction control")
     _, source = await capture(runtime, authority)
     projection = await runtime.entity_manager.publish_operational_entities(source)
     endpoint = projection.relationships[0].source_id
@@ -304,10 +301,9 @@ async def test_operational_relationship_native_late_source_race(
 
 @pytest.mark.parametrize("raced", [False, True])
 async def test_operational_relationship_completion_witness_fences_edges(
-    runtime, content_store, authority, raced
+    live_namespace, runtime, content_store, authority, raced
 ):
     import asyncio
-    import os
 
     from sibyl_core.services.operational_relationships import (
         OPERATIONAL_SNAPSHOT_WRITE_WITNESS,
@@ -316,8 +312,6 @@ async def test_operational_relationship_completion_witness_fences_edges(
         snapshot_statement,
     )
 
-    if not os.environ.get("SIBYL_COHORT_NATIVE_URL"):
-        pytest.skip("native multi-connection completion transaction control")
     _, source = await capture(runtime, authority)
     projection = await runtime.entity_manager.publish_operational_entities(source)
     await runtime.relationship_manager.publish_operational_relationships(source)
@@ -382,7 +376,6 @@ async def test_operational_relationship_completion_witness_fences_edges(
 async def test_operational_relationship_cached_views_do_not_rejoin_old_edges(
     runtime, content_store, authority
 ):
-    from sibyl_core.services import graph_community_clusters as clusters
     from sibyl_core.services import graph_community_hierarchy as hierarchy
     from sibyl_core.services import graph_community_snapshot as snapshots
 
@@ -390,7 +383,6 @@ async def test_operational_relationship_cached_views_do_not_rejoin_old_edges(
     original = await runtime.entity_manager.publish_operational_entities(source)
     await runtime.relationship_manager.publish_operational_relationships(source)
     snapshots.GRAPH_SNAPSHOT_CACHE.clear()
-    clusters.CLUSTER_CACHE.clear()
     hierarchy.HIERARCHICAL_CACHE.clear()
     hierarchy.GRAPH_LOD_CACHE.clear()
     reader = {"principal_id": "user_a", "accessible_projects": {"project_a"}}
@@ -398,7 +390,6 @@ async def test_operational_relationship_cached_views_do_not_rejoin_old_edges(
         runtime.client, runtime.client.group_id, **reader
     )
     assert {e.id for e in original.relationships} == {e.id for e in before.relationships}
-    await clusters.get_clusters_for_visualization(runtime.client, runtime.client.group_id, **reader)
     warm = await hierarchy.get_hierarchical_graph(runtime.client, runtime.client.group_id, **reader)
     assert warm.total_edges > 0
     _, changed = await capture(runtime, authority, outcome="unknown", revision=memory.revision)

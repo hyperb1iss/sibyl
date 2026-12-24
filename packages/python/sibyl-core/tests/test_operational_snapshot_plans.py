@@ -13,16 +13,18 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable, Mapping
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from sibyl_core.backends.surreal.in_clumps import clumped
+from sibyl_core.backends.surreal.query_guard import guard_native_query_requests
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
+from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.retrieval import _search_expansion
 from sibyl_core.services import graph_entity_store, graph_relationships, operational_relationships
@@ -31,7 +33,6 @@ from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
 
 _DIRECT_ORDERED_UUID_LIST = re.compile(r"uuid IN \$\w+ ORDER BY uuid")
-_SORTED_UNION_LOOKUP = re.compile(r"SELECT \* FROM \(SELECT \*.*? uuid IN \$\w+\) ORDER BY uuid")
 _CLUMP_LOOKUP = re.compile(r"\(SELECT (?:(?!\(SELECT).)*?IN \$snapshot_\w+\)", re.S)
 
 # The single-IN shape the clumped lookups replaced: the oracle for their rows,
@@ -47,6 +48,19 @@ LET $relationships = SELECT * FROM (SELECT *, in.uuid AS source_uuid, out.uuid A
 LET $relationship_evidence = SELECT * OMIT attributes.operational_write_witness FROM $relationships;
 LET $operational_snapshot_fingerprint = crypto::sha256(type::string([$targets,$associations,$states,$relationship_evidence]));
 """
+
+# The same for the rows an entity publication replaces, whatever their group.
+_SINGLE_IN_TARGET_SNAPSHOT = """
+LET $targets = SELECT * FROM (SELECT * FROM entity WHERE uuid IN $ids) ORDER BY uuid;
+LET $associations = SELECT * FROM memory_derivations WHERE organization_id=$org
+    AND target_kind='graph_entity' AND target_id IN $ids ORDER BY target_id;
+LET $states = SELECT * FROM source_states WHERE organization_id=$org
+    AND source_kind='graph_entity' AND source_id IN $ids ORDER BY source_id;
+"""
+_TARGETS_RETURNED = (
+    " RETURN {targets:$targets, associations:$associations, states:$states,"
+    " fingerprint:crypto::sha256(type::string([$targets,$associations,$states]))}; };"
+)
 
 # The clumps-in-SQL shape the client-param clumps replaced, verbatim: on 4.0
 # its `$lookup` operands are unknown at plan time and every clump scanned.
@@ -79,10 +93,62 @@ _RETURNED = (
 )
 
 
-def test_entity_target_snapshot_sorts_the_union_lookup_outside_the_where() -> None:
-    statement = graph_entity_store._OPERATIONAL_TARGET_SNAPSHOT
+def scanning_id_lists(sent: Iterable[tuple[str, Mapping[str, object] | None]]) -> list[str]:
+    """Client id lists SurrealDB 4.0 answers by reading the table: empty, or past 32 values."""
+    return [
+        f"{clause} ({len(values)} values)"
+        for query, params in sent
+        for clause, name in re.findall(r"(?<![\w$])(\w+ IN \$(\w+))", query)
+        if isinstance(values := (params or {}).get(name), list) and not 1 <= len(values) <= 32
+    ]
+
+
+def test_target_snapshot_looks_rows_up_in_index_served_clumps() -> None:
+    ids = [f"e{index:03d}" for index in range(70)]
+    statement, params = operational_relationships.target_snapshot_statement("org-a", ids)
     assert not _DIRECT_ORDERED_UUID_LIST.search(statement)
-    assert _SORTED_UNION_LOOKUP.search(statement)
+    lookups = _CLUMP_LOOKUP.findall(statement)
+    assert len(lookups) == 3 + 3
+    assert not [lookup for lookup in lookups if "ORDER BY" in lookup]
+    assert scanning_id_lists([(statement, params)]) == []
+    assert params["snapshot_state_identities"] == [
+        ["org-a", "graph_entity", identity] for identity in ids
+    ]
+
+
+async def test_embedding_backfill_looks_its_batch_up_in_index_served_clumps(
+    graph_client: SurrealGraphClient,
+) -> None:
+    provider = DeterministicEmbeddingProvider(
+        EmbeddingMetadata(
+            provider="deterministic",
+            model="unit-test",
+            dimensions=EMBEDDING_DIM,
+            cache_namespace="backfill-clumps",
+            tokenizer_estimate_method="utf8-byte-length",
+        )
+    )
+    manager = EntityManager(
+        graph_client, group_id=graph_client.group_id, embedding_provider=provider
+    )
+    entities = [
+        Entity(id=f"batched{index:03d}", entity_type=EntityType.NOTE, name=f"batched {index}")
+        for index in range(40)
+    ]
+    await manager.create_direct_bulk(entities)
+    sent: list[tuple[str, Mapping[str, object] | None]] = []
+
+    async def record(query: str, params: Mapping[str, object] | None) -> None:
+        sent.append((query, params))
+
+    with guard_native_query_requests(record):
+        ready = await manager.backfill_embeddings_if_current(entities)
+
+    assert ready == [entity.id for entity in entities]
+    writes = [(query, params) for query, params in sent if "SET\n    name_embedding" in query]
+    assert len(writes) == 1
+    assert scanning_id_lists(writes) == []
+    assert (await manager.get(entities[-1].id)).embedding
 
 
 @pytest.mark.parametrize("vectors", [True, False], ids=["with_vectors", "without_vectors"])
@@ -197,14 +263,16 @@ async def test_snapshot_rows_stay_sorted_and_fingerprints_stable(
     assert [row["uuid"] for row in first["targets"]] == sorted(ids)
     assert first["fingerprint"] == second["fingerprint"]
 
-    target_statement = (
-        "RETURN {" + graph_entity_store._OPERATIONAL_TARGET_SNAPSHOT + " RETURN {targets:$targets,"
-        " fingerprint:crypto::sha256(type::string([$targets,$associations,$states]))}; };"
-    )
-    snapshots = [
-        await graph_client.execute_query(target_statement, ids=order, org=graph_client.group_id)
-        for order in (sorted(ids), sorted(ids, reverse=True))
-    ]
+    snapshots = []
+    for order in (sorted(ids), sorted(ids, reverse=True)):
+        statement, params = operational_relationships.target_snapshot_statement(
+            graph_client.group_id, order
+        )
+        snapshots.append(
+            await graph_client.execute_query(
+                "RETURN {" + statement + _TARGETS_RETURNED, org=graph_client.group_id, **params
+            )
+        )
     rows = [snapshot[0] if isinstance(snapshot, list) else snapshot for snapshot in snapshots]
     assert [row["uuid"] for row in rows[0]["targets"]] == sorted(ids)
     assert rows[0]["fingerprint"] == rows[1]["fingerprint"]
@@ -377,6 +445,23 @@ async def test_clumped_snapshot_matches_the_single_in_rows_and_fingerprint(
         for key in ("targets", "associations", "states", "relationships", "fingerprint"):
             assert fenced_rows[key] == before_rows[key], key
 
+    # What an entity publication replaces, at and past the clump boundary. The
+    # other group's row comes back too: the publisher must see it to refuse it.
+    for size in (1, 32, 33, len(requested)):
+        asked = sorted(requested, reverse=True)[-size:] if size > 1 else ["f1"]
+        single = await graph_client.execute_query(
+            "RETURN {" + _SINGLE_IN_TARGET_SNAPSHOT + _TARGETS_RETURNED, org=group_id, ids=asked
+        )
+        replaced, replaced_params = operational_relationships.target_snapshot_statement(
+            group_id, asked
+        )
+        clumps = await graph_client.execute_query(
+            "RETURN {" + replaced + _TARGETS_RETURNED, org=group_id, **replaced_params
+        )
+        assert normalize_records(clumps) == normalize_records(single), size
+        found = [row["uuid"] for row in normalize_records(clumps)[0]["targets"]]
+        assert found == sorted(set(asked) - {"missing"}), size
+
     rows = await operational_relationships._snapshot(
         graph_client,
         organization_id=group_id,
@@ -396,7 +481,7 @@ async def test_clumped_snapshot_matches_the_single_in_rows_and_fingerprint(
 async def test_clumped_lookups_are_index_served_on_a_server(
     snapshot_client: tuple[SurrealGraphClient, bool],
 ) -> None:
-    """Each clump, inside the block it runs in, is an index lookup on 3.x and 4.0."""
+    """Each clump, inside the block it runs in, is an index lookup."""
     client, live = snapshot_client
     if not live:
         pytest.skip("the embedded engine plans IN lists its own way")

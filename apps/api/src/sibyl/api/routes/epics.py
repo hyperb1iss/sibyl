@@ -12,7 +12,8 @@ from pydantic import BaseModel
 
 from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.event_types import WSEvent
-from sibyl.api.websocket import broadcast_event, entity_change_payload
+from sibyl.api.stored_text import readable_body
+from sibyl.api.websocket import broadcast_event
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
 from sibyl.persistence.auth_runtime import verify_entity_project_access
@@ -52,7 +53,7 @@ async def touch_graph_entity_bookkeeping(
 router = APIRouter(
     prefix="/epics",
     tags=["epics"],
-    dependencies=[Depends(require_org_role(*_WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*_WRITE_ROLES)), Depends(readable_body)],
 )
 
 
@@ -101,18 +102,12 @@ class UpdateEpicRequest(BaseModel):
 
 async def _get_epic(service: KnowledgeReadService, epic_id: str):
     """Get an epic by ID, raising HTTPException if not found or wrong type."""
-    try:
-        epic = await service.get_entity(epic_id)
-        if not epic:
-            raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
-        if epic.entity_type != EntityType.EPIC:
-            raise HTTPException(status_code=400, detail=f"Entity is not an epic: {epic_id}")
-        return epic
-    except HTTPException:
-        raise
-    except Exception as e:
-        log.exception("get_epic_failed", epic_id=epic_id, error=str(e))
-        raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}") from e
+    epic = await service.get_entity(epic_id)
+    if not epic:
+        raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
+    if epic.entity_type != EntityType.EPIC:
+        raise HTTPException(status_code=400, detail=f"Entity is not an epic: {epic_id}")
+    return epic
 
 
 async def _verify_epic_access(
@@ -147,7 +142,7 @@ async def _broadcast_epic_update(
     """Broadcast epic update event (scoped to org)."""
     await broadcast_event(
         WSEvent.ENTITY_UPDATED,
-        entity_change_payload(epic_id, "epic", action=action, **data),
+        {"id": epic_id, "entity_type": "epic", "action": action, "fields": list(data)},
         org_id=org_id,
     )
 
@@ -299,12 +294,7 @@ async def update_epic(
     await update_graph_entity(group_id, epic_id, updates)
     await _update_project_activity(group_id, epic)
 
-    await _broadcast_epic_update(
-        epic_id,
-        "update_epic",
-        {"updates": list(updates.keys()), "name": epic.name},
-        org_id=group_id,
-    )
+    await _broadcast_epic_update(epic_id, "update_epic", updates, org_id=group_id)
 
     return EpicActionResponse(
         success=True,

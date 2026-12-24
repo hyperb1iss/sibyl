@@ -11,13 +11,16 @@ from typing import Any
 import structlog
 
 from sibyl.api.event_types import WSEvent
-from sibyl.api.websocket import entity_change_payload
 from sibyl.persistence.auth_runtime import log_memory_audit_event
 from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
 from sibyl_core.auth.memory_policy import MemoryPolicyAction, MemoryPolicyDecision
 from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
     configured_embedding_provider,
+)
+from sibyl_core.memory_pipeline.lifecycle import (
+    graph_metadata_recallable,
+    graph_metadata_retired,
 )
 from sibyl_core.projection import (
     project_entity_passages,
@@ -29,9 +32,11 @@ from sibyl_core.projection import (
 )
 from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_with_capture
 from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
 from sibyl_core.tasks.notes import shared_task_note_contents
+from sibyl_core.tasks.workflow import start_planned_epic
 
 log = structlog.get_logger()
 
@@ -416,7 +421,14 @@ async def create_entity(  # noqa: PLR0915
         # but enrich the existing duplicate and log the match.
         dedup_target_id: str | None = None
         deduplicated = False
-        if entity_type not in ("task", "project", "epic"):
+        # The search embeds this text, so a capture retired while the job was
+        # queued is not looked up. The write below reads the verdict again.
+        queued_verdict, _ = await prewrite_capture_stamp(
+            organization_id=group_id, metadata=entity.metadata
+        )
+        if entity_type not in ("task", "project", "epic") and not graph_metadata_retired(
+            {**(entity.metadata or {}), **queued_verdict}
+        ):
             try:
                 from sibyl_core.tools.conflicts import find_similar_entities
 
@@ -825,7 +837,10 @@ async def create_entity(  # noqa: PLR0915
         # Broadcast entity creation event
         await _safe_broadcast(
             WSEvent.ENTITY_CREATED,
-            entity_change_payload(created_id, entity_type),
+            {
+                "id": created_id,
+                "entity_type": entity_type,
+            },
             org_id=group_id,
         )
 
@@ -982,15 +997,21 @@ async def _backfill_unbound_embeddings(
                 "partial entity embedding backfill; "
                 f"missing current entities: {', '.join(absent_ids)}"
             )
+        # A row retired since the job was queued keeps its text here; the sweep
+        # embeds it if it is restored.
+        withheld_ids = {
+            entity.id for entity in present if not graph_metadata_recallable(entity.metadata)
+        }
         log.warning(
             "entity_embedding_backfill_stale_expectations",
             entity_ids=stale_entity_ids,
+            withheld_ids=sorted(withheld_ids),
             group_id=group_id,
         )
         protected_ids = {entity.id for entity in entities if entity.derivation_required}
         protected_ids.update(entity.id for entity in present if entity.derivation_required)
         # A protected publication cannot adopt newer ancestry from an old queue item.
-        present = [entity for entity in present if entity.id not in protected_ids]
+        present = [entity for entity in present if entity.id not in protected_ids | withheld_ids]
         # Reconcile current evidence through the same text-fenced writer.
         # A second change leaves the manifest incomplete for a later drain.
         refreshed_ids = await _retry_surreal_write_conflict(
@@ -998,7 +1019,7 @@ async def _backfill_unbound_embeddings(
             lambda: runtime.entity_manager.backfill_embeddings_if_current(present),
         )
         created_ids = list(dict.fromkeys([*created_ids, *refreshed_ids]))
-        if expected_entity_ids - set(created_ids) - protected_ids:
+        if expected_entity_ids - set(created_ids) - protected_ids - withheld_ids:
             raise RuntimeError("entity embedding evidence changed during reconciliation")
 
     relationship_ids: list[str] = []
@@ -1097,7 +1118,9 @@ async def create_learning_episode(
             group_id=group_id,
             policy_context_payload=policy_context,
         )
-        runtime = await get_surreal_graph_runtime(group_id)
+        runtime = await get_surreal_graph_runtime(
+            group_id, embedding_provider=configured_embedding_provider()
+        )
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
@@ -1142,7 +1165,10 @@ async def create_learning_episode(
         # Broadcast episode creation
         await _safe_broadcast(
             WSEvent.ENTITY_CREATED,
-            entity_change_payload(episode_id, "episode", derived_from=task.id),
+            {
+                "id": episode_id,
+                "entity_type": "episode",
+            },
             org_id=group_id,
         )
 
@@ -1194,7 +1220,9 @@ async def create_learning_procedure(
             group_id=group_id,
             policy_context_payload=policy_context,
         )
-        runtime = await get_surreal_graph_runtime(group_id)
+        runtime = await get_surreal_graph_runtime(
+            group_id, embedding_provider=configured_embedding_provider()
+        )
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
@@ -1251,7 +1279,10 @@ async def create_learning_procedure(
 
         await _safe_broadcast(
             WSEvent.ENTITY_CREATED,
-            entity_change_payload(procedure_id, "procedure", derived_from=task.id),
+            {
+                "id": procedure_id,
+                "entity_type": "procedure",
+            },
             org_id=group_id,
         )
 
@@ -1285,7 +1316,6 @@ async def update_task(
     new_status: str | None = None,
     add_depends_on: list[str] | None = None,
     remove_depends_on: list[str] | None = None,
-    expected_revision: int | None = None,
 ) -> dict[str, Any]:
     """Update a task asynchronously with epic relationship and auto-start logic.
 
@@ -1351,17 +1381,11 @@ async def update_task(
                 }
 
             # Perform the entity field update (skip if only dep changes)
-            if expected_revision is None:
-                updated = await entity_manager.update(task_id, updates)
-            else:
-                updated = await entity_manager.update(
-                    task_id,
-                    updates,
-                    expected_revision=expected_revision,
-                )
+            updated = await entity_manager.update(task_id, updates)
             if not updated:
                 log.warning("update_task_no_changes", task_id=task_id)
                 return {"task_id": task_id, "success": False, "message": "No changes made"}
+            await enqueue_owed_embedding(updated, group_id)
 
             # Create relationship manager if any relationship changes needed
             needs_rel_mgr = epic_id is not None or add_depends_on or remove_depends_on
@@ -1398,13 +1422,17 @@ async def update_task(
                 resolved_epic = epic_id or (
                     task_entity.metadata.get("epic_id") if task_entity else None
                 )
-                if resolved_epic:
-                    await _maybe_start_epic_bg(entity_manager, task_id, resolved_epic, new_status)
+                await start_planned_epic(entity_manager, task_id, resolved_epic, new_status)
 
         # Broadcast outside the lock
         await _safe_broadcast(
             WSEvent.ENTITY_UPDATED,
-            entity_change_payload(task_id, "task", action="update_task", **updates),
+            {
+                "id": task_id,
+                "entity_type": "task",
+                "action": "update_task",
+                "fields": list(updates.keys()),
+            },
             org_id=group_id,
         )
 
@@ -1428,40 +1456,6 @@ async def _entity_exists(entity_manager: Any, entity_id: str) -> bool:
         return await entity_manager.get(entity_id) is not None
     except (EntityNotFoundError, KeyError):
         return False
-
-
-async def _maybe_start_epic_bg(
-    entity_manager: Any,
-    task_id: str,
-    epic_id: str,
-    task_status: str,
-) -> bool:
-    """Auto-start epic if task moves to forward-progress state (background job variant).
-
-    Same logic as tasks.py:_maybe_start_epic but lives here so the background
-    job doesn't import from the route module.
-    """
-    from datetime import UTC, datetime
-
-    from sibyl_core.models.tasks import EpicStatus
-
-    forward_progress_states = {"doing", "review", "blocked"}
-    if task_status not in forward_progress_states:
-        return False
-
-    try:
-        epic = await entity_manager.get(epic_id)
-    except KeyError:
-        return False
-    if not epic or epic.metadata.get("status") != "planning":
-        return False
-
-    await entity_manager.update(
-        epic_id,
-        {"status": EpicStatus.IN_PROGRESS, "started_at": datetime.now(UTC)},
-    )
-    log.info("Epic auto-started (bg)", epic_id=epic_id, task_id=task_id, task_status=task_status)
-    return True
 
 
 async def update_entity(
@@ -1499,6 +1493,8 @@ async def update_entity(
 
         # Perform the update
         result = await entity_manager.update(entity_id, updates)
+        if result is not None:
+            await enqueue_owed_embedding(result, group_id)
 
         if result is not None and "content" in updates:
             # A rewritten body invalidates every span cut from the old one, and

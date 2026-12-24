@@ -19,7 +19,12 @@ from sibyl_cli.project_scope import resolve_recall_project
 
 app = typer.Typer(help="Build documents from stored sources")
 
-_SOURCE_KINDS = ("decision", "task", "artifact")
+# A saved document answers to its artifact ID and to the ID `--save` prints.
+_SOURCE_PREFIXES = {
+    "decision_ids": ("decision_", "decision:"),
+    "task_ids": ("task_", "task:"),
+    "artifact_ids": ("artifact_", "artifact:", "raw_memory:"),
+}
 
 
 def _parse_section_specs(value: str | None) -> list[dict[str, object]]:
@@ -41,11 +46,11 @@ def _parse_section_specs(value: str | None) -> list[dict[str, object]]:
 def _sources(value: str | None) -> dict[str, list[str]]:
     """The request lists sources by kind, which an ID already says."""
     ids = command_support.parse_csv_ids(value)
-    kinds = {
-        kind: [i for i in ids if i.startswith((f"{kind}_", f"{kind}:"))] for kind in _SOURCE_KINDS
+    named = {
+        field: [i for i in ids if i.startswith(prefixes)]
+        for field, prefixes in _SOURCE_PREFIXES.items()
     }
-    named = {f"{kind}_ids": found for kind, found in kinds.items()}
-    known = {source_id for found in kinds.values() for source_id in found}
+    known = {source_id for found in named.values() for source_id in found}
     return {**named, "entity_ids": [i for i in ids if i not in known]}
 
 
@@ -56,7 +61,7 @@ def draft_document(
     audience: str | None = typer.Option(None, "--audience", help="Intended audience"),
     seed_query: str | None = typer.Option(None, "--seed", help="Search for this, not the goal"),
     sources: str | None = typer.Option(
-        None, "--from", help="Comma-separated IDs of memories or tasks to start from"
+        None, "--from", help="Comma-separated IDs of saved documents the search may use"
     ),
     project: str | None = typer.Option(None, "--project", "-p", help="Project ID"),
     all_projects: bool = typer.Option(
@@ -69,7 +74,9 @@ def draft_document(
     ),
     max_sections: int = typer.Option(6, "--max-sections", min=1, max=12, help="Most sections"),
     neighborhoods: bool = typer.Option(
-        True, "--neighborhoods/--no-neighborhoods", help="Also use what the sources link to"
+        True,
+        "--neighborhoods/--no-neighborhoods",
+        help="Recorded with the request; does not change the document",
     ),
     outline: bool = typer.Option(
         False, "--outline", help="Only list the sections and the sources of each"

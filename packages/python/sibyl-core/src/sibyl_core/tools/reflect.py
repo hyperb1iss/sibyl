@@ -16,6 +16,7 @@ from sibyl_core.auth.memory_policy import (
     authorize_memory_reflect,
     authorize_memory_write,
 )
+from sibyl_core.errors import ValidationError
 from sibyl_core.models.reflection import ReflectionCandidate, ReflectionPack
 from sibyl_core.services.reflection import (
     HeuristicReflectionExtractor,
@@ -76,7 +77,7 @@ async def reflect_memory(
     content = content.strip()
     if not content:
         msg = "content is required"
-        raise ValueError(msg)
+        raise ValidationError(msg)
     if persist and organization_id is None:
         msg = "organization_id is required when persist=True"
         raise ValueError(msg)

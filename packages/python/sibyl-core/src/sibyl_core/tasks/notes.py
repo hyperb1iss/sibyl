@@ -50,11 +50,13 @@ async def write_task_note(
     author_name: str,
     created_at: datetime,
     created_by: str | None = None,
-) -> Note:
+) -> Entity:
     """Store a note on ``task``, readable by the people who can read the task.
 
     A note says nothing of its own about who may read it, so one stored without
-    its task's audience is open to everybody in the organization.
+    its task's audience is open to everybody in the organization. Writing the
+    same note again keeps the stored one as it stands, readers included, and
+    only finishes its link to the task.
     """
     note = Note(
         id=note_id,
@@ -67,7 +69,7 @@ async def write_task_note(
         created_by=created_by,
         metadata=task_note_audience(task),
     )
-    await entity_manager.create_direct(note)
+    stored, _created = await entity_manager.create_direct_if_absent(note, generate_embedding=True)
     await relationship_manager.create(
         Relationship(
             id=f"rel_{note.id}_belongs_to_{task.id}",
@@ -76,7 +78,7 @@ async def write_task_note(
             relationship_type=RelationshipType.BELONGS_TO,
         )
     )
-    return note
+    return stored
 
 
 async def readable_task_notes(

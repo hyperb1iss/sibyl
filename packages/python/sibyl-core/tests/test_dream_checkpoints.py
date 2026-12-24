@@ -167,6 +167,41 @@ async def test_dream_keyset_pages_past_completed_and_hidden_rows(store):
     assert [memory.id for memory in selected] == ["source-064"]
 
 
+async def test_dream_never_reads_the_copy_kept_beside_a_remembered_memory(store):
+    """A delete or redact reaches the memory, not the copy filed under its graph row."""
+    memory = await source()
+    copy = {
+        "organization_id": "dream-org",
+        "principal_id": "owner",
+        "source_id": "",
+        "raw_content": memory.raw_content,
+        "capture_surface": "cli",
+        "entity_type": "decision",
+        "entity_id": "decision_1",
+        "revision": 1,
+        "metadata": {},
+    }
+    rows = [
+        {**copy, "uuid": "copy", "memory_scope": "private"},
+        {**copy, "uuid": "old-copy", "memory_scope": "project", "scope_key": "project-a"},
+        # Raw promotion stamps the graph row's id on the memory itself here.
+        {**copy, "uuid": "promoted", "memory_scope": "organization"},
+    ]
+    for row in rows:
+        await store.execute_query("CREATE raw_captures CONTENT $row;", row=row)
+
+    async def sources():
+        selected = await list_reflection_dream_source_memories(organization_id="dream-org")
+        return {memory.id for memory in selected}
+
+    assert await sources() == {memory.id, "promoted"}
+    await store.execute_query(
+        "UPDATE raw_captures SET metadata.lifecycle_state = 'deleted' WHERE uuid = $id;",
+        id=memory.id,
+    )
+    assert await sources() == {"promoted"}
+
+
 async def test_dream_purge_removes_private_stage_and_recreation_is_new_work(store):
     memory = await source()
     first = await work(store, memory)

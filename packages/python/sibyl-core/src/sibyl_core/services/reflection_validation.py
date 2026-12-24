@@ -11,6 +11,7 @@ from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind, 
 from sibyl_core.models.reflection import ReflectionCandidate, claim_records_from_metadata
 from sibyl_core.services.content_models import (
     RawMemory,
+    raw_memory_capture_sidecar,
     raw_memory_currently_recallable,
     raw_memory_from_record,
 )
@@ -46,7 +47,7 @@ ORDINARY_SNAPSHOT = """
 LET $snapshot = {
     captures: (SELECT * FROM raw_captures WHERE organization_id=$org AND uuid IN $source_ids ORDER BY uuid),
     states: (SELECT * OMIT validation_write_witness FROM source_states WHERE organization_id=$org AND source_kind='raw_capture' AND source_id IN $source_ids ORDER BY source_id),
-    checkpoint: (SELECT uuid, organization_id, source_id, request_json, candidate_fingerprints[$parent] AS fingerprint FROM dream_source_checkpoints WHERE organization_id=$org AND candidate_fingerprints[$parent] != NONE),
+    checkpoint: (SELECT uuid, organization_id, source_id, request_json, candidate_fingerprints[$validated_parent] AS fingerprint FROM dream_source_checkpoints WHERE organization_id=$org AND candidate_fingerprints[$validated_parent] != NONE),
     derivations: (SELECT * FROM memory_derivations WHERE organization_id=$org AND target_kind='raw_capture' AND target_id IN $source_ids ORDER BY target_id)
 };
 LET $snapshot_digest = crypto::sha256(type::string($snapshot));
@@ -282,6 +283,9 @@ async def prepare_stored_reflection(
             observation
         ):
             raise SourceUnavailableError()
+        # Without a read this evidence is on its way to a model or a new memory.
+        if read is None and raw_memory_capture_sidecar(source.memory):
+            raise SourceUnavailableError()
         if read is not None:
             await read._publication_source(source.observation.source)
             read.record_observation(source.observation)
@@ -325,7 +329,7 @@ async def prepare_stored_reflection(
         "RETURN {" + ORDINARY_SNAPSHOT + "RETURN {token:$snapshot_digest, data:$snapshot}; };",
         org=organization_id,
         source_ids=source_ids,
-        parent=parent_id,
+        validated_parent=parent_id,
     )
     if len(snapshot) != 1:
         raise SourceUnavailableError()
@@ -545,7 +549,7 @@ async def _validate_prepared_reflection(
         + "LET $source_states_to_fence=$snapshot.states;"
         + SOURCE_STATE_WRITE_WITNESS,
         guard_params={
-            "parent": memory.id,
+            "validated_parent": memory.id,
             "source_ids": original.source_ids,
             "expected": original.snapshot_sha256,
         },

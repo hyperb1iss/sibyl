@@ -49,6 +49,7 @@ def _entity(
         metadata=metadata,
         languages=[],
         tags=[],
+        revision=4,
     )
 
 
@@ -115,6 +116,7 @@ class TestListEntitiesRoute:
         ]
         manager.list_all.assert_not_awaited()
         assert [entity.id for entity in response.entities] == ["ent-match"]
+        assert response.entities[0].revision == 4
         assert response.total == 1
         assert response.has_more is False
 

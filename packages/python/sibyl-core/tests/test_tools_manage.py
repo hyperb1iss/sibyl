@@ -335,8 +335,8 @@ class TestTaskActions:
             mock_workflow.start_task.assert_called_once_with("task_123", "bliss")
 
     @pytest.mark.asyncio
-    async def test_start_task_default_assignee(self) -> None:
-        """start_task uses 'system' as default assignee."""
+    async def test_start_task_without_an_assignee_names_nobody(self) -> None:
+        """The core tool does not know who is calling, so it adds no name."""
         mock_client = AsyncMock()
         mock_task = MagicMock()
         mock_task.status = TaskStatus.DOING
@@ -359,7 +359,7 @@ class TestTaskActions:
                 entity_id="task_123",
                 organization_id="org_123",
             )
-            mock_workflow.start_task.assert_called_once_with("task_123", "system")
+            mock_workflow.start_task.assert_called_once_with("task_123", None)
 
     @pytest.mark.asyncio
     async def test_block_task_success(self) -> None:
@@ -594,6 +594,10 @@ class TestTaskActions:
             principal_id="user-123",
             project_id="project-123",
             source_surface="manage_complete_task",
+            accessible_projects=None,
+            accessible_teams=None,
+            accessible_delegations=None,
+            allowed_memory_scope_keys=None,
             request_metadata={
                 "action": "complete_task",
                 "actual_hours": None,
@@ -942,6 +946,32 @@ class TestUpdateTask:
             assert response.success is False
             assert "Failed to update" in response.message
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("sync", [True, False])
+    async def test_a_title_no_reader_could_load_is_not_written(self, sync: bool) -> None:
+        entity_manager = AsyncMock()
+        entity_manager.get.return_value = make_entity(entity_type=EntityType.TASK)
+        queue = AsyncMock()
+
+        with (
+            patch("sibyl_core.tools.manage.get_graph_client", return_value=AsyncMock()),
+            patch(
+                "sibyl_core.tools.manage._entity_manager_factory",
+                return_value=entity_manager,
+            ),
+            patch("sibyl_core.tools.manage.get_queue_port", return_value=queue),
+        ):
+            response = await manage(
+                action="update_task",
+                entity_id="row",
+                data={"title": "t" * 201, "sync": sync},
+                organization_id="org_123",
+            )
+
+        assert (response.success, response.message) == (False, "Title exceeds 200 characters")
+        entity_manager.update.assert_not_awaited()
+        queue.enqueue_update_task.assert_not_awaited()
+
 
 # =============================================================================
 # Add Note Tests
@@ -957,7 +987,9 @@ class TestAddNote:
         mock_client = AsyncMock()
         mock_entity_manager = AsyncMock()
         mock_entity_manager.get = AsyncMock(return_value=make_entity(entity_type=EntityType.TASK))
-        mock_entity_manager.create_direct = AsyncMock(return_value="note_123")
+        mock_entity_manager.create_direct_if_absent = AsyncMock(
+            side_effect=lambda note, **_: (note, True)
+        )
 
         mock_rel_manager = AsyncMock()
         mock_rel_manager.create = AsyncMock(return_value="rel_123")
@@ -1045,7 +1077,9 @@ class TestAddNote:
         mock_client = AsyncMock()
         mock_entity_manager = AsyncMock()
         mock_entity_manager.get = AsyncMock(return_value=make_entity(entity_type=EntityType.TASK))
-        mock_entity_manager.create_direct = AsyncMock(return_value="note_123")
+        mock_entity_manager.create_direct_if_absent = AsyncMock(
+            side_effect=lambda note, **_: (note, True)
+        )
 
         mock_rel_manager = AsyncMock()
         mock_rel_manager.create = AsyncMock(return_value="rel_123")
@@ -1077,7 +1111,9 @@ class TestAddNote:
         mock_client = AsyncMock()
         mock_entity_manager = AsyncMock()
         mock_entity_manager.get = AsyncMock(return_value=make_entity(entity_type=EntityType.TASK))
-        mock_entity_manager.create_direct = AsyncMock(return_value="note_123")
+        mock_entity_manager.create_direct_if_absent = AsyncMock(
+            side_effect=lambda note, **_: (note, True)
+        )
 
         mock_rel_manager = AsyncMock()
         mock_rel_manager.create = AsyncMock(return_value="rel_123")
@@ -1190,6 +1226,38 @@ class TestEpicActions:
             assert "Superseded" in response.message
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("action", ["add_note", "start_epic", "estimate", "suggest"])
+    @pytest.mark.parametrize(
+        ("error", "message"),
+        [
+            (KeyError("item_1"), "not found: item_1"),
+            (ConnectionError("no close frame received"), "The action did not finish."),
+        ],
+        ids=["missing", "connection-lost"],
+    )
+    async def test_only_a_missing_item_is_called_not_found(
+        self, action: Any, error: Exception, message: str
+    ) -> None:
+        manager = AsyncMock()
+        manager.get = AsyncMock(side_effect=error)
+
+        with (
+            patch("sibyl_core.tools.manage.get_graph_client", return_value=AsyncMock()),
+            patch("sibyl_core.tools.manage._entity_manager_factory", return_value=manager),
+            patch("sibyl_core.tools.manage._relationship_manager_factory"),
+        ):
+            response = await manage(
+                action=action,
+                entity_id="item_1",
+                data={"content": "Note content"},
+                organization_id="org_123",
+            )
+
+        assert response.success is False
+        assert message in response.message
+        assert "close frame" not in response.message
+
+    @pytest.mark.asyncio
     async def test_epic_not_found(self) -> None:
         """Epic action returns error when epic not found."""
         mock_client = AsyncMock()
@@ -1273,6 +1341,29 @@ class TestUpdateEpic:
             assert response.success is True
             assert "updated" in response.message.lower()
             assert "title" in response.data["updated_fields"]
+
+    @pytest.mark.asyncio
+    async def test_an_epic_keeps_a_long_title_an_update_sends_back(self) -> None:
+        """Only a task's row is loaded with a title limit."""
+        entity_manager = AsyncMock()
+        entity_manager.get.return_value = make_entity(entity_type=EntityType.EPIC)
+
+        with (
+            patch("sibyl_core.tools.manage.get_graph_client", return_value=AsyncMock()),
+            patch(
+                "sibyl_core.tools.manage._entity_manager_factory",
+                return_value=entity_manager,
+            ),
+        ):
+            response = await manage(
+                action="update_epic",
+                entity_id="row",
+                data={"title": "t" * 201},
+                organization_id="org_123",
+            )
+
+        assert response.success is True
+        entity_manager.update.assert_awaited_once_with("row", {"title": "t" * 201})
 
     @pytest.mark.asyncio
     async def test_update_epic_no_valid_fields(self) -> None:
@@ -1839,8 +1930,8 @@ class TestErrorHandling:
                 organization_id="org_123",
             )
             assert response.success is False
-            assert "Action failed" in response.message
-            assert "Unexpected error" in response.message
+            assert "did not finish" in response.message
+            assert "Unexpected error" not in response.message
 
     @pytest.mark.asyncio
     async def test_null_data_handled(self) -> None:
@@ -2095,9 +2186,9 @@ class TestAddNoteAudienceChannel:
             async def get(self, _entity_id: str):
                 return task
 
-            async def create_direct(self, entity: Any, **_kwargs: Any):
+            async def create_direct_if_absent(self, entity: Any, **_kwargs: Any):
                 written["note"] = entity
-                return entity.id
+                return entity, True
 
         class _Relationships:
             async def create(self, *_args: Any, **_kwargs: Any):

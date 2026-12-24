@@ -5,6 +5,8 @@ import type { RequestOptions } from '../api/transport';
 import type {
   CreateNoteRequest,
   EpicStatus,
+  ExploreList,
+  ListPage,
   OrgMetricsResponse,
   ProjectDefaultMemoryScope,
   ProjectMetricsResponse,
@@ -16,10 +18,10 @@ import type {
 } from '../api/work-items';
 import {
   epicsApi,
-  LEGACY_TASK_PAGE_SIZE,
+  LEGACY_LIST_PAGE_SIZE,
+  LIST_PAGE_SIZE,
   metricsApi,
   projectsApi,
-  TASK_PAGE_SIZE,
   tasksApi,
 } from '../api/work-items';
 import { TIMING } from '../constants/app';
@@ -51,7 +53,7 @@ export function useTasks(
 }
 
 /** Hard stop so a runaway has_more can never loop forever. */
-const MAX_TASK_PAGES = 25;
+const MAX_LIST_PAGES = 25;
 
 /** The server rejected the page size itself (an API still on the 200-row cap). */
 function pageSizeRejected(error: unknown): boolean {
@@ -60,9 +62,9 @@ function pageSizeRejected(error: unknown): boolean {
 
 /**
  * Page through the explore list until the server reports no more rows.
- * The board and the project views bucket every task client-side, so a
- * single capped page silently dropped everything past the newest rows and
- * the column counts disagreed with the dashboard. An older API that still
+ * The board, the epic page and the project views count and group rows
+ * themselves, so a single capped page would silently drop everything past
+ * the newest rows and show wrong totals. An older API that still
  * caps pages at 200 rejects the first request; the pager drops to that page
  * size instead of leaving the board empty during a rolling upgrade.
  *
@@ -74,21 +76,20 @@ function pageSizeRejected(error: unknown): boolean {
  * terminates the loop. When the cap is what ends it, the response says so
  * instead of claiming the set is complete.
  */
-export async function fetchAllTasks(
-  params?: Parameters<typeof tasksApi.list>[0],
-  options?: RequestOptions
-): Promise<TaskListResponse> {
-  const entities: TaskSummary[] = [];
-  let response: TaskListResponse | undefined;
-  let pageSize = TASK_PAGE_SIZE;
+async function fetchEveryPage<Row>(
+  fetchPage: (page: ListPage) => Promise<ExploreList<Row>>
+): Promise<ExploreList<Row>> {
+  const entities: Row[] = [];
+  let response: ExploreList<Row> | undefined;
+  let pageSize = LIST_PAGE_SIZE;
   let offset = 0;
   let truncated = false;
-  for (let page = 0; page < MAX_TASK_PAGES; page++) {
+  for (let page = 0; page < MAX_LIST_PAGES; page++) {
     try {
-      response = await tasksApi.list(params, { limit: pageSize, offset }, options);
+      response = await fetchPage({ limit: pageSize, offset });
     } catch (error) {
-      if (pageSize !== LEGACY_TASK_PAGE_SIZE && pageSizeRejected(error)) {
-        pageSize = LEGACY_TASK_PAGE_SIZE;
+      if (pageSize !== LEGACY_LIST_PAGE_SIZE && pageSizeRejected(error)) {
+        pageSize = LEGACY_LIST_PAGE_SIZE;
         page -= 1;
         continue;
       }
@@ -97,7 +98,7 @@ export async function fetchAllTasks(
     entities.push(...response.entities);
     offset = response.next_offset ?? offset + (response.entities.length || pageSize);
     if (!response.has_more) break;
-    truncated = page === MAX_TASK_PAGES - 1;
+    truncated = page === MAX_LIST_PAGES - 1;
   }
   return {
     mode: response?.mode ?? 'list',
@@ -107,6 +108,13 @@ export async function fetchAllTasks(
     actual_total: response?.actual_total ?? entities.length,
     has_more: truncated,
   };
+}
+
+export function fetchAllTasks(
+  params?: Parameters<typeof tasksApi.list>[0],
+  options?: RequestOptions
+): Promise<TaskListResponse> {
+  return fetchEveryPage(page => tasksApi.list(params, page, options));
 }
 
 export function useTask(id: string) {
@@ -187,7 +195,8 @@ export function useProjects(
   const includeArchived = options?.includeArchived ?? false;
   return useQuery({
     queryKey: queryKeys.projects.list(),
-    queryFn: ({ signal }) => projectsApi.list({ includeArchived: true, signal }),
+    queryFn: ({ signal }) =>
+      fetchEveryPage(page => projectsApi.list({ includeArchived: true, signal }, page)),
     enabled: options?.enabled ?? true,
     staleTime: TIMING.STALE_TIME,
     initialData,
@@ -283,7 +292,7 @@ export function useEpics(params?: {
 
   return useQuery({
     queryKey: queryKeys.epics.list(normalized),
-    queryFn: ({ signal }) => epicsApi.list(normalized, { signal }),
+    queryFn: ({ signal }) => fetchEveryPage(page => epicsApi.list(normalized, page, { signal })),
     staleTime: TIMING.STALE_TIME,
   });
 }
@@ -300,7 +309,7 @@ export function useEpic(id: string) {
 export function useEpicTasks(epicId: string) {
   return useQuery({
     queryKey: queryKeys.epics.tasks(epicId),
-    queryFn: ({ signal }) => epicsApi.tasks(epicId, { signal }),
+    queryFn: ({ signal }) => fetchAllTasks({ epic: epicId }, { signal }),
     enabled: !!epicId,
     staleTime: TIMING.STALE_TIME,
   });

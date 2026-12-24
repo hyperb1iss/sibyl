@@ -331,7 +331,6 @@ class QueueBroker(Protocol):
         new_status: str | None = None,
         add_depends_on: list[str] | None = None,
         remove_depends_on: list[str] | None = None,
-        expected_revision: int | None = None,
     ) -> str: ...
 
     async def enqueue_source_import_drain(
@@ -391,14 +390,6 @@ class QueueBroker(Protocol):
         *,
         min_age_days: int = 180,
         max_archives_per_run: int = 100,
-    ) -> str: ...
-
-    async def enqueue_probe_replay(
-        self,
-        group_id: str,
-        *,
-        window_hours: int = 168,
-        max_memories: int = 200,
     ) -> str: ...
 
     async def enqueue_reflection_dream_cycle(

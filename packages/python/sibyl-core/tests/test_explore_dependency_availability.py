@@ -292,7 +292,7 @@ async def test_dependencies_recheck_a_frontier_after_sibling_discovery(
     )
     original = runtime.relationship_manager.get_related_entities
     initial = await original(
-        entity_id="root", relationship_types=[RelationshipType.DEPENDS_ON], max_depth=1, limit=100
+        entity_id="root", relationship_types=[RelationshipType.DEPENDS_ON], limit=100
     )
     assert [entity.id for entity, edge in initial if edge.source_id == "root"] == [
         "first",

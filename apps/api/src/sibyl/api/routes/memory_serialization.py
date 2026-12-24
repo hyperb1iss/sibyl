@@ -672,43 +672,38 @@ async def source_audit_events(
     return [audit_event_response(row) for row in _dedupe_audit_rows(rows, limit=limit)]
 
 
-def _derived_record_type(
-    *,
-    source_action: str,
-    derived_id: str,
-    memory: RawMemory,
-) -> str:
-    if derived_id == memory.id:
-        return "raw_memory"
-    if "promote" in source_action:
-        return "graph_entity"
-    if "reflect" in source_action:
-        return "reflection"
-    if "context" in source_action:
-        return "context_render"
-    return source_action.removeprefix("memory.").replace(".", "_") or "memory_record"
+# The events that make a graph entity from a note. Every other event only names
+# the records it read, checked or changed next to the note.
+_MAKING_ACTIONS = frozenset(
+    {
+        "memory.promote",
+        "memory.reflect.auto_promote",
+        "memory.reflect.dream_promote",
+        "memory.reflect.promote",
+        "memory.share.apply",
+        "memory.task_learning.episode",
+        "memory.task_learning.procedure",
+    }
+)
 
 
-def _derived_records_from_audit(
+def _derived_records(
     *,
     events: list[MemoryAuditEventResponse],
     memory: RawMemory,
 ) -> list[MemoryDerivedRecordResponse]:
-    records: dict[str, MemoryDerivedRecordResponse] = {}
+    made: dict[str, str] = {}
+    if promoted_id := _memory_metadata_str(memory, "promoted_entity_id"):
+        made[promoted_id] = "memory.promote"
     for event in events:
-        for derived_id in event.derived_ids:
-            if derived_id in records:
-                continue
-            records[derived_id] = MemoryDerivedRecordResponse(
-                id=derived_id,
-                record_type=_derived_record_type(
-                    source_action=event.action,
-                    derived_id=derived_id,
-                    memory=memory,
-                ),
-                source_action=event.action,
-            )
-    return list(records.values())
+        if event.action in _MAKING_ACTIONS:
+            for derived_id in event.derived_ids:
+                made.setdefault(derived_id, event.action)
+    return [
+        MemoryDerivedRecordResponse(id=derived_id, record_type="graph_entity", source_action=action)
+        for derived_id, action in made.items()
+        if derived_id not in {memory.id, memory.source_id}
+    ]
 
 
 def _audit_events_for_visibility(
@@ -853,7 +848,7 @@ def memory_source_inspect_response(
         content_visible=policy_decision.allowed,
         content_redacted=content_redacted,
     )
-    derived_records = _derived_records_from_audit(events=visible_audit_events, memory=memory)
+    derived_records = _derived_records(events=visible_audit_events, memory=memory)
     derived_ids = [record.id for record in derived_records]
     derived_types = list(dict.fromkeys(record.record_type for record in derived_records))
     project_id = memory_project_id(memory)

@@ -28,6 +28,8 @@ import re
 import unicodedata
 from collections.abc import Iterable, Sequence
 
+from sibyl_core.errors import WriteRefusedError
+
 # A key names a memory rather than describing it, so it is bounded by the same
 # length as a title (sibyl_core.tools.helpers.MAX_TITLE_LENGTH, pinned equal by
 # test_retrieval_keys.py). Anything longer is prose and belongs in the content.
@@ -86,16 +88,16 @@ def normalize_retrieval_keys(values: Iterable[str] | None) -> tuple[list[str], l
     seen: set[str] = set()
     for raw in values:
         if not isinstance(raw, str):
-            raise ValueError(f"retrieval key must be a string, got {type(raw).__name__}")
+            raise WriteRefusedError(f"retrieval key must be a string, got {type(raw).__name__}")
         shown = _display_form(raw)
         if not shown:
             continue
         if len(shown) > MAX_RETRIEVAL_KEY_LENGTH:
-            raise ValueError(
+            raise WriteRefusedError(
                 f"retrieval key exceeds {MAX_RETRIEVAL_KEY_LENGTH} characters: {shown[:60]!r}..."
             )
         if not _printable(shown):
-            raise ValueError(f"retrieval key contains control characters: {shown[:60]!r}")
+            raise WriteRefusedError(f"retrieval key contains control characters: {shown[:60]!r}")
         comparable = retrieval_key_match_form(shown)
         if comparable in seen:
             continue
@@ -104,7 +106,7 @@ def normalize_retrieval_keys(values: Iterable[str] | None) -> tuple[list[str], l
         match.append(comparable)
 
     if len(display) > MAX_RETRIEVAL_KEYS:
-        raise ValueError(
+        raise WriteRefusedError(
             f"at most {MAX_RETRIEVAL_KEYS} retrieval keys may be declared, got {len(display)}"
         )
     return display, match

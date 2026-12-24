@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -11,12 +12,15 @@ import pytest
 from sibyl_core.auth.memory_policy import memory_metadata_read_allowed
 from sibyl_core.models.tasks import AuthorType, Note, Task
 from sibyl_core.projection.passages import PASSAGE_MIN_SOURCE_CHARS
+from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.tasks.notes import (
     readdress_task_notes,
     settle_task_notes,
     shared_task_note_contents,
     write_task_note,
 )
+from tests.test_embedding_sweep import CountingProvider
+from tests.test_embedding_sweep import runtime as runtime
 
 
 @pytest.mark.asyncio
@@ -39,6 +43,7 @@ async def test_a_note_has_the_audience_of_its_task(
         metadata=audience,
     )
     entities, relationships = AsyncMock(), AsyncMock()
+    entities.create_direct_if_absent.side_effect = lambda note, **_: (note, True)
 
     note = await write_task_note(
         task,
@@ -61,9 +66,59 @@ async def test_a_note_has_the_audience_of_its_task(
         )
 
     assert readable(note) is readable(task) is stranger_reads
-    entities.create_direct.assert_awaited_once_with(note)
+    entities.create_direct_if_absent.assert_awaited_once_with(note, generate_embedding=True)
     link = relationships.create.await_args.args[0]
     assert (link.source_id, link.target_id) == ("note_1", "task_1")
+
+
+@pytest.fixture
+def store(runtime: Any) -> SimpleNamespace:
+    """Managers that embed what they write, as :func:`write_task_note` takes them."""
+    group = runtime.client.group_id
+    embeds = {"group_id": group, "embedding_provider": CountingProvider("current")}
+    return SimpleNamespace(
+        group_id=group,
+        entity_manager=EntityManager(runtime.client, **embeds),
+        relationship_manager=RelationshipManager(runtime.client, **embeds),
+    )
+
+
+async def _written(store: SimpleNamespace, task: Task, content: str = "blocked on legal") -> Any:
+    await store.entity_manager.create_direct_if_absent(task)
+    return await write_task_note(
+        task,
+        entity_manager=store.entity_manager,
+        relationship_manager=store.relationship_manager,
+        note_id="note_1",
+        content=content,
+        author_type=AuthorType.AGENT,
+        author_name="Nova",
+        created_at=datetime.now(UTC),
+    )
+
+
+async def test_a_note_written_again_keeps_its_readers(store: SimpleNamespace) -> None:
+    first = await _written(store, _task({"project_id": "a", **_ADAS}))
+    again = await _written(store, _task({"project_id": "b"}))
+
+    assert (again.revision, again.created_at) == (first.revision, first.created_at)
+    stored = await store.entity_manager.get("note_1")
+    assert {"project_id": "a", **_ADAS}.items() <= stored.metadata.items()
+    [link] = await store.relationship_manager.get_for_entity("note_1")
+    assert link.target_id == "task_1"
+
+
+async def test_a_vector_queued_before_a_move_brings_no_reader_back(store: SimpleNamespace) -> None:
+    await _written(store, _task({"project_id": "a"}))
+    queued = await store.entity_manager.update("note_1", {"content": "legal has agreed"})
+    assert queued.embedding is None
+
+    assert not await readdress_task_notes(_task({"project_id": "b"}), **vars(store))
+    assert await store.entity_manager.backfill_embeddings_if_current([queued]) == ["note_1"]
+
+    note = await store.entity_manager.get("note_1")
+    assert note.embedding
+    assert note.metadata["project_id"] == "b"
 
 
 class _Notes:

@@ -493,7 +493,7 @@ class CachedEmbeddingProvider:
                 async with state.lock:
                     for _index, _text, cache_key, future in missing:
                         state.pending.pop(cache_key, None)
-                        _set_future_exception(future, asyncio.CancelledError())
+                        future.cancel()
                 raise
             except Exception as exc:
                 async with state.lock:
@@ -519,13 +519,24 @@ class CachedEmbeddingProvider:
                     state.cache.popitem(last=False)
                     _increment_stat(self._stats, "evictions")
 
-        if pending:
-            pending_embeddings = await asyncio.gather(*(future for _index, future in pending))
-            for (index, _future), embedding in zip(
-                pending,
-                pending_embeddings,
-                strict=True,
-            ):
+        abandoned: list[int] = []
+        for index, future in pending:
+            try:
+                # Shielded, so a caller that gives up does not cancel the vector
+                # for everyone else who waits on it.
+                results[index] = await asyncio.shield(future)
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if not future.cancelled() or (task is not None and task.cancelling()):
+                    raise
+                # The caller that was embedding this text was cancelled. This
+                # one was not, so the text still needs a vector.
+                abandoned.append(index)
+        if abandoned:
+            embeddings = await self.embed_texts(
+                [texts[index] for index in abandoned], input_kind=input_kind
+            )
+            for index, embedding in zip(abandoned, embeddings, strict=True):
                 results[index] = embedding
 
         if any(result is None for result in results):

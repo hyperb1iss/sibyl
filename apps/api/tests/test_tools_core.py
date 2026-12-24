@@ -177,14 +177,6 @@ class TestExploreInputValidation:
         assert response.mode == "list"
 
     @pytest.mark.asyncio
-    async def test_depth_clamped(self) -> None:
-        """Depth should be clamped to 1-3."""
-        response = await explore(
-            mode="traverse", entity_id="test", depth=10, organization_id=TEST_ORG_ID
-        )
-        assert isinstance(response, ExploreResponse)
-
-    @pytest.mark.asyncio
     async def test_dependencies_mode(self) -> None:
         """Dependencies mode should be handled."""
         response = await explore(
@@ -387,7 +379,6 @@ class TestExploreWithHarness:
             result = await explore(
                 mode="traverse",
                 entity_id="entity_123",
-                depth=2,
                 organization_id=TEST_ORG_ID,
             )
 

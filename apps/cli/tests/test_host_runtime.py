@@ -45,13 +45,12 @@ def test_serve_runs_the_server_and_returns_its_exit_code(monkeypatch: pytest.Mon
     result = CliRunner().invoke(app, ["serve", "--port", "4444"])
 
     assert result.exit_code == 7
-    # The installer finds its own daemon by this prefix.
     assert ran == [
-        [
-            *("/opt/bin/sibyld", "serve", "--embedded", "--host", "127.0.0.1"),
-            *("--port", "4444", "--transport", "streamable-http"),
-        ]
+        ["/opt/bin/sibyld", "serve", "--embedded", "--port", "4444", "--host", "127.0.0.1"]
     ]
+    # install.sh finds its own daemon by these two parts.
+    assert " serve --embedded " in " ".join(ran[0])
+    assert "--port 4444 " in " ".join(ran[0])
 
 
 def test_serve_in_the_background_records_what_it_started(started: list[list[str]]) -> None:

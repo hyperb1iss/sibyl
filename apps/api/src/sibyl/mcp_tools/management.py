@@ -1,6 +1,7 @@
 """Knowledge graph management MCP tools."""
 
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
@@ -15,10 +16,12 @@ from sibyl.api.idempotency import (
     idempotency_record_pending,
     idempotency_request_hash,
     reserve_idempotency_record,
+    store_request_claim,
 )
 from sibyl.auth.authorization import ProjectAuthorizationError
 from sibyl.mcp_tools import serialization
 from sibyl.mcp_tools.completion import uninterruptible
+from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.persistence.auth_runtime import (
     log_memory_audit_event,
     resolve_accessible_team_scope_keys,
@@ -29,7 +32,9 @@ from sibyl.persistence.content_common import ApiIdempotencyRecord
 from sibyl.services.memory_correction_disclosure import filter_correction_disclosure
 from sibyl.services.work_item_workflow import WorkItemAction
 from sibyl_core.auth import ProjectRole
-from sibyl_core.auth.memory_policy import MemoryPolicyAction, MemoryPolicyDecision
+from sibyl_core.auth.memory_policy import MemoryPolicyDecision
+from sibyl_core.errors import EntityNotFoundError
+from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.surreal_content import (
     MemoryScope,
     get_raw_memory,
@@ -59,31 +64,63 @@ MCP_PROJECT_ID_POLICY_ACTIONS = {"detect_cycles", "prioritize"}
 MCP_SOURCE_CHANGE_ACTIONS = {"crawl", "link_graph", "refresh", "sync"}
 
 
-async def _mcp_entity_write_target(
-    *, organization_id: str, entity_id: str
-) -> tuple[str | None, dict[str, Any]]:
-    """The project a manage target is addressed by, and its own scope metadata.
+def _target_not_found(entity_id: str) -> ToolRefusedError:
+    """The one answer for an entry that is missing and for one the caller may not read.
 
-    Resolving only the project made every entity-targeted action a project
-    write, so a contributor could mutate another principal's private row that
-    happened to live in a shared project. The scope travels with it so the
-    caller's authorization can answer to the row it is actually touching.
+    Any other refusal would tell the caller that the entry exists.
+    """
+    return ToolRefusedError(f"Entity not found: {entity_id}")
+
+
+async def _readable_target(ctx: mcp_context.McpContext, entity_id: str) -> Any:
+    """The row a manage action names, once the caller is known to be able to read it.
+
+    The rule is the one every read tool applies, and it runs before any write
+    check, whose refusal would tell the caller about a row it cannot see.
     """
     from sibyl_core.services.graph import get_surreal_graph_runtime
+    from sibyl_core.tools.helpers import memory_scope_guard
+
+    runtime = await get_surreal_graph_runtime(ctx.org_id)
+    try:
+        entity = await runtime.entity_manager.get(entity_id)
+    except (EntityNotFoundError, KeyError):
+        entity = None
+    grants = ctx.api_key_memory_scope_keys
+    readable = memory_scope_guard(
+        principal_id=ctx.user_id,
+        accessible_projects=await mcp_context.get_accessible_projects(ctx),
+        accessible_teams=set(ctx.accessible_teams),
+        accessible_delegations=set(ctx.accessible_delegations),
+        allowed_memory_scope_keys=set(grants) if grants is not None else None,
+        surface="manage",
+    )
+    if entity is None or not readable(entity):
+        raise _target_not_found(entity_id)
+    return entity
+
+
+def _write_scope(entity: Any) -> tuple[str, str | None]:
+    """The scope a manage action needs to write: the row's project, or its own scope.
+
+    A private row answers to its owner wherever it lives. Any other row in a
+    project is changed by that project's contributors, as it is over REST.
+    """
     from sibyl_core.tools.helpers import _project_id_for_policy
 
-    runtime = await get_surreal_graph_runtime(organization_id)
-    entity = await runtime.entity_manager.get(entity_id)
-    if entity is None:
-        return None, {}
-    metadata = getattr(entity, "metadata", None)
-    return _project_id_for_policy(entity), dict(metadata) if isinstance(metadata, dict) else {}
+    memory_scope = str(entity.metadata.get("memory_scope") or "")
+    project_id = _project_id_for_policy(entity)
+    if memory_scope == MemoryScope.PRIVATE.value:
+        return memory_scope, None
+    if memory_scope and not project_id:
+        return memory_scope, entity.metadata.get("scope_key")
+    return MemoryScope.PROJECT.value, project_id
 
 
 async def _require_correction_project_write(ctx: mcp_context.McpContext, project_id: str) -> None:
     """Resolve the real project role before treating visibility as write authority."""
     if ctx.api_key_project_ids is not None and project_id not in ctx.api_key_project_ids:
-        raise ValueError("project_write_not_allowed")
+        raise ToolRefusedError("project_write_not_allowed")
     auth_ctx = await resolve_auth_context(
         claims={"sub": ctx.user_id, "org": ctx.org_id, "scopes": list(ctx.scopes or [])}
     )
@@ -95,7 +132,7 @@ async def _require_correction_project_write(ctx: mcp_context.McpContext, project
             require_existing_project=True,
         )
     except ProjectAuthorizationError as exc:
-        raise ValueError("project_write_not_allowed") from exc
+        raise ToolRefusedError("project_write_not_allowed") from exc
 
 
 async def _authorize_mcp_manage_action(
@@ -120,11 +157,7 @@ async def _authorize_mcp_manage_action(
                 source_id=entity_id,
             )
         if memory is None:
-            return None
-        if memory.memory_scope is MemoryScope.PRIVATE and memory.principal_id != ctx.user_id:
-            raise ValueError("principal_mismatch")
-        if memory.memory_scope is MemoryScope.PROJECT and memory.scope_key:
-            await _require_correction_project_write(ctx, memory.scope_key)
+            raise _target_not_found(entity_id)
         accessible_teams = (
             await resolve_accessible_team_scope_keys(
                 user_id=ctx.user_id,
@@ -134,6 +167,17 @@ async def _authorize_mcp_manage_action(
             if memory.memory_scope is MemoryScope.TEAM and ctx.user_id
             else None
         )
+        if not _authorize_share_source_read(
+            memory=memory,
+            principal_id=ctx.user_id,
+            accessible_projects=await mcp_context.get_accessible_projects(ctx),
+            accessible_teams=accessible_teams,
+            accessible_delegations=ctx.accessible_delegations,
+            allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
+        ).allowed:
+            raise _target_not_found(entity_id)
+        if memory.memory_scope is MemoryScope.PROJECT and memory.scope_key:
+            await _require_correction_project_write(ctx, memory.scope_key)
         return await mcp_policy.authorize_memory_request(
             ctx=ctx,
             write=normalized_action not in ANALYSIS_ACTIONS,
@@ -145,54 +189,23 @@ async def _authorize_mcp_manage_action(
     if normalized_action in MCP_SOURCE_CHANGE_ACTIONS and (
         ctx.api_key_project_ids is not None or ctx.api_key_memory_space_ids is not None
     ):
-        raise ValueError(
+        raise ToolRefusedError(
             "Changing documentation sources needs a session or an unrestricted API key."
         )
     if normalized_action in MCP_PROJECT_ID_POLICY_ACTIONS:
-        project_id = entity_id
+        memory_scope, scope_key = MemoryScope.PROJECT.value, entity_id
     elif normalized_action in MCP_ENTITY_PROJECT_POLICY_ACTIONS:
         if not entity_id:
             return None
-        project_id, target_metadata = await _mcp_entity_write_target(
-            organization_id=ctx.org_id,
-            entity_id=entity_id,
-        )
-        target_scope = str(target_metadata.get("memory_scope") or "").strip()
-        if target_scope == MemoryScope.PRIVATE.value:
-            # A private row answers to its owner, never to project membership.
-            # The write policy authorizes a principal for their own private
-            # space, so the owner comparison has to happen here: the target is
-            # someone else's space, not the caller's.
-            owner = str(
-                target_metadata.get("principal_id") or target_metadata.get("scope_key") or ""
-            )
-            if not owner or not ctx.user_id or owner != str(ctx.user_id):
-                return MemoryPolicyDecision(
-                    action=(
-                        MemoryPolicyAction.READ
-                        if normalized_action in ANALYSIS_ACTIONS
-                        else MemoryPolicyAction.WRITE
-                    ),
-                    allowed=False,
-                    reason="private_target_not_owned",
-                    memory_scope=MemoryScope.PRIVATE,
-                    scope_key=owner or None,
-                )
-            return await mcp_policy.authorize_memory_request(
-                ctx=ctx,
-                write=normalized_action not in ANALYSIS_ACTIONS,
-                memory_scope=MemoryScope.PRIVATE.value,
-                scope_key=None,
-                surface="mcp_manage",
-            )
+        memory_scope, scope_key = _write_scope(await _readable_target(ctx, entity_id))
     else:
         return None
 
     return await mcp_policy.authorize_memory_request(
         ctx=ctx,
         write=normalized_action not in ANALYSIS_ACTIONS,
-        memory_scope="project",
-        scope_key=project_id,
+        memory_scope=memory_scope,
+        scope_key=scope_key,
         surface="mcp_manage",
     )
 
@@ -244,6 +257,7 @@ async def _manage_workflow_transition(
     entity_id: str | None,
     data: dict[str, Any],
     policy_decision: MemoryPolicyDecision | None,
+    request: object = None,
 ) -> dict[str, Any]:
     """Run an MCP task/epic transition through the shared workflow service.
 
@@ -252,8 +266,12 @@ async def _manage_workflow_transition(
     MCP clients see no change, including the deprecation pointer.
     """
     from sibyl.locks import LockAcquisitionError
-    from sibyl.services.work_item_workflow import EPIC_TRANSITIONS, transition_work_item
-    from sibyl_core.errors import EntityNotFoundError, InvalidTransitionError, RevisionConflictError
+    from sibyl.services.work_item_workflow import (
+        EPIC_TRANSITIONS,
+        transition_once,
+        transition_work_item,
+    )
+    from sibyl_core.errors import InvalidTransitionError, RevisionConflictError
     from sibyl_core.tools.manage import _deprecation_notice
 
     def _response(
@@ -288,7 +306,7 @@ async def _manage_workflow_transition(
         runtime = await get_surreal_graph_runtime(ctx.org_id)
         try:
             entity = await runtime.entity_manager.get(entity_id)
-        except EntityNotFoundError:
+        except (EntityNotFoundError, KeyError):
             entity = None
         if not entity:
             return _response(success=False, message=f"Epic not found: {entity_id}")
@@ -316,7 +334,9 @@ async def _manage_workflow_transition(
         }
         if expected_revision is not None:
             transition_kwargs["expected_revision"] = expected_revision
-        result = await transition_work_item(
+        result = await transition_once(
+            request,
+            transition_work_item,
             ctx.org_id,
             entity_id,
             work_item_action,
@@ -360,6 +380,10 @@ async def _manage_workflow_transition(
                 principal_id=ctx.user_id,
                 project_id=result.task_data.get("project_id") or policy_project_id,
                 source_surface="mcp_manage_complete_task",
+                accessible_projects=await mcp_context.get_accessible_projects(ctx),
+                accessible_teams=ctx.accessible_teams,
+                accessible_delegations=ctx.accessible_delegations,
+                allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
                 request_metadata={
                     "action": action,
                     "has_learnings": bool(learnings),
@@ -570,7 +594,7 @@ async def _manage_mcp_action(
     # the idempotency reservation deliberately: a refused action must not
     # strand a reservation row that a later legitimate retry would replay.
     if policy_decision is not None and not policy_decision.allowed:
-        raise ValueError(policy_decision.reason)
+        raise ToolRefusedError(policy_decision.reason)
 
     normalized_action = action.lower().strip()
     request_data = dict(data or {})
@@ -650,6 +674,9 @@ async def _manage_mcp_action(
         else:
             idempotency_claim = record
 
+    request = SimpleNamespace()
+    if idempotency_claim is not None:
+        store_request_claim(request, idempotency_claim)
     full_data = request_data
     full_data["organization_id"] = ctx.org_id
     if ctx.user_id:
@@ -668,6 +695,7 @@ async def _manage_mcp_action(
             entity_id=entity_id,
             data=full_data,
             policy_decision=policy_decision,
+            request=request,
         )
     elif normalized_action == "correct_memory":
         payload = await _manage_memory_correction(
@@ -695,7 +723,12 @@ async def _manage_mcp_action(
         if policy_decision is not None:
             payload["policy_reason"] = policy_decision.reason
 
-    if idempotency_claim is not None:
+    # Only what was done is replayed. A refusal saved nothing, and the reason for
+    # it, such as another writer's lock, may be gone when the caller asks again.
+    # A correction that left copies behind has no success, but it was done.
+    if idempotency_claim is not None and (
+        payload["success"] or payload["data"].get("partially_applied")
+    ):
         await complete_idempotency_record(
             idempotency_claim,
             response_status_code=200,

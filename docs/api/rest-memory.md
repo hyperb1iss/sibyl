@@ -100,6 +100,10 @@ POST /api/memory/raw
 | `provenance`      | object   | `{}`                        | Details of the source                                                                  |
 | `capture_surface` | string   | `api`                       | Which tool saved it                                                                    |
 
+A `project` memory belongs to one project. If `scope_key` names a different one than `project_id`,
+or than a `project_id` in `metadata`, the answer is `400` `project_scope_key_mismatch` and nothing
+is saved.
+
 Give `expires_in` or `expires_at`, not both. The time must be from 1 minute to 30 days away. When it
 passes, Sibyl marks the memory out of date with the reason `expired`. See
 [time-boxed notices](../guide/sharing-memory.md#time-boxed-team-notices).
@@ -502,8 +506,8 @@ in front of its ID. Set `misled` to `true` when they led you wrong.
 }
 ```
 
-An ID that Sibyl cannot find is not an error. It is listed in `exclusions` with the reason
-`stamp_target_missing`.
+An ID that Sibyl cannot find is not an error, and neither is one you may not read. Both are listed
+in `exclusions` with the reason `stamp_target_missing`, and neither is counted.
 
 ## Share Memories
 
@@ -539,8 +543,9 @@ Copies memories into a wider scope. The originals stay as they are.
 ```
 
 `promoted_ids` has the IDs of the shared copies. `POST /api/memory/share/preview` takes the same
-body and changes nothing. Read its `visible_source_ids`, `denied_source_ids`, and
-`missing_source_ids`. Its `allowed` is `false` even for a share that will work.
+body and changes nothing. Its `allowed` is `true` when every memory would be shared. When it is
+`false`, `reason` says why the target is refused, and `denied_source_ids` and `missing_source_ids`
+list the memories that would be left out.
 
 ## Inspection and Audit
 

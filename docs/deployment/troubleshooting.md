@@ -239,7 +239,8 @@ organization's UUID in lower case, without the hyphens:
 
 The provider that turns text into vectors is refusing requests: its key is wrong or expired, a quota
 is used up, or it is down. Memories still save, and search still finds them by their words, but not
-by their meaning. The log names the error:
+by their meaning. The log gives the provider's HTTP status as `status_code`, such as 401 for a wrong
+key and 429 for a used-up quota or too many requests:
 
 ```bash
 sibyl logs tail -n 500 | grep -E "raw_memory_embedding_failed|graph_embedding_failed"

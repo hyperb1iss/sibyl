@@ -494,7 +494,6 @@ class RedisQueueBroker:
         new_status: str | None = None,
         add_depends_on: list[str] | None = None,
         remove_depends_on: list[str] | None = None,
-        expected_revision: int | None = None,
     ) -> str:
         """Enqueue a task update job."""
         import time
@@ -502,21 +501,16 @@ class RedisQueueBroker:
         epoch_ms = int(time.time() * 1000)
         job_id = f"update_task:{task_id}:{epoch_ms}"
 
-        update_kwargs: dict[str, Any] = {
-            "epic_id": epic_id,
-            "new_status": new_status,
-            "add_depends_on": add_depends_on or [],
-            "remove_depends_on": remove_depends_on or [],
-        }
-        if expected_revision is not None:
-            update_kwargs["expected_revision"] = expected_revision
         result = await self._enqueue_unique(
             "update_task",
             task_id,
             updates,
             group_id,
             job_id=job_id,
-            **update_kwargs,
+            epic_id=epic_id,
+            new_status=new_status,
+            add_depends_on=add_depends_on or [],
+            remove_depends_on=remove_depends_on or [],
         )
 
         if not result.created:
@@ -863,37 +857,6 @@ class RedisQueueBroker:
             group_id=group_id,
             min_age_days=min_age_days,
             max_archives_per_run=max_archives_per_run,
-        )
-        return result.job_id
-
-    async def enqueue_probe_replay(
-        self,
-        group_id: str,
-        *,
-        window_hours: int = 168,
-        max_memories: int = 200,
-    ) -> str:
-        """Enqueue an org-scoped probe replay."""
-        job_id = f"replay_memory_probes:{group_id}"
-        result = await self._enqueue_unique(
-            "replay_memory_probes",
-            group_id,
-            job_id=job_id,
-            clear_result=True,
-            window_hours=window_hours,
-            max_memories=max_memories,
-        )
-
-        if not result.created:
-            log.info("Probe replay job already running", job_id=job_id, group_id=group_id)
-            return result.job_id
-
-        log.info(
-            "Enqueued probe replay job",
-            job_id=result.job_id,
-            group_id=group_id,
-            window_hours=window_hours,
-            max_memories=max_memories,
         )
         return result.job_id
 

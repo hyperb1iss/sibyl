@@ -1873,6 +1873,54 @@ async def test_lineage_dedup_collapses_same_name_duplicates(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("entity_type", "name", "metadata"),
+    [
+        ("raw_memory", "Untitled raw memory", {}),
+        ("claim", "DEPENDS_ON", {"relationship": "DEPENDS_ON"}),
+        ("claim", "WORKS_WITH", {"relationship": "WORKS_WITH"}),
+    ],
+    ids=["untitled-note", "relationship", "imported-relationship"],
+)
+async def test_lineage_dedup_keeps_items_whose_name_says_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    entity_type: str,
+    name: str,
+    metadata: dict[str, Any],
+) -> None:
+    """Untitled notes and relationships share a name without sharing a fact."""
+    responses = {
+        ContextFacet.RECENT_MEMORY: [
+            _result(f"{entity_type}:{index}", entity_type, name, metadata=metadata)
+            for index in range(3)
+        ],
+    }
+    monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
+
+    pack = await compile_context("debug recall", intent="learn", organization_id="org-123")
+
+    assert {item.id for item in pack.items} == {f"{entity_type}:{index}" for index in range(3)}
+
+
+@pytest.mark.asyncio
+async def test_lineage_dedup_still_folds_a_claim_into_its_capture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    title = "Pool size decides throughput"
+    responses = {
+        ContextFacet.RECENT_MEMORY: [
+            _result("raw_memory:one", "raw_memory", title, score=0.9),
+            _result("claim_1", "claim", title, score=0.5),
+        ],
+    }
+    monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
+
+    pack = await compile_context("debug recall", intent="learn", organization_id="org-123")
+
+    assert [item.id for item in pack.items] == ["claim_1"]
+
+
+@pytest.mark.asyncio
 async def test_pack_stays_full_when_captures_and_their_episodes_both_qualify(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

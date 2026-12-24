@@ -228,6 +228,7 @@ class TestProcessPendingOperations:
         mock_entity_manager.get.return_value = Task(
             id="task_123", title="Task", project_id="project_a1b2c3d4e5f6"
         )
+        mock_entity_manager.create_direct_if_absent.side_effect = lambda note, **_: (note, True)
         mock_relationship_manager = AsyncMock()
         mock_runtime = MagicMock(
             entity_manager=mock_entity_manager,
@@ -250,8 +251,8 @@ class TestProcessPendingOperations:
         assert result[0]["operation"] == "add_note"
         assert result[0]["success"] is True
         assert result[0]["note_id"] == "note_xyz"
-        mock_entity_manager.create_direct.assert_awaited_once()
-        note = mock_entity_manager.create_direct.await_args.args[0]
+        mock_entity_manager.create_direct_if_absent.assert_awaited_once()
+        note = mock_entity_manager.create_direct_if_absent.await_args.args[0]
         assert note.metadata["project_id"] == "project_a1b2c3d4e5f6"
         mock_relationship_manager.create.assert_awaited_once()
         mock_registry.clear_pending_operations.assert_awaited_once_with("task_123")
@@ -264,7 +265,7 @@ class TestProcessPendingOperations:
         with pytest.raises(TimeoutError):
             await _process_add_note("task_123", {"content": "secret"}, entity_manager, AsyncMock())
 
-        entity_manager.create_direct.assert_not_awaited()
+        entity_manager.create_direct_if_absent.assert_not_awaited()
 
     async def _process_note(
         self,
@@ -284,6 +285,7 @@ class TestProcessPendingOperations:
         ]
         entity_manager = AsyncMock()
         entity_manager.get.side_effect = read_task
+        entity_manager.create_direct_if_absent.side_effect = lambda note, **_: (note, True)
         runtime = MagicMock(entity_manager=entity_manager, relationship_manager=AsyncMock())
         sleep = AsyncMock()
         monkeypatch.setattr(pending, "get_pending", lambda: mock_registry)
@@ -304,7 +306,7 @@ class TestProcessPendingOperations:
         )
 
         assert [result["success"] for result in results] == [True]
-        note = entity_manager.create_direct.await_args.args[0]
+        note = entity_manager.create_direct_if_absent.await_args.args[0]
         assert (note.id, note.metadata["project_id"]) == ("note_xyz", "project_a1b2c3d4e5f6")
         assert [call.args[0] for call in sleep.await_args_list] == [1, 2]
 
@@ -318,7 +320,7 @@ class TestProcessPendingOperations:
             )
 
         assert [result["success"] for result in results] == [False]
-        entity_manager.create_direct.assert_not_awaited()
+        entity_manager.create_direct_if_absent.assert_not_awaited()
         sleep.assert_not_awaited()
         dropped = next(entry for entry in logs if entry["event"] == "pending_operation_dropped")
         assert dropped["log_level"] == "error"

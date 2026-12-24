@@ -193,9 +193,7 @@ sibyl task complete 4b7e19d2-5c0a-4f63-8e1d-9a26c3f0b758 --expected-revision 2 -
 ```
 
 If somebody changed the task since revision 2, nothing is written. The error starts with
-`revision_conflict:`. Read the task again with `sibyl show`, then decide. `sibyl task update` is the
-exception: it returns before that check runs. Look at the task afterwards to see whether the change
-was made.
+`revision_conflict:`. Read the task again with `sibyl show`, then decide.
 
 ## From an MCP Client
 

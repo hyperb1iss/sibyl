@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from sibyl_core.backends.surreal.query_guard import guard_native_query_requests
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
 from sibyl_core.models.reflection import ReflectionCandidate
@@ -13,6 +14,7 @@ from sibyl_core.projection.memory import (
 from sibyl_core.services.eval_publication_guards import unavailable_publication_ids
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.tools.reflect import reflect_memory
+from tests.test_operational_snapshot_plans import scanning_id_lists
 from tests.test_synthesis_source_observations import content_store as content_store
 from tests.test_synthesis_source_observations import (
     disable_embeddings_and_bind_runtime as disable_embeddings_and_bind_runtime,
@@ -166,6 +168,42 @@ async def test_protected_projection_parent_change_rolls_back_handles(
     assert not await runtime.entity_manager.get_many(attempted)
 
 
+async def test_protected_projection_never_writes_another_groups_row(
+    runtime, content_store, monkeypatch
+):
+    _, target, _ = await protected_session(runtime, monkeypatch)
+    handles = [row.id for row in (await project(runtime, target)).created_projected_entities]
+    execute = runtime.client.execute_query
+    # The projection finds the uuid free and only then does another group take it.
+    writer = runtime.entity_manager.create_direct_bulk
+    stored = None
+
+    async def rows():
+        return [
+            await execute(f"SELECT * FROM {table} ORDER BY id;")
+            for table in ("entity", "source_states", "memory_derivations")
+        ]
+
+    async def taken_before_write(entities, **kwargs):
+        nonlocal stored
+        if kwargs.get("projection_source") and stored is None:
+            await execute("DELETE entity WHERE uuid=$uuid;", uuid=handles[0])
+            await execute(
+                "CREATE entity CONTENT {uuid:$uuid, group_id:'another-group', name:'theirs',"
+                " entity_type:'note', content:'theirs', created_at:time::now(),"
+                " updated_at:time::now()};",
+                uuid=handles[0],
+            )
+            stored = await rows()
+        return await writer(entities, **kwargs)
+
+    monkeypatch.setattr(runtime.entity_manager, "create_direct_bulk", taken_before_write)
+    result = await project(runtime, target)
+    assert result.errors
+    assert stored is not None
+    assert await rows() == stored
+
+
 @pytest.mark.parametrize("mutate", [False, True])
 async def test_external_extraction_keeps_captured_parent(
     runtime, content_store, monkeypatch, mutate
@@ -205,6 +243,45 @@ async def test_external_extraction_keeps_captured_parent(
         await runtime.entity_manager.update(source.id, {"content": "Withdraw original evidence."})
         rows = {row.id: row.metadata for row in result.created_projected_entities}
         assert set(rows) <= await unavailable_publication_ids(runtime.client.group_id, rows)
+
+
+async def test_large_protected_projection_looks_its_targets_up_in_clumps(
+    runtime, content_store, monkeypatch
+):
+    _, target, _ = await protected_session(runtime, monkeypatch)
+    captured = await runtime.entity_manager.load_projection_source(target.id)
+    sent = []
+
+    async def record(query, params):
+        sent.append((query, params))
+
+    with guard_native_query_requests(record):
+        result = await project_extracted_memory_entities(
+            entity_manager=runtime.entity_manager,
+            relationship_manager=runtime.relationship_manager,
+            sources=[target],
+            group_id=runtime.client.group_id,
+            extractions_by_source_id={
+                target.id: [
+                    ExtractedMemoryEntity(
+                        name=f"Tool {index}",
+                        entity_type="tool",
+                        summary=f"Tool number {index}",
+                        confidence=0.9,
+                    )
+                    for index in range(40)
+                ]
+            },
+            projection_sources={target.id: captured},
+            max_entities=40,
+            generate_embeddings=False,
+        )
+
+    assert not result.errors
+    assert len(result.created_projected_entities) > 32
+    writes = [(query, params) for query, params in sent if "$previous_targets" in query]
+    assert writes
+    assert scanning_id_lists(writes) == []
 
 
 async def test_external_extraction_cannot_rebind_protected_parent(

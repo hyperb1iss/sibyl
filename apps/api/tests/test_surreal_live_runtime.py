@@ -2932,7 +2932,9 @@ async def test_live_a_configuration_that_never_swept_cleanly_never_pins_the_mode
             record_models=True,
         )
         refused = await lifecycle_repair.repair_lifecycle_all_orgs({})
-        assert refused["embedding_failed"] > 0
+        # The provider refused a text of its own too, so no row is at fault.
+        assert refused["embedding_failed"] == 0
+        assert refused["embedding_pending"] > 0
         assert await read_deployment_models(execute) == {}
 
         _run_lifecycle_against(

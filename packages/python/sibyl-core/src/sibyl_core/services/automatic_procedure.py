@@ -119,7 +119,7 @@ async def _correct_procedure(
         + "LET $source_states_to_fence=$states;"
         + SOURCE_STATE_WRITE_WITNESS
     )
-    params = {"parent": parent_id, "expected": original.snapshot_sha256}
+    params = {"validated_parent": parent_id, "expected": original.snapshot_sha256}
     execution = ValidationExecution(
         review_digest(request),
         organization_id,

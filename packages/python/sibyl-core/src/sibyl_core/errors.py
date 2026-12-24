@@ -18,7 +18,7 @@ class GraphConnectionError(GraphError):
     """Raised when unable to connect to the graph database."""
 
 
-class EntityNotFoundError(SibylError):
+class EntityNotFoundError(SibylError, KeyError):
     """Raised when a requested entity is not found in the graph."""
 
     def __init__(self, entity_type: str, identifier: str) -> None:
@@ -26,6 +26,10 @@ class EntityNotFoundError(SibylError):
             f"{entity_type} not found: {identifier}",
             details={"entity_type": entity_type, "identifier": identifier},
         )
+
+    def __str__(self) -> str:
+        # A KeyError prints its message in quotes.
+        return self.message
 
 
 class EntityCreationError(SibylError):
@@ -54,8 +58,16 @@ class SourceObservationConflictError(SibylError):
     """A source observation changed before a derived publication committed."""
 
 
-class ValidationError(SibylError):
-    """Raised when input validation fails."""
+class ValidationError(SibylError, ValueError):
+    """Input that is missing, or that cannot be read. The message says which."""
+
+
+class WriteRefusedError(SibylError, ValueError):
+    """A write that is turned down as asked, so sending it again changes nothing."""
+
+
+class EntityExistsError(WriteRefusedError):
+    """A write whose row would land on one that belongs to someone else."""
 
 
 class SearchError(SibylError):

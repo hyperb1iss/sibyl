@@ -86,7 +86,7 @@ class TemporalConfig:
     """Configuration for temporal boosting.
 
     Attributes:
-        decay_days: Half-life in days for exponential decay (default 365).
+        decay_days: Age in days at which the boost is 1/e, about 0.37 (default 365).
         min_boost: Minimum boost multiplier (prevents total suppression).
         max_age_days: Maximum age to consider (older gets min_boost).
         timestamp_field: Which field to use ('created_at', 'valid_from', 'auto').
@@ -195,7 +195,7 @@ def _weighted_usage_timestamp(
 
 
 def usage_retention_multiplier(entity: Any) -> float:
-    """Return a bounded half-life multiplier from W6 usage counters."""
+    """Return a bounded decay-time multiplier from W6 usage counters."""
     retrieval_count = _entity_int(entity, "retrieval_count")
     citation_count = _entity_int(entity, "citation_count")
     misled_count = _entity_int(entity, "misled_count")
@@ -353,7 +353,7 @@ def calculate_boost(
 
     Args:
         age_days: Age of the entity in days.
-        decay_days: Half-life for decay (larger = slower decay).
+        decay_days: Age at which the boost is 1/e, about 0.37 (larger = slower decay).
         min_boost: Minimum boost (prevents total suppression).
         max_age_days: Age beyond which min_boost is used.
 
@@ -363,8 +363,6 @@ def calculate_boost(
     if age_days >= max_age_days:
         return min_boost
 
-    # Exponential decay: e^(-age/decay)
-    # At age=decay_days, boost ≈ 0.368 (1/e)
     boost = math.exp(-age_days / decay_days)
 
     return max(min_boost, boost)
@@ -385,7 +383,7 @@ def temporal_boost(
 
     Args:
         results: List of (entity, score) tuples.
-        decay_days: Half-life for decay in days (default 365 = 1 year).
+        decay_days: Age in days at which the boost is 1/e (default 365 = 1 year).
         min_boost: Minimum boost factor (default 0.1).
         max_age_days: Maximum age to consider (default 5 years).
         timestamp_field: Which timestamp to use ('created_at', 'valid_from', 'auto').

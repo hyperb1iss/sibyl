@@ -103,6 +103,7 @@ class SynthesisOutlineSection:
     source_query: str
     source_ids: list[str] = field(default_factory=list)
     gaps: list[SynthesisGap] = field(default_factory=list)
+    required_source_ids: list[str] = field(default_factory=list)
 
     @property
     def source_count(self) -> int:

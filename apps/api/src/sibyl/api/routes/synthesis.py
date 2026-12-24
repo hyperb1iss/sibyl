@@ -1,8 +1,14 @@
 """Source-grounded synthesis endpoints."""
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from sibyl.api.idempotency import (
+    replay_idempotent_response,
+    save_idempotent_response,
+    serialize_idempotent_request,
+)
+from sibyl.api.routes import memory_auth
 from sibyl.api.schemas import (
     SynthesisDraftRequest,
     SynthesisDraftResponse,
@@ -10,6 +16,7 @@ from sibyl.api.schemas import (
     SynthesisPlanRequest,
     SynthesisPlanResponse,
 )
+from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import ProjectAuthorizationError, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -53,6 +60,7 @@ async def _resolve_accessible_synthesis_projects(
             ctx,
             project,
             required_role=ProjectRole.VIEWER,
+            require_existing_project=True,
         )
         return {str(project)}
     accessible_projects = await list_accessible_project_graph_ids(ctx)
@@ -133,6 +141,7 @@ async def _authorize_synthesis_artifact_write(
             ctx,
             scope_key,
             required_role=ProjectRole.CONTRIBUTOR,
+            require_existing_project=True,
         )
         accessible_projects = {scope_key}
     decision = authorize_memory_write(
@@ -216,14 +225,32 @@ async def handbook_synthesis_route(
         ) from exc
 
 
-@router.post("/draft", response_model=SynthesisDraftResponse)
+@router.post("/draft", response_model=SynthesisDraftResponse, dependencies=[Depends(readable_body)])
+@serialize_idempotent_request
 async def draft_synthesis_route(
     request: SynthesisDraftRequest,
+    http_request: Request = memory_auth.REQUEST_AUTO_INJECT_SENTINEL,
     org: AuthOrganization = Depends(get_current_organization),
     ctx: AuthContext = Depends(get_auth_context),
 ) -> SynthesisDraftResponse:
     """Draft and verify a source-grounded synthesis artifact."""
     try:
+        scope_key: str | None = None
+        receipt = {
+            "organization_id": org.id,
+            "principal_id": str(ctx.user_id),
+            "method": "POST",
+            "path": "/synthesis/draft",
+            "payload": request.model_dump(mode="json"),
+            "content_session": None,
+        }
+        if request.remember:
+            scope_key = await _authorize_synthesis_artifact_write(request=request, ctx=ctx)
+            replayed = await replay_idempotent_response(
+                http_request, response_model=SynthesisDraftResponse, **receipt
+            )
+            if replayed is not None:
+                return replayed
         run, _ = await _planned_materialized_run(_core_synthesis_request(request), org=org, ctx=ctx)
         artifact = synthesis_service.draft_synthesis_artifact(
             run,
@@ -231,10 +258,6 @@ async def draft_synthesis_route(
         )
         run = synthesis_service.apply_synthesis_verification(run)
         if request.remember:
-            scope_key = await _authorize_synthesis_artifact_write(
-                request=request,
-                ctx=ctx,
-            )
             artifact = await synthesis_service.remember_synthesis_artifact(
                 artifact,
                 run,
@@ -247,7 +270,12 @@ async def draft_synthesis_route(
             )
         payload = synthesis_service.synthesis_run_to_dict(run)
         payload["artifact"] = synthesis_service.synthesis_artifact_to_dict(artifact)
-        return SynthesisDraftResponse.model_validate(payload)
+        response = SynthesisDraftResponse.model_validate(payload)
+        if request.remember:
+            await save_idempotent_response(
+                http_request, response=response, status_code=200, repeatable=False, **receipt
+            )
+        return response
     except (ProjectAccessDeniedError, ProjectAuthorizationError):
         raise
     except ValueError as exc:

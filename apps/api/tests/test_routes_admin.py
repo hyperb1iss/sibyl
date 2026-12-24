@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import csv
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -26,7 +29,9 @@ from sibyl.api.routes.admin import (
     stats,
 )
 from sibyl.api.schemas import ProjectRecordBackfillRequest
+from sibyl.persistence.surreal.auth_runtime import _common as auth_common
 from sibyl_core.auth import OrganizationRole
+from sibyl_core.backends.surreal import SurrealAuthClient, bootstrap_auth_schema
 
 
 @pytest.mark.asyncio
@@ -215,6 +220,50 @@ async def test_admin_audit_leaves_out_what_a_corrector_wrote() -> None:
 
     assert listed.events[0].details == {"policy_allowed": True, "policy_reason": None}
     assert b"salary" not in exported.body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resource", [None, "project:alpha"])
+async def test_admin_audit_export_reaches_past_one_page_of_the_list(
+    monkeypatch: pytest.MonkeyPatch, resource: str | None
+) -> None:
+    org = SimpleNamespace(id=uuid4())
+    client = SurrealAuthClient(url="memory://", namespace=f"audit_export_{org.id.hex}")
+    try:
+        await bootstrap_auth_schema(client)
+        await client.execute_query(
+            "INSERT INTO audit_logs $records;",
+            records=[
+                {
+                    "uuid": f"audit-{index}",
+                    "organization_id": str(org.id),
+                    "action": "memory.recall",
+                    "details": {"resource": "project:alpha", "index": index},
+                }
+                for index in range(250)
+            ],
+        )
+
+        @asynccontextmanager
+        async def scope() -> AsyncIterator[SurrealAuthClient]:
+            yield client
+
+        monkeypatch.setattr(auth_common, "surreal_auth_client_scope", scope)
+        response = await export_admin_audit(
+            org=org,
+            export_format="csv",
+            user_id=None,
+            action=None,
+            resource=resource,
+            start_time=None,
+            end_time=None,
+            limit=1000,
+        )
+    finally:
+        await client.close()
+
+    rows = list(csv.DictReader(bytes(response.body).decode().splitlines()))
+    assert len({row["details"] for row in rows}) == 250
 
 
 @pytest.mark.asyncio

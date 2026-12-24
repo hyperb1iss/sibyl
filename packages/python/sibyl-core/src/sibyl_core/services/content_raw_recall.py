@@ -1399,6 +1399,7 @@ async def list_reflection_dream_source_memories(
                 "WHERE organization_id = $organization_id AND uuid > $cursor "
                 "AND ($upper = NONE OR uuid <= $upper) "
                 "AND (capture_surface NOT IN $excluded OR capture_surface = NONE) "
+                f"AND {_not_a_capture_sidecar()} "
                 "ORDER BY uuid ASC LIMIT $limit;",
                 organization_id=organization_id,
                 cursor=cursor,
@@ -1430,6 +1431,19 @@ async def list_reflection_dream_source_memories(
                 else:
                     break
     return result
+
+
+def _not_a_capture_sidecar() -> str:
+    """``raw_memory_capture_sidecar`` negated in SurrealQL, for rows of any scope.
+
+    A copy sits at the same point as its memory in vector space, so it is left
+    out before the neighbour pool fills rather than after.
+    """
+    return _raw_memory_disjunction(
+        "entity_type = 'raw_memory'",
+        "entity_id = NONE",
+        "memory_scope IN ['organization', 'public']",
+    )
 
 
 def _dream_source_eligible(memory: RawMemory) -> bool:
@@ -1493,7 +1507,8 @@ async def list_reflection_dream_neighbours(
             client,
             "SELECT * FROM raw_captures WITH INDEX idx_raw_captures_embedding "
             "WHERE organization_id = $organization_id AND principal_id = $principal_id "
-            f"AND uuid != $seed AND embedding <|{pool}, {knn_effort}|> $vector;",
+            f"AND uuid != $seed AND {_not_a_capture_sidecar()} "
+            f"AND embedding <|{pool}, {knn_effort}|> $vector;",
             organization_id=organization_id,
             principal_id=seed.principal_id,
             seed=seed.id,

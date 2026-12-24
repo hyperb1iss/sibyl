@@ -5,7 +5,8 @@ import pytest
 
 from sibyl.api.routes import graph
 from sibyl.persistence.graph_runtime import GraphQueryAdapter
-from sibyl_core.services import graph_community_clusters, graph_view_availability
+from sibyl_core.services import graph_view_availability
+from sibyl_core.services.graph_community_snapshot import GRAPH_SNAPSHOT_CACHE
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
 from sibyl_core.services.memory_correction import apply_memory_correction
@@ -23,12 +24,12 @@ def discovery_boundary(surface):
         "nodes": (GraphQueryAdapter, "get_connection_counts"),
         "full": (GraphQueryAdapter, "list_relationships_for_entities"),
         "subgraph": (RelationshipManager, "get_related_entities_batch"),
-        "clusters": (graph_community_clusters, "_native_relationship_edges_between_ids"),
+        "hierarchical": (graph_view_availability, "available_graph_view"),
         "debug": (RelationshipManager, "list_all"),
     }[surface]
 
 
-@pytest.mark.parametrize("surface", ["nodes", "full", "subgraph", "clusters", "debug"])
+@pytest.mark.parametrize("surface", ["nodes", "full", "subgraph", "hierarchical", "debug"])
 async def test_graph_response_rechecks_source_after_discovery(
     membership_entities, monkeypatch, surface
 ):
@@ -51,20 +52,11 @@ async def test_graph_response_rechecks_source_after_discovery(
         async def read():
             if surface == "subgraph":
                 return await client.post(path, json=body)
+            if surface == "hierarchical":
+                # A built map is kept for a while; only a new build discovers rows.
+                GRAPH_SNAPSHOT_CACHE.clear()
             return await client.get(path)
 
-        if surface == "clusters":
-            response = await client.get(path)
-            assert response.status_code == 200, response.text
-            for cluster in response.json()["clusters"]:
-                detail_path = f"/api/graph/clusters/{cluster['id']}"
-                response = await client.get(detail_path)
-                ids = {row["id"] for row in response.json()["nodes"]}
-                if target_ids <= ids:
-                    path = detail_path
-                    break
-            else:
-                pytest.fail("Source-backed fixture has no readable cluster")
         baseline = await read()
         assert baseline.status_code == 200, baseline.text
         data = baseline.json()
@@ -117,12 +109,13 @@ async def test_graph_response_rechecks_source_after_discovery(
             rows = data if surface == "nodes" else data["nodes"]
             ids = {row["id"] for row in rows}
             assert not (target_ids & ids), response.text
-            assert runtime.anchor_id in ids, response.text
+            # The map draws connected rows only, and the anchor has lost its links.
+            assert (runtime.anchor_id in ids) is (surface != "hierarchical"), response.text
             if surface != "nodes":
                 assert data["edges"] == []
 
 
-@pytest.mark.parametrize("surface", ["full", "subgraph", "clusters", "edges", "debug"])
+@pytest.mark.parametrize("surface", ["full", "subgraph", "hierarchical", "edges", "debug"])
 async def test_graph_response_drops_edge_removed_during_final_node_loading(
     membership_entities, monkeypatch, surface
 ):
@@ -148,23 +141,14 @@ async def test_graph_response_drops_edge_removed_during_final_node_loading(
         base_url=runtime.base, headers={"Authorization": f"Bearer {token}"}
     ) as client:
         path = f"/api/graph/{surface}"
-        if surface == "clusters":
-            response = await client.get(path)
-            assert response.status_code == 200, response.text
-            for cluster in response.json()["clusters"]:
-                detail = f"/api/graph/clusters/{cluster['id']}"
-                response = await client.get(detail)
-                if wanted <= {row["id"] for row in response.json()["nodes"]}:
-                    path = detail
-                    break
-            else:
-                pytest.fail("Connected fixture has no readable cluster")
 
         async def read():
             if surface == "subgraph":
                 return await client.post(
                     path, json={"entity_id": runtime.anchor_id, "depth": 2, "max_nodes": 20}
                 )
+            if surface == "hierarchical":
+                GRAPH_SNAPSHOT_CACHE.clear()
             return await client.get(path)
 
         baseline = await read()

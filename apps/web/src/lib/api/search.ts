@@ -195,7 +195,6 @@ export const searchApi = {
     types?: string[];
     entity_id?: string;
     relationship_types?: string[];
-    depth?: number;
     language?: string;
     category?: string;
     limit?: number;

@@ -16,7 +16,12 @@ from sibyl_core.retrieval._search_plan import (
     ScopeSpec,
     _explicit_project_denied,
 )
-from sibyl_core.retrieval.candidates import CandidateKind, CandidateScope, RetrievalCandidate
+from sibyl_core.retrieval.candidates import (
+    UNTITLED_RAW_MEMORY,
+    CandidateKind,
+    CandidateScope,
+    RetrievalCandidate,
+)
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
 
 _GRAPH_EXPANSION_METADATA_KEYS = (
@@ -305,7 +310,7 @@ def _candidate_from_raw_memory(
         id=f"raw_memory:{memory.id}",
         source_revision=memory.observed_revision,
         type="raw_memory",
-        name=memory.title or "Untitled raw memory",
+        name=memory.title or UNTITLED_RAW_MEMORY,
         content=memory.raw_content,
         score=memory.score,
         source=source,
@@ -387,12 +392,11 @@ def _candidate_allowed(
 def _candidate_project_id(candidate: RetrievalCandidate) -> str | None:
     """The project a candidate is read through.
 
-    A project row carries no project_id, so it is addressed by its own id, as
-    memory_row_project_id and the lifecycle gate already read it. Read as
-    project-less, every project's own row reached any reader the lanes did not
-    narrow by project.
+    A project row is addressed by its own id, whatever project_id it carries,
+    as memory_row_project_id reads it. Judged by an empty or foreign
+    project_id, it reaches readers who hold no access to the project it names.
     """
-    if candidate.project_id is None and candidate.type == EntityType.PROJECT.value:
+    if candidate.type == EntityType.PROJECT.value:
         return candidate.id or None
     return candidate.project_id
 

@@ -18,6 +18,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.routing import WebSocketRoute
 
+from sibyl.api.access_log import record_request
 from sibyl.api.errors import (
     REQUEST_ID_HEADER,
     generate_request_id,
@@ -73,8 +74,7 @@ from sibyl.auth.middleware import AuthMiddleware
 from sibyl.config import settings
 from sibyl.runtime_provenance import get_runtime_provenance
 from sibyl.runtime_services import RuntimeServices
-from sibyl.services.telemetry import schedule_runtime_rollup_persist
-from sibyl_core.observability import telemetry_registry
+from sibyl_core.errors import WriteRefusedError
 from sibyl_core.version_contract import MIN_CLIENT_HEADER, SERVER_VERSION_HEADER
 
 log = structlog.get_logger()
@@ -87,27 +87,22 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         start = time.perf_counter()
         request_id = get_request_id(request)
         request.state.request_id = request_id
-        response = await call_next(request)
-        duration_ms = (time.perf_counter() - start) * 1000
-        response.headers[REQUEST_ID_HEADER] = request_id
-
-        log.info(
-            "request",
-            request_id=request_id,
-            method=request.method,
-            path=request.url.path,
-            status=response.status_code,
-            duration_ms=round(duration_ms, 2),
-            client=request.client.host if request.client else None,
-        )
-        telemetry_registry().record_api_request(
-            method=request.method,
-            route=_route_label(request),
-            status_code=response.status_code,
-            duration_ms=duration_ms,
-        )
-        schedule_runtime_rollup_persist()
-        return response
+        # An exception nobody handled passes through here on its way to the
+        # handler that answers 500, so there is no response to read it from.
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers[REQUEST_ID_HEADER] = request_id
+            return response
+        finally:
+            record_request(
+                request,
+                route=_route_label(request),
+                status_code=status_code,
+                duration_ms=(time.perf_counter() - start) * 1000,
+                request_id=request_id,
+            )
 
 
 class VersionHeaderMiddleware(BaseHTTPMiddleware):
@@ -228,6 +223,12 @@ def create_api_app() -> FastAPI:  # noqa: PLR0915
         )
         # Headers are part of some answers, such as Content-Range on a 416.
         return JSONResponse(status_code=exc.status_code, content=payload, headers=exc.headers)
+
+    @app.exception_handler(WriteRefusedError)
+    async def write_refused_handler(request: Request, exc: WriteRefusedError) -> JSONResponse:
+        return await http_exception_handler(
+            request, HTTPException(status_code=400, detail=str(exc))
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(

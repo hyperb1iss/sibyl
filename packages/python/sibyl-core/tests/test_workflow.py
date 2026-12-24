@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass, field
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -15,11 +15,7 @@ from sibyl_core.models.tasks import (
     TaskEstimate,
     TaskStatus,
 )
-from sibyl_core.tasks.estimation import (
-    batch_estimate,
-    calculate_project_estimate,
-    estimate_task_effort,
-)
+from sibyl_core.tasks.estimation import calculate_project_estimate
 from sibyl_core.tasks.workflow import (
     ALL_STATUSES,
     TaskWorkflowEngine,
@@ -68,7 +64,6 @@ class MockEntityManager:
     """Mock EntityManager for testing workflow engine."""
 
     entities: dict[str, Entity]
-    search_results: list[tuple[Entity, float]]
     notes_by_task: dict[str, list[Entity]] | None = None
     create_calls: list[Entity] = field(default_factory=list)
     create_direct_calls: list[Entity] = field(default_factory=list)
@@ -163,15 +158,6 @@ class MockEntityManager:
         """Return stored task notes."""
         return (self.notes_by_task or {}).get(task_id, [])
 
-    async def search(
-        self,
-        query: str,
-        entity_types: list[EntityType] | None = None,
-        limit: int = 10,
-    ) -> list[tuple[Entity, float]]:
-        """Search entities."""
-        return self.search_results[:limit]
-
 
 @dataclass
 class MockRelationshipManager:
@@ -225,7 +211,7 @@ class MockGraphClient:
 @pytest.fixture
 def mock_entity_manager() -> MockEntityManager:
     """Create mock entity manager."""
-    return MockEntityManager(entities={}, search_results=[])
+    return MockEntityManager(entities={})
 
 
 @pytest.fixture
@@ -488,6 +474,37 @@ class TestWorkflowEngine:
         assert result.started_at is not None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("assigned", "starter", "expected"),
+        [
+            ([], None, []),
+            (["ada"], None, ["ada"]),
+            (["ada"], "grace", ["ada", "grace"]),
+            (["ada"], "ada", ["ada"]),
+            (["@ada"], "ada", ["@ada"]),
+            (["ada"], "@ada", ["ada", "@ada"]),
+        ],
+    )
+    async def test_start_task_adds_only_a_name_that_is_new(
+        self,
+        workflow_engine: TaskWorkflowEngine,
+        mock_entity_manager: MockEntityManager,
+        assigned: list[str],
+        starter: str | None,
+        expected: list[str],
+    ) -> None:
+        task = make_task(status=TaskStatus.TODO)
+        mock_entity_manager.entities[task.id] = make_entity(
+            entity_id=task.id,
+            name=task.title,
+            metadata={"status": TaskStatus.TODO, "assignees": assigned},
+        )
+
+        result = await workflow_engine.start_task(task.id, starter)
+
+        assert result.assignees == expected
+
+    @pytest.mark.asyncio
     async def test_start_task_generates_branch_name(
         self,
         workflow_engine: TaskWorkflowEngine,
@@ -532,6 +549,47 @@ class TestWorkflowEngine:
         result = await workflow_engine.start_task(task.id, "alice@test.com")
 
         assert result.status == TaskStatus.DOING
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("move", "from_status"),
+        [("start_task", TaskStatus.TODO), ("archive_task", TaskStatus.DOING)],
+    )
+    async def test_a_saved_transition_succeeds_when_its_project_and_epic_cannot_follow(
+        self,
+        workflow_engine: TaskWorkflowEngine,
+        mock_entity_manager: MockEntityManager,
+        monkeypatch: pytest.MonkeyPatch,
+        move: str,
+        from_status: TaskStatus,
+    ) -> None:
+        links = {"epic_id": "epic_1", "project_id": "project_1"}
+        task = make_task(status=from_status, **links)
+        mock_entity_manager.entities[task.id] = make_entity(
+            entity_id=task.id,
+            name=task.title,
+            metadata={"status": from_status, "assignees": [], **links},
+        )
+        update = mock_entity_manager.update
+
+        async def update_only_the_task(entity_id: str, *args: Any, **kwargs: Any) -> Any:
+            if entity_id != task.id:
+                raise ConnectionError("database is gone")
+            return await update(entity_id, *args, **kwargs)
+
+        monkeypatch.setattr(mock_entity_manager, "update", update_only_the_task)
+        monkeypatch.setattr(
+            mock_entity_manager,
+            "write_bookkeeping",
+            AsyncMock(side_effect=ConnectionError("database is gone")),
+        )
+        mock_entity_manager.entities["epic_1"] = make_entity(
+            entity_id="epic_1", name="Epic", metadata={"status": "planning"}
+        )
+
+        result = await getattr(workflow_engine, move)(task.id, "alice@test.com")
+
+        assert result.status != from_status
 
     def test_entity_to_task_flattens_nested_json_metadata(
         self, workflow_engine: TaskWorkflowEngine
@@ -798,7 +856,7 @@ class TestWorkflowEngine:
                 raise RuntimeError("stale project read")
 
         task = make_task(status=TaskStatus.DOING, project_id="project_abc123")
-        entity_manager = FailingProgressEntityManager(entities={}, search_results=[])
+        entity_manager = FailingProgressEntityManager(entities={})
         entity_manager.entities[task.id] = make_entity(
             entity_id=task.id,
             name=task.title,
@@ -828,7 +886,7 @@ class TestWorkflowEngine:
                 raise RuntimeError("stale project read")
 
         task = make_task(status=TaskStatus.TODO, project_id="project_abc123")
-        entity_manager = FailingProgressEntityManager(entities={}, search_results=[])
+        entity_manager = FailingProgressEntityManager(entities={})
         entity_manager.entities[task.id] = make_entity(
             entity_id=task.id,
             name=task.title,
@@ -858,7 +916,7 @@ class TestWorkflowEngine:
             project_id="project_abc123",
             epic_id="epic_ghost",
         )
-        entity_manager = MockEntityManager(entities={}, search_results=[])
+        entity_manager = MockEntityManager(entities={})
         entity_manager.entities[task.id] = make_entity(
             entity_id=task.id,
             name=task.title,
@@ -992,6 +1050,17 @@ class TestBranchNameGeneration:
         assert "abcd1234" in branch
         assert "add-login-form" in branch
 
+    def test_generate_branch_name_leaves_out_the_id_prefix(
+        self,
+        workflow_engine: TaskWorkflowEngine,
+    ) -> None:
+        """Eight characters of the ID itself, not of ``task_``."""
+        task = make_task(task_id="task_72ce6db8bb63", title="Add login form")
+
+        branch = workflow_engine._generate_branch_name(task)
+
+        assert branch == "task/72ce6db8-add-login-form"
+
     def test_generate_branch_name_with_feature(
         self,
         workflow_engine: TaskWorkflowEngine,
@@ -1057,336 +1126,8 @@ class TestBranchNameGeneration:
 
 
 # =============================================================================
-# TestEstimation - Effort Estimation Tests
+# TestProjectEstimate - Effort Estimation Tests
 # =============================================================================
-
-
-class TestEstimation:
-    """Tests for task effort estimation."""
-
-    @pytest.mark.asyncio
-    async def test_estimate_trivial_no_similar_tasks(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Estimation returns zero confidence when no similar tasks found."""
-        mock_entity_manager.search_results = []
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            title="Simple button fix",
-            description="Change button color",
-        )
-
-        assert result.estimated_hours == 0
-        assert result.confidence == 0
-        assert "no similar" in result.reason.lower()
-
-    @pytest.mark.asyncio
-    async def test_estimate_simple_with_one_match(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Estimation works with single similar task."""
-        similar_task = make_entity(
-            entity_id="similar_1",
-            name="Similar simple task",
-            metadata={
-                "status": TaskStatus.DONE.value,
-                "actual_hours": 2.0,
-            },
-        )
-        mock_entity_manager.search_results = [(similar_task, 0.8)]
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            title="Simple button fix",
-            description="Change button color",
-        )
-
-        assert result.estimated_hours == 2.0
-        assert result.confidence > 0
-        assert result.based_on_tasks == 1
-        assert len(result.similar_tasks) == 1
-
-    @pytest.mark.asyncio
-    async def test_estimate_medium_weighted_average(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Estimation calculates weighted average from multiple tasks."""
-        task_1 = make_entity(
-            entity_id="task_1",
-            name="Similar task 1",
-            metadata={"status": TaskStatus.DONE.value, "actual_hours": 4.0},
-        )
-        task_2 = make_entity(
-            entity_id="task_2",
-            name="Similar task 2",
-            metadata={"status": TaskStatus.DONE.value, "actual_hours": 8.0},
-        )
-        # Higher similarity for task_1, so weighted average should lean toward 4
-        mock_entity_manager.search_results = [
-            (task_1, 0.9),  # 4 hours * 0.9 = 3.6
-            (task_2, 0.6),  # 8 hours * 0.6 = 4.8
-        ]
-        # Weighted avg = (3.6 + 4.8) / (0.9 + 0.6) = 8.4 / 1.5 = 5.6
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            title="Medium complexity task",
-            description="Moderate effort required",
-        )
-
-        assert result.estimated_hours == 5.6
-        assert result.based_on_tasks == 2
-
-    @pytest.mark.asyncio
-    async def test_estimate_complex_high_confidence(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Confidence increases with more similar tasks."""
-        # Create 5 similar tasks for full confidence
-        tasks = []
-        for i in range(5):
-            task = make_entity(
-                entity_id=f"task_{i}",
-                name=f"Similar task {i}",
-                metadata={"status": TaskStatus.DONE.value, "actual_hours": 8.0},
-            )
-            tasks.append((task, 0.85))
-        mock_entity_manager.search_results = tasks
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            title="Complex feature",
-            description="Multi-day implementation",
-        )
-
-        assert result.estimated_hours == 8.0
-        # Full confidence: avg_similarity (0.85) * sample_factor (1.0) = 0.85
-        assert result.confidence == 0.85
-        assert result.based_on_tasks == 5
-
-    @pytest.mark.asyncio
-    async def test_estimate_epic_from_many_tasks(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Large estimates work with many reference tasks."""
-        tasks = []
-        for i in range(10):
-            task = make_entity(
-                entity_id=f"task_{i}",
-                name=f"Epic subtask {i}",
-                metadata={"status": TaskStatus.DONE.value, "actual_hours": 16.0},
-            )
-            tasks.append((task, 0.7 + i * 0.02))  # Varying similarity
-        mock_entity_manager.search_results = tasks
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            title="Epic feature overhaul",
-            description="Complete system redesign",
-            max_samples=10,
-        )
-
-        assert result.estimated_hours == 16.0
-        assert result.based_on_tasks == 10
-        assert result.confidence > 0.7
-
-    @pytest.mark.asyncio
-    async def test_estimate_from_task_id(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Estimation can fetch task by ID."""
-        # The task being estimated
-        target_task = make_entity(
-            entity_id="target_task",
-            name="Task to estimate",
-            metadata={"description": "Needs estimation"},
-        )
-        mock_entity_manager.entities["target_task"] = target_task
-
-        # Similar completed task
-        similar_task = make_entity(
-            entity_id="similar_task",
-            name="Similar completed task",
-            metadata={"status": TaskStatus.DONE.value, "actual_hours": 3.0},
-        )
-        mock_entity_manager.search_results = [(similar_task, 0.75)]
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            task_id="target_task",
-        )
-
-        assert result.estimated_hours == 3.0
-        assert result.based_on_tasks == 1
-
-    @pytest.mark.asyncio
-    async def test_estimate_excludes_self(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Estimation excludes the task itself from results."""
-        # The task being estimated
-        target_task = make_entity(
-            entity_id="target_task",
-            name="Task to estimate",
-            metadata={},
-        )
-        mock_entity_manager.entities["target_task"] = target_task
-
-        # Search returns the task itself plus another
-        other_task = make_entity(
-            entity_id="other_task",
-            name="Other task",
-            metadata={"status": TaskStatus.DONE.value, "actual_hours": 5.0},
-        )
-        mock_entity_manager.search_results = [
-            (target_task, 1.0),  # Should be excluded
-            (other_task, 0.8),
-        ]
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            task_id="target_task",
-        )
-
-        # Should only use other_task
-        assert result.based_on_tasks == 1
-        assert result.estimated_hours == 5.0
-
-    @pytest.mark.asyncio
-    async def test_estimate_filters_incomplete_tasks(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Estimation only considers DONE or ARCHIVED tasks."""
-        incomplete_task = make_entity(
-            entity_id="incomplete",
-            name="Still in progress",
-            metadata={"status": TaskStatus.DOING.value, "actual_hours": 10.0},
-        )
-        complete_task = make_entity(
-            entity_id="complete",
-            name="Done task",
-            metadata={"status": TaskStatus.DONE.value, "actual_hours": 4.0},
-        )
-        mock_entity_manager.search_results = [
-            (incomplete_task, 0.9),  # Higher similarity but incomplete
-            (complete_task, 0.7),
-        ]
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            title="New task",
-        )
-
-        # Should only use complete_task
-        assert result.based_on_tasks == 1
-        assert result.estimated_hours == 4.0
-
-    @pytest.mark.asyncio
-    async def test_estimate_filters_below_similarity_threshold(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Tasks below similarity threshold are excluded."""
-        low_similarity_task = make_entity(
-            entity_id="low_sim",
-            name="Loosely related task",
-            metadata={"status": TaskStatus.DONE.value, "actual_hours": 100.0},
-        )
-        mock_entity_manager.search_results = [(low_similarity_task, 0.3)]  # Below 0.5 default
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            title="New task",
-            min_similarity=0.5,
-        )
-
-        assert result.based_on_tasks == 0
-        assert result.estimated_hours == 0
-
-    @pytest.mark.asyncio
-    async def test_estimate_requires_title_or_task_id(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Estimation fails gracefully without title or task_id."""
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-        )
-
-        assert result.estimated_hours == 0
-        assert result.confidence == 0
-        assert "required" in result.reason.lower()
-
-    @pytest.mark.asyncio
-    async def test_estimate_handles_missing_actual_hours(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """Tasks without actual_hours are excluded."""
-        no_hours_task = make_entity(
-            entity_id="no_hours",
-            name="Task without hours",
-            metadata={"status": TaskStatus.DONE.value},  # No actual_hours
-        )
-        with_hours_task = make_entity(
-            entity_id="with_hours",
-            name="Task with hours",
-            metadata={"status": TaskStatus.DONE.value, "actual_hours": 6.0},
-        )
-        mock_entity_manager.search_results = [
-            (no_hours_task, 0.9),
-            (with_hours_task, 0.7),
-        ]
-
-        result = await estimate_task_effort(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            title="New task",
-        )
-
-        assert result.based_on_tasks == 1
-        assert result.estimated_hours == 6.0
-
-
-class TestBatchEstimate:
-    """Tests for batch estimation."""
-
-    @pytest.mark.asyncio
-    async def test_batch_estimate_multiple_tasks(
-        self,
-        mock_entity_manager: MockEntityManager,
-    ) -> None:
-        """batch_estimate returns estimates for all task IDs."""
-        # Setup tasks
-        for i in range(3):
-            mock_entity_manager.entities[f"task_{i}"] = make_entity(
-                entity_id=f"task_{i}",
-                name=f"Task {i}",
-            )
-
-        # Similar task for estimation
-        similar = make_entity(
-            entity_id="similar",
-            name="Reference task",
-            metadata={"status": TaskStatus.DONE.value, "actual_hours": 2.0},
-        )
-        mock_entity_manager.search_results = [(similar, 0.8)]
-
-        results = await batch_estimate(
-            entity_manager=mock_entity_manager,  # type: ignore[arg-type]
-            task_ids=["task_0", "task_1", "task_2"],
-        )
-
-        assert len(results) == 3
-        assert all(isinstance(v, TaskEstimate) for v in results.values())
 
 
 class TestProjectEstimate:

@@ -26,6 +26,8 @@ import sibyl_core.tools.add as add_module
 from sibyl.jobs.entities import create_entity
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
+from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import content_client
 from sibyl_core.services.content_raw_persistence import save_raw_memory
 from sibyl_core.services.graph import (
@@ -223,9 +225,16 @@ async def _served_ids(runtime: _Runtime, goal: str) -> set[str]:
     return {item.id for section in pack.sections for item in section.items}
 
 
+async def _nothing_similar(**_kwargs: object) -> list[Any]:
+    return []
+
+
 async def _run_create_entity(
     runtime: _Runtime,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    find_similar: Any = _nothing_similar,
+    auto_link_params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = await _queued_payload(monkeypatch, runtime.group_id)
     assert payload["metadata"].get("raw_memory_id") == RAW_MEMORY_ID, (
@@ -235,7 +244,7 @@ async def _run_create_entity(
         patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()),
         patch("sibyl.jobs.pending.clear_pending", AsyncMock()),
         patch("sibyl.jobs.pending.process_pending_operations", AsyncMock(return_value=[])),
-        patch("sibyl_core.tools.conflicts.find_similar_entities", AsyncMock(return_value=[])),
+        patch("sibyl_core.tools.conflicts.find_similar_entities", find_similar),
         patch(
             "sibyl.jobs.memory_extraction.enqueue_memory_extraction_batches",
             AsyncMock(
@@ -258,8 +267,78 @@ async def _run_create_entity(
             payload,
             "pattern",
             runtime.group_id,
+            auto_link_params=auto_link_params,
             generate_embeddings=True,
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("corrected", "lookups"), [("before", 0), ("as_the_row_is_sent", 1), ("never", 2)]
+)
+async def test_a_corrected_capture_is_not_sent_to_the_embedding_provider(
+    graph: _Runtime,
+    monkeypatch: pytest.MonkeyPatch,
+    corrected: str,
+    lookups: int,
+) -> None:
+    """The lookup for duplicates, the row, its spans and its links all embed the body."""
+
+    from sibyl_core.services import memory_lifecycle
+    from sibyl_core.tools import conflicts
+
+    provider = DeterministicEmbeddingProvider(
+        EmbeddingMetadata(
+            provider="deterministic",
+            model="offline",
+            dimensions=1024,
+            cache_namespace=graph.group_id,
+            tokenizer_estimate_method="utf8-byte-length",
+        )
+    )
+    embed = provider.embed_texts
+    sent: list[tuple[str, str]] = []
+
+    def correct() -> None:
+        monkeypatch.setattr(
+            memory_lifecycle,
+            "get_raw_memory",
+            AsyncMock(return_value=_corrected_capture(organization_id=graph.group_id)),
+        )
+
+    async def recording(texts, *, input_kind="document"):
+        quoting = [(input_kind, text) for text in texts if "fly hosting rollout body" in text]
+        sent.extend(quoting)
+        if corrected == "as_the_row_is_sent" and quoting and input_kind == "document":
+            correct()
+        return await embed(texts, input_kind=input_kind)
+
+    monkeypatch.setattr(provider, "embed_texts", recording)
+    graph.entity_manager = EntityManager(
+        graph.client, group_id=graph.group_id, embedding_provider=provider
+    )
+    graph.relationship_manager = RelationshipManager(
+        graph.client, group_id=graph.group_id, embedding_provider=provider
+    )
+    monkeypatch.setattr(conflicts, "get_graph_runtime", AsyncMock(return_value=graph))
+    # Both searches skip the provider when there is nothing of the type to find.
+    await graph.entity_manager.create_direct(
+        Entity(id="other-pattern", name="Other pattern", entity_type=EntityType.PATTERN)
+    )
+    if corrected == "before":
+        correct()
+
+    await _run_create_entity(
+        graph,
+        monkeypatch,
+        find_similar=conflicts.find_similar_entities,
+        auto_link_params={"title": "Deploy to Fly", "content": "fly hosting rollout body"},
+    )
+
+    kinds = [kind for kind, _ in sent]
+    assert kinds.count("query") == lookups
+    # The row went out before the correction, and none of its spans after it.
+    assert min(kinds.count("document"), 2) == lookups
 
 
 @pytest.mark.asyncio

@@ -35,7 +35,6 @@ __all__ = [
     "enqueue_memory_projection",
     "enqueue_operational_note_distillation",
     "enqueue_priority_decay",
-    "enqueue_probe_replay",
     "enqueue_raw_capture_changefeed_poll",
     "enqueue_raw_promotion",
     "enqueue_reflection_dream_cycle",
@@ -238,7 +237,6 @@ async def enqueue_update_task(
     new_status: str | None = None,
     add_depends_on: list[str] | None = None,
     remove_depends_on: list[str] | None = None,
-    expected_revision: int | None = None,
 ) -> str:
     """Enqueue a task update job."""
     return await get_queue().enqueue_update_task(
@@ -249,7 +247,6 @@ async def enqueue_update_task(
         new_status=new_status,
         add_depends_on=add_depends_on,
         remove_depends_on=remove_depends_on,
-        expected_revision=expected_revision,
     )
 
 
@@ -354,20 +351,6 @@ async def enqueue_priority_decay(
         group_id,
         min_age_days=min_age_days,
         max_archives_per_run=max_archives_per_run,
-    )
-
-
-async def enqueue_probe_replay(
-    group_id: str,
-    *,
-    window_hours: int = 168,
-    max_memories: int = 200,
-) -> str:
-    """Enqueue an org-scoped replay of probe-carrying memories."""
-    return await get_queue().enqueue_probe_replay(
-        group_id,
-        window_hours=window_hours,
-        max_memories=max_memories,
     )
 
 

@@ -85,7 +85,6 @@ export function useCancelCrawl() {
 
 export interface CrawlProgressData {
   source_id: string;
-  source_name?: string;
   // Page-level progress (from CrawlerService)
   pages_crawled: number;
   max_pages: number;

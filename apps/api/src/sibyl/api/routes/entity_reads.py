@@ -388,7 +388,7 @@ async def _fetch_related_entity_summaries(
 ) -> list[RelatedEntitySummary] | None:
     try:
         related_pairs = await relationship_manager.get_related_entities(
-            entity_id=entity_id, limit=limit
+            entity_id=entity_id, limit=limit, include_own_passages=False
         )
         if not related_pairs:
             return None
@@ -584,6 +584,7 @@ async def list_entities(
     response_entities = [
         EntityResponse(
             id=entity.id,
+            revision=getattr(entity, "revision", None),
             entity_type=entity.entity_type,
             name=entity.name,
             description=entity.description or "",

@@ -545,9 +545,7 @@ def _chunk_record(chunk: DocumentChunk) -> SurrealRecord:
         "heading_path": list(chunk.heading_path or []),
         "embedding": _serialize_value(chunk.embedding),
         "embedding_metadata": (
-            dict(chunk.embedding_metadata)
-            if chunk.embedding is not None and chunk.embedding_metadata
-            else None
+            dict(chunk.embedding_metadata) if chunk.embedding_metadata else None
         ),
         "language": chunk.language,
         "is_complete": chunk.is_complete,
@@ -2932,7 +2930,7 @@ async def hybrid_search_chunks(
     _session: object,
     *,
     query_text: str,
-    query_embedding: list[float],
+    query_embedding: list[float] | None,
     organization_id: UUID | str,
     similarity_threshold: float,
     match_count: int,
@@ -2940,6 +2938,7 @@ async def hybrid_search_chunks(
     source_name: str | None = None,
     embedding_metadata: Mapping[str, object] | None = None,
 ) -> list[HybridSearchRow]:
+    """Rank chunks by meaning and by words. Without a query vector, by words alone."""
     if match_count <= 0:
         return []
 
@@ -2966,7 +2965,7 @@ async def hybrid_search_chunks(
             embedding_metadata, admit_unstamped=readiness.admit_unstamped
         )
         vector_rows: list[SurrealRecord] = []
-        if readiness.run:
+        if readiness.run and query_embedding is not None:
             vector_rows = await _select_many_raw(
                 client,
                 "SELECT * FROM ("  # noqa: S608

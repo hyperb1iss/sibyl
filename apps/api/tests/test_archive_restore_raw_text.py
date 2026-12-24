@@ -158,6 +158,32 @@ async def test_content_text_that_reads_like_a_timestamp_restores_as_text(
         assert await _text_fields(destination, table, row, org) == [row], table
 
 
+async def test_a_nul_in_an_archive_restores_unchanged(
+    content_stores: list[SurrealContentClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, destination = content_stores
+    org = str(uuid4())
+    page = {
+        **_content_rows(org)["crawled_documents"],
+        "uuid": str(uuid4()),
+        "organization_id": org,
+    }
+    await source.execute_query("CREATE crawled_documents CONTENT $record;", record=page)
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: source)
+    archive = await content_archive.export_content_archive_payload(org)
+    # A server's archive can hold a NUL, and the embedded engine cannot export one.
+    text = json.dumps(archive).replace(page["content"], r"a\u0000b")
+
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: destination)
+    result = await content_archive.restore_content_archive_payload(json.loads(text))
+
+    assert result.success, result.errors
+    stored = await destination.execute_query(
+        "RETURN (SELECT VALUE encoding::base64::encode(<bytes>content) FROM crawled_documents);"
+    )
+    assert stored == ["YQBi"]
+
+
 @pytest.mark.parametrize(("version", "race"), [(2, False), (3, False), (3, True)])
 async def test_merge_refuses_divergent_subject_history(content_stores, monkeypatch, version, race):
     store, _ = content_stores

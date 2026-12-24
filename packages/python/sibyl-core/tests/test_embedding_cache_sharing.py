@@ -85,3 +85,48 @@ async def test_concurrent_misses_across_providers_in_one_space_coalesce() -> Non
     assert (await first) == (await second)
     assert raw.calls == [["connection pool"]]
     assert document.calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_embed_does_not_cancel_the_callers_waiting_on_it() -> None:
+    release = asyncio.Event()
+    raw = _Inner(_metadata("raw-memory"), release=release)
+    document = _Inner(_metadata("document"))
+
+    leader = asyncio.create_task(CachedEmbeddingProvider(raw).embed_texts(["connection pool"]))
+    await asyncio.sleep(0)
+    followers = [
+        asyncio.create_task(CachedEmbeddingProvider(document).embed_texts(["connection pool"]))
+        for _ in range(2)
+    ]
+    await asyncio.sleep(0)
+    leader.cancel()
+
+    vectors = await asyncio.wait_for(asyncio.gather(*followers), timeout=1)
+
+    assert vectors[0] == vectors[1] == [[15.0] * 1536]
+    assert document.calls == [["connection pool"]], "the callers left over still share one embed"
+    with pytest.raises(asyncio.CancelledError):
+        await leader
+
+
+@pytest.mark.asyncio
+async def test_a_caller_that_gives_up_leaves_the_shared_embed_to_the_others() -> None:
+    release = asyncio.Event()
+    raw = _Inner(_metadata("raw-memory"), release=release)
+    document = _Inner(_metadata("document"))
+
+    leader = asyncio.create_task(CachedEmbeddingProvider(raw).embed_texts(["connection pool"]))
+    await asyncio.sleep(0)
+    impatient, patient = (
+        asyncio.create_task(CachedEmbeddingProvider(document).embed_texts(["connection pool"]))
+        for _ in range(2)
+    )
+    await asyncio.sleep(0)
+    impatient.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await impatient
+    release.set()
+
+    assert await patient == await leader == [[15.0] * 1536]
+    assert document.calls == []
