@@ -91,18 +91,6 @@ def _pending_upsert_entries(key: str) -> str:
     """.replace("@key@", key)
 
 
-# `uuid IN $ids ORDER BY uuid` makes the 3.x planner walk the whole uuid index
-# in order and filter it (every entity of the namespace for a handful of ids).
-# Sorting the union lookup in an outer select keeps the point lookups and
-# yields the same rows in the same order, so the fingerprint is unchanged.
-_OPERATIONAL_TARGET_SNAPSHOT = """
-        LET $targets = SELECT * FROM (SELECT * FROM entity WHERE uuid IN $ids) ORDER BY uuid;
-        LET $associations = SELECT * FROM memory_derivations WHERE organization_id=$org
-            AND target_kind='graph_entity' AND target_id IN $ids ORDER BY target_id;
-        LET $states = SELECT * FROM source_states WHERE organization_id=$org
-            AND source_kind='graph_entity' AND source_id IN $ids ORDER BY source_id;
-"""
-
 _ENTITY_BULK_UPSERT_QUERY = f"""
 INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
     uuid = $input.uuid,
@@ -578,12 +566,11 @@ def _parsed_metadata_snapshot(raw: object) -> dict[str, object] | None:
     return None
 
 
-_ENTITY_EMBEDDING_BACKFILL_QUERY = f"""
-UPDATE (
-    SELECT VALUE id
-    FROM entity
-    WHERE group_id = $group_id AND uuid IN $uuids
-) SET
+_ENTITY_EMBEDDING_BACKFILL_TARGETS = (
+    "SELECT VALUE id FROM entity WHERE group_id = $group_id AND uuid IN $uuids"
+)
+_ENTITY_EMBEDDING_BACKFILL_ASSIGNMENTS = f"""
+SET
     name_embedding = <array<float, {EMBEDDING_DIM}>>$rows_by_uuid[uuid].name_embedding,
     attributes.embedding_metadata = $rows_by_uuid[uuid].embedding_metadata,
     attributes.updated_at = $rows_by_uuid[uuid].updated_at,
@@ -799,7 +786,8 @@ async def _update_entity_embeddings_if_current(
     if not rows:
         return set()
     rows_by_uuid = {str(row["uuid"]): row for row in rows}
-    query = _ENTITY_EMBEDDING_BACKFILL_QUERY
+    targets, uuid_lookups = clumped(_ENTITY_EMBEDDING_BACKFILL_TARGETS, "uuids", list(rows_by_uuid))
+    query = f"UPDATE {targets}{_ENTITY_EMBEDDING_BACKFILL_ASSIGNMENTS}"
     parameters: dict[str, object] = {}
     if derivation_snapshot is not None:
         from sibyl_core.services.operational_relationships import (
@@ -832,7 +820,7 @@ async def _update_entity_embeddings_if_current(
             # flooding every pool socket with an independent indexed UPDATE.
             query,
             group_id=group_id,
-            uuids=list(rows_by_uuid),
+            **uuid_lookups,
             rows_by_uuid=rows_by_uuid,
             **parameters,
         )
@@ -1175,6 +1163,10 @@ async def _publish_operational_inventory(
         omission_allows_regeneration,
         omission_receipt,
     )
+    from sibyl_core.services.operational_relationships import (
+        relationship_rows,
+        target_snapshot_statement,
+    )
     from sibyl_core.services.source_observations import SourceUnavailableError
 
     if source.observation.source.organization_id != group_id:
@@ -1182,19 +1174,21 @@ async def _publish_operational_inventory(
     await source.current()
     _enforce_entity_content_limit(projection.entities)
     records = [_entity_record(entity, group_id=group_id) for entity in projection.entities]
-    ids = sorted({entity.id for entity in projection.entities} | set(retired_ids))
+    statement, lookups = target_snapshot_statement(
+        group_id, {entity.id for entity in projection.entities} | set(retired_ids)
+    )
     if set(retired_ids) & {record["uuid"] for record in records}:
         raise SourceUnavailableError()
     snapshots = normalize_records(
         await client.execute_query(
             "RETURN {"
-            + _OPERATIONAL_TARGET_SNAPSHOT
+            + statement
             + """
                 RETURN {targets:$targets, associations:$associations, states:$states,
                     fingerprint:crypto::sha256(type::string([$targets,$associations,$states]))};
             };""",
-            ids=ids,
             org=group_id,
+            **lookups,
         )
     )
     if len(snapshots) != 1:
@@ -1366,23 +1360,26 @@ async def _publish_operational_inventory(
         .strip()
         .rstrip(";")
     )
+    legacy_edges, legacy_lookups = relationship_rows(
+        [row[0] for row in legacy.relationship_rows] if legacy is not None else []
+    )
     written = await client.execute_query(
         "RETURN {"
-        + _OPERATIONAL_TARGET_SNAPSHOT
+        + statement
         + """
         IF crypto::sha256(type::string([$targets,$associations,$states])) != $fingerprint {
             THROW 'operational graph target changed during publication';
         };
         IF $legacy_fingerprint != NONE {
-            LET $legacy_edges = SELECT * FROM (SELECT *, in.uuid AS source_uuid, out.uuid AS target_uuid
-                FROM relates_to WHERE group_id=$org AND uuid IN $legacy_edge_ids) ORDER BY uuid;
+            LET $legacy_edges = SELECT * FROM """
+        + legacy_edges
+        + """ ORDER BY uuid;
             IF crypto::sha256(type::string($legacy_edges)) != $legacy_fingerprint {
                 RETURN {applied:false};
             };
             -- Include supporting edges in the write set so concurrent edits
             -- conflict with adoption even after the snapshot read succeeds.
-            UPDATE relates_to SET attributes.operational_write_witness = <string>rand::uuid()
-                WHERE group_id=$org AND uuid IN $legacy_edge_ids;
+            UPDATE $legacy_edges.id SET attributes.operational_write_witness = <string>rand::uuid();
         };
         FOR $entry IN $entries {
             LET $uuid = $entry.uuid;
@@ -1420,11 +1417,11 @@ async def _publish_operational_inventory(
         };""",
         entries=entries,
         retirements=retirements,
-        ids=ids,
         fingerprint=snapshot["fingerprint"],
         org=group_id,
+        **lookups,
+        **legacy_lookups,
         legacy_fingerprint=legacy.relationship_snapshot_sha256 if legacy is not None else None,
-        legacy_edge_ids=[row[0] for row in legacy.relationship_rows] if legacy is not None else [],
     )
     if normalize_records(written) != [{"applied": True}]:
         raise SourceUnavailableError()
@@ -1470,6 +1467,11 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
         .strip()
         .rstrip(";")
     )
+    previous_targets, previous_lookups = clumped(
+        "SELECT uuid FROM entity WHERE group_id=$org AND uuid IN $target_ids",
+        "target_ids",
+        [record["uuid"] for record in records],
+    )
     query = (
         """RETURN {
         LET $parent_row = (SELECT * FROM entity WHERE group_id=$org AND uuid=$parent_id LIMIT 1)[0];
@@ -1484,7 +1486,9 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
             OR $parent_derivation.authority_ceiling != $parent_association.authority_ceiling {
             THROW 'projection parent observation changed';
         };
-        LET $previous_targets = SELECT uuid FROM entity WHERE group_id=$org AND uuid IN $ids;
+        LET $previous_targets = """
+        + previous_targets
+        + """;
         LET $written = ("""
         + upsert
         + """);
@@ -1514,7 +1518,7 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
         await client.execute_query(
             query,
             rows=[{**record, "derivation_required": True} for record in records],
-            ids=[record["uuid"] for record in records],
+            **previous_lookups,
             associations=associations,
             org=group_id,
             parent_id=observation.source.id,

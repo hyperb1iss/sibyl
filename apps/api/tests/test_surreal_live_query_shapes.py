@@ -38,6 +38,7 @@ from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import content_client, graph_community_clusters
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, normalize_records
 from sibyl_core.services.graph_client import prepare_graph_schema
+from sibyl_core.services.operational_relationships import target_snapshot_statement
 from sibyl_core.services.surreal_content import list_principal_raw_memory_digests
 from sibyl_core.tools import admin
 
@@ -208,6 +209,29 @@ async def test_type_clusters_sample_members_on_the_native_path(graph) -> None:
     assert clusters is not None
     by_type = {cluster.dominant_type: cluster for cluster in clusters}
     assert by_type[EntityType.PATTERN.value].member_ids == [newer, older]
+
+
+async def test_entity_publication_finds_the_rows_it_replaces_by_index(graph) -> None:
+    if is_embedded_surreal_url(graph.client._url):
+        pytest.skip("the embedded engine plans IN lists its own way")
+    statement, params = target_snapshot_statement(
+        graph.group_id, [f"target-{index:03d}" for index in range(40)]
+    )
+    explained, lookups = re.subn(r"(IN \$\w+)\)", r"\1 EXPLAIN)", statement)
+    assert lookups == 4
+
+    plans = json.dumps(
+        await graph.client.execute_query(
+            "RETURN {" + explained + "RETURN [$targets, $associations]; };",
+            org=graph.group_id,
+            **params,
+        ),
+        default=str,
+    )
+
+    assert '"index": "idx_entity_uuid"' in plans, plans[:400]
+    assert '"index": "memory_derivation_target_id"' in plans, plans[:400]
+    assert "TableScan" not in plans, plans[:400]
 
 
 # SurrealDB's write planner (3.2.4, 3.2.5 and 3.3.0) can serve an UPDATE,

@@ -35,7 +35,9 @@ def authority(monkeypatch):
     return value
 
 
-async def capture(runtime, authority, *, outcome="failed", revision=None, metadata=None):
+async def capture(
+    runtime, authority, *, outcome="failed", revision=None, metadata=None, observations=1
+):
     org = runtime.client.group_id
     payload = OperationalExperience.model_validate(
         {
@@ -46,10 +48,11 @@ async def capture(runtime, authority, *, outcome="failed", revision=None, metada
             "metadata": metadata or {},
             "observations": [
                 {
-                    "id": "state",
-                    "ordinal": 0,
+                    "id": f"state{index or ''}",
+                    "ordinal": index,
                     "evidence": [{"id": "text", "content": "The displayed page is unchanged."}],
                 }
+                for index in range(observations)
             ],
         }
     )
