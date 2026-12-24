@@ -75,9 +75,8 @@ def test_target_slug_is_path_safe(target: str | None, expected: str) -> None:
 
 def test_a_shell_that_forces_colors_does_not_reach_the_tests() -> None:
     script = (
-        "import sibyl_core.pytest_isolation\n"
-        "from rich.console import Console\n"
-        "Console().print('[red]plain[/red]')\n"
+        "import os, sibyl_core.pytest_isolation\n"
+        "print([name for name in ('FORCE_COLOR', 'CLICOLOR_FORCE') if name in os.environ])\n"
     )
     environ = {**os.environ, "FORCE_COLOR": "1", "CLICOLOR_FORCE": "1"}
 
@@ -85,4 +84,4 @@ def test_a_shell_that_forces_colors_does_not_reach_the_tests() -> None:
         [sys.executable, "-c", script], env=environ, capture_output=True, text=True, check=True
     )
 
-    assert result.stdout == "plain\n"
+    assert result.stdout == "[]\n"
