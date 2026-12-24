@@ -16,7 +16,12 @@ from sibyl_core.retrieval._search_plan import (
     ScopeSpec,
     _explicit_project_denied,
 )
-from sibyl_core.retrieval.candidates import CandidateKind, CandidateScope, RetrievalCandidate
+from sibyl_core.retrieval.candidates import (
+    UNTITLED_RAW_MEMORY,
+    CandidateKind,
+    CandidateScope,
+    RetrievalCandidate,
+)
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
 
 _GRAPH_EXPANSION_METADATA_KEYS = (
@@ -305,7 +310,7 @@ def _candidate_from_raw_memory(
         id=f"raw_memory:{memory.id}",
         source_revision=memory.observed_revision,
         type="raw_memory",
-        name=memory.title or "Untitled raw memory",
+        name=memory.title or UNTITLED_RAW_MEMORY,
         content=memory.raw_content,
         score=memory.score,
         source=source,

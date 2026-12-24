@@ -7,6 +7,9 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+# The name a result gets when its note has no title.
+UNTITLED_RAW_MEMORY = "Untitled raw memory"
+
 
 class CandidateKind(StrEnum):
     RAW_MEMORY = "raw_memory"
