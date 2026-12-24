@@ -355,9 +355,9 @@ It returns them in `notes`, in the same form, with a `count`.
 ## Changes at the Same Time
 
 Every change to a task raises its `revision`. Send the revision you last read as
-`expected_revision`, and the change is refused with `409` `conflict` if someone else has changed the
-task since. If another request is writing the task at that moment, you get `409` `entity_locked`.
-Retry that one shortly.
+`expected_revision`, and the change is refused with `409` `revision_conflict` if someone else has
+changed the task since. If another request is writing the task at that moment, you get `409`
+`entity_locked`. Retry that one shortly.
 
 Every endpoint here that changes a task accepts an [`Idempotency-Key`](./index.md#retries) header,
 so a retry after a timeout does not repeat the change.

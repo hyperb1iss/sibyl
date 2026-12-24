@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
 from sibyl.api.decorators import handle_workflow_errors
-from sibyl.api.errors import entity_locked
+from sibyl.api.errors import entity_locked, revision_conflict
 from sibyl.api.event_types import WSEvent
 from sibyl.api.idempotency import (
     idempotent_progress,
@@ -1065,7 +1065,7 @@ async def _locked_task_write(group_id: str, task_id: str) -> AsyncGenerator[Any]
     except HTTPException:
         raise
     except RevisionConflictError as e:
-        raise HTTPException(status_code=409, detail=e.details) from e
+        raise revision_conflict(e) from e
     except Exception as e:
         log.exception("update_task_failed", task_id=task_id, error=str(e))
         raise HTTPException(

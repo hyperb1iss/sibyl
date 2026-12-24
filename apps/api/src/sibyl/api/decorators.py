@@ -20,7 +20,7 @@ from typing import ParamSpec, TypeVar
 import structlog
 from fastapi import HTTPException
 
-from sibyl.api.errors import entity_locked
+from sibyl.api.errors import entity_locked, revision_conflict
 from sibyl.coordination.locks import LockAcquisitionError
 from sibyl_core.errors import EntityNotFoundError, InvalidTransitionError, RevisionConflictError
 
@@ -75,7 +75,7 @@ def handle_workflow_errors(
                 raise entity_locked() from e
 
             except RevisionConflictError as e:
-                raise HTTPException(status_code=409, detail=e.details) from e
+                raise revision_conflict(e) from e
 
             except HTTPException:
                 raise

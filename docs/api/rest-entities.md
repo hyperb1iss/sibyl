@@ -310,7 +310,7 @@ GET /api/entities/{entity_id}/deletable?expected_revision=1
 {
   "deletable": false,
   "error": "revision_conflict",
-  "reason": "The memory changed since revision 1 and is now at revision 2; rerun to see the current state."
+  "reason": "It changed since revision 1 and is now at revision 2."
 }
 ```
 

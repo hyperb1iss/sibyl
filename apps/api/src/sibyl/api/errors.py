@@ -209,11 +209,8 @@ def revision_conflict(exc: RevisionConflictError) -> HTTPException:
         status_code=status.HTTP_409_CONFLICT,
         detail=safe_error_payload(
             error="revision_conflict",
-            message=(
-                f"The memory changed since revision {expected} and is now at revision "
-                f"{actual}; rerun to see the current state."
-            ),
-            remediation="Rerun the command to preview the current state, then apply again.",
+            message=f"It changed since revision {expected} and is now at revision {actual}.",
+            remediation="Read it again, then decide whether your change still applies.",
             details={"expected": expected, "actual": actual},
         ),
     )

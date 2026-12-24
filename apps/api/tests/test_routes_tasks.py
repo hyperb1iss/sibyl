@@ -535,6 +535,8 @@ async def test_a_guarded_update_answers_a_conflict_instead_of_queueing() -> None
         )
 
     assert exc.value.status_code == 409
+    assert exc.value.detail["error"] == "revision_conflict"
+    assert exc.value.detail["details"] == {"expected": "1", "actual": "4"}
     enqueue.assert_not_awaited()
 
 
