@@ -158,7 +158,7 @@ class SibylRenderer:
 
         return " ".join(pairs)
 
-    def _format_exception(self, exc_info: tuple[Any, ...] | bool) -> str:
+    def _format_exception(self, exc_info: tuple[Any, ...] | BaseException | bool) -> str:
         """Format exception with clean, concise output.
 
         - Max N frames (most recent)
@@ -168,6 +168,8 @@ class SibylRenderer:
         """
         if exc_info is True:
             exc_info = sys.exc_info()
+        elif isinstance(exc_info, BaseException):
+            exc_info = (type(exc_info), exc_info, exc_info.__traceback__)
 
         if not exc_info or exc_info[0] is None:
             return ""
