@@ -1628,12 +1628,15 @@ def reembed_embeddings(
     one until its turn.
 
     With --missing, only rows that should have a vector and have none are
-    taken up, and search by meaning keeps finding everything it finds now.
-    Use it for the rows Sibyl 1.7.0 and earlier left without a vector.
+    taken up, and every stored vector stays. Use it for the rows Sibyl 1.7.0
+    and earlier left without a vector, and not while the embedding model is
+    being changed: the added rows can switch search by meaning off again
+    until the sweep is done.
 
     Only metadata is written here; the sweep does the embedding on its next
-    passes and `sibyl debug status` shows progress. With --dry-run, nothing
-    is written and every organization is counted unless --org-id names one.
+    passes, along with any rows that were already waiting for it, and
+    `sibyl debug status` shows progress. With --dry-run, nothing is written
+    and every organization is counted unless --org-id names one.
     """
     if not org_id and not dry_run:
         error("--org-id is required")

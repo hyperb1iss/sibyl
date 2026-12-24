@@ -510,14 +510,24 @@ sibyld db reembed --missing --dry-run      # count them; changes nothing
 sibyld db reembed --missing --org-id <id>  # mark them; the job makes the vectors
 ```
 
-`--missing` keeps every stored vector. Search by meaning goes on finding what it finds now, and the
-provider is sent only the rows that were counted. `sibyl debug status` shows `sweeping` until the
-last one is done.
+Run it when no change of the embedding model is under way, so not while a line under Embeddings in
+`sibyl debug status` shows `sweeping`. During a change, the added rows can push the share of
+converted vectors back below 5%, and search by meaning is off again until the job has caught up.
 
-- **Rows that readers are not shown**, such as deleted memories, are counted apart. They get a vector
-  if someone restores them.
+`--missing` keeps every stored vector, and search by meaning goes on finding what it finds now. The
+provider is sent the rows that were counted, and any that were already waiting for a vector, so a
+few more than the count. `sibyl debug status` then shows `sweeping` until the last one is done. A
+line that shows an `adopted_` state keeps showing that one; `sibyl debug status --json` has the
+number of rows still waiting, as `pending`.
+
+- **Rows that readers are not shown** are counted apart, and the provider is not sent their text.
+  Examples are deleted memories, steps that a newer recording of a session left out, lessons whose
+  source has changed, and chunks of a deleted source. They get a vector once readers are shown them
+  again.
 - **Chunks stored by `sibyl crawl --no-embed`** look the same as refused ones and are included. Add
   `--plane graph` to leave them alone.
+- **An organization whose database upgrade has not run yet** is named by the dry run and left out of
+  its count. The server does that upgrade by itself.
 
 #### Replace Every Vector
 
@@ -529,9 +539,9 @@ sibyld db reembed --dry-run                                  # how many rows thi
 sibyld db reembed --org-id <id> --plane graph|documents|all  # mark them; the job does the rest
 ```
 
-It marks good vectors too. The provider is sent the text of every entity, link and chunk of the
-organization again, and search by meaning misses each row until its new vector is made. See
-[Search While Vectors Are Re-Embedded](#search-while-vectors-are-re-embedded).
+It marks good vectors too. The provider is sent the whole organization again, every entity, link and
+chunk that readers are shown, and search by meaning misses each row until its new vector is made.
+See [Search While Vectors Are Re-Embedded](#search-while-vectors-are-re-embedded).
 
 #### Upgrade Time
 
@@ -573,8 +583,9 @@ alone.
 If the provider refuses a text, Sibyl does not send it again until the text or the model changes, an
 import touches it, or you replace every vector. The status counts these as refused by the provider.
 
-The text of a memory that was deleted, redacted or hidden is not sent either. If someone restores
-the memory, the job makes its vector then.
+Text that Sibyl no longer shows to anyone is not sent either, such as a memory that was deleted,
+redacted or hidden, or a chunk whose source was deleted. If someone restores the memory, the job
+makes its vector then.
 
 These settings control the job. The defaults suit most installations:
 
