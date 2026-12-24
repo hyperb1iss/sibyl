@@ -187,7 +187,7 @@ export function PersonCard({ entry, selected, isYou, onToggle, inbox, sponsorNam
 
 /** Someone with nothing to show for the window, small, still a way to filter the feed. */
 export function QuietPerson({
-  entry: { person },
+  entry: { person, listening },
   selected,
   isYou,
   onToggle,
@@ -224,7 +224,11 @@ export function QuietPerson({
         </button>
         <p className={`text-sm ${selected ? '' : 'text-sc-fg-muted'}`}>
           {who && `${who}, `}
-          {person.last_active_at ? (
+          {listening ? (
+            <strong className={`font-semibold ${selected ? '' : 'text-sc-green'}`}>
+              listening now
+            </strong>
+          ) : person.last_active_at ? (
             <>
               last here <RelativeTime iso={person.last_active_at} />
             </>

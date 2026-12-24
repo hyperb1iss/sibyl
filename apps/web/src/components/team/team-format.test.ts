@@ -94,6 +94,44 @@ describe('roomFor', () => {
     expect(roomHeadline(strangers)).toBe('all quiet.');
   });
 
+  it('counts only the picked projects as work, and still says who is listening', () => {
+    const feed = fixtureMessages(NOON);
+    const [ada, grace] = feed.messages;
+    feed.messages = [
+      { ...ada, project_id: 'project_web' },
+      { ...grace, project_id: 'project_core' },
+    ];
+    // Ada listens and Grace posted a moment ago, but presence names no project.
+    const presence = fixturePresence(NOON);
+
+    const core = roomFor(people, presence, feed, since, ['project_core']);
+    expect(core.around.map(entry => entry.person.name)).toEqual(['Grace Hopper']);
+    expect(core.quiet.find(entry => entry.person.name === 'Ada Lovelace')).toMatchObject({
+      listening: true,
+      said: null,
+    });
+    expect(core.listeningCount).toBe(1);
+    expect(roomHeadline(core)).toBe('one person, one agent at work.');
+
+    const ops = roomFor(people, presence, feed, since, ['project_ops']);
+    expect(roomHeadline(ops)).toBe('all quiet.');
+    expect(roomHeadline(roomFor(people, presence, feed, since, []))).toBe(
+      'two people, two agents at work.'
+    );
+  });
+
+  it('asks the whole feed how far back it reaches, not the picked part of it', () => {
+    const feed = fixtureMessages(NOON);
+    const [ada, grace] = feed.messages;
+    const before = new Date(Date.parse(since) - MINUTE).toISOString();
+    feed.messages = [
+      { ...ada, project_id: 'project_web', created_at: before },
+      { ...grace, project_id: 'project_core' },
+    ];
+    const room = roomFor(people, null, { ...feed, more: true }, since, ['project_core']);
+    expect(room.agentCount).toBe(1);
+  });
+
   it('does not count agents when older messages in the window are out of reach', () => {
     const room = roomFor(people, null, { ...fixtureMessages(NOON), more: true }, since);
     expect(room.agentCount).toBeNull();

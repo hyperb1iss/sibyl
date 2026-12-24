@@ -87,9 +87,14 @@ export function TeamActivityView({
     () => new Map(people.map(person => [person.user_id, person])),
     [people]
   );
+  // The projects the data on screen covers, which trail the picker as well.
+  const shownProjects = useMemo(
+    () => data?.project_ids ?? (data?.project_id ? [data.project_id] : []),
+    [data]
+  );
   const room = useMemo(
-    () => (since ? roomFor(people, presence, messages, since) : null),
-    [people, presence, messages, since]
+    () => (since ? roomFor(people, presence, messages, since, shownProjects) : null),
+    [people, presence, messages, since, shownProjects]
   );
 
   const person = personId ? peopleById.get(personId) : undefined;
@@ -104,7 +109,6 @@ export function TeamActivityView({
 
   // The people only go stale when the window or projects change; a person
   // switch reloads the feed alone.
-  const shownProjects = data?.project_ids ?? (data?.project_id ? [data.project_id] : []);
   const peopleStale =
     isPlaceholderData &&
     (shownWindow !== activityWindow ||
