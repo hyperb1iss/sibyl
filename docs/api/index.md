@@ -240,6 +240,10 @@ Without `replay_interrupted=false`, a retry after a request that was cut off run
 So does a retry after a `5xx` answer. A `5xx` does not say whether the write was saved, so keep your
 copy and send it again with the same key.
 
+What the second run finds depends on the write. For entities, tasks, and task notes, it finishes
+what the first run saved. A raw memory, a reflection, a synthesis, or a sibylnet message can be
+saved twice, so look for the first copy before you retry one of those.
+
 ## Limits
 
 Only the sign-in endpoints limit how often you call them:

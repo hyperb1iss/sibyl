@@ -156,8 +156,9 @@ async def complete_idempotency_record(
         raise HTTPException(
             status_code=503,
             detail=(
-                "Mutation applied, but its receipt is still pending. "
-                "Retrying this idempotency key will not execute it again."
+                "The change was saved, but its receipt is still pending. A retry with "
+                "this idempotency key runs the request again and may save a second "
+                "copy, so look for the first one before you retry."
             ),
         ) from exc
 
