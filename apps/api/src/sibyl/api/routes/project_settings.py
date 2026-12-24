@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sibyl.auth.authorization import (
     require_api_key_project_memory_grant,
     require_api_key_project_scope,
+    require_readable_project,
 )
 from sibyl.auth.dependencies import get_current_org_role, get_current_organization, get_current_user
 from sibyl.persistence import organization_runtime
@@ -50,7 +51,11 @@ def _settings_response(settings: ProjectMemorySettings) -> ProjectSettingsRespon
     )
 
 
-@router.get("", response_model=ProjectSettingsResponse)
+@router.get(
+    "",
+    response_model=ProjectSettingsResponse,
+    dependencies=[Depends(require_readable_project)],
+)
 async def get_project_settings(
     project_id: str,
     user: AuthUser = Depends(get_current_user),

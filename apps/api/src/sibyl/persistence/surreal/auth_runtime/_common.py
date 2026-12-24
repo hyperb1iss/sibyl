@@ -77,10 +77,6 @@ _USER_DATETIME_FIELDS = {
 }
 
 
-def _project_not_found_detail(project_id: object) -> str:
-    return f"Project not found: {project_id}. Run 'sibyl project link' or leave the project out."
-
-
 _ORG_DATETIME_FIELDS = {"created_at", "updated_at"}
 _SESSION_DATETIME_FIELDS = {
     "created_at",

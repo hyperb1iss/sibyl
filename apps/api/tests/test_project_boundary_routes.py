@@ -18,7 +18,17 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 
-from sibyl.api.routes import context, entities, epics, metrics, search, synthesis, tasks
+from sibyl.api.routes import (
+    context,
+    entities,
+    epics,
+    metrics,
+    project_members,
+    project_settings,
+    search,
+    synthesis,
+    tasks,
+)
 from sibyl.auth.dependencies import _api_key_claims
 from sibyl.persistence.surreal import content as surreal_content, organization_runtime
 from sibyl.persistence.surreal.auth import SurrealAuthContextResolver
@@ -36,8 +46,10 @@ from sibyl_core.services import content_client, graph_client
 from sibyl_core.services.graph import SurrealGraphClient, get_surreal_graph_runtime
 
 BOUND, OUTSIDE = "project_a1b2c3d4e5f6", "project_f6e5d4c3b2a1"
+OPEN_TO_ALL = "project_0123456789ab"
 OWNER = UUID("00000000-0000-0000-0000-00000000b055")
 INSIDER = UUID("00000000-0000-0000-0000-0000000015de")
+TEAMMATE = UUID("00000000-0000-0000-0000-000000007ea3")
 OUTSIDER = UUID("00000000-0000-0000-0000-000000000005")
 
 
@@ -82,7 +94,17 @@ async def org(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespace]
         request.state.auth_context = await resolver.resolve(claims)
         return await call_next(request)
 
-    for module in (tasks, epics, entities, search, context, metrics, synthesis):
+    for module in (
+        tasks,
+        epics,
+        entities,
+        search,
+        context,
+        metrics,
+        synthesis,
+        project_members,
+        project_settings,
+    ):
         app.include_router(module.router)
     try:
         yield SimpleNamespace(id=org_id, app=app)
@@ -95,16 +117,22 @@ async def org(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespace]
 
 
 async def _seed_auth(auth: SurrealAuthClient, org_id: str) -> None:
-    project_records = {BOUND: str(uuid4()), OUTSIDE: str(uuid4())}
+    project_records = {name: str(uuid4()) for name in (BOUND, OUTSIDE, OPEN_TO_ALL)}
+    team_id = str(uuid4())
+    people = {OWNER: "owner", INSIDER: "insider", TEAMMATE: "teammate", OUTSIDER: "outsider"}
     records: dict[str, list[dict[str, object]]] = {
         "users": [
             {"uuid": str(user), "email": f"{name}@example.test", "name": name}
-            for user, name in ((OWNER, "owner"), (INSIDER, "insider"), (OUTSIDER, "outsider"))
+            for user, name in people.items()
         ],
         "organizations": [{"uuid": org_id, "name": "Acme", "slug": "acme"}],
         "organization_members": [
-            {"organization_id": org_id, "user_id": str(user), "role": role}
-            for user, role in ((OWNER, "owner"), (INSIDER, "member"), (OUTSIDER, "member"))
+            {
+                "organization_id": org_id,
+                "user_id": str(user),
+                "role": "owner" if user == OWNER else "member",
+            }
+            for user in people
         ],
         "projects": [
             {
@@ -113,7 +141,8 @@ async def _seed_auth(auth: SurrealAuthClient, org_id: str) -> None:
                 "name": graph_id,
                 "slug": graph_id,
                 "graph_project_id": graph_id,
-                "visibility": "private",
+                "owner_user_id": str(OWNER),
+                "visibility": "org" if graph_id == OPEN_TO_ALL else "private",
             }
             for graph_id, record_id in project_records.items()
         ],
@@ -123,6 +152,16 @@ async def _seed_auth(auth: SurrealAuthClient, org_id: str) -> None:
                 "project_id": project_records[OUTSIDE],
                 "user_id": str(INSIDER),
                 "role": "project_contributor",
+            }
+        ],
+        "teams": [{"uuid": team_id, "organization_id": org_id, "name": "Ops", "slug": "ops"}],
+        "team_members": [{"team_id": team_id, "user_id": str(TEAMMATE), "role": "member"}],
+        "team_projects": [
+            {
+                "organization_id": org_id,
+                "team_id": team_id,
+                "project_id": project_records[OUTSIDE],
+                "role": "project_viewer",
             }
         ],
     }
@@ -346,3 +385,25 @@ async def test_a_task_note_reaches_the_people_its_task_does(org: SimpleNamespace
 
     assert await reach(INSIDER) == (200, True, True)
     assert await reach(OUTSIDER) == (403, False, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["members", "settings"])
+async def test_a_private_project_is_open_to_its_people_and_absent_to_others(
+    org: SimpleNamespace, page: str
+) -> None:
+    async def read(user: UUID, project: str) -> tuple[int, Any]:
+        async with _client(org, user=user) as client:
+            response = await client.get(f"/projects/{project}/{page}")
+        return response.status_code, response.json()
+
+    for user in (OWNER, INSIDER, TEAMMATE):
+        assert (await read(user, OUTSIDE))[0] == 200, user
+    assert (await read(OUTSIDER, OPEN_TO_ALL))[0] == 200
+
+    refused = await read(OUTSIDER, OUTSIDE)
+    missing = await read(OUTSIDER, "project_ffffffffffff")
+    assert refused[0] == missing[0] == 404
+    assert refused[1]["detail"].replace(OUTSIDE, "") == missing[1]["detail"].replace(
+        "project_ffffffffffff", ""
+    )

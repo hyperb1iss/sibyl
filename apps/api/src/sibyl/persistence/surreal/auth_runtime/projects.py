@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
+from sibyl.persistence.auth_common import project_not_found_detail
 from sibyl.persistence.surreal.auth_runtime._common import (
     _ENABLED_MEMORY_SPACE_SCOPES,
     _MEMORY_SPACE_SCOPES,
@@ -20,7 +21,6 @@ from sibyl.persistence.surreal.auth_runtime._common import (
     _coerce_optional_uuid,
     _execute_raw_statement_records,
     _optional_str,
-    _project_not_found_detail,
     _record_payload,
     _resolve_auth_context_from_claims,
     _role_value,
@@ -482,7 +482,7 @@ async def get_project_record_by_graph_id(
         if record is None:
             raise HTTPException(
                 status_code=404,
-                detail=_project_not_found_detail(graph_project_id),
+                detail=project_not_found_detail(graph_project_id),
             )
         return _project_record_namespace(record)
 
@@ -504,7 +504,7 @@ async def get_project_record_by_id(
         if record is None:
             raise HTTPException(
                 status_code=404,
-                detail=_project_not_found_detail(project_id),
+                detail=project_not_found_detail(project_id),
             )
         return _project_record_namespace(record)
 
@@ -1695,7 +1695,7 @@ async def verify_entity_project_access(
             if require_existing_project:
                 raise HTTPException(
                     status_code=404,
-                    detail=_project_not_found_detail(entity_project_id),
+                    detail=project_not_found_detail(entity_project_id),
                 )
             if _role_value(ctx.org_role) in _ORG_ADMIN_ROLE_VALUES:
                 return ProjectRole.OWNER

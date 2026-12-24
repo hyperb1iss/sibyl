@@ -19,6 +19,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context
+from sibyl.persistence.auth_common import project_not_found_detail
 from sibyl.persistence.auth_runtime import (
     get_project_record_by_id,
     list_accessible_project_graph_ids as list_runtime_accessible_project_graph_ids,
@@ -234,3 +235,27 @@ async def verify_entity_project_access(
         required_role=required_role,
         require_existing_project=require_existing_project,
     )
+
+
+async def require_readable_project(
+    request: Request,
+    ctx: AuthContext = Depends(get_auth_context),
+) -> None:
+    """Dependency for routes that describe the path's project to its readers.
+
+    A project the caller may not open gets the answer for one that does not
+    exist, so neither its people nor its existence show.
+    """
+    project_id = _request_project_id(request, "project_id")
+    graph_project_id = await resolve_graph_project_id(ctx, project_id)
+    absent = HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail=project_not_found_detail(project_id)
+    )
+    if graph_project_id is None:
+        raise absent
+    try:
+        await verify_entity_project_access(
+            None, ctx, graph_project_id, require_existing_project=True
+        )
+    except ProjectAuthorizationError as exc:
+        raise absent from exc
