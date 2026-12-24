@@ -113,6 +113,7 @@ class LocalScheduler:
 
 
 def _matches_schedule(spec: ScheduleSpec, when: datetime) -> bool:
+    when -= spec.delay
     return all(
         [
             _matches_field(spec.minute, when.minute),

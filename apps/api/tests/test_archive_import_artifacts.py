@@ -150,7 +150,7 @@ async def test_native_saved_artifact_is_scoped_inert_and_preserves_original_empt
         ("archive_import_runs", "mappings_json", "{}"),
         ("archive_import_runs", "mappings_sha256", "d" * 64),
         ("archive_import_runs", "original_ceiling_json", "{}"),
-        ("archive_import_runs", "original_api_key_id", str(uuid4())),
+        ("archive_import_runs", "original_api_key_id", "5d0c1f6e-3b7a-4a52-9c1d-8e2f60b7a914"),
         ("archive_import_runs", "credential_kind", "session"),
         ("archive_import_runs", "preview_counts_json", '{"invented":{"created":1}}'),
         ("archive_import_runs", "checked_plan_sha256", "d" * 64),

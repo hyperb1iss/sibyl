@@ -25,8 +25,8 @@ surrealdb:
   persistence:
     enabled: true
     # Empty uses the cluster default storage class; premium block storage
-    # recommended. Converting a 3.x store in place needs about 2.4x its size
-    # free while it runs.
+    # recommended. Converting a 3.x store in place needs three times its size
+    # free, on top of the store itself.
     storageClassName: ""
     size: 100Gi
   # The image runs as 65532:65532 and a PVC mount hides the image's own

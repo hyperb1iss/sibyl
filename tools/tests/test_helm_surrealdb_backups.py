@@ -2024,6 +2024,38 @@ def test_helm_pod_condition_rules_carry_status() -> None:
         assert entry.get("status") in {"True", "False", "Unknown"}, entry
 
 
+def test_helm_snapshot_pruning_does_not_wait_for_the_deletion() -> None:
+    """Waiting makes kubectl watch the snapshot, which the job's role does not
+    allow: it logs "cannot watch resource" until the deletion is through."""
+    assert _HELM is not None
+    rendered = subprocess.run(  # noqa: S603
+        [_HELM, "template", "drill", "charts/surrealdb", "--set", "snapshot.enabled=true"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    documents = [document for document in yaml.safe_load_all(rendered.stdout) if document]
+    (role,) = [
+        document
+        for document in documents
+        if document["kind"] == "Role" and document["metadata"]["name"].endswith("-snapshot")
+    ]
+    (rule,) = [rule for rule in role["rules"] if "volumesnapshots" in rule["resources"]]
+    assert "watch" not in rule["verbs"]
+    deletes = [
+        line.strip()
+        for document in documents
+        if document["kind"] == "CronJob"
+        for container in document["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+        for argument in container.get("args", [])
+        for line in argument.splitlines()
+        if "kubectl" in line and " delete " in line
+    ]
+    assert deletes, "the chart prunes old snapshots"
+    assert all("--wait=false" in line for line in deletes), deletes
+
+
 def test_helm_export_records_a_failed_recount(harness: OpsHarness) -> None:
     """Without the second count the drill could page on a table that
     emptied during the window, so a failed recount fails that database, as

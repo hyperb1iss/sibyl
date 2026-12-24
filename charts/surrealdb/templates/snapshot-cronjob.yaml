@@ -70,7 +70,7 @@ spec:
                       '{ rows[NR]=$0 } END { for (i=1; i<=NR-keep; i++) print rows[i] }' \
                     | while read -r old_snapshot; do
                         if [ -n "$old_snapshot" ]; then
-                          kubectl -n "$POD_NAMESPACE" delete "$old_snapshot"
+                          kubectl -n "$POD_NAMESPACE" delete --wait=false "$old_snapshot"
                         fi
                       done
                   {{- end }}
