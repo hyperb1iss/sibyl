@@ -1132,10 +1132,11 @@ def test_embedding_plane_state_reports_only_the_current_model_as_complete() -> N
     first = {"provider": "openai", "model": "first"}
     second = {"provider": "bedrock", "model": "second"}
 
+    finished = {"complete_metadata": first, "complete_at": "2026-12-23T00:00:00Z"}
+    assert _embedding_plane_state({**finished, "active_metadata": first}) == "complete"
+    assert _embedding_plane_state({**finished, "active_metadata": second}) == "sweeping"
+    # Handed rows that lost their vector: every vector is the model's, some are missing.
     assert _embedding_plane_state({"complete_metadata": first, "active_metadata": first}) == (
-        "complete"
-    )
-    assert _embedding_plane_state({"complete_metadata": first, "active_metadata": second}) == (
         "sweeping"
     )
     assert (
@@ -1166,6 +1167,7 @@ def test_embedding_plane_state_never_calls_an_unproven_adoption_complete() -> No
         _embedding_plane_state(
             {
                 "complete_metadata": {**stamp, "cache_namespace": "old"},
+                "complete_at": "2026-12-23T00:00:00Z",
                 "active_metadata": {**stamp, "cache_namespace": "new"},
             }
         )

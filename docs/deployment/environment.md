@@ -480,6 +480,7 @@ they are kept without any provider call.
 | Status                           | Meaning                                                                                                                                | What to do                                                            |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `complete`                       | Every vector is from the configured model                                                                                              | Nothing                                                               |
+| `sweeping`                       | The job is making vectors. The line shows how many are left                                                                            | Wait                                                                  |
 | `awaiting_schema_upgrade`        | The API has not finished its database migration                                                                                        | Wait, or check the API log                                            |
 | `awaiting_evidence`              | Other organizations have not reported yet                                                                                              | Wait. It settles within `SIBYL_EMBEDDING_SWEEP_EVIDENCE_WAIT_SECONDS` |
 | `adopted_on_deployment_evidence` | Kept, because other organizations' vectors name the configured model                                                                   | Nothing, unless these vectors were imported from elsewhere            |
@@ -510,7 +511,8 @@ sibyld db reembed --missing --org-id <id>  # mark them; the job makes the vector
 ```
 
 `--missing` keeps every stored vector. Search by meaning goes on finding what it finds now, and the
-provider is sent only the rows that were counted.
+provider is sent only the rows that were counted. `sibyl debug status` shows `sweeping` until the
+last one is done.
 
 - **Rows that readers are not shown**, such as deleted memories, are counted apart. They get a vector
   if someone restores them.
