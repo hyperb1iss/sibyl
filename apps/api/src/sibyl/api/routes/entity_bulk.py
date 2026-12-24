@@ -44,10 +44,7 @@ log = structlog.get_logger()
 router = APIRouter(
     prefix="/entities",
     tags=["entities"],
-    dependencies=[
-        Depends(require_org_role(*contracts.READ_ROLES)),
-        Depends(readable_body),
-    ],
+    dependencies=[Depends(require_org_role(*contracts.READ_ROLES))],
 )
 
 
@@ -178,7 +175,7 @@ async def _authorize_bulk_entries(
     "/bulk",
     response_model=EntityBulkCreateResponse,
     status_code=201,
-    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)],
 )
 async def create_entities_bulk(
     batch: EntityBulkCreateRequest,

@@ -222,11 +222,12 @@ async def test_text_the_embedded_engine_cannot_return_is_a_client_error(
         "/net/messages": {"channel": "general", "body": "a\x00"},
     }
 
-    answers = {}
-    async with client_for(world, world.ada) as client:
+    answers, viewed = {}, {}
+    async with client_for(world, world.ada) as client, client_for(world, world.vic) as viewer:
         for route, body in writes.items():
             method, _, url = route.strip().rpartition(" ")
             answers[route] = await client.request(method or "POST", f"/api{url}", json=body)
+            viewed[route] = await viewer.request(method or "POST", f"/api{url}", json=body)
         spelled_out = await client.post(
             "/api/memory/raw", json={"title": "Pool", "raw_content": r"a \u0000 b"}
         )
@@ -236,6 +237,12 @@ async def test_text_the_embedded_engine_cannot_return_is_a_client_error(
         writes, 400
     )
     assert all("NUL character" in answer.text for answer in answers.values())
+    # A viewer may write nothing, and hears that instead. Two routes that also
+    # answer readers check who may store the result only once they run.
+    assert {route for route, answer in viewed.items() if answer.status_code != 403} == {
+        "/context/reflect",
+        "/synthesis/draft",
+    }
     # Nothing was saved that a later list could not read back.
     assert await _patterns(world) == []
     assert [task.name for task in await _stored(world, EntityType.TASK)] == ["task_1"]

@@ -82,10 +82,7 @@ log = structlog.get_logger()
 router = APIRouter(
     prefix="/entities",
     tags=["entities"],
-    dependencies=[
-        Depends(require_org_role(*contracts.READ_ROLES)),
-        Depends(readable_body),
-    ],
+    dependencies=[Depends(require_org_role(*contracts.READ_ROLES))],
 )
 
 
@@ -300,7 +297,7 @@ async def _write_capture_backed_entity(
     "",
     response_model=EntityResponse,
     status_code=201,
-    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)],
 )
 @handle_workflow_errors("create_entity")
 @serialize_idempotent_request
@@ -638,7 +635,7 @@ async def _existing_entity_or_404(entity_manager: Any, entity_id: str) -> Any:
 @router.patch(
     "/{entity_id}",
     response_model=EntityResponse,
-    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES))],
+    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)],
 )
 async def update_entity(
     entity_id: str,
