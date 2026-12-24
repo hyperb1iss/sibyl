@@ -44,6 +44,17 @@ def reset_vector_lane_readiness() -> None:
 
 
 @pytest.fixture(autouse=True)
+def forget_shared_content_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The process keeps one content client, whose sockets belong to the event
+    # loop of the test that opened it. The next test opens its own.
+    from sibyl.persistence.surreal import content
+    from sibyl_core.services import content_client
+
+    for module in (content, content_client):
+        monkeypatch.setattr(module._shared_content_client_state, "client", None)
+
+
+@pytest.fixture(autouse=True)
 def reset_auth_hot_path_caches() -> None:
     # Request-time auth memoizes per process; a verdict reached in one test
     # must not be served to the next.

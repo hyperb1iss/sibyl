@@ -43,6 +43,7 @@ from sibyl_core.embeddings.providers import (
 from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType, Procedure, Relationship, RelationshipType
 from sibyl_core.models.tasks import EpicStatus, TaskPriority
+from sibyl_core.services.eval_publication_guards import available_graph_entity_rows
 from sibyl_core.services.graph import (
     CLEAR_MEMORY_SCOPE,
     SurrealGraphClient,
@@ -2535,7 +2536,7 @@ async def test_native_embedding_backfill_accepts_metadata_content_fallback() -> 
             name="Session capture",
             content="",
             organization_id=client.group_id,
-            metadata={"projection_kind": "session", "content": "stashed body in metadata"},
+            metadata={"content": "stashed body in metadata"},
         )
         await manager.create_direct_bulk((raw,), generate_embeddings=False)
 
@@ -2549,6 +2550,30 @@ async def test_native_embedding_backfill_accepts_metadata_content_fallback() -> 
     assert original_ids == [raw.id]
     assert hydrated_ids == [raw.id]
     assert stored.embedding
+
+
+@pytest.mark.asyncio
+async def test_a_row_stored_without_a_change_time_is_served() -> None:
+    client = SurrealGraphClient(group_id="org-native-no-change-time", url="memory://")
+    try:
+        await prepare_graph_schema(client)
+        await client.execute_query(
+            "CREATE entity CONTENT $row RETURN NONE;",
+            row={
+                "uuid": "topic_undated",
+                "group_id": client.group_id,
+                "name": "Lantern",
+                "entity_type": "topic",
+            },
+        )
+        read = await EntityManager(client, group_id=client.group_id).get("topic_undated")
+        served = await available_graph_entity_rows(
+            client.group_id, {read.id: read}, graph_client=client
+        )
+    finally:
+        await client.close()
+
+    assert list(served) == ["topic_undated"]
 
 
 @pytest.mark.asyncio
@@ -5512,6 +5537,7 @@ async def test_native_embedding_backfill_preserves_raw_fields_and_provider_fence
     manager = EntityManager(client, group_id="org-raw-backfill", embedding_provider=provider)
     update = AsyncMock(return_value={"raw-backfill"})
     monkeypatch.setattr(graph_entities_module, "_update_entity_embeddings_if_current", update)
+    monkeypatch.setattr(graph_entities_module, "withheld_entity_ids", AsyncMock(return_value=set()))
 
     assert await manager.backfill_embeddings_if_current([entity_from_surreal_row(row)]) == [
         "raw-backfill"

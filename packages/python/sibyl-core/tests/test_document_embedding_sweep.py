@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from uuid import uuid4
 
+import pytest
+
 from sibyl_core.backends.surreal.content_schema import EMBEDDING_DIM
 from sibyl_core.embeddings.provenance import (
     UNVERIFIED_ORIGIN_ARCHIVE,
@@ -15,6 +17,7 @@ from sibyl_core.services import content_client
 from sibyl_core.services.document_embedding_sweep import (
     DOCUMENT_CHUNK_EMBEDDING_PLANE,
     decide_document_chunk_legacy_vectors,
+    repair_missing_document_chunk_embeddings,
     sweep_document_chunk_embeddings,
 )
 from sibyl_core.services.embedding_sweep import (
@@ -23,6 +26,7 @@ from sibyl_core.services.embedding_sweep import (
     SWEEP_SKIPPED_NO_PROVIDER,
     LegacyVectorBasis,
     LegacyVectorDecision,
+    OwedVectors,
     read_embedding_sweep_state,
 )
 from tests.embedding_upgrade import previous_release_stamp, upgrade_content_to_sweep
@@ -50,7 +54,7 @@ async def _chunk(org: str, chunk_id: str, *, stamp=None, vector=True) -> None:
     record: dict[str, object] = {
         "uuid": chunk_id,
         "organization_id": org,
-        "source_id": "source",
+        "source_id": f"source-{chunk_id}",
         "document_id": f"doc-{chunk_id}",
         "chunk_index": 0,
         "content": f"Chunk body {chunk_id}",
@@ -63,7 +67,16 @@ async def _chunk(org: str, chunk_id: str, *, stamp=None, vector=True) -> None:
         record["embedding_metadata"] = stamp
     async with content_client.surreal_content_client() as client:
         await content_client.select_many(
-            client, "CREATE document_chunks CONTENT $record RETURN NONE;", record=record
+            client,
+            "CREATE crawl_sources CONTENT "
+            "{ uuid: $source, organization_id: $org, name: 'Guide', url: $source };"
+            "CREATE crawled_documents CONTENT "
+            "{ uuid: $document, organization_id: $org, source_id: $source, url: $document };"
+            "CREATE document_chunks CONTENT $record RETURN NONE;",
+            source=record["source_id"],
+            document=record["document_id"],
+            org=org,
+            record=record,
         )
 
 
@@ -279,9 +292,57 @@ async def test_a_dry_run_counts_what_a_reembed_would_replace(content_store) -> N
 
     counted = await count_document_chunk_embeddings_for_reembed(org)
 
-    assert counted == 2
+    assert counted == OwedVectors(owed=2)
     assert await _stamps(org) == {"current": CURRENT, "legacy": None, "lexical": None}
     assert await mark_document_chunk_embeddings_for_reembed(org) == counted
+
+
+async def test_a_repair_gives_only_bare_chunks_a_vector(content_store) -> None:
+    org, other = str(uuid4()), str(uuid4())
+    await _chunk(org, "current", stamp=CURRENT)
+    await _chunk(org, "bare", vector=False)
+    await _chunk(other, "elsewhere", vector=False)
+    embed = ChunkEmbedder(CURRENT)
+    await sweep_document_chunk_embeddings(org, stamp=CURRENT, embed_chunks=embed)
+    assert embed.rows == []
+
+    counted = await repair_missing_document_chunk_embeddings(org, dry_run=True)
+    assert counted == OwedVectors(owed=1)
+    assert await _stamps(org) == {"current": CURRENT, "bare": None}
+
+    assert await repair_missing_document_chunk_embeddings(org) == counted
+    result = await sweep_document_chunk_embeddings(org, stamp=CURRENT, embed_chunks=embed)
+
+    assert (result.status, result.recovered) == (SWEEP_COMPLETED, 1)
+    assert [row["uuid"] for row in embed.rows] == ["bare"]
+    assert await _stamps(org) == {"current": CURRENT, "bare": CURRENT}
+    assert await _stamps(other) == {"elsewhere": None}
+
+
+@pytest.mark.parametrize("gone", ["crawl_sources", "crawled_documents"])
+async def test_a_chunk_without_its_source_or_document_is_not_sent(content_store, gone) -> None:
+    from sibyl_core.services.document_embedding_sweep import (
+        count_document_chunk_embeddings_for_reembed,
+        mark_document_chunk_embeddings_for_reembed,
+    )
+
+    org = str(uuid4())
+    await _chunk(org, "bare", vector=False)
+    await _chunk(org, "stale", stamp=PREVIOUS)
+    await _execute(f"DELETE {gone} WHERE organization_id = $org;", org=org)
+    embed = ChunkEmbedder(CURRENT)
+
+    for dry_run in (True, False):
+        found = await repair_missing_document_chunk_embeddings(org, dry_run=dry_run)
+        assert found == OwedVectors(withheld=1)
+    result = await sweep_document_chunk_embeddings(org, stamp=CURRENT, embed_chunks=embed)
+    assert (result.status, result.withheld) == (SWEEP_COMPLETED, 2)
+
+    assert await count_document_chunk_embeddings_for_reembed(org) == OwedVectors(withheld=2)
+    await mark_document_chunk_embeddings_for_reembed(org)
+    result = await sweep_document_chunk_embeddings(org, stamp=CURRENT, embed_chunks=embed)
+    assert (result.status, result.withheld) == (SWEEP_COMPLETED, 2)
+    assert embed.rows == []
 
 
 async def test_chunk_sweep_reads_the_size_the_database_declares(content_store, monkeypatch) -> None:

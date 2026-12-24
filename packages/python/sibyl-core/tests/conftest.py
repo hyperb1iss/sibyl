@@ -40,6 +40,15 @@ def reset_vector_lane_readiness() -> None:
     reset_graph_schema_facts()
 
 
+@pytest.fixture(autouse=True)
+def forget_shared_content_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The process keeps one content client, whose sockets belong to the event
+    # loop of the test that opened it. The next test opens its own.
+    from sibyl_core.services import content_client
+
+    monkeypatch.setattr(content_client._shared_content_client_state, "client", None)
+
+
 @dataclass(frozen=True)
 class StoreConnection:
     """Client arguments that say where a store fixture keeps its data."""

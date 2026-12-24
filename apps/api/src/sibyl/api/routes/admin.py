@@ -253,7 +253,8 @@ def _embedding_plane_state(state: dict[str, Any]) -> str:
     so. A plane that adopted unstamped vectors with no evidence of their
     model never reads complete: it reports the warning until an operator
     re-embeds it, because a provider switch in the same deploy would look
-    identical.
+    identical. A plane handed rows that lost their vector keeps its model and
+    loses its completion time, and reads sweeping until they have one.
     """
     from sibyl_core.embeddings.provenance import same_vector_identity
 
@@ -267,7 +268,9 @@ def _embedding_plane_state(state: dict[str, Any]) -> str:
         return str(state["legacy_warning"])
     if state.get("legacy_notice"):
         return str(state["legacy_notice"])
-    if same_vector_identity(state.get("complete_metadata"), state.get("active_metadata")):
+    if state.get("complete_at") and same_vector_identity(
+        state.get("complete_metadata"), state.get("active_metadata")
+    ):
         return "complete"
     return "sweeping"
 

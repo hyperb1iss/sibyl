@@ -40,12 +40,15 @@ from sibyl_core.services.embedding_sweep import (
     EmbeddingStamp,
     EmbeddingSweepResult,
     LegacyEvidence,
+    OwedVectors,
+    RetiredRows,
     SweepPlane,
     SweepRow,
     SweepTable,
     count_plane_reembed,
     ensure_legacy_decision,
     mark_plane_for_reembed,
+    repair_missing_vectors,
     run_embedding_sweep,
 )
 from sibyl_core.services.graph_client import (
@@ -123,6 +126,14 @@ _RELATIONSHIP_FENCE = (
 )
 
 
+# An edge saved without a fact stores its two ids and its type in the column,
+# which is nothing to search by meaning.
+_EDGE_HAS_A_FACT = (
+    "fact NOT IN [NONE, NULL, ''] "
+    "AND fact != string::concat(source_id, ' ', string::lowercase(name), ' ', target_id)"
+)
+
+
 def entity_sweep_table(dimensions: int) -> SweepTable:
     return SweepTable(
         name="entity",
@@ -147,6 +158,7 @@ def relationship_sweep_table(dimensions: int) -> SweepTable:
         fence=_RELATIONSHIP_FENCE,
         dimensions=dimensions,
         text_column="fact",
+        stranded=_EDGE_HAS_A_FACT,
     )
 
 
@@ -183,6 +195,35 @@ def relationship_row_embedding_text(row: SweepRow) -> str:
     )
 
 
+def _retired_graph_rows(client: Any) -> RetiredRows:
+    group_id = str(client.group_id)
+
+    async def retired(table: SweepTable, rows: Sequence[SweepRow]) -> set[str]:
+        uuids = [str(row["uuid"]) for row in rows]
+        if table.name == "entity":
+            return await withheld_entity_ids(client, uuids, group_id=group_id)
+        # A correction stamps the entities and leaves their edges alone, so an
+        # edge is also judged by its endpoints.
+        lookup, clumps = clumped(
+            "SELECT uuid, source_id, target_id, attributes FROM relates_to WHERE uuid IN $uuids",
+            "uuids",
+            uuids,
+        )
+        served = {
+            str(row["uuid"]): (str(row["source_id"]), str(row["target_id"]))
+            for row in normalize_records(await client.execute_query(f"RETURN {lookup};", **clumps))
+            if graph_metadata_recallable(_relationship_metadata(row))
+        }
+        withheld = await withheld_entity_ids(
+            client, [uuid for pair in served.values() for uuid in pair], group_id=group_id
+        )
+        return {
+            uuid for uuid in uuids if uuid not in served or not withheld.isdisjoint(served[uuid])
+        }
+
+    return retired
+
+
 async def graph_embedding_plane(
     client: Any,
     provider: EmbeddingProvider,
@@ -216,32 +257,6 @@ async def graph_embedding_plane(
         )
         return [[float(value) for value in vector] for vector in vectors], dict(stamp)
 
-    async def retired(table: SweepTable, rows: Sequence[SweepRow]) -> set[str]:
-        uuids = [str(row["uuid"]) for row in rows]
-        if table.name == "entity":
-            return await withheld_entity_ids(client, uuids, group_id=group_id)
-        # A correction stamps the entities and leaves their edges alone, so an
-        # edge is also judged by its endpoints.
-        lookup, clumps = clumped(
-            "SELECT uuid, attributes FROM relates_to WHERE uuid IN $uuids", "uuids", uuids
-        )
-        served = {
-            str(row["uuid"])
-            for row in normalize_records(await client.execute_query(f"RETURN {lookup};", **clumps))
-            if graph_metadata_recallable(_relationship_metadata(row))
-        }
-        endpoints = {
-            str(row["uuid"]): (str(row["source_id"]), str(row["target_id"])) for row in rows
-        }
-        withheld = await withheld_entity_ids(
-            client, [uuid for pair in endpoints.values() for uuid in pair], group_id=group_id
-        )
-        return {
-            uuid
-            for uuid, pair in endpoints.items()
-            if uuid not in served or not withheld.isdisjoint(pair)
-        }
-
     async def own_evidence() -> LegacyEvidence:
         differs, matches = classify_stamps(
             await read_graph_snapshot(client.execute_query, group_id), stamp
@@ -258,7 +273,7 @@ async def graph_embedding_plane(
         provider_dimensions=provider.metadata.dimensions,
         schema_dimensions=dimensions,
         evidence=evidence or own_evidence,
-        retired=retired,
+        retired=_retired_graph_rows(client),
     )
 
 
@@ -341,22 +356,36 @@ async def _graph_tables(client: Any) -> tuple[SweepTable, SweepTable]:
     return entity_sweep_table(dimensions), relationship_sweep_table(dimensions)
 
 
-async def mark_graph_embeddings_for_reembed(client: Any) -> int:
+async def mark_graph_embeddings_for_reembed(client: Any) -> OwedVectors:
     """Queue every entity and relationship vector for the sweep to replace."""
     return await mark_plane_for_reembed(
         plane=GRAPH_EMBEDDING_PLANE,
         organization_id=str(client.group_id),
         execute=client.execute_query,
         tables=await _graph_tables(client),
+        retired=_retired_graph_rows(client),
     )
 
 
-async def count_graph_embeddings_for_reembed(client: Any) -> int:
+async def count_graph_embeddings_for_reembed(client: Any) -> OwedVectors:
     """How many entity and relationship rows a re-embed would replace."""
     return await count_plane_reembed(
         organization_id=str(client.group_id),
         execute=client.execute_query,
         tables=await _graph_tables(client),
+        retired=_retired_graph_rows(client),
+    )
+
+
+async def repair_missing_graph_embeddings(client: Any, *, dry_run: bool = False) -> OwedVectors:
+    """Queue the entities and relationships that lost their vector, and nothing else."""
+    return await repair_missing_vectors(
+        plane=GRAPH_EMBEDDING_PLANE,
+        organization_id=str(client.group_id),
+        execute=client.execute_query,
+        tables=await _graph_tables(client),
+        retired=_retired_graph_rows(client),
+        dry_run=dry_run,
     )
 
 
@@ -373,6 +402,7 @@ __all__ = [
     "recorded_graph_embedding_dimension",
     "relationship_row_embedding_text",
     "relationship_sweep_table",
+    "repair_missing_graph_embeddings",
     "require_graph_sweep_schema",
     "sweep_graph_embeddings",
 ]

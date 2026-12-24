@@ -17,13 +17,19 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any
 
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.content_schema import EMBEDDING_DIM
+from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema_embedding_states import CONTENT_SWEEP_SCHEMA_VERSION
 from sibyl_core.backends.surreal.schema_invariants import fetch_vector_field_dimension
 from sibyl_core.services import content_client
+from sibyl_core.services.content_documents import (
+    load_search_documents_by_ids,
+    load_sources_for_org,
+)
 from sibyl_core.services.embedding_evidence import gather_legacy_evidence
 from sibyl_core.services.embedding_sweep import (
     SWEEP_SKIPPED_NO_PROVIDER,
@@ -32,12 +38,15 @@ from sibyl_core.services.embedding_sweep import (
     EmbeddingStamp,
     EmbeddingSweepResult,
     LegacyEvidence,
+    OwedVectors,
+    RetiredRows,
     SweepPlane,
     SweepRow,
     SweepTable,
     count_plane_reembed,
     ensure_legacy_decision,
     mark_plane_for_reembed,
+    repair_missing_vectors,
     run_embedding_sweep,
 )
 
@@ -65,6 +74,42 @@ def document_chunk_sweep_table(dimensions: int = EMBEDDING_DIM) -> SweepTable:
         dimensions=dimensions,
         text_column="content",
     )
+
+
+def _unserved_chunks(organization_id: str, client: SurrealContentClient) -> RetiredRows:
+    """Chunks whose source or document is gone.
+
+    A crawl that is still running when its source is deleted can save more
+    chunks afterwards. A search looks only through the sources there are, so
+    nobody is shown those.
+    """
+
+    async def retired(_table: SweepTable, rows: Sequence[SweepRow]) -> set[str]:
+        uuids = [str(row["uuid"]) for row in rows]
+        lookup, clumps = clumped(
+            "SELECT uuid, source_id, document_id FROM document_chunks WHERE uuid IN $uuids",
+            "uuids",
+            uuids,
+        )
+        chunks = await content_client.select_many(client, f"RETURN {lookup};", **clumps)
+        sources = {
+            source.id
+            for source in await load_sources_for_org(client, organization_id=organization_id)
+        }
+        documents = {
+            document.id
+            for document in await load_search_documents_by_ids(
+                client, sorted({str(chunk["document_id"]) for chunk in chunks})
+            )
+        }
+        served = {
+            str(chunk["uuid"])
+            for chunk in chunks
+            if str(chunk["source_id"]) in sources and str(chunk["document_id"]) in documents
+        }
+        return {uuid for uuid in uuids if uuid not in served}
+
+    return retired
 
 
 async def document_chunk_embedding_plane(
@@ -114,6 +159,7 @@ async def document_chunk_embedding_plane(
         provider_dimensions=int(dimensions) if isinstance(dimensions, int) else 0,
         schema_dimensions=table.dimensions,
         evidence=evidence or default_evidence,
+        retired=_unserved_chunks(organization_id, client),
     )
 
 
@@ -208,7 +254,7 @@ async def _chunk_tables(session: SurrealContentClient) -> tuple[SweepTable]:
 
 async def mark_document_chunk_embeddings_for_reembed(
     organization_id: str, *, client: SurrealContentClient | None = None
-) -> int:
+) -> OwedVectors:
     """Queue every chunk vector of one organization for the sweep to replace."""
     async with content_session(client) as session:
 
@@ -220,12 +266,13 @@ async def mark_document_chunk_embeddings_for_reembed(
             organization_id=organization_id,
             execute=execute,
             tables=await _chunk_tables(session),
+            retired=_unserved_chunks(organization_id, session),
         )
 
 
 async def count_document_chunk_embeddings_for_reembed(
     organization_id: str, *, client: SurrealContentClient | None = None
-) -> int:
+) -> OwedVectors:
     """How many of one organization's chunks a re-embed would replace."""
     async with content_session(client) as session:
 
@@ -236,6 +283,31 @@ async def count_document_chunk_embeddings_for_reembed(
             organization_id=organization_id,
             execute=execute,
             tables=await _chunk_tables(session),
+            retired=_unserved_chunks(organization_id, session),
+        )
+
+
+async def repair_missing_document_chunk_embeddings(
+    organization_id: str, *, client: SurrealContentClient | None = None, dry_run: bool = False
+) -> OwedVectors:
+    """Queue one organization's chunks that have no vector, and nothing else.
+
+    A crawl told to make no vectors stores the same chunk as one whose
+    provider refused. A re-embed therefore leaves bare chunks alone, and only
+    an operator who asks for the missing vectors gets them.
+    """
+    async with content_session(client) as session:
+
+        async def execute(query: str, **params: object) -> object:
+            return await content_client.select_many(session, query, **params)
+
+        return await repair_missing_vectors(
+            plane=DOCUMENT_CHUNK_EMBEDDING_PLANE,
+            organization_id=organization_id,
+            execute=execute,
+            tables=[replace(table, stranded="true") for table in await _chunk_tables(session)],
+            retired=_unserved_chunks(organization_id, session),
+            dry_run=dry_run,
         )
 
 
@@ -249,6 +321,7 @@ __all__ = [
     "document_chunk_embedding_plane",
     "document_chunk_sweep_table",
     "mark_document_chunk_embeddings_for_reembed",
+    "repair_missing_document_chunk_embeddings",
     "require_content_sweep_schema",
     "sweep_document_chunk_embeddings",
 ]
