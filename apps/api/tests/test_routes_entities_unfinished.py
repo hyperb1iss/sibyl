@@ -20,11 +20,15 @@ import sibyl.mcp_tools.context as mcp_context
 from sibyl.api import idempotency
 from sibyl.api.app import create_api_app
 from sibyl.api.routes import (
+    artifacts as artifact_routes,
     context as context_routes,
+    continuity as continuity_routes,
     entities as entity_routes,
     epics as epic_routes,
     experience as experience_routes,
+    ingestion as ingestion_routes,
     memory as memory_routes,
+    rag as rag_routes,
     synthesis as synthesis_routes,
     tasks as task_routes,
 )
@@ -200,7 +204,15 @@ async def test_names_that_are_not_text_are_a_client_error(
 async def test_text_the_embedded_engine_cannot_return_is_a_client_error(
     world: SimpleNamespace,
 ) -> None:
-    for routes in (context_routes, experience_routes, synthesis_routes):
+    for routes in (
+        artifact_routes,
+        context_routes,
+        continuity_routes,
+        experience_routes,
+        ingestion_routes,
+        rag_routes,
+        synthesis_routes,
+    ):
         world.app.include_router(routes.router, prefix="/api")
     await _task(world, "task_1")
     pattern = {"name": "Pool", "entity_type": "pattern", "skip_conflicts": True}
@@ -220,6 +232,11 @@ async def test_text_the_embedded_engine_cannot_return_is_a_client_error(
         "/synthesis/draft": {"goal": "a\x00", "remember": True},
         "PATCH /epics/epic_1": {"title": "a\x00"},
         "/net/messages": {"channel": "general", "body": "a\x00"},
+        "/artifacts": {"title": "Pool", "content": "a\x00"},
+        "/continuity/reasons": {"reason": "a\x00"},
+        "/ingestion/imports": {"source_uri": "a\x00"},
+        "PATCH /rag/pages/page_1": {"content": "a\x00"},
+        "/ingestion/documents": {"kind": "text", "text": "a\x00", "target_scope_key": "pool"},
     }
 
     answers, viewed = {}, {}
@@ -237,11 +254,13 @@ async def test_text_the_embedded_engine_cannot_return_is_a_client_error(
         writes, 400
     )
     assert all("NUL character" in answer.text for answer in answers.values())
-    # A viewer may write nothing, and hears that instead. Two routes that also
-    # answer readers check who may store the result only once they run.
+    # A viewer hears that they may not write. Two routes that also answer
+    # readers check who may store the result only once they run, and the page
+    # route asks for no write role.
     assert {route for route, answer in viewed.items() if answer.status_code != 403} == {
         "/context/reflect",
         "/synthesis/draft",
+        "PATCH /rag/pages/page_1",
     }
     # Nothing was saved that a later list could not read back.
     assert await _patterns(world) == []
