@@ -5,8 +5,10 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from sibyl_core.errors import WriteRefusedError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.tasks import (
+    MAX_TITLE_LENGTH,
     Epic,
     EpicStatus,
     ErrorPattern,
@@ -22,6 +24,7 @@ from sibyl_core.models.tasks import (
     Team,
     TimeEntry,
 )
+from sibyl_core.services.graph_entity_store import _enforce_entity_limits
 
 
 class TestTaskStatusEnum:
@@ -123,9 +126,14 @@ class TestTask:
         assert task.content == "Detailed description"
 
     def test_task_title_max_length(self) -> None:
-        """Test title max length validation."""
-        with pytest.raises(ValidationError):
-            Task(id="t1", title="x" * 201, project_id="proj-001")
+        """The store refuses a title over the limit; the model reads one that is stored."""
+        fits, stored = [
+            Task(id="t1", title="x" * length, project_id="proj-001")
+            for length in (MAX_TITLE_LENGTH, MAX_TITLE_LENGTH + 1)
+        ]
+        _enforce_entity_limits([fits])
+        with pytest.raises(WriteRefusedError, match=f"exceeds {MAX_TITLE_LENGTH} characters"):
+            _enforce_entity_limits([stored])
 
     def test_task_order_default(self) -> None:
         """Test task_order default value."""

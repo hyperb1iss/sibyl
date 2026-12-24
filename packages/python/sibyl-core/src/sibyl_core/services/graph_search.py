@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Sequence
 from typing import Any
 
 from sibyl_core.models.entities import Entity
+from sibyl_core.services.graph_common import parsed_json
 
 type SurrealRecord = dict[str, object]
 
@@ -110,10 +110,7 @@ def metadata_scalar(entity: Entity, key: str) -> object | None:
 def metadata_str_values(entity: Entity, key: str) -> list[str]:
     value = metadata_scalar(entity, key)
     if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError:
-            return [value.lower()]
+        parsed = parsed_json(value)
         if isinstance(parsed, list):
             return [str(item).lower() for item in parsed if str(item)]
         return [value.lower()]

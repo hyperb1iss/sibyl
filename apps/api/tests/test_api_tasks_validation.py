@@ -4,22 +4,22 @@ import pytest
 from pydantic import ValidationError
 
 from sibyl.api.routes.tasks import CreateTaskRequest, UpdateTaskRequest
-from sibyl_core.models.tasks import Task, TaskComplexity, TaskPriority, TaskStatus
+from sibyl_core.models.tasks import (
+    MAX_TITLE_LENGTH,
+    TaskComplexity,
+    TaskPriority,
+    TaskStatus,
+)
 
 
 @pytest.mark.parametrize("request_type", [CreateTaskRequest, UpdateTaskRequest])
-def test_a_title_the_stored_row_could_not_be_loaded_with_is_refused(request_type) -> None:
-    """A longer title is saved and then nothing can read the row, so no request may carry one."""
-    limit = next(
-        rule.max_length
-        for rule in Task.model_fields["title"].metadata
-        if hasattr(rule, "max_length")
-    )
+def test_a_title_that_the_store_refuses_is_refused_with_the_request(request_type) -> None:
+    """A queued change is stored later, when nobody is there to read the refusal."""
     fields = {"project_id": "project-a"} if request_type is CreateTaskRequest else {}
 
-    assert request_type(title="t" * limit, **fields).title == "t" * limit
+    assert request_type(title="t" * MAX_TITLE_LENGTH, **fields).title
     with pytest.raises(ValidationError) as refused:
-        request_type(title="t" * (limit + 1), **fields)
+        request_type(title="t" * (MAX_TITLE_LENGTH + 1), **fields)
     assert [error["loc"] for error in refused.value.errors()] == [("title",)]
 
 

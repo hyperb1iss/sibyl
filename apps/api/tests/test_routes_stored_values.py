@@ -71,6 +71,8 @@ async def spoil(app: SimpleNamespace, entity_id: str, change: str) -> None:
         uuid=entity_id,
         long=LONG,
         body="Quasarwombat words. " * 3500,
+        unclosed="[" * 5000,
+        deep='{"deep": ' + "[" * 300 + "]" * 300 + "}",
     )
 
 
@@ -136,6 +138,8 @@ async def test_a_stored_title_over_the_limit_breaks_nothing(
         ("decision", "attributes.tags = 'one'"),
         ("decision", "attributes.languages = 'py', attributes.category = 5"),
         ("decision", "content = $body"),
+        ("decision", "attributes.metadata = $unclosed"),
+        ("task", "attributes.metadata = $deep"),
     ],
 )
 async def test_a_stored_value_that_no_field_expects_breaks_nothing(

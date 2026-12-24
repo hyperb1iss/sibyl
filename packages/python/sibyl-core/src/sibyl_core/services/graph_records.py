@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -34,7 +33,11 @@ from sibyl_core.models.tasks import (
     TaskPriority,
     TaskStatus,
 )
-from sibyl_core.services.graph_common import SurrealRecord, normalize_graph_records
+from sibyl_core.services.graph_common import (
+    SurrealRecord,
+    normalize_graph_records,
+    parsed_json,
+)
 
 if TYPE_CHECKING:
     from sibyl_core.services.graph_client import SurrealGraphClient
@@ -141,19 +144,12 @@ def _snapshot_without_owned_keys(snapshot: Mapping[Any, Any]) -> dict[str, objec
 
 
 def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, object]:
-    """The metadata readers see on a row, without building the entity.
-
-    A stored row can hold a value its entity type refuses, such as a title over
-    the limit, and it still has a lifecycle.
-    """
+    """The metadata readers see on a row, without building the entity."""
     normalized_row = {str(key): value for key, value in row.items()}
     metadata = dict(_row_attributes(normalized_row))
     raw_metadata = metadata.get("metadata", normalized_row.get("metadata"))
     if isinstance(raw_metadata, str):
-        try:
-            parsed = json.loads(raw_metadata)
-        except json.JSONDecodeError:
-            parsed = None
+        parsed = parsed_json(raw_metadata)
         if isinstance(parsed, dict):
             metadata.pop("metadata", None)
             metadata = _snapshot_without_owned_keys(parsed) | metadata
@@ -217,6 +213,12 @@ def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, obj
 
 
 def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
+    """The entity on a stored row, whatever its fields hold.
+
+    Metadata is free-form, so a value that a field can't take is left out of
+    that field. Nothing here may raise: one row would take down every list,
+    graph and check that reads it together with others.
+    """
     normalized_row = {str(key): value for key, value in row.items()}
     attributes = _row_attributes(normalized_row)
     metadata = entity_metadata_from_surreal_row(normalized_row)
@@ -519,12 +521,10 @@ def _optional_int(value: object) -> int | None:
 
 
 def _float_value(value: object) -> float | None:
-    if isinstance(value, int | float):
-        return float(value)
-    if isinstance(value, str):
+    if isinstance(value, int | float | str):
         try:
             return float(value)
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
     return None
 
@@ -577,14 +577,10 @@ def _relationship_metadata(row: Mapping[str, object]) -> dict[str, object]:
     metadata = dict(attributes)
     raw_metadata = metadata.get("metadata", row.get("metadata"))
     if isinstance(raw_metadata, str):
-        try:
-            parsed = json.loads(raw_metadata)
-        except json.JSONDecodeError:
-            metadata.pop("metadata", None)
-        else:
-            metadata.pop("metadata", None)
-            if isinstance(parsed, dict):
-                metadata = {str(key): value for key, value in parsed.items()} | metadata
+        parsed = parsed_json(raw_metadata)
+        metadata.pop("metadata", None)
+        if isinstance(parsed, dict):
+            metadata = {str(key): value for key, value in parsed.items()} | metadata
     elif isinstance(raw_metadata, Mapping):
         metadata.pop("metadata", None)
         metadata = {str(key): value for key, value in raw_metadata.items()} | metadata

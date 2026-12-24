@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -32,6 +31,7 @@ from sibyl_core.services.graph_client import (
 )
 from sibyl_core.services.graph_common import (
     SurrealRecord,
+    parsed_json,
 )
 from sibyl_core.services.graph_common import (
     normalize_graph_records as normalize_records,
@@ -612,10 +612,7 @@ async def _rows_with_metadata_snapshots(
 
 def _parsed_metadata_snapshot(raw: object) -> dict[str, object] | None:
     if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            return None
+        parsed = parsed_json(raw)
         return parsed if isinstance(parsed, dict) else None
     if isinstance(raw, Mapping):
         return {str(key): value for key, value in raw.items()}

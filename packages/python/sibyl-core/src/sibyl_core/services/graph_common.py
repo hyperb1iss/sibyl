@@ -4,10 +4,24 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from pydantic_core import from_json
+
 from sibyl_core.backends.surreal.records import raise_on_error
 from sibyl_core.services.graph_client import SurrealGraphClient
 
 type SurrealRecord = dict[str, object]
+
+
+def parsed_json(text: str) -> object | None:
+    """What a stored string holds as JSON, or None when it can't be read.
+
+    Metadata is user-authored, so the string can be anything. This parser also
+    stops at 200 levels, before an answer gets too deep to be sent.
+    """
+    try:
+        return from_json(text)
+    except ValueError:
+        return None
 
 
 async def select_one(

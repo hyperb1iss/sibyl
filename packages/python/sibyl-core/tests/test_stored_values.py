@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 from collections.abc import AsyncIterator
 
 import pytest
@@ -29,6 +30,11 @@ ODD_VALUES = (
     {"a": 1},
     ["b", 2, None],
     [{"order": "x"}],
+    # Read as JSON where an old copy of the metadata may be.
+    "[" * 5000,
+    "9" * 5000,
+    json.dumps({"estimated_hours": 10**400, "confidence": 10**400}),
+    '{"deep": ' + "[" * 300 + "]" * 300 + "}",
 )
 
 
@@ -43,6 +49,7 @@ def test_no_stored_value_makes_a_row_unreadable(model: type[Entity]) -> None:
         for odd in ({field: value}, {"attributes": {field: value}}):
             entity = entity_from_surreal_row({**row, **odd})
             assert (entity.id, entity.entity_type) == ("row", kind), odd
+            assert entity.model_dump_json(), odd
 
 
 def test_a_procedure_keeps_the_steps_that_can_be_read() -> None:
