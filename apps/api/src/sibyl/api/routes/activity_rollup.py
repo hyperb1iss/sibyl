@@ -187,7 +187,7 @@ def _text(value: object) -> str | None:
     return text or None
 
 
-def _first_member(members: Mapping[str, Member], *candidates: object) -> Member | None:
+def first_member(members: Mapping[str, Member], *candidates: object) -> Member | None:
     for candidate in candidates:
         key = member_key(candidate)
         if key is not None and key in members:
@@ -244,7 +244,7 @@ def completion_actor(entity: Any, members: Mapping[str, Member]) -> Member | Non
     metadata = _metadata(entity)
     if not metadata.get("completed_at"):
         return None
-    return _first_member(members, metadata.get("completed_by"))
+    return first_member(members, metadata.get("completed_by"))
 
 
 def entity_href(entity: Any) -> str:
@@ -294,7 +294,7 @@ def entity_events(
         # created_by is the column the write path sets; principal_id is the
         # authorship the scope stamp takes from the authenticated writer, and
         # it is the only author an asynchronously created memory carries.
-        author = _first_member(
+        author = first_member(
             members, getattr(entity, "created_by", None), metadata.get("principal_id")
         )
         if author is not None:
@@ -370,7 +370,7 @@ def capture_event(
         return None
     # A raw capture's principal_id is the authenticated writer the capture
     # route stamped; nothing else about the row names a person.
-    actor = _first_member(members, capture.principal_id)
+    actor = first_member(members, capture.principal_id)
     if actor is None:
         return None
     capture_id = str(capture.id)

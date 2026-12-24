@@ -18,11 +18,12 @@ const task: Entity = {
   updated_at: null,
 };
 
-function facts(onSave = vi.fn().mockResolvedValue(undefined)) {
+function facts(onSave = vi.fn().mockResolvedValue(undefined), noteCount?: number) {
   const view = render(
     <TaskFacts
       task={task}
       projects={[{ id: 'proj-a', name: 'Alpha' }]}
+      noteCount={noteCount}
       isDeleting={false}
       onSave={onSave}
       onDelete={vi.fn()}
@@ -49,6 +50,20 @@ describe('TaskFacts', () => {
     await user.click(await screen.findByRole('button', { name: 'no date' }));
 
     expect(onSave).toHaveBeenCalledExactlyOnceWith('due_date', null);
+  });
+
+  it.each([
+    [undefined, "The notes on it go too, and that can't be undone."],
+    [0, "This can't be undone."],
+    [1, "The one note on it goes too, and that can't be undone."],
+    [3, "The three notes on it go too, and that can't be undone."],
+  ])('says that deleting takes the notes too, with %s of them', async (notes, warning) => {
+    const { user } = facts(undefined, notes);
+
+    await user.click(screen.getByText('details'));
+    await user.click(screen.getByRole('button', { name: 'delete this task' }));
+
+    expect(await screen.findByText(warning)).toBeInTheDocument();
   });
 
   it('keeps hours to numbers', async () => {

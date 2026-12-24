@@ -99,7 +99,7 @@ def start_crawl_source(
     source_id: str,
     *,
     max_pages: int = 50,
-    max_depth: int = 3,
+    max_depth: int | None = None,
     generate_embeddings: bool = True,
     json_out: bool = False,
     status_command: str,

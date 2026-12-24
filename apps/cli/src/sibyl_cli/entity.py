@@ -261,6 +261,8 @@ def delete_entity(
 ) -> None:
     """Delete an entity from the graph.
 
+    The notes on a task or an epic go with it, except those you may not delete.
+
     Agents still recall the note a memory was saved from. To take a memory out
     of recall, use 'sibyl correct <id> --action delete'.
     """

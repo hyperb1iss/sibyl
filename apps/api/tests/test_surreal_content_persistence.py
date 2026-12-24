@@ -58,6 +58,7 @@ from sibyl.persistence.surreal.system_settings import (
 )
 from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
 from sibyl_core.backends.surreal.content_schema import CONTENT_SCHEMA_CURRENT_VERSION, EMBEDDING_DIM
+from sibyl_core.backends.surreal.dedicated_client import _can_replay_query
 from sibyl_core.models import ChunkType, CrawlStatus, SourceType
 
 pytest.importorskip("surrealdb")
@@ -790,15 +791,6 @@ async def test_surreal_delete_document_batches_chunk_delete(
                 "content": "body",
                 "content_hash": "hash",
             },
-            {
-                "uuid": str(source_id),
-                "organization_id": str(org_id),
-                "name": "Docs",
-                "url": "https://example.test",
-                "source_type": SourceType.WEBSITE.value,
-                "document_count": 1,
-                "chunk_count": 2,
-            },
             [{"uuid": str(uuid4())}, {"uuid": str(uuid4())}],
             [],
             [],
@@ -818,6 +810,7 @@ async def test_surreal_delete_document_batches_chunk_delete(
     )
 
     assert deleted is not None
+    assert deleted[1] == 2
     queries = [query for query, _params in client.calls]
     txns = [query for query in queries if "BEGIN TRANSACTION;" in query]
     assert len(txns) == 1
@@ -832,6 +825,35 @@ async def test_surreal_delete_document_batches_chunk_delete(
         "WHERE uuid = $document_uuid AND organization_id = $organization_id;"
     ) in txn
     assert "DELETE FROM document_chunks WHERE uuid = $uuid;" not in txn
+
+
+async def test_a_source_delete_can_be_replayed_when_its_commit_loses_a_race(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A running crawl writes to the same rows, and a conflict is only replayed for one unit."""
+    org_id, source_id, first, late = uuid4(), uuid4(), uuid4(), uuid4()
+    source = {
+        "uuid": str(source_id),
+        "organization_id": str(org_id),
+        "name": "Docs",
+        "url": "https://example.test",
+        "source_type": SourceType.WEBSITE.value,
+    }
+    client = _SequencedContentClient([source, [{"uuid": str(first)}], [{"uuid": str(late)}]])
+
+    @asynccontextmanager
+    async def client_scope():
+        yield client
+
+    monkeypatch.setattr(surreal_content, "surreal_content_client", client_scope)
+
+    deleted = await delete_crawl_source_record(None, source_id=source_id, organization_id=org_id)
+
+    assert deleted is not None
+    assert deleted[1] == [first, late]
+    writes = [query for query, _params in client.calls if "DELETE" in query]
+    assert len(writes) == 2
+    assert all(_can_replay_query(query) for query in writes)
 
 
 @pytest.mark.asyncio

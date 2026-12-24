@@ -532,6 +532,7 @@ def retry_writes(
 
         failures = len(corrupt)
         replayed = 0
+        advice: list[str] = []
         blocked: dict[str, set[str]] = {}
         selected_ids = {str(item["id"]) for item in replayable}
         all_writes = [item for item in list_pending_writes() if not is_corrupt_pending_write(item)]
@@ -611,6 +612,10 @@ def retry_writes(
                     failures += 1
                     blocked_resources.update(resources)
                     error(f"Failed {write_id}: {escape(str(exc.detail or exc))}")
+                    if exc.remediation and exc.remediation not in advice:
+                        advice.append(exc.remediation)
+            for line in advice:
+                notice(escape(line))
             if failures:
                 warn(
                     f"{replayed} replayed, {failures} unresolved; payloads remain local. "

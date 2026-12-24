@@ -96,6 +96,8 @@ from .explore import (
 from .graph import (
     GraphData,
     GraphEdge,
+    GraphMap,
+    GraphMapName,
     GraphNode,
     SubgraphRequest,
 )
@@ -280,6 +282,8 @@ __all__ = [
     "FullPageResponse",
     "GraphData",
     "GraphEdge",
+    "GraphMap",
+    "GraphMapName",
     "GraphNode",
     "HealthResponse",
     "LinkGraphRequest",

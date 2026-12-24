@@ -270,6 +270,17 @@ describe('TeamContent', () => {
     ]);
   });
 
+  it('does not count somebody listening as at work in the picked project', async () => {
+    presence = fixturePresence(NOW);
+    serve({ ...fixtureQuietTeam(NOW), project_id: 'project_web', project_ids: ['project_web'] });
+    renderTeam('projects=project_web');
+
+    const people = await screen.findByRole('region', PEOPLE);
+    const ada = within(people).getByRole('button', { name: 'Ada Lovelace' }).closest('li');
+    await waitFor(() => expect(ada).toHaveTextContent('listening now'));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('all quiet.');
+  });
+
   it('reads the window from a shared link', async () => {
     renderTeam('projects=all&window=30d');
 

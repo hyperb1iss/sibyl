@@ -291,9 +291,10 @@ you may not see, gets `404`.
 DELETE /api/entities/{entity_id}
 ```
 
-This removes the entity from the graph. A memory saved with `sibyl remember` also has the note it
-was saved from, and agents go on recalling that. To take such a memory out of recall, send the
-action `delete` to [the corrections route](./rest-memory.md#correct-a-memory) with the
+This removes the entity from the graph. Notes on a task or an epic go with it, except those you may
+not delete, such as another person's private note. A memory saved with `sibyl remember` also has the
+note it was saved from, and agents go on recalling that. To take such a memory out of recall, send
+the action `delete` to [the corrections route](./rest-memory.md#correct-a-memory) with the
 `raw_memory_id` from the entity's `metadata`. The graph entry goes with it.
 
 Returns `204` with no body. Two query parameters make a delete safer:
@@ -309,13 +310,15 @@ To ask first, without deleting:
 GET /api/entities/{entity_id}/deletable?expected_revision=1
 ```
 
-**Response** (`200`), where a `true` comes without a reason:
+**Response** (`200`), where a `true` comes without a reason. `notes` counts the notes on a task or
+an epic that a delete takes with it:
 
 ```json
 {
   "deletable": false,
   "error": "revision_conflict",
-  "reason": "It changed since revision 1 and is now at revision 2."
+  "reason": "It changed since revision 1 and is now at revision 2.",
+  "notes": 0
 }
 ```
 

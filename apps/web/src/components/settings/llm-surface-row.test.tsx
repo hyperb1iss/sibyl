@@ -203,7 +203,7 @@ describe('LLMSurfaceRow', () => {
     await user.click(await screen.findByRole('option', { name: 'Gemini' }));
     await user.click(screen.getByRole('button', { name: 'save' }));
 
-    expect(await screen.findByText('Global admin required')).toBeInTheDocument();
+    expect(await screen.findByText('Global admin required.')).toBeInTheDocument();
   });
 
   it('runs a surface test and renders latency plus token counts', async () => {
@@ -256,6 +256,45 @@ describe('LLMSurfaceRow', () => {
     expect(updateMutateAsync).toHaveBeenCalledWith({
       surface: 'crawler',
       request: { provider: 'anthropic', temperature: 0, timeout_seconds: 90 },
+    });
+  });
+
+  it('removes the saved value of a field that was emptied', async () => {
+    const { user } = renderCrawler({
+      ...surface('crawler', 'anthropic', 'claude-haiku-4-5'),
+      temperature: valueField(0.7, 'db'),
+      max_tokens: valueField(4096, 'db'),
+    });
+
+    await user.click(screen.getByRole('button', { name: 'fine tuning' }));
+    await user.clear(screen.getByLabelText('temperature'));
+    await user.clear(screen.getByLabelText('longest answer'));
+    await user.click(screen.getByRole('button', { name: 'save' }));
+
+    expect(updateMutateAsync).toHaveBeenCalledWith({
+      surface: 'crawler',
+      request: {
+        provider: 'anthropic',
+        model: 'claude-haiku-4-5',
+        temperature: null,
+        max_tokens: null,
+        timeout_seconds: 60,
+      },
+    });
+  });
+
+  it('says in words why a test did not run', async () => {
+    testMutateAsync.mockRejectedValue(
+      new Error(
+        JSON.stringify({ error: 'forbidden', message: 'Global admin required', request_id: 'r' })
+      )
+    );
+    const { user } = renderCrawler();
+
+    await user.click(screen.getByRole('button', { name: 'test reading sources' }));
+
+    expect(toast.error).toHaveBeenCalledWith("Couldn't run the test", {
+      description: 'Global admin required.',
     });
   });
 

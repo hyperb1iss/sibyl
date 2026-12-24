@@ -101,8 +101,7 @@ Each `.md` and `.template` file becomes a `guide`.
 ::: warning Changed files are not picked up
 
 Syncing the folder again adds new files and skips files it already has, even if they changed. To
-replace one, delete the source **and** its `guide` entities, then add the folder again. Deleting the
-source alone leaves the old guides in place.
+replace one, delete the source, which removes its `guide` entities too, then add the folder again.
 
 :::
 

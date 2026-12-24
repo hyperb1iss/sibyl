@@ -74,6 +74,7 @@ from sibyl_core.projection import (
     reproject_entity_passages,
     restamp_entity_passages,
     retire_entity_passages,
+    should_project_passages,
 )
 from sibyl_core.services.graph_write_authority import row_project
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
@@ -970,6 +971,9 @@ async def update_entity(
         ) from e
 
 
+# A note is shown on its task or epic and has no page of its own.
+_TYPES_WITH_NOTES = frozenset({EntityType.TASK, EntityType.EPIC})
+
 # Rows that never count as someone's work linking to an entity: the project
 # itself and what the server derives from memories.
 _UNSHARING_TYPES = frozenset({EntityType.PROJECT, "topic", "passage"})
@@ -1039,17 +1043,13 @@ async def _shared_reason(runtime: Any, existing: Any) -> str | None:
     return None
 
 
-async def _check_delete(
-    runtime: Any,
+async def _require_delete_access(
     existing: Any,
     *,
     ctx: AuthContext,
     content_session: Any,
-    expected_revision: int | None,
-    if_unshared: bool,
+    project_id: str | None,
 ) -> None:
-    """Raise unless the caller may delete this row under the conditions they named."""
-    project_id = policy.entity_read_project_id(existing)
     await verify_entity_project_access(
         content_session,
         ctx,
@@ -1060,6 +1060,55 @@ async def _check_delete(
     # A project maintainer role does not extend over a co-member's private
     # memory, so deletion clears the same gate a read does.
     await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
+
+
+async def _deletable_notes(
+    runtime: Any, existing: Any, *, ctx: AuthContext, content_session: Any
+) -> list[Any]:
+    """The notes on a task that go with it: all but those the caller may not delete.
+
+    A note that names no project of its own is held to the project of its task.
+    """
+    if existing.entity_type not in _TYPES_WITH_NOTES:
+        return []
+    task_project_id = policy.entity_read_project_id(existing)
+    notes: list[Any] = []
+    for note in await runtime.entity_manager.get_notes_for_task(existing.id):
+        try:
+            await _require_delete_access(
+                note,
+                ctx=ctx,
+                content_session=content_session,
+                project_id=policy.entity_read_project_id(note) or task_project_id,
+            )
+        except HTTPException as exc:
+            log.info(
+                "entity_delete_kept_note",
+                entity_id=existing.id,
+                note_id=note.id,
+                status_code=exc.status_code,
+            )
+            continue
+        notes.append(note)
+    return notes
+
+
+async def _check_delete(
+    runtime: Any,
+    existing: Any,
+    *,
+    ctx: AuthContext,
+    content_session: Any,
+    expected_revision: int | None,
+    if_unshared: bool,
+) -> None:
+    """Raise unless the caller may delete this row under the conditions they named."""
+    await _require_delete_access(
+        existing,
+        ctx=ctx,
+        content_session=content_session,
+        project_id=policy.entity_read_project_id(existing),
+    )
 
     # Only a caller allowed to delete the row learns its revision.
     current_revision = getattr(existing, "revision", None)
@@ -1090,7 +1139,7 @@ async def check_entity_deletable(
     Runs the checks `DELETE ?expected_revision=N&if_unshared=true` runs, so a
     dry run can report what an undo would keep. Access failures answer as they
     would for the delete; a revision or sharing refusal answers 200 with its
-    reason.
+    reason. `notes` counts the notes on a task or an epic that a delete takes.
     """
     _refuse_raw_memory_reference(entity_id)
     runtime = await policy.get_entity_graph_runtime(str(org.id))
@@ -1104,15 +1153,17 @@ async def check_entity_deletable(
             expected_revision=expected_revision,
             if_unshared=True,
         )
+        answer: dict[str, Any] = {"deletable": True}
     except HTTPException as exc:
         if exc.status_code != 409 or not isinstance(exc.detail, dict):
             raise
-        return {
+        answer = {
             "deletable": False,
             "error": exc.detail.get("error"),
             "reason": exc.detail.get("message"),
         }
-    return {"deletable": True}
+    notes = await _deletable_notes(runtime, existing, ctx=ctx, content_session=content_session)
+    return {**answer, "notes": len(notes)}
 
 
 @router.delete(
@@ -1139,7 +1190,7 @@ async def delete_entity(
         ),
     ),
 ) -> None:
-    """Delete an entity."""
+    """Delete an entity. The notes on a task go with it."""
     from sibyl.locks import LockAcquisitionError, entity_lock
 
     _refuse_raw_memory_reference(entity_id)
@@ -1164,6 +1215,12 @@ async def delete_entity(
                 if_unshared=if_unshared is True,
             )
 
+            notes = await _deletable_notes(
+                runtime, existing, ctx=ctx, content_session=content_session
+            )
+            # A task can have hundreds of notes, and few are long enough for passages.
+            long_notes = [note.id for note in notes if should_project_passages(note)]
+
             # Spans first, parent second. Spans are derived, so retiring them
             # while the memory still exists costs nothing that a reprojection
             # cannot rebuild, and it keeps this whole route re-enterable: a
@@ -1172,34 +1229,35 @@ async def delete_entity(
             # instead stranded the spans permanently, because the retry's own
             # existence check would 404 on the parent that was already gone
             # while the spans went on serving the deleted text.
-            retirement = await retire_entity_passages(
-                entity_manager=runtime.entity_manager,
-                source_id=entity_id,
-            )
-            if retirement.retired:
-                log.info(
-                    "entity_delete_retired_passages",
-                    entity_id=entity_id,
-                    retired=retirement.retired,
+            for doomed_id in [*long_notes, entity_id]:
+                retirement = await retire_entity_passages(
+                    entity_manager=runtime.entity_manager,
+                    source_id=doomed_id,
                 )
-            if not retirement.complete:
-                log.error(
-                    "entity_delete_passages_stranded",
-                    entity_id=entity_id,
-                    stranded=retirement.failed_passage_ids,
-                )
-                raise HTTPException(
-                    status_code=500,
-                    detail=(
-                        "Delete aborted: these passages still serve the memory's "
-                        "text and could not be retired, so the memory was kept. "
-                        f"Retry the delete: {', '.join(retirement.failed_passage_ids)}"
-                    ),
-                )
+                if retirement.retired:
+                    log.info(
+                        "entity_delete_retired_passages",
+                        entity_id=doomed_id,
+                        retired=retirement.retired,
+                    )
+                if not retirement.complete:
+                    log.error(
+                        "entity_delete_passages_stranded",
+                        entity_id=doomed_id,
+                        stranded=retirement.failed_passage_ids,
+                    )
+                    raise HTTPException(
+                        status_code=500,
+                        detail=(
+                            "Delete aborted: these passages still serve the memory's "
+                            "text and could not be retired, so the memory was kept. "
+                            f"Retry the delete: {', '.join(retirement.failed_passage_ids)}"
+                        ),
+                    )
 
             # Delete from graph
-            success = await runtime.entity_manager.delete(entity_id)
-            if not success:
+            doomed = [*(note.id for note in notes), entity_id]
+            if entity_id not in await runtime.entity_manager.delete_many(doomed):
                 raise HTTPException(status_code=500, detail="Delete failed")
 
             if existing.entity_type == EntityType.PROJECT:

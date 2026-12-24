@@ -468,13 +468,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The API and core suites run as hash shards. When one outgrows the
+          # budget, add a shard here rather than raising timeout-minutes.
+          # The shard is an argument, not PYTEST_ADDOPTS, so that moon never
+          # takes one shard's cached result for the other's.
           - suite: api
-            command: moon run api:test-cov
+            shard: 1/2
+            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - suite: api
+            shard: 2/2
+            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
           - suite: cli
             command: moon run cli:test-cov
-          # Core is CPU-bound, so it runs as hash shards that each use every
-          # runner core through xdist. When it outgrows the budget, add a
-          # shard here rather than raising timeout-minutes.
+          # Core is CPU-bound, so each shard uses every runner core through xdist.
           - suite: core
             shard: 1/2
             command: moon run core:test-cov
@@ -542,6 +548,8 @@ jobs:
 
       - name: Run test suite
         if: matrix.suite != 'core'
+        env:
+          SHARD: ${{ matrix.shard }}
         run: ${{ matrix.command }}
 
       - name: Install core diagnostic tools
@@ -652,18 +660,26 @@ jobs:
             task: api:test-live
             select: raw_repair_writes_stay_flat
             shard: 1/1
-          - part: runtime 1/3
+          - part: runtime 1/5
             task: api:test-live
             select: not raw_repair_writes_stay_flat
-            shard: 1/3
-          - part: runtime 2/3
+            shard: 1/5
+          - part: runtime 2/5
             task: api:test-live
             select: not raw_repair_writes_stay_flat
-            shard: 2/3
-          - part: runtime 3/3
+            shard: 2/5
+          - part: runtime 3/5
             task: api:test-live
             select: not raw_repair_writes_stay_flat
-            shard: 3/3
+            shard: 3/5
+          - part: runtime 4/5
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat
+            shard: 4/5
+          - part: runtime 5/5
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat
+            shard: 5/5
           - part: core 1/3
             task: core:test-live
             select: ""

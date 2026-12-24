@@ -718,15 +718,14 @@ class CrawlerService:
     ) -> AsyncIterator[CrawledDocumentRecord]:
         """Crawl a source with llms.txt discovery.
 
-        First probes for llms.txt, llms-full.txt, etc. If found:
-        - llms-full.txt: Parse into sections, yield as documents
-        - llms.txt with links: Follow links to crawl referenced pages
-        - Otherwise: Fall back to normal deep crawling
+        A site's llms.txt or llms-full.txt is read, and the pages it links to are
+        crawled. Without one, or when the source's patterns let nothing in it
+        through, this is a normal deep crawl.
 
         Args:
             source: CrawlSource to crawl
-            max_pages: Maximum pages to crawl
-            max_depth: Maximum link depth
+            max_pages: Most documents to yield, sections included
+            max_depth: Maximum link depth of a deep crawl
 
         Yields:
             CrawledDocument for each successfully processed page/section
@@ -754,78 +753,16 @@ class CrawlerService:
                 is_link_collection=discovery_result.is_link_collection,
             )
 
-            # Handle llms-full.txt - parse into sections
-            if discovery_result.file_type == "llms-full":
-                log.info("Processing llms-full.txt sections")
-                sections = parse_llms_full(
-                    discovery_result.content,
-                    discovery_result.url,
-                )
-
-                for section in sections:
-                    doc = self.section_to_document(section, source)
-                    log.debug(
-                        "Yielding llms-full section",
-                        title=section.title,
-                        words=section.word_count,
-                    )
+        if discovery_result and discovery_result.file_type in ("llms", "llms-full"):
+            pages, links = await self._discovered(source, discovery_result)
+            if pages or links:
+                pages = pages[:max_pages]
+                for doc in pages:
                     yield doc
-
-                # Also follow any links in the llms-full.txt
-                if discovery_result.links:
-                    async for doc in self._crawl_discovered_links(
-                        source,
-                        discovery_result.links,
-                        max_pages=max_pages - len(sections),
-                    ):
-                        yield doc
-                return
-
-            # Handle llms.txt link collection - follow links
-            if discovery_result.is_link_collection and discovery_result.links:
-                log.info(
-                    "Following llms.txt links",
-                    link_count=len(discovery_result.links),
-                )
                 async for doc in self._crawl_discovered_links(
-                    source,
-                    discovery_result.links,
-                    max_pages=max_pages,
+                    source, links, max_pages=max_pages - len(pages)
                 ):
                     yield doc
-                return
-
-            # Handle llms.txt with content - yield as document, then follow links
-            if discovery_result.file_type == "llms" and not discovery_result.is_link_collection:
-                # Create document from llms.txt content itself
-                llms_doc = CrawledDocumentRecord(
-                    source_id=source.id,
-                    organization_id=source.organization_id,
-                    url=discovery_result.url,
-                    title="LLMs Documentation Guide",
-                    raw_content=discovery_result.content,
-                    content=discovery_result.content,
-                    content_hash=hashlib.sha256(discovery_result.content.encode()).hexdigest()[:64],
-                    depth=0,
-                    word_count=len(discovery_result.content.split()),
-                    token_count=len(discovery_result.content.split()) * 4 // 3,
-                    has_code=bool(self._detect_code_languages(discovery_result.content)),
-                    is_index=True,
-                    headings=self._extract_headings(discovery_result.content)[:50],
-                    links=discovery_result.links[:200],
-                    code_languages=self._detect_code_languages(discovery_result.content),
-                    http_status=200,
-                )
-                yield llms_doc
-
-                # Follow links if present
-                if discovery_result.links:
-                    async for doc in self._crawl_discovered_links(
-                        source,
-                        discovery_result.links,
-                        max_pages=max_pages - 1,
-                    ):
-                        yield doc
                 return
 
         # Fall back to normal deep crawling
@@ -836,6 +773,45 @@ class CrawlerService:
             max_depth=max_depth,
         ):
             yield doc
+
+    async def _discovered(
+        self, source: CrawlSourceRecord, found: DiscoveryResult
+    ) -> tuple[list[CrawledDocumentRecord], list[str]]:
+        """What a discovered file holds itself, and the links in it to follow.
+
+        The file is a page like the ones it links to, so the source's patterns
+        decide about it by its own address, and about each link by the link's.
+        """
+        filters = _crawl_filters(source)
+        links = [url for url in found.links if await filters.apply(url)]
+        if not await filters.apply(found.url):
+            return [], links
+        if found.file_type == "llms-full":
+            sections = parse_llms_full(found.content, found.url)
+            return [self.section_to_document(section, source) for section in sections], links
+        if found.is_link_collection:
+            return [], links
+        words = len(found.content.split())
+        code_languages = self._detect_code_languages(found.content)
+        page = CrawledDocumentRecord(
+            source_id=source.id,
+            organization_id=source.organization_id,
+            url=found.url,
+            title="LLMs Documentation Guide",
+            raw_content=found.content,
+            content=found.content,
+            content_hash=hashlib.sha256(found.content.encode()).hexdigest()[:64],
+            depth=0,
+            word_count=words,
+            token_count=words * 4 // 3,
+            has_code=bool(code_languages),
+            is_index=True,
+            headings=self._extract_headings(found.content)[:50],
+            links=found.links[:200],
+            code_languages=code_languages,
+            http_status=200,
+        )
+        return [page], links
 
     async def _crawl_discovered_links(
         self,

@@ -65,6 +65,7 @@ from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
 log = structlog.get_logger()
 MEMORY_POLICY_CONTEXT_DATA_KEY = "_memory_policy_context"
+DEFAULT_CRAWL_DEPTH = 2
 DEFAULT_CRAWL_MAX_PAGES = 50
 MAX_CRAWL_MAX_PAGES = 500
 
@@ -1416,8 +1417,7 @@ async def _handle_source_action(
     if action == "crawl":
         url = data.get("url")
         assert isinstance(url, str)  # validated above
-        depth = data.get("depth", 2)
-        return await _crawl_source(url, depth, data, organization_id=organization_id)
+        return await _crawl_source(url, data, organization_id=organization_id)
 
     if action == "sync":
         assert entity_id is not None  # validated above
@@ -1520,19 +1520,20 @@ async def _handle_source_action(
 
 async def _crawl_source(
     url: str,
-    depth: int,
     data: dict[str, Any],
     *,
     organization_id: str,
 ) -> ManageResponse:
-    """Trigger crawl of a URL."""
+    """Trigger crawl of a URL, as deep as an existing source says unless told otherwise."""
+    requested_depth = data.get("depth")
+    depth = None if requested_depth is None else max(1, min(int(requested_depth), 5))
     sanitized_data = dict(data)
     # Manage crawl only supports website ingestion.
     sanitized_data["source_type"] = "website"
 
     source_id, created = await _create_or_get_crawl_source(
         url,
-        depth,
+        DEFAULT_CRAWL_DEPTH if depth is None else depth,
         sanitized_data,
         organization_id=organization_id,
     )
@@ -1547,7 +1548,7 @@ async def _crawl_source(
         source_id,
         organization_id=organization_id,
         max_pages=max_pages,
-        max_depth=max(1, min(int(depth), 5)),
+        max_depth=depth,
         generate_embeddings=generate_embeddings,
         force=not created or bool(data.get("force", False)),
     )

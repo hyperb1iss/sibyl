@@ -96,7 +96,7 @@ class TestCrawlCliSurface:
         mock_client.start_crawl.assert_called_once_with(
             source_id="src_123",
             max_pages=50,
-            max_depth=3,
+            max_depth=None,
             generate_embeddings=True,
         )
 

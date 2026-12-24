@@ -170,14 +170,26 @@ def detect_communities_louvain(
     if G.number_of_nodes() == 0:
         return {}, 0.0
 
-    # Run Louvain algorithm
+    # A node without an edge is always a community of its own, yet every Louvain
+    # pass visits it. Set those aside first: in a memory graph they are often a
+    # third of the nodes.
+    isolated = [node for node, degree in G.degree() if degree == 0]
+    connected = G
+    if isolated:
+        connected = G.copy()
+        connected.remove_nodes_from(isolated)
+    if connected.number_of_nodes() == 0:
+        return {node: index for index, node in enumerate(isolated)}, 0.0
+
     partition = community_louvain.best_partition(
-        G,
+        connected,
         resolution=resolution,
         random_state=0,
     )
-    modularity = community_louvain.modularity(partition, G)
-
+    modularity = community_louvain.modularity(partition, connected)
+    partition.update(
+        {node: index for index, node in enumerate(isolated, max(partition.values()) + 1)}
+    )
     return partition, modularity
 
 

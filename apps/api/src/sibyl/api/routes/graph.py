@@ -7,24 +7,29 @@ from functools import partial
 from typing import Any
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from sibyl.api.decorators import handle_workflow_errors
+from sibyl.api.routes.activity_rollup import members_from_rows
+from sibyl.api.routes.graph_map import etag_matches, map_body, map_etag
 from sibyl.api.routes.memory_auth import REQUEST_AUTO_INJECT_SENTINEL
-from sibyl.api.schemas import GraphData, GraphEdge, GraphNode, SubgraphRequest
+from sibyl.api.schemas import GraphData, GraphEdge, GraphMap, GraphNode, SubgraphRequest
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     get_auth_context,
     get_current_organization,
+    get_current_user,
     require_org_role,
 )
+from sibyl.persistence import organization_runtime
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
-from sibyl_core.auth import AuthOrganization, OrganizationRole
+from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services.graph_community_selection import (
     DETECTION_MAX_ENTITIES,
     DETECTION_MAX_RELATIONSHIPS,
 )
+from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_read_availability import (
     available_graph_entities,
     available_graph_relationships,
@@ -1035,6 +1040,63 @@ async def get_hierarchical_graph_data(
         "recommended_resolution": data.recommended_resolution,
         "overview": overview,
     }
+
+
+@router.get(
+    "/map",
+    response_model=GraphMap,
+    responses={304: {"description": "The caller already holds the current map"}},
+)
+@handle_workflow_errors("get_graph_map")
+async def get_graph_map(
+    request: Request,
+    org: AuthOrganization = Depends(get_current_organization),
+    ctx: AuthContext = Depends(get_auth_context),
+    user: AuthUser = Depends(get_current_user),
+) -> Response:
+    """Every item the caller can see, in columns, for drawing the whole graph.
+
+    Passages are left out: they are pieces of other memories. Everything else
+    is there, with no cap. Send the ETag back as If-None-Match to get a 304
+    while nothing in the map has changed.
+    """
+    from sibyl_core.services.graph_community_snapshot import _get_visible_graph_snapshot
+
+    group_id = str(org.id)
+    runtime, scope, member_rows = await asyncio.gather(
+        get_entity_graph_runtime(group_id),
+        _graph_scope_reader(ctx),
+        organization_runtime.list_org_members(slug=org.slug, actor_id=user.id),
+    )
+    principal_id, accessible_projects, memory_grants, accessible_teams, delegations = scope
+    view = await _unless_disconnected(
+        request,
+        _get_visible_graph_snapshot(
+            runtime.client,
+            group_id,
+            principal_id=principal_id,
+            accessible_projects=accessible_projects,
+            allowed_memory_scope_keys=memory_grants,
+            accessible_teams=accessible_teams,
+            accessible_delegations=delegations,
+        ),
+    )
+    members = members_from_rows(member_rows)
+    etag = map_etag(view, members, principal_id)
+    # The answer depends on who asks, so only the caller's own cache may keep
+    # it, and asks before each use.
+    headers = {
+        "ETag": etag,
+        "Cache-Control": "private, no-cache",
+        "Vary": "Accept-Encoding, Authorization, Cookie",
+    }
+    if etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+    compressed = "gzip" in request.headers.get("accept-encoding", "")
+    if compressed:
+        headers["Content-Encoding"] = "gzip"
+    body = await compute_rows(len(view.entities), map_body, view, members, compressed=compressed)
+    return Response(content=body, media_type="application/json", headers=headers)
 
 
 @router.get("/stats")

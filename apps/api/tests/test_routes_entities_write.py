@@ -1553,7 +1553,7 @@ async def test_delete_project_routes_through_runtime_project_record() -> None:
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(return_value=existing),
-            delete=AsyncMock(return_value=True),
+            delete_many=AsyncMock(return_value={"project_new"}),
         )
     )
 
@@ -2610,7 +2610,7 @@ async def test_delete_entity_refuses_a_private_row_owned_by_another_principal() 
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(return_value=existing),
-            delete=delete_mock,
+            delete_many=delete_mock,
         )
     )
 
@@ -3562,7 +3562,7 @@ def _missing_entity_runtime() -> tuple[SimpleNamespace, AsyncMock, AsyncMock]:
     """A graph runtime whose EntityManager.get behaves like the real one on a miss."""
     get_mock = AsyncMock(side_effect=KeyError("missing"))
     delete_mock = AsyncMock(return_value=True)
-    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=get_mock, delete=delete_mock))
+    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=get_mock, delete_many=delete_mock))
     return runtime, get_mock, delete_mock
 
 
@@ -3811,7 +3811,7 @@ async def _delete_with_guard(
     outgoing: list[Any] | None = None,
     access: Any = None,
 ) -> tuple[Any, Any]:
-    delete_mock = AsyncMock(return_value=True)
+    delete_mock = AsyncMock(return_value={existing.id})
     access = access or AsyncMock()
     linked = linked or []
     outgoing = outgoing or []
@@ -3829,7 +3829,10 @@ async def _delete_with_guard(
 
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
-            get=AsyncMock(return_value=existing), get_many=get_many, delete=delete_mock
+            get=AsyncMock(return_value=existing),
+            get_many=get_many,
+            get_notes_for_task=AsyncMock(return_value=[]),
+            delete_many=delete_mock,
         ),
         relationship_manager=SimpleNamespace(get_for_entity=get_for_entity),
     )
@@ -4053,7 +4056,7 @@ async def test_deletable_answers_what_a_guarded_unshared_delete_would_do() -> No
     me = str(ctx.user.id)
     existing = _revisioned_decision(author=me, revision=4)
 
-    assert await _deletable(existing, ctx, 4, []) == {"deletable": True}
+    assert await _deletable(existing, ctx, 4, []) == {"deletable": True, "notes": 0}
     shared = await _deletable(existing, ctx, 4, [_teammate_task()])
     assert shared["deletable"] is False
     assert shared["error"] == "entity_shared"

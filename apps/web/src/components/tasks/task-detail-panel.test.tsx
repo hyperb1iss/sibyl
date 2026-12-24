@@ -4,6 +4,7 @@ import { render, screen } from '@/test/utils';
 import { TaskDetailPanel } from './task-detail-panel';
 
 const updateStatus = vi.hoisted(() => vi.fn());
+const noteCount = vi.hoisted(() => ({ current: 0 }));
 
 vi.mock('next/navigation', async original => ({
   ...(await original<typeof import('next/navigation')>()),
@@ -12,6 +13,7 @@ vi.mock('next/navigation', async original => ({
 vi.mock('@/lib/hooks/work-items', async original => ({
   ...(await original<typeof import('@/lib/hooks/work-items')>()),
   useProjects: () => ({ data: { entities: [{ id: 'proj-a', name: 'Alpha' }] } }),
+  useTaskNotes: () => ({ data: { notes: [], count: noteCount.current } }),
   useTaskUpdateStatus: () => ({ mutateAsync: updateStatus, isPending: false }),
 }));
 vi.mock('./task-notes-section', () => ({ TaskNotesSection: () => null }));
@@ -49,6 +51,20 @@ describe('TaskDetailPanel', () => {
     panel({ status: 'todo' });
 
     expect(screen.getAllByText('Ship the fix')).toHaveLength(1);
+  });
+
+  it.each([
+    [2, "The two notes on it go too, and that can't be undone."],
+    // The page loads this many at most, so there can be more.
+    [50, "The notes on it go too, and that can't be undone."],
+  ])('counts the notes that deleting takes while it knows them all, %i', async (count, warning) => {
+    noteCount.current = count;
+    const { user } = panel({ status: 'todo' });
+
+    await user.click(screen.getByText('details'));
+    await user.click(screen.getByRole('button', { name: 'delete this task' }));
+
+    expect(await screen.findByText(warning)).toBeInTheDocument();
   });
 
   it('offers the next step and moves the task there', async () => {

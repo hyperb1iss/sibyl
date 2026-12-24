@@ -182,19 +182,20 @@ A source is a documentation site that Sibyl crawls, so that search can quote it.
 }
 ```
 
-| `data` for `crawl`    | Default       | Description                                        |
-| --------------------- | ------------- | -------------------------------------------------- |
-| `url`                 | Required      | Where to start                                     |
-| `depth`               | 2             | Links to follow from there, 1 to 5                 |
-| `max_pages`           | 50            | Up to 500                                          |
-| `patterns`            | -             | Follow only pages that match at least one of these |
-| `exclude`             | -             | Skip pages that match any of these                 |
-| `name`, `description` | From the site | How the source is listed                           |
-| `generate_embeddings` | true          | Make the pages searchable by meaning               |
+| `data` for `crawl`    | Default                        | Description                                        |
+| --------------------- | ------------------------------ | -------------------------------------------------- |
+| `url`                 | Required                       | Where to start                                     |
+| `depth`               | 2, or the depth the source has | Links to follow from there, 1 to 5                 |
+| `max_pages`           | 50                             | Up to 500                                          |
+| `patterns`            | -                              | Follow only pages that match at least one of these |
+| `exclude`             | -                              | Skip pages that match any of these                 |
+| `name`, `description` | From the site                  | How the source is listed                           |
+| `generate_embeddings` | true                           | Make the pages searchable by meaning               |
 
 A pattern that starts with `/` is compared with the path of a page, and any other with its whole
-address. If the URL is already a source, it is crawled again and keeps the patterns from the first
-time. The result has `source_id`, `status: "queued"`, `job_id`, and `created` in `data`.
+address. If the URL is already a source, it is crawled again and keeps the patterns and the depth
+from the first time. A `depth` you give then counts for this crawl only. The result has `source_id`,
+`status: "queued"`, `job_id`, and `created` in `data`.
 
 `link_graph` takes `max_chunks` (default 1000), the number of passages to process in this call, and
 `create_new_entities` (default false), which also creates entities for things the graph does not

@@ -204,6 +204,14 @@ class GraphReadValidation:
             lambda: resolver(organization_id, principal_id),
         )
 
+    def resolved_authorities(self) -> dict[str, SourceReadAuthority | None]:
+        """What each author this pass asked about may read, None where that failed."""
+        return {
+            key[2]: None if task.exception() is not None else task.result()
+            for key, task in self._inputs.items()
+            if isinstance(key, tuple) and key[0] == "authority"
+        }
+
     async def source_snapshot(self, source: SourceIdentity, authority: SourceReadAuthority):
         from sibyl_core.services.observed_sources import load_authorized_source_snapshot
         from sibyl_core.services.source_state_store import RawSourceSnapshot

@@ -21,11 +21,11 @@ import {
 } from '@/components/ui/icons';
 import { Markdown } from '@/components/ui/markdown';
 import type { Entity } from '@/lib/api/graph';
-import type { TaskStatus } from '@/lib/api/work-items';
+import { TASK_NOTES_LIMIT, type TaskStatus } from '@/lib/api/work-items';
 import { entityHref } from '@/lib/constants/entities';
 import { TASK_STATUSES } from '@/lib/constants/tasks';
 import { useDeleteEntity, useUpdateEntity } from '@/lib/hooks/graph';
-import { useProjects, useTaskUpdateStatus } from '@/lib/hooks/work-items';
+import { useProjects, useTaskNotes, useTaskUpdateStatus } from '@/lib/hooks/work-items';
 import { memoryText } from '@/lib/memory-text';
 import { TaskBlocker } from './task-blocker';
 import { TaskEdit } from './task-edit';
@@ -43,6 +43,7 @@ export function TaskDetailPanel({ task }: { task: Entity }) {
   const updateEntity = useUpdateEntity();
   const deleteEntity = useDeleteEntity();
   const { data: projectsData } = useProjects();
+  const { data: notes } = useTaskNotes(task.id);
 
   const text = (key: string) => {
     const value = task.metadata[key];
@@ -217,6 +218,7 @@ export function TaskDetailPanel({ task }: { task: Entity }) {
           <TaskFacts
             task={task}
             projects={projects}
+            noteCount={notes && notes.count < TASK_NOTES_LIMIT ? notes.count : undefined}
             isDeleting={deleteEntity.isPending}
             onSave={save}
             onDelete={() => void handleDelete()}

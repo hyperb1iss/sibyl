@@ -162,12 +162,11 @@ export const sourcesApi = {
     }),
 
   // Trigger a crawl for a source
-  crawl: (id: string, options?: { maxPages?: number; maxDepth?: number }) =>
+  crawl: (id: string) =>
     fetchApi<{ source_id: string; status: string; message: string }>(`/sources/${id}/ingest`, {
       method: 'POST',
       body: JSON.stringify({
-        max_pages: options?.maxPages ?? 50,
-        max_depth: options?.maxDepth ?? 3,
+        max_pages: 50,
         generate_embeddings: true,
       }),
     }),
