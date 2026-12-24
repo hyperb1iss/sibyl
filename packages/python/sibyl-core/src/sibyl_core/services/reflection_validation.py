@@ -11,6 +11,7 @@ from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind, 
 from sibyl_core.models.reflection import ReflectionCandidate, claim_records_from_metadata
 from sibyl_core.services.content_models import (
     RawMemory,
+    raw_memory_capture_sidecar,
     raw_memory_currently_recallable,
     raw_memory_from_record,
 )
@@ -281,6 +282,9 @@ async def prepare_stored_reflection(
         if not isinstance(source, RawSourceSnapshot) or not source.observation.same_evidence(
             observation
         ):
+            raise SourceUnavailableError()
+        # Without a read this evidence is on its way to a model or a new memory.
+        if read is None and raw_memory_capture_sidecar(source.memory):
             raise SourceUnavailableError()
         if read is not None:
             await read._publication_source(source.observation.source)
