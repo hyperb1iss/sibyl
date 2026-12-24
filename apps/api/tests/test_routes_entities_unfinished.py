@@ -407,7 +407,7 @@ async def test_a_saved_update_goes_on_when_its_claim_cannot_be_noted(
     task = await _task(world, "task_1")
     await _task(world, "task_2")
     monkeypatch.setattr(
-        task_routes, "record_idempotent_progress", AsyncMock(side_effect=ConnectionError("down"))
+        idempotency, "record_idempotent_progress", AsyncMock(side_effect=ConnectionError("down"))
     )
     async with client_for(world, world.ada) as client:
         saved = await client.patch(
@@ -440,7 +440,7 @@ async def _managed(
     """The answers to one keyed ``manage`` call on ``task_1``, sent three times."""
     ctx = McpContext(org_id=world.id, user_id=world.ada, scopes=["mcp"])
     monkeypatch.setattr(mcp_context, "require_context", AsyncMock(return_value=ctx))
-    keyed = {**data, "idempotency_key": uuid4().hex}
+    keyed = {"idempotency_key": uuid4().hex, **data}
     return [
         await _manage_mcp_action(action=action, entity_id="task_1", data=keyed) for _ in range(3)
     ]
@@ -484,3 +484,29 @@ async def test_a_managed_note_that_breaks_off_is_finished_by_its_retry(
     [note] = await _stored(world, EntityType.NOTE)
     assert note.id == added["entity_id"] == replayed["entity_id"]
     assert "task_1" in await _targets(world, note.id)
+
+
+async def test_a_guarded_managed_completion_that_breaks_off_captures_its_learnings(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = await _task(world, "task_1")
+    captured = AsyncMock(return_value="job_1")
+    monkeypatch.setattr(
+        "sibyl.jobs.queue.enqueue_create_learning_episode",
+        _first_fails(ConnectionError("queue is down"), captured),
+    )
+    monkeypatch.setattr("sibyl.jobs.queue.enqueue_create_learning_procedure", captured)
+    keyed = {
+        "learnings": "The queue was full.",
+        "expected_revision": task.revision,
+        "idempotency_key": uuid4().hex,
+    }
+
+    with pytest.raises(ConnectionError):
+        await _managed(world, monkeypatch, "complete_task", **keyed)
+    finished = (await _managed(world, monkeypatch, "complete_task", **keyed))[0]
+
+    assert (finished["success"], finished["data"]["status"]) == (True, "done")
+    assert finished["data"]["revision"] == task.revision + 1
+    # The episode and the procedure, once each.
+    assert captured.await_count == 2

@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.errors import entity_locked, revision_conflict
@@ -19,6 +19,7 @@ from sibyl.api.event_types import WSEvent
 from sibyl.api.idempotency import (
     idempotent_progress,
     mutation_receipt,
+    note_saved_progress,
     record_idempotent_progress,
     replay_idempotent_response,
     save_idempotent_response,
@@ -54,6 +55,7 @@ from sibyl.services.work_item_workflow import (
     WorkItemTransition,
     epic_refusal,
     status_edit_completion,
+    transition_once,
     transition_work_item,
 )
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole, ProjectRole
@@ -392,18 +394,6 @@ async def _planned_write(
     return plan, False
 
 
-async def _note_saved(http_request: Request, progress: dict[str, object]) -> None:
-    """Keep with the claim what this run has saved, so a retry goes on from there.
-
-    The write stands whether or not the note does, so a claim that cannot be
-    updated is logged and the run goes on.
-    """
-    try:
-        await record_idempotent_progress(http_request, progress)
-    except Exception as exc:
-        log.warning("task_progress_not_noted", noted=sorted(progress), error=str(exc))
-
-
 async def _create_or_resume(entity_manager: Any, entity: Any, *, interrupted: bool) -> Any:
     """Write a new row, unless the interrupted run before this one already did.
 
@@ -594,24 +584,6 @@ def _task_principal_id(auth: AuthContext) -> str:
     )
 
 
-_TRANSITION = TypeAdapter(WorkItemTransition)
-
-
-async def _transition_once(
-    http_request: Request, group_id: str, task_id: str, action: WorkItemAction, **kwargs: Any
-) -> WorkItemTransition:
-    """Run a transition, or return the one an interrupted run of this request made.
-
-    Running it again would meet the revision the first run made, and refuse
-    the caller's own write as somebody else's.
-    """
-    if made := idempotent_progress(http_request).get("transition"):
-        return _TRANSITION.validate_python(made)
-    result = await transition_work_item(group_id, task_id, action, **kwargs)
-    await _note_saved(http_request, {"transition": _TRANSITION.dump_python(result, mode="json")})
-    return result
-
-
 async def _task_transition_response(
     *,
     task_id: str,
@@ -642,8 +614,9 @@ async def _task_transition_response(
     if replayed is not None:
         return replayed
 
-    result = await _transition_once(
+    result = await transition_once(
         http_request,
+        transition_work_item,
         str(org.id),
         task_id,
         workflow_action,
@@ -861,8 +834,9 @@ async def complete_task(
     }
     if request and request.expected_revision is not None:
         transition_kwargs["expected_revision"] = request.expected_revision
-    result = await _transition_once(
+    result = await transition_once(
         http_request,
+        transition_work_item,
         group_id,
         task_id,
         WorkItemAction.COMPLETE_TASK,
@@ -1106,7 +1080,7 @@ async def update_task(
                 runtime, task_id, request, update_data, project_id=project_id
             )
             updated_revision = getattr(updated, "revision", 1)
-            await _note_saved(http_request, {"revision": updated_revision})
+            await note_saved_progress(http_request, {"revision": updated_revision})
         else:
             # An interrupted run of this request saved the row. The revision it
             # made would refuse the same write now.

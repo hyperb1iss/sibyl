@@ -192,10 +192,22 @@ async def record_idempotent_progress(request: object, progress: dict[str, object
         return
     noted = replace(claim, response_body=dict(progress))
     await content_runtime.complete_api_idempotency_record(None, record=noted)
-    _store_request_claim(request, noted)
+    store_request_claim(request, noted)
 
 
-def _store_request_claim(request: object, claim: ApiIdempotencyRecord) -> None:
+async def note_saved_progress(request: object, progress: dict[str, object]) -> None:
+    """Keep with the claim what this run has saved, so a retry goes on from there.
+
+    The write stands whether or not the note does, so a claim that cannot be
+    updated is logged and the run goes on.
+    """
+    try:
+        await record_idempotent_progress(request, progress)
+    except Exception as exc:
+        log.warning("idempotent_progress_not_noted", noted=sorted(progress), error=str(exc))
+
+
+def store_request_claim(request: object, claim: ApiIdempotencyRecord) -> None:
     state = getattr(request, "state", request)
     setattr(state, _REQUEST_CLAIM_ATTRIBUTE, claim)
 
@@ -342,7 +354,7 @@ async def replay_idempotent_response[ResponseModelT: BaseModel](
         content_session=content_session,
     )
     if claimed:
-        _store_request_claim(request, record)
+        store_request_claim(request, record)
         return None
     if record.request_hash != request_hash:
         raise HTTPException(
@@ -373,7 +385,7 @@ async def replay_idempotent_response[ResponseModelT: BaseModel](
             path=path,
             organization_id=str(organization_id),
         )
-        _store_request_claim(request, record)
+        store_request_claim(request, record)
         return None
     response = response_model.model_validate(record.response_body)
     receipt = getattr(response, "mutation_receipt", None)

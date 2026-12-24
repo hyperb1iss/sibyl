@@ -14,14 +14,17 @@ imports this module.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
 import structlog
+from pydantic import TypeAdapter
 
 from sibyl.api.event_types import WSEvent
+from sibyl.api.idempotency import idempotent_progress, note_saved_progress
 from sibyl.api.websocket import broadcast_event
 from sibyl.locks import entity_lock
 from sibyl.persistence.auth_runtime import get_member_handle
@@ -97,6 +100,9 @@ class WorkItemTransition:
         """Status plus transition fields, the shape route responses expose."""
         revision = {"revision": self.revision} if self.revision is not None else {}
         return {"status": self.status, **revision, **self.fields}
+
+
+_TRANSITION = TypeAdapter(WorkItemTransition)
 
 
 def epic_refusal(epic: Any, epic_id: str, project_id: str | None) -> str | None:
@@ -314,6 +320,21 @@ async def _touch_project_activity(group_id: str, entity: Any) -> None:
             entity_id=getattr(entity, "id", None),
             error=str(exc),
         )
+
+
+async def transition_once(
+    request: object, run: Callable[..., Awaitable[WorkItemTransition]], *args: Any, **kwargs: Any
+) -> WorkItemTransition:
+    """Run a transition, or return the one an interrupted run of ``request`` made.
+
+    Running it again would meet the revision the first run made, and refuse
+    the caller's own write as somebody else's.
+    """
+    if made := idempotent_progress(request).get("transition"):
+        return _TRANSITION.validate_python(made)
+    result = await run(*args, **kwargs)
+    await note_saved_progress(request, {"transition": _TRANSITION.dump_python(result, mode="json")})
+    return result
 
 
 async def transition_work_item(

@@ -1225,8 +1225,8 @@ async def test_manage_mcp_complete_task_routes_through_workflow_service(monkeypa
     # Deprecation pointer is preserved for MCP clients.
     assert result["data"]["deprecation"]["use_instead"] == "POST /tasks/{id}/complete"
 
-    assert save_idempotency.await_count == 1
-    saved_record = save_idempotency.await_args.kwargs["record"]
+    noted, saved_record = [call.kwargs["record"] for call in save_idempotency.await_args_list]
+    assert noted.response_body["transition"]["revision"] == 2
     transition.reset_mock()
 
     with (

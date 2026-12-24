@@ -1,6 +1,7 @@
 """Knowledge graph management MCP tools."""
 
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from sibyl.api.idempotency import (
     idempotency_record_pending,
     idempotency_request_hash,
     reserve_idempotency_record,
+    store_request_claim,
 )
 from sibyl.auth.authorization import ProjectAuthorizationError
 from sibyl.mcp_tools import serialization
@@ -247,6 +249,7 @@ async def _manage_workflow_transition(
     entity_id: str | None,
     data: dict[str, Any],
     policy_decision: MemoryPolicyDecision | None,
+    request: object = None,
 ) -> dict[str, Any]:
     """Run an MCP task/epic transition through the shared workflow service.
 
@@ -255,7 +258,11 @@ async def _manage_workflow_transition(
     MCP clients see no change, including the deprecation pointer.
     """
     from sibyl.locks import LockAcquisitionError
-    from sibyl.services.work_item_workflow import EPIC_TRANSITIONS, transition_work_item
+    from sibyl.services.work_item_workflow import (
+        EPIC_TRANSITIONS,
+        transition_once,
+        transition_work_item,
+    )
     from sibyl_core.errors import InvalidTransitionError, RevisionConflictError
     from sibyl_core.tools.manage import _deprecation_notice
 
@@ -319,7 +326,9 @@ async def _manage_workflow_transition(
         }
         if expected_revision is not None:
             transition_kwargs["expected_revision"] = expected_revision
-        result = await transition_work_item(
+        result = await transition_once(
+            request,
+            transition_work_item,
             ctx.org_id,
             entity_id,
             work_item_action,
@@ -657,6 +666,9 @@ async def _manage_mcp_action(
         else:
             idempotency_claim = record
 
+    request = SimpleNamespace()
+    if idempotency_claim is not None:
+        store_request_claim(request, idempotency_claim)
     full_data = request_data
     full_data["organization_id"] = ctx.org_id
     if ctx.user_id:
@@ -675,6 +687,7 @@ async def _manage_mcp_action(
             entity_id=entity_id,
             data=full_data,
             policy_decision=policy_decision,
+            request=request,
         )
     elif normalized_action == "correct_memory":
         payload = await _manage_memory_correction(
