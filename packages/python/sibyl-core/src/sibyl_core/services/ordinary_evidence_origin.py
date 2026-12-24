@@ -31,7 +31,7 @@ async def made_from(
 ) -> bool:
     """Whether a stored draft was made from these sources as they are now.
 
-    The second look is for drafts that 1.7.0 or earlier made and that still
+    The second look is for drafts that 1.7.1 or earlier made and that still
     wait for review: their digest covers recall counts too. Once none waits,
     the first comparison is all this needs.
     """

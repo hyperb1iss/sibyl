@@ -236,7 +236,7 @@ async def test_ordinary_correction_progress_and_removed_marker_keep_protected_ro
     )
 
 
-# What release 1.7.0 hashed, as it shipped but for the name `$parent`, which
+# What 1.7.0 and 1.7.1 hashed, as 1.7.0 shipped it but for the name `$parent`, which
 # SurrealDB 4 reserves.
 COHORT_SNAPSHOT_1_7 = """
 LET $captures=(SELECT * OMIT embedding, retrieval_count, citation_count, misled_count, last_recalled_at, last_used_at, metadata.embedding_metadata FROM raw_captures WHERE organization_id=$org AND uuid IN $source_ids ORDER BY uuid);
