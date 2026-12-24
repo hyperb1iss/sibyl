@@ -198,129 +198,35 @@ def test_the_ledger_is_keyed_by_the_target_org(
 def test_receipts_for_another_org_do_not_suppress_this_org(
     ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _target(monkeypatch, PERSONAL)
+    assert _run("--allow-personal-org").exit_code == 0
+    client = _target(monkeypatch, TEAM)
+
+    result = _run()
+
+    assert result.exit_code == 0, result.stdout
+    assert client.remember_raw_memory.await_count == len(ROWS)
+
+
+def test_a_ledger_that_names_no_writer_is_not_read(
+    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ledger_dir.mkdir(parents=True)
-    other = {
-        "source_org": SOURCE_ORG,
-        "target_context": "team",
-        "target_org_id": PERSONAL["id"],
-        "target_project_id": PROJECT,
-    }
-    (ledger_dir / f"{SOURCE_ORG}--team--{PERSONAL['id']}--{PROJECT}.json").write_text(
-        json.dumps({"route": other, "receipts": {row["uuid"]: "x" for row in ROWS}}),
+    route = {"source_org": SOURCE_ORG, "target_context": "team", "target_project_id": PROJECT}
+    unread = ledger_dir / f"{SOURCE_ORG}--team--{PROJECT}.json"
+    unread.write_text(
+        json.dumps({"route": route, "receipts": {row["uuid"]: "x" for row in ROWS}}),
         encoding="utf-8",
     )
+    before = unread.read_bytes()
     client = _target(monkeypatch, TEAM)
 
     result = _run()
 
     assert result.exit_code == 0, result.stdout
     assert client.remember_raw_memory.await_count == len(ROWS)
-
-
-def test_a_legacy_ledger_is_adopted_when_its_receipts_are_in_this_org(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    legacy = _legacy_ledger(ledger_dir, {row["uuid"]: f"t-{row['uuid']}" for row in ROWS[:2]})
-    client = _target(monkeypatch, TEAM)
-
-    result = _run()
-
-    assert result.exit_code == 0, result.stdout
-    assert "Adopted 2 of 2 receipts" in result.stdout
-    assert "Migrated 1 raw memories (2 already in ledger)" in result.stdout
-    assert client.remember_raw_memory.await_count == 1
-    # Kept for a later run into whichever org its other receipts belong to.
-    assert legacy.exists()
-
-
-def test_every_legacy_receipt_is_checked_and_only_confirmed_ones_adopted(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A context that switched orgs between runs leaves one ledger holding both
-    # orgs' receipts; a sample of the first few would vouch for all of them.
-    receipts = {
-        "src-0": "in-this-org-0",
-        "src-1": "in-this-org-1",
-        "src-extra": "in-this-org-2",
-        "src-2": "in-another-org",
-    }
-    _legacy_ledger(ledger_dir, receipts)
-    client = _target(monkeypatch, TEAM)
-
-    async def _blame(target_id: str) -> dict[str, Any]:
-        if target_id == "in-another-org":
-            raise SibylClientError("API error: not found", status_code=404)
-        return {
-            "source": {
-                "id": target_id,
-                "principal_id": "alice",
-                "organization_id": TEAM["id"],
-                "scope_key": PROJECT,
-            }
-        }
-
-    client.memory_blame = AsyncMock(side_effect=_blame)
-
-    result = _run()
-
-    assert result.exit_code == 0, result.stdout
-    assert client.memory_blame.await_count == len(receipts)
-    assert "Adopted 3 of 4 receipts" in result.stdout
-    assert "1 are not in this org and will be replayed" in result.stdout
-    assert client.remember_raw_memory.await_count == 1
-    ledger = next(path for path in ledger_dir.glob("*.json") if len(path.stem) == 64)
-    data = json.loads(ledger.read_text(encoding="utf-8"))
-    assert data["receipts"]["src-2"] == "target-0"
-    assert "in-another-org" not in data["receipts"].values()
-
-
-def test_receipts_from_another_org_are_replayed_not_adopted(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    legacy = _legacy_ledger(ledger_dir, {row["uuid"]: f"t-{row['uuid']}" for row in ROWS})
-    client = _target(monkeypatch, TEAM)
-    client.memory_blame = AsyncMock(
-        side_effect=SibylClientError("API error: not found", status_code=404)
-    )
-
-    result = _run()
-
-    assert result.exit_code == 0, result.stdout
-    assert "Adopted 0 of 3 receipts" in result.stdout
-    assert client.remember_raw_memory.await_count == len(ROWS)
-    assert legacy.exists()
-
-
-def test_an_unverifiable_receipt_stops_the_run(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _legacy_ledger(ledger_dir, {ROWS[0]["uuid"]: "t-0"})
-    client = _target(monkeypatch, TEAM)
-    client.memory_blame = AsyncMock(
-        side_effect=SibylClientError("API error: forbidden", status_code=403)
-    )
-
-    result = _run()
-
-    assert result.exit_code == 1
-    assert "could not check receipt t-0" in result.output
-    client.remember_raw_memory.assert_not_awaited()
-
-
-def test_a_dry_run_reports_adoption_without_touching_the_ledgers(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    legacy = _legacy_ledger(ledger_dir, {ROWS[0]["uuid"]: "t-0"})
-    before = sorted(p.name for p in ledger_dir.iterdir())
-    _target(monkeypatch, TEAM)
-
-    result = _run("--dry-run")
-
-    assert result.exit_code == 0, result.stdout
-    assert "Would adopt 1 of 1 receipts" in result.stdout
-    assert "Would migrate 2 raw memories (1 already in ledger)" in result.stdout
-    assert sorted(p.name for p in ledger_dir.iterdir()) == before
-    assert legacy.exists()
+    client.memory_blame.assert_not_awaited()
+    assert unread.read_bytes() == before
 
 
 ALICE = "11111111-1111-4111-8111-111111111111"
@@ -430,25 +336,6 @@ async def test_bound_routes_separate_actor_server_and_source() -> None:
         await migrate._bind_route(
             client, base, source_url="ws://localhost:8000/rpc", source_project="project_a"
         )
-
-
-def test_legacy_receipts_owned_by_another_member_do_not_suppress_writes(
-    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _legacy_ledger(ledger_dir, {ROWS[0]["uuid"]: "foreign"})
-    client = _target(monkeypatch, TEAM)
-    client.memory_blame = AsyncMock(
-        return_value={
-            "source": {
-                "principal_id": "bob",
-                "organization_id": TEAM["id"],
-                "scope_key": PROJECT,
-            }
-        }
-    )
-    result = _run()
-    assert result.exit_code == 0, result.stdout
-    assert client.remember_raw_memory.await_count == len(ROWS)
 
 
 def test_raw_retry_reuses_operation_key_after_lost_acknowledgment(

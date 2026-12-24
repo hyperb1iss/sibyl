@@ -50,12 +50,6 @@ _MAX_TITLE = 300
 _MAX_CONTENT = 500000
 
 
-_ROUTE_KEYS = ("source_org", "target_context", "target_org_id", "target_project_id")
-# Ledgers written before the route carried the target org. Their receipts may
-# belong to any org the context was signed in to at the time.
-_LEGACY_ROUTE_KEYS = ("source_org", "target_context", "target_project_id")
-
-
 def _route_fingerprint(route: dict[str, str]) -> str:
     return hashlib.sha256(json.dumps(route, sort_keys=True).encode()).hexdigest()
 
@@ -103,11 +97,8 @@ async def _bind_route(
     }
 
 
-def _ledger_path(route: dict[str, str], keys: tuple[str, ...] = _ROUTE_KEYS) -> Path:
-    if keys == _ROUTE_KEYS and "target_user_id" in route:
-        return _LEDGER_DIR / f"{_route_fingerprint(route)}.json"
-    safe = "--".join(route[k] for k in keys).replace("/", "_")
-    return _LEDGER_DIR / f"{safe}.json"
+def _ledger_path(route: dict[str, str]) -> Path:
+    return _LEDGER_DIR / f"{_route_fingerprint(route)}.json"
 
 
 def _load_ledger(path: Path, route: dict[str, str]) -> dict[str, str]:
@@ -215,68 +206,6 @@ def _save_raw_revisions(
     _save_migration_ledger(
         _raw_revisions_path(ledger_file), {"route": route, "revisions": revisions}
     )
-
-
-async def _adopt_legacy_ledger(
-    client: Any,
-    path: Path,
-    route: dict[str, str],
-    target_org: dict[str, Any],
-    *,
-    persist: bool,
-) -> dict[str, str]:
-    """Carry forward the receipts of an org-less ledger that this org can see.
-
-    Skipping a source memory because a receipt says it was sent is only safe
-    when that receipt names a memory in this org. An org-less ledger can mix
-    destinations (a context switched orgs between runs, and project ids repeat
-    across orgs), so every receipt is checked and only the confirmed ones are
-    adopted; the rest are replayed here. The legacy file stays in place for a
-    later run into the org its other receipts belong to.
-
-    The check reads the memory's history through the member-readable blame
-    route, so any teammate who can migrate can also resume.
-    """
-    legacy_route = {k: route[k] for k in _ROUTE_KEYS}
-    legacy_path = _ledger_path(legacy_route)
-    if not legacy_path.exists():
-        legacy_route = {k: route[k] for k in _LEGACY_ROUTE_KEYS}
-        legacy_path = _ledger_path(route, _LEGACY_ROUTE_KEYS)
-    if path.exists() or not legacy_path.exists():
-        return {}
-    receipts = _load_ledger(legacy_path, legacy_route)
-    if not receipts:
-        return {}
-    adopted: dict[str, str] = {}
-    for source_id, target_id in receipts.items():
-        try:
-            response = await client.memory_blame(str(target_id))
-        except SibylClientError as exc:
-            if exc.status_code == 404:
-                continue
-            raise RuntimeError(
-                f"could not check receipt {target_id} from {legacy_path.name} "
-                f"against the target ({exc}); fix access or move the file aside"
-            ) from exc
-        source = response.get("source") or {}
-        if "target_user_id" in route and (
-            source.get("principal_id") != route["target_user_id"]
-            or source.get("organization_id") != route["target_org_id"]
-            or source.get("scope_key") != route["target_project_id"]
-        ):
-            continue
-        adopted[source_id] = target_id
-    org_label = f"{target_org['name']} ({target_org['slug']})"
-    elsewhere = len(receipts) - len(adopted)
-    verb = "Adopted" if persist else "Would adopt"
-    info(
-        f"{verb} {len(adopted)} of {len(receipts)} receipts from {legacy_path.name} "
-        f"for {org_label}"
-        + (f"; {elsewhere} are not in this org and will be replayed" if elsewhere else "")
-    )
-    if persist and adopted:
-        _save_ledger(path, route, adopted)
-    return adopted
 
 
 async def _resolve_target_org(client: Any) -> dict[str, Any]:
@@ -1391,17 +1320,8 @@ def to_team(
             require_graph=graph,
             require_undo=undo,
         )
-        unbound_route = {key: route[key] for key in _ROUTE_KEYS}
-        if graph and _graph_ledger_path(unbound_route).exists():
-            raise RuntimeError(
-                "an older graph migration ledger has no verified server or author identity; "
-                "its target rows must be verified before resuming"
-            )
         ledger_file = _ledger_path(route)
-        ledger = await _adopt_legacy_ledger(
-            target, ledger_file, route, target_org, persist=not dry_run
-        )
-        ledger = ledger or _load_ledger(ledger_file, route)
+        ledger = _load_ledger(ledger_file, route)
         raw_revisions = _load_raw_revisions(ledger_file, route)
         raw_intents = _load_raw_intents(ledger_file, route)
 
