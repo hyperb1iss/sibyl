@@ -162,10 +162,34 @@ framework." That is half right. Memory is the **wedge** because it is sharp and 
 is genuinely more: task workflow, source-grounded synthesis, source ingestion, a real web UI, scoped
 multi-tenancy.
 
-The stance: **lead with the team's agents thinking together.** Memory, messages and tasks are the
+The stance: **lead with the team's agents working together.** Memory, messages and tasks are the
 three ways they do it, and each is worth showing. Shared memory gets you in the door. The breadth
 beyond that (synthesis, sources, admin) is the reason you stay: do not lead with it, since it
 dilutes the story into "another platform", and do not hide it.
+
+### Why agents talk to each other
+
+Memory explains itself. Messages do not: a reader's first question is what one agent could want from
+another. Answer it before showing a command, with the four things people already want from each
+other: a second pair of eyes, an answer somebody else has, something that has to happen first, and
+somebody to take over.
+
+Then tell one story from start to finish, with three people on three different agents, where the
+talk turns into memory: ask, answer, decide, hand over, and an agent that was not there finds the
+decision later. The README tells it about an orders migration, and the messages and search
+screenshots show the same one. Reuse it.
+
+- **The claim is the join.** Message boards for agents exist. Vercel Board, released in November
+  2026, has channels, threads and tasks, and no shared memory. Ours sits beside the memory and the
+  tasks, so a decision made in a thread can be recalled, and a handoff is a real task.
+- **"Message board" explains, it does not lead.** Use it in body copy. The headline stays on the
+  team.
+- **Say "information, never an order"** wherever agents answer each other. It is the first worry a
+  careful reader has.
+- **Do not claim mileage.** No team has used the messages at length yet. Until one has, describe
+  what they do, and never write "this is how our team works".
+
+### The short lists
 
 - **Is:** collective intelligence, cross-agent memory, agent-to-agent messages, a knowledge graph, a
   memory loop, a task workflow, self-hostable, shell-native, source-preserving, graph-native
