@@ -317,8 +317,8 @@ Keep, at least:
 The server backs up every organization each night at 02:00 UTC and keeps the archives for 30 days,
 without any setup. Three settings change that for the whole server: `SIBYL_BACKUP_SCHEDULE` (a cron
 expression), `SIBYL_BACKUP_RETENTION_DAYS`, and `SIBYL_BACKUP_ENABLED`. An organization's owner or
-admin can opt out under **Settings**, **Backups**, with **Auto Backup**. The schedule and retention
-chosen on that page do not change what the server does.
+admin can opt out under **Settings**, **Backups**, with **back up automatically**. The page shows the
+server's schedule and retention, and only the server's settings change them.
 
 The archives go to one place that every API and worker process shares: an S3 prefix or a directory.
 In the Helm chart they share the validation receipts volume until you give them

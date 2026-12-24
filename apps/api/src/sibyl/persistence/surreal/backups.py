@@ -108,8 +108,6 @@ def _backup_settings_from_record(record: dict[str, object]) -> BackupSettingsRec
             field_name="backup_settings.organization_id",
         ),
         enabled=_coerce_bool(record.get("enabled"), default=True),
-        schedule=_coerce_str(record.get("schedule"), default="0 2 * * *"),
-        retention_days=_coerce_int(record.get("retention_days"), default=30),
         include_database_dump=options.include_database_dump,
         include_graph=options.include_graph,
         last_backup_at=_coerce_datetime(record.get("last_backup_at")),
@@ -130,8 +128,6 @@ def _backup_settings_record(settings: BackupSettingsRecord) -> dict[str, object]
         "uuid": str(settings.id),
         "organization_id": str(settings.organization_id),
         "enabled": settings.enabled,
-        "schedule": settings.schedule,
-        "retention_days": settings.retention_days,
         "include_database_dump": options.include_database_dump,
         "include_graph": options.include_graph,
         "last_backup_at": settings.last_backup_at,
@@ -221,8 +217,11 @@ async def _save_backup_settings(settings: BackupSettingsRecord) -> BackupSetting
         settings.id = existing.id
         settings.created_at = existing.created_at
     settings.updated_at = _utcnow()
+    # MERGE, because the table still requires the schedule and retention_days
+    # columns: CONTENT would drop them from an existing row, and their
+    # defaults fill a new row only.
     rows = await _execute_query(
-        "UPSERT backup_settings CONTENT $record WHERE uuid = $uuid;",
+        "UPSERT backup_settings MERGE $record WHERE uuid = $uuid;",
         uuid=str(settings.id),
         record=_backup_settings_record(settings),
     )
@@ -292,18 +291,12 @@ async def update_backup_settings(
     org_id: UUID,
     *,
     enabled: bool | None = None,
-    schedule: str | None = None,
-    retention_days: int | None = None,
     include_database_dump: bool | None = None,
     include_graph: bool | None = None,
 ) -> BackupSettingsRecord:
     settings = await get_backup_settings(org_id)
     if enabled is not None:
         settings.enabled = enabled
-    if schedule is not None:
-        settings.schedule = schedule
-    if retention_days is not None:
-        settings.retention_days = retention_days
     if include_database_dump is not None:
         settings.include_database_dump = _effective_include_database_dump(include_database_dump)
     if include_graph is not None:
@@ -367,13 +360,6 @@ async def get_backup(org_id: UUID, backup_id: str) -> BackupRecord:
     if not rows:
         raise HTTPException(status_code=404, detail=f"Backup not found: {backup_id}")
     return _backup_from_record(rows[0])
-
-
-async def get_backup_retention(org_id: UUID, requested_retention: int | None) -> int:
-    if requested_retention is not None:
-        return requested_retention
-    settings = await get_backup_settings(org_id)
-    return settings.retention_days
 
 
 async def delete_backup_record(org_id: UUID, backup_id: str) -> BackupRecord:
