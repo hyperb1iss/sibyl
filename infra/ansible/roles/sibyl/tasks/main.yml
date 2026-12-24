@@ -205,6 +205,22 @@
     - sibyl_backend_mounts.rc != 0
     - "'No such container' not in sibyl_backend_mounts.stderr"
 
+- name: Look up the version the backend runs before the upgrade
+  ansible.builtin.command:
+    argv:
+      - docker
+      - container
+      - inspect
+      - --format
+      - "{% raw %}{{.Config.Image}}{% endraw %}"
+      - sibyl-backend
+  register: sibyl_previous_image
+  changed_when: false
+  check_mode: false
+  failed_when:
+    - sibyl_previous_image.rc != 0
+    - "'No such container' not in sibyl_previous_image.stderr"
+
 - name: Decide whether the backend state needs carrying over
   ansible.builtin.set_fact:
     sibyl_carry_state: >-
@@ -321,3 +337,72 @@
     name: sibyl
     state: started
     enabled: true
+
+# A unit that is waiting to try again counts as started, so ask Docker.
+- name: Wait until the API and the web app are healthy on this version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - container
+      - inspect
+      - --format
+      - "{% raw %}{{.Config.Image}} {{.State.Health.Status}}{% endraw %}"
+      - sibyl-backend
+      - sibyl-frontend
+  register: sibyl_running
+  changed_when: false
+  until: sibyl_running.stdout_lines == sibyl_wanted
+  retries: 20
+  delay: 15
+  when: not ansible_check_mode
+  vars:
+    sibyl_wanted:
+      - ghcr.io/hyperb1iss/sibyl-api:{{ sibyl_version }} healthy
+      - ghcr.io/hyperb1iss/sibyl-web:{{ sibyl_version }} healthy
+
+# ─── Old images ────────────────────────────────────────────────────────────────
+# Every upgrade leaves the images of the version before it. Keep that one, to
+# go back to, and the running one. Without an upgrade in this run the role
+# cannot tell which version came before, so it removes nothing.
+- name: Remove the images of older Sibyl versions
+  when:
+    - not ansible_check_mode
+    - sibyl_previous_image.stdout is match('^ghcr[.]io/hyperb1iss/sibyl-api:[A-Za-z0-9_]')
+    - sibyl_kept_versions[0] != sibyl_kept_versions[1]
+  vars:
+    sibyl_kept_versions: >-
+      {{ [sibyl_version | string, sibyl_previous_image.stdout | regex_replace('^[^:]*:', '')]
+         | map('regex_replace', '@.*$', '') | list }}
+    sibyl_kept_images: >-
+      {{ ['ghcr.io/hyperb1iss/sibyl-api:', 'ghcr.io/hyperb1iss/sibyl-web:']
+         | product(sibyl_kept_versions) | map('join') | list }}
+  block:
+    - name: List the Sibyl images on the server
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - ls
+          - --filter
+          - reference=ghcr.io/hyperb1iss/sibyl-api
+          - --filter
+          - reference=ghcr.io/hyperb1iss/sibyl-web
+          - --format
+          - "{% raw %}{{.Repository}}:{{.Tag}}{% endraw %}"
+      register: sibyl_images
+      changed_when: false
+
+    # One tag at a time and never forced: Docker then refuses, with a
+    # conflict, to remove an image that any container still uses.
+    - name: Remove each image that is neither running nor the one before
+      ansible.builtin.command:
+        argv: [docker, image, rm, --no-prune, "{{ item }}"]
+      loop: >-
+        {{ sibyl_images.stdout_lines
+           | select('match', '^ghcr[.]io/hyperb1iss/sibyl-(api|web):[A-Za-z0-9_][A-Za-z0-9_.-]*$')
+           | difference(sibyl_kept_images) }}
+      register: sibyl_image_removed
+      changed_when: sibyl_image_removed.rc == 0
+      failed_when:
+        - sibyl_image_removed.rc != 0
+        - "'conflict' not in sibyl_image_removed.stderr"

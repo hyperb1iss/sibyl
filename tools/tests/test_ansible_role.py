@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import configparser
+import itertools
 import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
+from jinja2 import StrictUndefined
+from jinja2.nativetypes import NativeEnvironment
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROLE = REPO_ROOT / "infra/ansible/roles/sibyl"
@@ -122,3 +126,106 @@ def test_caddy_build_is_pinned_and_dependabot_moves_it() -> None:
     assert modules
     assert all(re.search(r"@v\d+\.\d+\.\d+$", module) for module in modules), modules
     assert f"/{(ROLE / 'files/caddy').relative_to(REPO_ROOT)}" in watched
+
+
+def _role_environment() -> NativeEnvironment:
+    """Jinja with the few Ansible filters and tests the cleanup uses."""
+    environment = NativeEnvironment(undefined=StrictUndefined)
+    environment.filters["regex_replace"] = lambda value, pattern, new: re.sub(pattern, new, value)
+    environment.filters["product"] = lambda left, right: list(itertools.product(left, right))
+    environment.filters["difference"] = lambda left, right: [
+        item for item in dict.fromkeys(left) if item not in right
+    ]
+    environment.tests["match"] = lambda value, pattern: re.match(pattern, value) is not None
+    return environment
+
+
+def _images_removed(previous: str, version: str, on_server: list[str]) -> list[str]:
+    """The images the role removes after an upgrade from `previous` to `version`."""
+    environment = _role_environment()
+    block = _task("Remove the images of older Sibyl versions")
+    listing, removal = block["block"]
+    values: dict[str, Any] = {
+        "ansible_check_mode": False,
+        "sibyl_version": version,
+        "sibyl_previous_image": {"stdout": previous},
+        "sibyl_images": {"stdout_lines": on_server},
+    }
+    for name, template in block["vars"].items():
+        values[name] = environment.from_string(template).render(values)
+    if not all(environment.compile_expression(when)(values) for when in block["when"]):
+        return []
+    assert listing["register"] == "sibyl_images"
+    removed: Any = environment.from_string(removal["loop"]).render(values)
+    return removed
+
+
+API = "ghcr.io/hyperb1iss/sibyl-api"
+WEB = "ghcr.io/hyperb1iss/sibyl-web"
+ON_SERVER = [
+    f"{repository}:{tag}"
+    for repository in (API, WEB)
+    for tag in ("1.8.0", "1.7.0", "1.7.0-rc.1", "1.6.0", "1.5.2", "<none>")
+]
+OLD_IMAGES = [f"{repo}:{tag}" for repo in (API, WEB) for tag in ("1.7.0-rc.1", "1.6.0", "1.5.2")]
+
+
+@pytest.mark.parametrize(
+    ("previous", "version", "removed"),
+    [
+        (f"{API}:1.7.0", "1.8.0", OLD_IMAGES),
+        (f"{API}:1.7.0@sha256:{'a' * 64}", "1.8.0", OLD_IMAGES),
+        # Going back keeps the version it went back from.
+        (f"{API}:1.8.0", "1.7.0", OLD_IMAGES),
+        # A run that upgrades nothing, a first install, and images the role did not start.
+        (f"{API}:1.8.0", "1.8.0", []),
+        ("", "1.8.0", []),
+        (f"sha256:{'a' * 64}", "1.8.0", []),
+        (f"{API}@sha256:{'a' * 64}", "1.8.0", []),
+        ("registry.example.com/sibyl-api:1.7.0", "1.8.0", []),
+    ],
+)
+def test_upgrade_keeps_the_running_version_and_the_one_before(
+    previous: str, version: str, removed: list[str]
+) -> None:
+    assert _images_removed(previous, version, ON_SERVER) == removed
+
+
+def test_cleanup_names_nothing_but_sibyl_images() -> None:
+    others = [
+        "surrealdb/surrealdb:v3.2.4",
+        "sibyl-caddy:latest",
+        "busybox:1.37",
+        "<none>:<none>",
+        f"{API}-tools:1.5.2",
+        f"mirror.example.com/{API}:1.5.2",
+        "ghcr.io/hyperb1iss/other:1.5.2",
+        f"{API}:1.5.2 --force",
+    ]
+
+    assert _images_removed(f"{API}:1.7.0", "1.8.0", others) == []
+    assert _images_removed(f"{API}:1.7.0", "1.8.0", [*others, f"{WEB}:1.5.2"]) == [f"{WEB}:1.5.2"]
+
+
+def test_cleanup_runs_two_docker_commands_and_forces_neither() -> None:
+    names = [task["name"] for task in _tasks()]
+    block = _task("Remove the images of older Sibyl versions")
+    listing, removal = (task["ansible.builtin.command"]["argv"] for task in block["block"])
+    healthy = _task("Wait until the API and the web app are healthy on this version")
+
+    assert listing[:3] == ["docker", "image", "ls"]
+    assert [listing[i + 1] for i, option in enumerate(listing) if option == "--filter"] == [
+        f"reference={API}",
+        f"reference={WEB}",
+    ]
+    assert removal == ["docker", "image", "rm", "--no-prune", "{{ item }}"]
+    # Reading the old version comes before the restart; removing comes after the health check.
+    assert names.index("Look up the version the backend runs before the upgrade") < names.index(
+        "Flush handlers so the unit is registered before starting"
+    )
+    assert names.index("Enable and start sibyl") < names.index(healthy["name"])
+    assert names[-2:] == [healthy["name"], block["name"]]
+    assert healthy["vars"]["sibyl_wanted"] == [
+        f"{API}:{{{{ sibyl_version }}}} healthy",
+        f"{WEB}:{{{{ sibyl_version }}}} healthy",
+    ]
