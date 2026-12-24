@@ -1469,7 +1469,9 @@ def backfill_project_ids(
 
 
 # Nothing on a chunk tells the two apart.
-_BARE_CHUNKS_NOTE = "Chunks that `sibyl crawl --no-embed` stored without a vector are included"
+_BARE_CHUNKS_NOTE = (
+    "Chunks that `sibyl crawl ingest --no-embed` stored without a vector are included"
+)
 
 
 def _reembed_question(org_id: str, *, plane: str, missing: bool) -> str:

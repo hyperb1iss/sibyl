@@ -19,7 +19,6 @@ from sibyl_core.embeddings.provenance import (
 from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import embedding_sweep as sweep_module
-from sibyl_core.services.content_client import close_shared_surreal_content_client
 from sibyl_core.services.embedding_sweep import (
     SWEEP_BUSY,
     SWEEP_COMPLETED,
@@ -71,20 +70,7 @@ class ThrottleError(Exception):
 
 
 @pytest.fixture
-async def own_content_client() -> AsyncIterator[None]:
-    """The process's shared content client, opened anew for this test.
-
-    Its pool belongs to the event loop of whoever first had to wait for it. One
-    that an earlier test left behind fails any two of this test's batches that
-    read the content store at the same time.
-    """
-    await close_shared_surreal_content_client()
-    yield
-    await close_shared_surreal_content_client()
-
-
-@pytest.fixture
-async def runtime(own_content_client: None) -> AsyncIterator[GraphRuntime]:
+async def runtime() -> AsyncIterator[GraphRuntime]:
     client = SurrealGraphClient(group_id=f"sweep-{uuid4().hex}", url="memory://")
     try:
         await prepare_graph_schema(client)
