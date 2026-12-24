@@ -127,7 +127,7 @@ class TestCreateEntityJob:
                 "sibyl.jobs.entities.project_memory_entity",
                 AsyncMock(return_value=projection),
             ) as project_memory,
-            patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()),
+            patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()) as broadcast,
             patch("sibyl.jobs.pending.clear_pending", AsyncMock()),
             patch("sibyl.jobs.pending.process_pending_operations", AsyncMock(return_value=[])),
             patch(
@@ -159,6 +159,8 @@ class TestCreateEntityJob:
                 generate_embeddings=False,
             )
 
+        # Everybody connected to the organization gets the event, so it names no text.
+        assert broadcast.await_args.args[1] == {"id": "pattern-123", "entity_type": "pattern"}
         assert result["entity_id"] == "pattern-123"
         assert result["relationships_created"] == 1
         assert entity_manager.create_direct.await_args.kwargs["generate_embedding"] is False
@@ -1036,17 +1038,20 @@ async def test_queued_status_edit_stamps_the_editor_under_the_lock(
     with (
         patch("sibyl.locks.entity_lock", lock),
         patch.object(entity_jobs, "get_surreal_graph_runtime", AsyncMock(return_value=runtime)),
-        patch.object(entity_jobs, "_safe_broadcast", AsyncMock()),
+        patch.object(entity_jobs, "_safe_broadcast", AsyncMock()) as broadcast,
         patch.object(entity_jobs, "_maybe_start_epic_bg", AsyncMock()),
     ):
         await entity_jobs.update_task(
             {},
             "task-1",
-            {"status": "done", "modified_by": "user-9"},
+            {"status": "done", "title": "Ask Ada's lawyer", "modified_by": "user-9"},
             "org-1",
             new_status="done",
         )
 
+    event = broadcast.await_args.args[1]
+    assert (event["id"], event["status"]) == ("task-1", "done")
+    assert not {"name", "title"} & event.keys()
     written = entity_manager.update.await_args.args[1]
     assert written["modified_by"] == "user-9"
     if stamped:

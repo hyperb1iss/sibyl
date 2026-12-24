@@ -11,6 +11,7 @@ from typing import Any
 import structlog
 
 from sibyl.api.event_types import WSEvent
+from sibyl.api.websocket import entity_change_payload
 from sibyl.persistence.auth_runtime import log_memory_audit_event
 from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
 from sibyl_core.auth.memory_policy import MemoryPolicyAction, MemoryPolicyDecision
@@ -822,11 +823,7 @@ async def create_entity(  # noqa: PLR0915
         # Broadcast entity creation event
         await _safe_broadcast(
             WSEvent.ENTITY_CREATED,
-            {
-                "id": created_id,
-                "entity_type": entity_type,
-                "name": entity_data.get("name"),
-            },
+            entity_change_payload(created_id, entity_type),
             org_id=group_id,
         )
 
@@ -1143,12 +1140,7 @@ async def create_learning_episode(
         # Broadcast episode creation
         await _safe_broadcast(
             WSEvent.ENTITY_CREATED,
-            {
-                "id": episode_id,
-                "entity_type": "episode",
-                "name": episode.name,
-                "derived_from": task.id,
-            },
+            entity_change_payload(episode_id, "episode", derived_from=task.id),
             org_id=group_id,
         )
 
@@ -1257,12 +1249,7 @@ async def create_learning_procedure(
 
         await _safe_broadcast(
             WSEvent.ENTITY_CREATED,
-            {
-                "id": procedure_id,
-                "entity_type": "procedure",
-                "name": procedure.name,
-                "derived_from": task.id,
-            },
+            entity_change_payload(procedure_id, "procedure", derived_from=task.id),
             org_id=group_id,
         )
 
@@ -1413,15 +1400,11 @@ async def update_task(
                     await _maybe_start_epic_bg(entity_manager, task_id, resolved_epic, new_status)
 
         # Broadcast outside the lock
-        broadcast_data: dict[str, Any] = {
-            "id": task_id,
-            "entity_type": "task",
-            "action": "update_task",
-            **updates,
-        }
-        if updated:
-            broadcast_data["name"] = updated.name
-        await _safe_broadcast(WSEvent.ENTITY_UPDATED, broadcast_data, org_id=group_id)
+        await _safe_broadcast(
+            WSEvent.ENTITY_UPDATED,
+            entity_change_payload(task_id, "task", action="update_task", **updates),
+            org_id=group_id,
+        )
 
         log.info("update_task_completed", task_id=task_id, fields=list(updates.keys()))
         return {
