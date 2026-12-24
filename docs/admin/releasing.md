@@ -40,8 +40,8 @@ hand, so if the commit has no passing run, the release stops too.
 
 **Nightly evidence.** A green nightly is not always enough. The daily run skips Restore To Scratch,
 and GitHub still shows it as a success, so it does not count. Baseline Parity, every part of Live
-Graph Regression, and Restore To Scratch must all have succeeded on the candidate. That happens in the
-Monday run and in runs started by hand or by the release workflow. If a nightly failed on the
+Graph Regression, and Restore To Scratch must all have succeeded on the candidate. That happens in
+the Monday run and in runs started by hand or by the release workflow. If a nightly failed on the
 candidate, the release stops. It does not try again until one passes.
 
 ## Choose the version
