@@ -527,8 +527,9 @@ async def test_a_save_with_new_text_drops_the_old_vector_and_keeps_the_counts(
     async with content_client.surreal_content_client() as client:
         await capture_vector(client, ORG, before.id)
         await recall_capture(client, ORG, before.id)
+    carried = {"embedding": [0.25] * EMBEDDING_DIM, "retrieval_count": 1}
     saved = await save_raw_memory(
-        replace(before, raw_content="other words", retrieval_count=1),
+        replace(before, raw_content="other words", **carried),
         embedding_provider=None,
         expected_revision=before.revision if names_its_revision else None,
     )

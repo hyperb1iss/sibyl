@@ -398,21 +398,12 @@ def _raw_memory_without_embedding(memory: RawMemory) -> RawMemory:
 
 
 def _raw_memory_with_existing_embedding(memory: RawMemory, existing: RawMemory) -> RawMemory:
-    if memory.embedding is not None or existing.embedding is None:
-        return memory
-    metadata = dict(memory.metadata)
-    existing_metadata = existing.metadata.get("embedding_metadata")
-    if "embedding_metadata" not in metadata and existing_metadata is not None:
-        metadata["embedding_metadata"] = existing_metadata
-    return replace(memory, embedding=list(existing.embedding), metadata=metadata)
-
-
-def _raw_memory_has_replacement_embedding(memory: RawMemory, existing: RawMemory | None) -> bool:
-    if memory.embedding is None:
-        return False
-    if existing is None or existing.embedding is None:
-        return True
-    return memory.embedding != existing.embedding
+    """The stored vector with its stamp. The caller's comes from an earlier read."""
+    memory = _raw_memory_without_embedding(memory)
+    stamp = existing.metadata.get("embedding_metadata")
+    if stamp is not None:
+        memory.metadata["embedding_metadata"] = stamp
+    return replace(memory, embedding=existing.embedding)
 
 
 async def _raw_memory_with_save_embedding(
@@ -464,9 +455,9 @@ async def _raw_memory_prepared_for_save(
 ) -> RawMemory:
     if not models.raw_memory_recallable(memory):
         return _raw_memory_without_embedding(memory)
-    if _raw_memory_has_replacement_embedding(memory, existing):
-        return memory
     if existing is None:
+        if memory.embedding is not None:
+            return memory
         return await _raw_memory_with_save_embedding(memory, embedding_provider)
 
     text_changed = _raw_memory_embedding_surface(memory) != _raw_memory_embedding_surface(existing)
