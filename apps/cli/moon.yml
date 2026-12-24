@@ -40,6 +40,12 @@ tasks:
     inputs:
     - '@group(sources)'
     - '@group(tests)'
+  # The shipped skills and hook, and the commands the docs teach.
+  packaged-data-test:
+    command: uv run pytest tests/test_packaged_data.py -v
+    inputs:
+    - '@group(sources)'
+    - '@group(tests)'
   memory-trust-test:
     command:
       uv run pytest tests/test_main_capture.py tests/test_main_search.py

@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
@@ -225,6 +226,63 @@ def test_ci_runs_trust_gates_on_pull_requests_without_the_task_cache() -> None:
         and ".moon/cache" in str(step.get("with", {}).get("path", ""))
     ]
     assert not moon_cache_steps
+
+
+def _static_moon_runs(tmp_path: Path, changed_path: str) -> list[str]:
+    """Run the Static Checks script for a change to one path, with a recording moon."""
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    step = next(
+        step
+        for step in workflow["jobs"]["static"]["steps"]
+        if step.get("name") == "Run static checks"
+    )
+    outputs = classify_changed_paths((changed_path,)).outputs()
+    assert outputs["run_static"] == "true"
+    env = {
+        name: outputs[expression.split("outputs.")[1].split()[0]]
+        for name, expression in step["env"].items()
+    }
+    moon = tmp_path / "moon"
+    moon.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n', encoding="utf-8")
+    moon.chmod(0o755)
+    calls = tmp_path / "calls"
+    bash = shutil.which("bash")
+    assert bash is not None
+    subprocess.run(  # noqa: S603
+        [bash, "-c", step["run"]],
+        check=True,
+        env={**env, "PATH": f"{tmp_path}:/usr/bin:/bin", "CALLS": str(calls)},
+    )
+    return calls.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(
+    ("path", "lint"),
+    [
+        ("docs/guide/quick-start.md", "docs:lint"),
+        ("README.md", "docs:lint"),
+        ("hooks/session-start.py", "hooks:lint"),
+        ("skills/sibyl/SKILL.md", "skills:lint"),
+        ("infra/ansible/roles/sibyl/defaults/main.yml", "infra:lint"),
+    ],
+)
+def test_change_that_skips_the_suites_still_runs_the_tests_that_read_it(
+    tmp_path: Path, path: str, lint: str
+) -> None:
+    assert classify_changed_paths((path,)).outputs()["run_tests"] == "false"
+
+    runs = _static_moon_runs(tmp_path, path)
+
+    # Forced, because a file a task forgets to list would replay an old pass.
+    assert runs[0] == "run docs-truth-test inventory-test cli:packaged-data-test --force"
+    assert any(lint in run for run in runs[1:]), runs
+
+
+def test_infra_change_checks_the_versions_the_collection_carries(tmp_path: Path) -> None:
+    assert any(
+        "root:sync-versions-check" in run
+        for run in _static_moon_runs(tmp_path, "infra/ansible/galaxy.yml")
+    )
 
 
 def test_ci_runs_darwin_authority_on_the_supported_host() -> None:

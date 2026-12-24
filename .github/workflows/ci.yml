@@ -308,31 +308,24 @@ jobs:
             exit 0
           fi
 
-          ran_any=false
+          # Every other change set skips the test suites and most trust gates,
+          # so the tests that read docs, hooks, skills and infra run here.
+          moon run docs-truth-test inventory-test cli:packaged-data-test --force
 
           if [[ "$DOCS_CHANGED" == "true" ]]; then
             moon run docs:lint
-            ran_any=true
           fi
 
           if [[ "$HOOKS_CHANGED" == "true" ]]; then
-            # Hooks ship with the runtime, and hooks-only changes skip trust-gates.
             moon run hooks:lint hooks:typecheck root:inventory-check
-            ran_any=true
           fi
 
           if [[ "$SKILLS_CHANGED" == "true" ]]; then
             moon run skills:lint
-            ran_any=true
           fi
 
           if [[ "$INFRA_CHANGED" == "true" ]]; then
-            moon run infra:lint
-            ran_any=true
-          fi
-
-          if [[ "$ran_any" == false ]]; then
-            echo "No static tasks matched the change set."
+            moon run infra:lint root:sync-versions-check
           fi
 
   # The RC gate bundle used to run only at release time, so a delegated-scope
