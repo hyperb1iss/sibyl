@@ -211,6 +211,13 @@ async def _moved_scope_without_a_revision(runtime):
     )
 
 
+async def _retirement_mark(runtime):
+    await runtime.client.execute_query(
+        "UPDATE entity SET attributes.operational_write_witness=type::string(rand::uuid()) "
+        "WHERE uuid='project_a';"
+    )
+
+
 BOOKKEEPING = [_project_activity, _probe_receipts, _vector]
 EDITS = [_renamed, _archived_without_a_revision, _moved_scope_without_a_revision]
 
@@ -232,7 +239,7 @@ async def _linked_project(runtime):
     [(graph_derivations, "_graph_derivation_verdicts"), (view, "_snapshot")],
     ids=["before_the_proof", "before_the_final_view"],
 )
-@pytest.mark.parametrize("write", [*BOOKKEEPING, *EDITS])
+@pytest.mark.parametrize("write", [*BOOKKEEPING, *EDITS, _retirement_mark])
 async def test_a_view_withholds_an_edited_row_and_not_a_row_it_kept_books_on(
     runtime, content_store, monkeypatch, module, reads, write
 ):
@@ -253,13 +260,14 @@ async def test_a_view_withholds_an_edited_row_and_not_a_row_it_kept_books_on(
     )
 
     assert written
-    if write in BOOKKEEPING:
+    # The final view reads a retirement off the row's association instead.
+    if write in BOOKKEEPING or (write is _retirement_mark and module is view):
         assert (set(nodes), set(kept)) == ({"project_a", "peer"}, {"project-peer"})
     else:
         assert (set(nodes), set(kept)) == ({"peer"}, set())
 
 
-@pytest.mark.parametrize("write", [*BOOKKEEPING, *EDITS])
+@pytest.mark.parametrize("write", [*BOOKKEEPING, *EDITS, _retirement_mark])
 async def test_a_link_stands_on_the_endpoints_its_reader_proved(runtime, content_store, write):
     await _linked_project(runtime)
     org = runtime.client.group_id
@@ -273,6 +281,39 @@ async def test_a_link_stands_on_the_endpoints_its_reader_proved(runtime, content
     )
 
     assert set(kept) == ({"project-peer"} if write in BOOKKEEPING else set())
+
+
+async def test_a_link_does_not_outlive_the_row_its_source_retired(
+    runtime, content_store, authority
+):
+    first, source = await capture(runtime, authority, observations=3)
+    before = await runtime.entity_manager.publish_operational_entities(source)
+    _, source = await capture(
+        runtime, authority, revision=first.revision, metadata={"encoding_revision": 2}
+    )
+    projected = {entity.id for entity in (await source.projection()).entities}
+    dropped = sorted({entity.id for entity in before.entities} - projected)
+    await _ordinary(runtime, "peer")
+    edge = Relationship(
+        id="retiring-peer",
+        source_id=dropped[0],
+        target_id="peer",
+        relationship_type=RelationshipType.RELATED_TO,
+    )
+    await runtime.relationship_manager.create_direct_bulk([edge], generate_embeddings=False)
+    org = runtime.client.group_id
+    proven = {row.id: row for row in await runtime.entity_manager.get_many([dropped[0], "peer"])}
+    assert set(
+        await available_graph_relationships(
+            org, [edge.id], runtime=runtime, proven_endpoints=proven
+        )
+    ) == {edge.id}
+
+    await runtime.entity_manager.publish_operational_entities(source, retired_ids=tuple(dropped))
+
+    assert not await available_graph_relationships(
+        org, [edge.id], runtime=runtime, proven_endpoints=proven
+    )
 
 
 async def test_final_view_retired_transitive_capture_does_not_deny_a_healthy_peer(
