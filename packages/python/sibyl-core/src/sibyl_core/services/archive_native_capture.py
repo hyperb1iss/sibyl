@@ -69,8 +69,8 @@ RETURN {
     """
     + _CUT
     + """
-    LET $descriptors = array::combine($requests, [{ rows: $rows }]).map(|$pair| {
-        LET $folded = array::fold($pair[0], $pair[1].rows, |$current, $step| {
+    LET $descriptors = __EACH_REQUEST__
+        LET $folded = array::fold($request, $rows, |$current, $step| {
             RETURN IF $step.kind = 'record' THEN record::id($current)
                 ELSE $current[$step.value] END;
         });
@@ -117,9 +117,20 @@ _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z\Z")
 
 
+# A server closure reads $rows from the block around it. Pairing the rows with
+# every request there would hit its 1 MiB limit on array::combine. An embedded
+# closure sees only its own arguments, so there the rows travel with each request.
+_EACH_REQUEST = "$requests.map(|$request| {"
+_EACH_REQUEST_EMBEDDED = """array::combine($requests, [{ rows: $rows }]).map(|$pair| {
+        LET $request = $pair[0];
+        LET $rows = $pair[1].rows;"""
+
+
 def _sql(query: str, url: str) -> str:
+    embedded = is_embedded_surreal_url(url)
+    query = query.replace("__EACH_REQUEST__", _EACH_REQUEST_EMBEDDED if embedded else _EACH_REQUEST)
     query = render_surreal_compatible_sql(query, url=url)
-    if not is_embedded_surreal_url(url):
+    if not embedded:
         for kind in ("bool", "float", "uuid", "record"):
             query = query.replace("type::is::" + kind, "type::is_" + kind)
     return query
