@@ -214,10 +214,27 @@ def _parse_error_payload(data: object) -> ErrorPayload:
                 details=cast("dict[str, object]", details) if isinstance(details, dict) else None,
             )
 
+        if isinstance(dependencies := payload.get("dependencies"), list):
+            return _not_ready_payload(cast("list[object]", dependencies))
+
         if detail is not None:
             return ErrorPayload(message=_format_error_detail(detail))
 
     return ErrorPayload(message=_format_error_detail(data))
+
+
+def _not_ready_payload(dependencies: list[object]) -> ErrorPayload:
+    """Name what a readiness check found missing."""
+    failing = [
+        f"{dependency.get('name')}: {dependency.get('detail') or 'not ready'}"
+        for dependency in dependencies
+        if isinstance(dependency, dict) and not dependency.get("ready")
+    ]
+    return ErrorPayload(
+        message="; ".join(failing) or "The server is not ready",
+        error="not_ready",
+        details={"dependencies": dependencies},
+    )
 
 
 def _format_error_detail(detail: object) -> str:

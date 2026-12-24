@@ -425,6 +425,7 @@ def health(
                         "status": "unhealthy",
                         "error": e.error_code or "health_check_failed",
                         "message": e.detail or str(e),
+                        "dependencies": e.details.get("dependencies", []),
                         "pending_writes": pending_write_status(),
                     },
                     succeeded=False,
