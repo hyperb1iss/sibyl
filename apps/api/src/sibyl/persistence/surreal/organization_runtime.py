@@ -1532,10 +1532,19 @@ async def delete_org_invitation(
 ) -> None:
     organization, _membership = await _require_org_admin(slug=slug, user_id=actor_id)
     async with _auth_client_scope() as client:
-        await client.execute_query(
-            "DELETE FROM organization_invitations WHERE uuid = $uuid;",
-            uuid=str(invitation_id),
+        withdrawn = _normalize_records(
+            await client.execute_query(
+                "DELETE FROM organization_invitations "
+                "WHERE uuid = $uuid AND organization_id = $organization_id "
+                "AND accepted_at = NONE RETURN BEFORE;",
+                uuid=str(invitation_id),
+                organization_id=str(organization.id),
+            )
         )
+        if not withdrawn:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="This invitation is no longer open."
+            )
         await log_audit_event(
             action="org.invitation.delete",
             user_id=actor_id,

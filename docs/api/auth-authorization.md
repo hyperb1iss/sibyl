@@ -202,7 +202,7 @@ These need a signed-in session, or an API key with no bindings:
 | DELETE | `/api/orgs/{slug}/members/{user_id}`           | Remove a member                                                            | Owner or admin                                  |
 | GET    | `/api/orgs/{slug}/invitations`                 | List invitations                                                           | Owner or admin                                  |
 | POST   | `/api/orgs/{slug}/invitations`                 | [Invite someone](../admin/inviting-users.md), for 1 to 30 days (default 7) | Owner or admin                                  |
-| DELETE | `/api/orgs/{slug}/invitations/{invitation_id}` | Withdraw an invitation                                                     | Owner or admin                                  |
+| DELETE | `/api/orgs/{slug}/invitations/{invitation_id}` | Withdraw an open invitation. `404` once it was accepted or withdrawn       | Owner or admin                                  |
 | POST   | `/api/invitations/{token}/accept`              | Join, with the token from the invitation's link                            | The person who was invited                      |
 
 ::: warning Do not send people the `accept_url`

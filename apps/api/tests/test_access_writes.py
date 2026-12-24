@@ -97,6 +97,22 @@ async def _accept(invitation: InvitationRecord, user: UUID = USER) -> Invitation
         return None
 
 
+async def _revoke(organization: UUID, invitation: InvitationRecord) -> bool:
+    """Whether revoking it as an admin of ``organization`` found it open."""
+    try:
+        await organization_runtime.delete_org_invitation(
+            slug=organization.hex,
+            actor_id=SOMEONE_ELSE,
+            invitation_id=invitation.id,
+            request=REQUEST,
+        )
+    except HTTPException as refused:
+        if refused.status_code != 404:
+            raise
+        return False
+    return True
+
+
 async def _roles(auth: SurrealAuthClient, organization: UUID) -> dict[str, str]:
     rows = normalize_records(
         await auth.execute_query(
@@ -149,6 +165,30 @@ async def test_an_invitation_gives_its_role_once_and_never_takes_one_away(
 
 
 @pytest.mark.asyncio
+async def test_only_an_open_invitation_of_the_organization_is_revoked(
+    invitations: SurrealAuthClient,
+) -> None:
+    organization, another = await _organization(invitations), await _organization(invitations)
+    accepted, withdrawn = [await _invite_ada(organization, "member") for _ in range(2)]
+    assert await _accept(accepted)
+    as_accepted = await _invitation(invitations, accepted)
+
+    assert not await _revoke(another, withdrawn)
+    assert await _revoke(organization, withdrawn)
+    assert not await _revoke(organization, withdrawn)
+    assert not await _revoke(organization, accepted)
+
+    assert await _invitation(invitations, withdrawn) is None
+    assert await _invitation(invitations, accepted) == as_accepted
+    revocations = await invitations.execute_query(
+        "SELECT * FROM audit_logs WHERE action = 'org.invitation.delete';"
+    )
+    assert [row["details"]["invitation_id"] for row in normalize_records(revocations)] == [
+        str(withdrawn.id)
+    ]
+
+
+@pytest.mark.asyncio
 @AT_EVERY_QUERY
 @pytest.mark.parametrize("had", [None, "viewer"])
 async def test_a_revoked_invitation_lets_nobody_in(
@@ -171,29 +211,19 @@ async def test_a_revoked_invitation_lets_nobody_in(
             await _member(invitations, organization, USER, had, "ada")
         invitation = await _invite_ada(organization, "admin")
 
-        async def revoke(organization: UUID = organization, invitation=invitation) -> bool:
-            row = await _invitation(invitations, invitation)
-            await organization_runtime.delete_org_invitation(
-                slug=organization.hex,
-                actor_id=SOMEONE_ELSE,
-                invitation_id=invitation.id,
-                request=REQUEST,
-            )
-            return row is not None and row.get("accepted_at") is None
-
-        accepted, was_open, overlapped = await _run_with(
+        accepted, revoked, overlapped = await _run_with(
             invitations,
             lambda invitation=invitation: _accept(invitation),
-            revoke,
+            partial(_revoke, organization, invitation),
             query_number=query_number,
             before=before,
         )
         if not overlapped:
             break
         role = (await _roles(invitations, organization)).get(str(USER))
-        assert await _invitation(invitations, invitation) is None, query_number
-        assert (accepted is None) == was_open, query_number
-        assert role == (had if was_open else "admin"), query_number
+        assert (await _invitation(invitations, invitation) is None) == revoked, query_number
+        assert (accepted is None) == revoked, query_number
+        assert role == (had if revoked else "admin"), query_number
         assert await handle_retired(
             invitations, organization_id=str(organization), handle="ada"
         ) == (role is None), query_number
