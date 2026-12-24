@@ -222,6 +222,7 @@ without writing twice: the same key returns the first response again. These writ
 - creating entities
 - creating and changing tasks
 - saving and correcting raw memories
+- saving what `reflect` proposes, or a synthesis
 - recording an agent's run
 - publishing artifacts
 - posting sibylnet messages

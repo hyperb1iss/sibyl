@@ -14,6 +14,11 @@ from sibyl.api.context_audit import (
     log_denied_render_audit,
     log_reflection_audit,
 )
+from sibyl.api.idempotency import (
+    replay_idempotent_response,
+    save_idempotent_response,
+    serialize_idempotent_request,
+)
 from sibyl.api.routes import memory_auth
 from sibyl.api.schemas import (
     ContextPackRequest,
@@ -658,6 +663,7 @@ async def context_pack(
 
 
 @router.post("/reflect", response_model=ReflectionResponse)
+@serialize_idempotent_request
 async def reflect_context(
     request: ReflectionRequest,
     http_request: Request = _REQUEST_AUTO_INJECT_SENTINEL,
@@ -681,6 +687,20 @@ async def reflect_context(
                 ProjectRole.CONTRIBUTOR if request.persist else ProjectRole.VIEWER
             ),
         )
+        receipt = {
+            "organization_id": org.id,
+            "principal_id": str(ctx.user_id),
+            "method": "POST",
+            "path": "/context/reflect",
+            "payload": request.model_dump(mode="json"),
+            "content_session": None,
+        }
+        if request.persist:
+            replayed = await replay_idempotent_response(
+                http_request, response_model=ReflectionResponse, **receipt
+            )
+            if replayed is not None:
+                return replayed
         related_to = await _resolve_reflection_links(
             org_id=str(org.id),
             project=request.project,
@@ -763,6 +783,10 @@ async def reflect_context(
             task_ids=request.task_ids,
             limit=request.limit,
         )
+        if request.persist:
+            await save_idempotent_response(
+                http_request, response=response, status_code=200, **receipt
+            )
         telemetry_registry().record_memory_operation(
             operation="context_reflect",
             status="ok",

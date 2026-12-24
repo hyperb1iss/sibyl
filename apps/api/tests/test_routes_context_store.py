@@ -55,6 +55,15 @@ async def _saved_memories(world: SimpleNamespace) -> list[str]:
     return [row["uuid"] for row in rows]
 
 
+def _without_nulls(value: object) -> object:
+    """The stored receipt leaves out null values inside free-form objects."""
+    if isinstance(value, dict):
+        return {key: _without_nulls(item) for key, item in value.items() if item is not None}
+    if isinstance(value, list):
+        return [_without_nulls(item) for item in value]
+    return value
+
+
 @pytest.mark.parametrize("person", ["owen", "ada"])
 @pytest.mark.parametrize(
     ("path", "body"),
@@ -93,3 +102,29 @@ async def test_a_live_project_still_answers(world: SimpleNamespace) -> None:
     assert pack.status_code == 200, pack.text
     assert pack.json()["total_items"] == 1
     assert proposals.status_code == 200, proposals.text
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/context/reflect", {"content": NOTES, "persist": True, "persist_review": True}),
+        ("/api/synthesis/draft", {"goal": "session cookie", "remember": True}),
+    ],
+)
+async def test_a_retried_save_is_not_saved_twice(
+    world: SimpleNamespace, path: str, body: dict[str, object]
+) -> None:
+    body = body | {"project": world.shared}
+    headers = {"Idempotency-Key": "retry-1"}
+    async with client_for(world, world.ada) as client:
+        first = await client.post(path, json=body, headers=headers)
+        saved = await _saved_memories(world)
+        again = await client.post(path, json=body, headers=headers)
+        other = await client.post(path, json=body | {"domain": "auth"}, headers=headers)
+
+    assert first.status_code == 200, first.text
+    assert saved
+    assert again.status_code == 200, again.text
+    assert _without_nulls(again.json()) == _without_nulls(first.json())
+    assert other.status_code == 409, other.text
+    assert await _saved_memories(world) == saved

@@ -1,8 +1,14 @@
 """Source-grounded synthesis endpoints."""
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from sibyl.api.idempotency import (
+    replay_idempotent_response,
+    save_idempotent_response,
+    serialize_idempotent_request,
+)
+from sibyl.api.routes import memory_auth
 from sibyl.api.schemas import (
     SynthesisDraftRequest,
     SynthesisDraftResponse,
@@ -219,13 +225,31 @@ async def handbook_synthesis_route(
 
 
 @router.post("/draft", response_model=SynthesisDraftResponse)
+@serialize_idempotent_request
 async def draft_synthesis_route(
     request: SynthesisDraftRequest,
+    http_request: Request = memory_auth.REQUEST_AUTO_INJECT_SENTINEL,
     org: AuthOrganization = Depends(get_current_organization),
     ctx: AuthContext = Depends(get_auth_context),
 ) -> SynthesisDraftResponse:
     """Draft and verify a source-grounded synthesis artifact."""
     try:
+        scope_key: str | None = None
+        receipt = {
+            "organization_id": org.id,
+            "principal_id": str(ctx.user_id),
+            "method": "POST",
+            "path": "/synthesis/draft",
+            "payload": request.model_dump(mode="json"),
+            "content_session": None,
+        }
+        if request.remember:
+            scope_key = await _authorize_synthesis_artifact_write(request=request, ctx=ctx)
+            replayed = await replay_idempotent_response(
+                http_request, response_model=SynthesisDraftResponse, **receipt
+            )
+            if replayed is not None:
+                return replayed
         run, _ = await _planned_materialized_run(_core_synthesis_request(request), org=org, ctx=ctx)
         artifact = synthesis_service.draft_synthesis_artifact(
             run,
@@ -233,10 +257,6 @@ async def draft_synthesis_route(
         )
         run = synthesis_service.apply_synthesis_verification(run)
         if request.remember:
-            scope_key = await _authorize_synthesis_artifact_write(
-                request=request,
-                ctx=ctx,
-            )
             artifact = await synthesis_service.remember_synthesis_artifact(
                 artifact,
                 run,
@@ -249,7 +269,12 @@ async def draft_synthesis_route(
             )
         payload = synthesis_service.synthesis_run_to_dict(run)
         payload["artifact"] = synthesis_service.synthesis_artifact_to_dict(artifact)
-        return SynthesisDraftResponse.model_validate(payload)
+        response = SynthesisDraftResponse.model_validate(payload)
+        if request.remember:
+            await save_idempotent_response(
+                http_request, response=response, status_code=200, **receipt
+            )
+        return response
     except (ProjectAccessDeniedError, ProjectAuthorizationError):
         raise
     except ValueError as exc:
