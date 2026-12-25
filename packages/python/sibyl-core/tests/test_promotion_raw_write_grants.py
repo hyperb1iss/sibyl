@@ -6,6 +6,7 @@ correction rule: the author may, given project write access, and anyone else
 needs project maintainer on the capture's project.
 """
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -191,6 +192,42 @@ async def test_a_private_replacement_leaves_the_projects_memory_to_the_project(
     assert created.metadata["supersedes_entity_ids"] == [prior.id]
     assert await get_raw_memory(organization_id=own.organization_id, memory_id=source.id) == source
     assert "invalid_at" not in (await runtime.entity_manager.get(prior.id)).metadata
+
+
+@pytest.mark.parametrize("passing", [False, True])
+async def test_only_a_text_that_stays_marks_what_it_replaces(runtime, content_store, passing):
+    """The mark would still be there when a temporary text has run out."""
+    prior = await _project_entity(runtime, owner=_PROMOTER, entity_id="decision_prior")
+    target = await _project_capture(runtime, author=_PROMOTER)
+    notice = await remember_raw_memory(
+        organization_id=runtime.client.group_id,
+        principal_id=_PROMOTER,
+        source_id="personal-notice",
+        title="Notice",
+        raw_content="No deploys this week.",
+        metadata={"supersedes_source_ids": [target.id], "supersedes_entity_ids": [prior.id]},
+        expires_at=datetime.now(UTC) + timedelta(hours=1) if passing else None,
+        embedding_provider=None,
+    )
+    result = await promote_raw_memory(
+        raw_memory_id=notice.id,
+        organization_id=notice.organization_id,
+        principal_id=_PROMOTER,
+        promote_to_scope="project",
+        promote_to_scope_key=_PROJECT,
+        accessible_projects={_PROJECT},
+        writable_projects={_PROJECT},
+    )
+
+    assert result.success, result.reason
+    key = "invalidation_skipped_source_ids" if passing else "invalidated_source_ids"
+    assert result.metadata[key] == [target.id]
+    assert result.metadata["invalidated_entity_ids"] == ([] if passing else [prior.id])
+    current = await get_raw_memory(organization_id=target.organization_id, memory_id=target.id)
+    assert current is not None
+    assert ("invalid_at" in current.metadata) is not passing
+    stored_prior = await runtime.entity_manager.get(prior.id)
+    assert ("invalid_at" in stored_prior.metadata) is not passing
 
 
 @pytest.mark.parametrize(("maintained", "retired"), [(set(), False), ({_PROJECT}, True)])

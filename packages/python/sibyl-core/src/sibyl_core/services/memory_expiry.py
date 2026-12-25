@@ -21,7 +21,7 @@ ran out, which is not the same as somebody marking it stale: see
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -33,7 +33,8 @@ from sibyl_core.errors import RevisionConflictError, ValidationError
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.reflection import MemoryLifecycleState, memory_lifecycle_from_metadata
 from sibyl_core.services import content_client
-from sibyl_core.services.content_models import RawMemory
+from sibyl_core.services.content_models import RawMemory, raw_memory_from_record
+from sibyl_core.services.memory_source_validation import _stored_source_ids
 
 log = structlog.get_logger()
 
@@ -127,6 +128,39 @@ def capture_ran_out(metadata: Mapping[str, Any]) -> bool:
             return False
         if (entry.get("action"), entry.get("reason")) == ("mark_stale", CAPTURE_EXPIRY_REASON):
             return True
+    return False
+
+
+async def captures_run_out(organization_id: str, capture_ids: Iterable[str]) -> bool:
+    """Whether an expiry will retire one of these captures, or one that they were made from.
+
+    Asked before another memory is marked as replaced by them. The mark is
+    written into that memory, so it would outlast what it names.
+    """
+    seen: set[str] = set()
+    frontier = set(capture_ids)
+    while frontier:
+        seen |= frontier
+        async with content_client.surreal_content_client() as client:
+            records = [
+                record
+                for batch in content_client.value_batches(
+                    sorted(frontier), batch_size=content_client.ID_LOOKUP_BATCH_SIZE
+                )
+                for record in await content_client.select_many(
+                    client,
+                    "SELECT * OMIT raw_content, embedding FROM raw_captures WHERE uuid IN $ids;",
+                    ids=batch,
+                )
+            ]
+        captures = [
+            memory
+            for memory in map(raw_memory_from_record, records)
+            if memory.organization_id == organization_id
+        ]
+        if any(memory.metadata.get(CAPTURE_EXPIRES_AT_METADATA_KEY) for memory in captures):
+            return True
+        frontier = {source for memory in captures for source in _stored_source_ids(memory)} - seen
     return False
 
 
@@ -304,6 +338,7 @@ __all__ = [
     "capture_expiry_metadata",
     "capture_expiry_stamp",
     "capture_ran_out",
+    "captures_run_out",
     "expire_capture",
     "expire_due_captures",
     "parse_capture_ttl",

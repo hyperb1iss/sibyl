@@ -12,7 +12,7 @@ from sibyl_core.errors import RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import (
     RECALL_EXCLUDED_METADATA_KEYS,
 )
-from sibyl_core.models.memory_scope import FEWER_READERS
+from sibyl_core.models.memory_scope import FEWER_READERS, RUNS_OUT
 from sibyl_core.models.reflection import (
     MemoryLifecycle,
     MemoryLifecycleFlag,
@@ -28,6 +28,7 @@ from sibyl_core.services.graph_cache_invalidation import invalidate_graph_caches
 from sibyl_core.services.graph_read_availability import named_entries
 from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_contract import MemoryCorrectionPreview, MemoryCorrectionResult
+from sibyl_core.services.memory_expiry import captures_run_out
 from sibyl_core.services.memory_lifecycle import _project_correction_to_graph
 from sibyl_core.services.memory_lineage import discover_source_correction_descendants
 from sibyl_core.services.memory_policy import (
@@ -213,6 +214,8 @@ async def _validate_correction_reference(
         return None, f"{reference_kind}_source_not_recallable"
     if not _replacement_keeps_readers(reference, memory, principal_id=principal_id):
         return None, f"{reference_kind}_source{FEWER_READERS}"
+    if await captures_run_out(organization_id, [reference.id]):
+        return None, f"{reference_kind}_source{RUNS_OUT}"
     return reference, None
 
 

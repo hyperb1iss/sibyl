@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol, cast
 
+from sibyl_core.auth.memory_policy import CAPTURE_EXPIRES_AT_METADATA_KEY
 from sibyl_core.models.reflection import (
     ClaimRecord,
     MemoryLifecycle,
@@ -721,7 +722,9 @@ def _duplicate_prior(
     best: dict[str, object] | None = None
     for memory in prior:
         memory_id = str(memory["id"])
-        if memory_id in candidate_sources:
+        # The mark stays, so what it names has to stay as well.
+        expires = cast("dict[str, object]", memory["metadata"]).get(CAPTURE_EXPIRES_AT_METADATA_KEY)
+        if memory_id in candidate_sources or expires:
             continue
         if memory["normalized_text_hash"] == candidate_hash:
             return {

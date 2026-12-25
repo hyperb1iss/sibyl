@@ -556,9 +556,12 @@ def _replacement_keeps_readers(new: Any, old: Any, *, principal_id: str | None) 
     one replacing it with something that they can read. For any other, the two
     have to name the same audience, or the new one the whole organization: who
     is in a team and in a project can't be told from the memories. A project
-    that only the new one names would keep somebody out.
+    that only the new one names would keep somebody out. A capture's project
+    is no limit on who can recall it, while an entry's is, whatever its scope.
     """
     old_scope, old_key, old_project = _named_audience(old)
+    if isinstance(old, RawMemory) and not isinstance(new, RawMemory):
+        old_project = None
     if old_scope is MemoryScope.PRIVATE:
         reader = old.principal_id if isinstance(old, RawMemory) else graph_row_only_reader(old)
         return reader is not None and reader == principal_id

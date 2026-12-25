@@ -237,12 +237,19 @@ def test_a_denied_preview_stops_before_the_apply(mock_get_client: MagicMock) -> 
 
 
 @pytest.mark.parametrize("asked", [["--preview"], []])
+@pytest.mark.parametrize(
+    ("reason", "instead"),
+    [
+        ("has_fewer_readers", "Name one with the same readers, or revise this one"),
+        ("runs_out", "Link the two entries instead, with supersedes:<id> in related_to"),
+    ],
+)
 @patch("sibyl_cli.memory_admin.get_client")
-def test_a_replacement_with_fewer_readers_says_what_works(
-    mock_get_client: MagicMock, asked: list[str]
+def test_a_refused_replacement_says_what_works(
+    mock_get_client: MagicMock, reason: str, instead: str, asked: list[str]
 ) -> None:
     denied = {**_planned("supersede", state="contested", flags=[])}
-    denied.update(allowed=False, applied=False, reason="replacement_source_has_fewer_readers")
+    denied.update(allowed=False, applied=False, reason=f"replacement_source_{reason}")
     client = _client(denied)
     client.correct_memory = AsyncMock(return_value=denied)
     mock_get_client.return_value = _FakeClientContext(client)
@@ -251,8 +258,8 @@ def test_a_replacement_with_fewer_readers_says_what_works(
     result = CliRunner().invoke(app, ["correct", SOURCE_ID, *named, *asked])
 
     assert result.exit_code == 1
-    assert "replacement_source_has_fewer_readers" in _flat(result.output)
-    assert "Name one with the same readers, or revise this one" in _flat(result.output)
+    assert f"replacement_source_{reason}" in _flat(result.output)
+    assert instead in _flat(result.output)
 
 
 @patch("sibyl_cli.memory_admin.get_client")

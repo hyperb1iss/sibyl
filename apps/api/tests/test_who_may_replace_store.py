@@ -532,6 +532,39 @@ async def test_an_entry_comes_back_when_the_new_one_runs_out(
             assert all(expected[0] in one for one in await found_by(ways, name, old, new))
 
 
+@pytest.mark.parametrize(
+    ("action", "named", "reason"),
+    [
+        ("supersede", "replacement_source_id", "replacement_source_runs_out"),
+        ("mark_duplicate", "duplicate_of_source_id", "duplicate_source_runs_out"),
+    ],
+)
+async def test_a_mark_that_stays_names_a_memory_that_stays(
+    ways: SimpleNamespace, action: str, named: str, reason: str
+) -> None:
+    grace = ways.member("grace")
+    old, marked = await remember(grace, "ledger", project=ways.shared)
+    _, passing = await remember(grace, "canary", project=ways.shared, expires="1m")
+    made_from_it = await made_of(ways, passing)
+
+    before = await stored(ways)
+    for other in (passing, made_from_it):
+        asked = {"action": action, "reason": "Seen since.", named: other}
+        path = f"/memory/inspect/{marked}/corrections"
+        for step in ("/preview", ""):
+            answer = await grace.ask("POST", path + step, json=asked)
+            assert (answer.json()["allowed"], answer.json()["reason"]) == (False, reason)
+        sent = {"action": "correct_memory", "entity_id": marked, "data": asked}
+        status, told = await grace.use("manage", sent)
+        assert status == 200
+        assert "with supersedes:<id> in related_to" in told
+    assert await stored(ways) == before
+
+    await let_time_pass(ways, passing)
+    assert len((await expire_due_captures()).expired) == 1
+    assert all(old in one for one in await found_by(ways, "ada", old))
+
+
 async def made_of(app: SimpleNamespace, *notes: str) -> str:
     """A text of the shared project that was made from others, as a summary is."""
     from tests.test_scope_backfill_store import capture

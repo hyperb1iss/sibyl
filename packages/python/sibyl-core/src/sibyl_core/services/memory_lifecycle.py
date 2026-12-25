@@ -37,6 +37,7 @@ from sibyl_core.services.graph import get_surreal_graph_runtime, normalize_recor
 from sibyl_core.services.graph_read_availability import rows_for_reader
 from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_contract import MemoryCorrectionPreview
+from sibyl_core.services.memory_expiry import captures_run_out
 from sibyl_core.services.memory_lineage import CorrectionPropagation, propagate_source_correction
 from sibyl_core.services.memory_policy import (
     _candidate_source_ids,
@@ -907,13 +908,19 @@ async def _apply_candidate_temporal_invalidations(
     retire it, and anyone else needs project maintainer on its project. A
     promoted candidate's author counts as an author of their own targets. The
     stamp is there for every reader, so each of them has to have the promoted
-    entry to read instead.
+    entry to read instead. It also stays, so nothing is stamped for an entry
+    that will run out.
     """
     targets = _candidate_temporal_invalidation_targets(candidate)
     invalid_at = _temporal_invalidation_cutoff(candidate)
     invalidated_source_ids: list[str] = []
     invalidated_entity_ids: list[str] = []
     skipped_source_ids: list[str] = []
+    if (targets or authorized_entity_ids) and await captures_run_out(
+        organization_id, replacement_source_ids
+    ):
+        skipped_source_ids = [target.source_id for target in targets]
+        targets, authorized_entity_ids = [], ()
 
     for target in targets:
         target_memories = await _load_temporal_invalidation_raw_targets(

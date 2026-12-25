@@ -71,6 +71,20 @@ def test_a_replacement_keeps_everybody_who_reads_the_old_memory(
     assert _replacement_keeps_readers(as_entity, old, principal_id="ada") is kept
 
 
+@pytest.mark.parametrize(("scope", "key"), [("team", "team_a"), ("organization", None)])
+def test_an_entry_is_kept_from_those_outside_its_project_and_a_text_is_not(
+    scope: str, key: str | None
+) -> None:
+    """Everybody in a team can recall its texts, whichever project one names."""
+    text = memory(scope, key, "project_a")
+    audience = {"memory_scope": scope, "scope_key": key, "project_id": "project_a"}
+    entry = Entity(id="entry", entity_type=EntityType.DECISION, name="Entry", metadata=audience)
+    assert _replacement_keeps_readers(text, text, principal_id="ada")
+    assert _replacement_keeps_readers(entry, entry, principal_id="ada")
+    assert _replacement_keeps_readers(text, entry, principal_id="ada")
+    assert not _replacement_keeps_readers(entry, text, principal_id="ada")
+
+
 @pytest.mark.parametrize("new", [PRIVATE, PROJECT, EVERYBODY])
 def test_only_its_reader_replaces_a_private_memory(new: RawMemory) -> None:
     """Whether they can read what somebody else puts in its place isn't known."""
