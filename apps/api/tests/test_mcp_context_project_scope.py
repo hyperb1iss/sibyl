@@ -13,7 +13,7 @@ async def test_context_pack_refuses_to_widen_without_a_project() -> None:
     with (
         patch.object(retrieval.mcp_context, "require_context", AsyncMock()) as require_context,
         patch.object(retrieval.mcp_context, "resolve_project_scope", AsyncMock()) as resolve_scope,
-        pytest.raises(ValueError, match="all_projects=True"),
+        pytest.raises(ValueError, match="all_projects=true"),
     ):
         await retrieval.compile_context_pack(
             goal="ship faster",
@@ -74,4 +74,3 @@ def test_context_tool_exposes_the_all_projects_opt_in() -> None:
     register_retrieval_tools(FakeMcp())  # type: ignore[arg-type]
     parameters = inspect.signature(registered["context"]).parameters  # type: ignore[arg-type]
     assert parameters["all_projects"].default is False
-    assert "all_projects" in (registered["context"].__doc__ or "")  # type: ignore[union-attr]

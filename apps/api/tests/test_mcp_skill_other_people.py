@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from uuid import uuid4
 
 import httpx2 as httpx
@@ -23,7 +23,8 @@ import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from sibyl.server import SKILL_DIR
+from sibyl.mcp_tools.contracts import AFTER_CONTEXT, SaveScope
+from sibyl.server import INSTRUCTIONS, SKILL_DIR
 from tests.harness.embedded_daemon import embedded_daemon, expect
 
 pytest.importorskip("surrealdb")
@@ -203,6 +204,10 @@ async def test_the_call_decides_who_reads_the_memory(
     assert "- `private`: for this person alone, and whenever they did not say." in SKILL
     assert "Only this account finds it" in SKILL
     assert "- `project`: for the team. Every member of the organization can read it" in SKILL
+    # Ben is no member of the project, so "the project's members" would be too few.
+    assert "`private` (only this account finds it) or `project` (the whole organ" in INSTRUCTIONS
+    readers_of = get_args(SaveScope)[1].description
+    assert "`private` for this account only, `project` for every member of the organ" in readers_of
 
 
 @pytest.mark.asyncio
@@ -231,9 +236,13 @@ async def test_context_and_search_have_the_id_for_a_correction(shop: Shop) -> No
         saved = await ada.remember("Key to the cellar", "Ada has it.", memory_scope="project")
         await ada.finds("Key to the cellar", "Ada has it.")
 
-        pack = await ada.call("context", goal="Key to the cellar", project=ada.project)
+        pack = await ada.call(
+            "context", goal="Key to the cellar", project=ada.project, markdown_token_budget=None
+        )
         found = await ada.call("search", query="Key to the cellar", project=ada.project)
 
+        assert pack["usage_hint"] == AFTER_CONTEXT
+        assert f"_Hint: {AFTER_CONTEXT}_" in pack["markdown"]
         entries = [item for part in pack["sections"] for item in part["items"]]
         (entry,) = [item for item in entries if item["id"] == saved["id"]]
         (result,) = [result for result in found["results"] if result["id"] == saved["id"]]
@@ -359,6 +368,27 @@ async def test_the_id_of_a_hidden_text_answers_like_one_that_names_nothing(
             ]
             assert asked[0] == asked[1], tool
         assert "A scarf would do." in await ada.context(title)
+
+
+@pytest.mark.asyncio
+async def test_an_error_has_a_kind_and_a_review_an_intent_of_their_own(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        saved = await ada.call(
+            "remember",
+            title="Till shows E42",
+            content="The drawer was open. Close it and restart the till.",
+            kind="error_pattern",
+            project=ada.project,
+            memory_scope="private",
+        )
+        await ada.finds("Till shows E42", "The drawer was open.")
+        found = await ada.call("search", query="E42", types=["error_pattern"], project=ada.project)
+        review = await ada.call(
+            "context", goal="Till shows E42", intent="review", project=ada.project
+        )
+    assert [result["id"] for result in found["results"]] == [saved["id"]]
+    assert review["intent"] == "review"
+    assert saved["id"] in json.dumps(review["sections"])
 
 
 @pytest.mark.asyncio
@@ -690,6 +720,46 @@ async def test_a_restore_does_not_blame_a_correction_for_a_newer_entry(shop: Sho
         )
         with pytest.raises(RefusedError, match=r"leaves it out, a newer entry may have replaced"):
             await ada.correct(old, "restore")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["add", "remember", "reflect"])
+async def test_a_tool_that_saves_can_hide_an_older_entry_and_says_so(shop: Shop, tool: str) -> None:
+    async with shop.people() as (ada, _ben):
+        title = f"Opening hours for {tool}"
+        text = f"The shop opens at nine, says {tool}."
+        scope = "private" if tool == "reflect" else "project"
+        old = await ada.remember(title, text, memory_scope=scope)
+        await ada.finds(title, text)
+        newer = "Decision: the shop opens at ten"
+        if tool == "reflect":
+            # It takes no such link, but it reads the words of the notes.
+            notes = f"{newer}, which replaces {old['raw_memory_id']}"
+            answer = await ada.call(tool, content=notes, project=ada.project, persist=True)
+            (saved,) = answer["candidates"]
+            assert saved["metadata"]["invalidated_source_ids"] == [old["raw_memory_id"]]
+        else:
+            assert text in await ada.search(title)
+            await ada.call(
+                tool,
+                title=f"Summer hours for {tool}",
+                content=newer,
+                project=ada.project,
+                related_to=[f"supersedes:{old['id']}"],
+                **({"entity_type": "decision"} if tool == "add" else {"kind": "decision"}),
+            )
+            # The raw copy stays in `context`.
+            deadline = time.monotonic() + 20
+            while text in await ada.search(title):
+                assert time.monotonic() < deadline
+                await asyncio.sleep(0.25)
+        (hints,) = [
+            known.annotations
+            for known in (await ada.client.list_tools()).tools
+            if known.name == tool
+        ]
+    assert hints is not None
+    assert hints.destructive_hint is True
 
 
 @pytest.mark.asyncio

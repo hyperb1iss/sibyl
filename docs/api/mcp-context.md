@@ -57,13 +57,11 @@ The intent decides which sections the pack has, and their order.
 | `plan`     | Deciding what to do and in what order |
 | `ideate`   | Exploring ideas                       |
 | `research` | Gathering facts                       |
+| `review`   | Checking work against what is known   |
 | `debug`    | Finding out why something fails       |
 | `decide`   | Choosing between options              |
 | `learn`    | Getting to know an unfamiliar area    |
 | `general`  | Anything else                         |
-
-The [REST endpoint](./rest-memory.md#compile-context-pack) and the CLI also accept `review`. This
-tool does not.
 
 ### Retrieval Layers
 
@@ -121,20 +119,20 @@ when its saved text matches as well.
 
 ### Context Facets
 
-| Facet           | What is in it                                                                |
-| --------------- | ---------------------------------------------------------------------------- |
-| `active_work`   | Open tasks, epics, and the project                                           |
-| `prior_art`     | Finished tasks and epics on the same subject                                 |
-| `decisions`     | Decisions                                                                    |
-| `constraints`   | Rules and guides                                                             |
-| `gotchas`       | Patterns and known errors                                                    |
-| `procedures`    | Procedures, templates, and tools                                             |
-| `planning`      | Plans                                                                        |
-| `ideation`      | Ideas                                                                        |
-| `domain`        | Subjects, topics, and claims                                                 |
-| `artifacts`     | Work products, documents, and sources                                        |
-| `recent_memory` | Sessions, episodes, and notes                                                |
-| `verification`  | Claims, rules, and procedures to check against. Only for `review`, over REST |
+| Facet           | What is in it                                                     |
+| --------------- | ----------------------------------------------------------------- |
+| `active_work`   | Open tasks, epics, and the project                                |
+| `prior_art`     | Finished tasks and epics on the same subject                      |
+| `decisions`     | Decisions                                                         |
+| `constraints`   | Rules and guides                                                  |
+| `gotchas`       | Patterns and known errors                                         |
+| `procedures`    | Procedures, templates, and tools                                  |
+| `planning`      | Plans                                                             |
+| `ideation`      | Ideas                                                             |
+| `domain`        | Subjects, topics, and claims                                      |
+| `artifacts`     | Work products, documents, and sources                             |
+| `recent_memory` | Sessions, episodes, and notes                                     |
+| `verification`  | Claims, rules, and procedures to check against. Only for `review` |
 
 ## Errors
 

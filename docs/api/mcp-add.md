@@ -167,9 +167,9 @@ A project is stored before the call returns. To wait for any other entity, use R
 
 ## Errors
 
-| [Reason](./index.md#errors-over-mcp)                           | Cause                                                                                        |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. An API key limited to projects needs one even to create a project |
-| `Title cannot be empty`, `Content cannot be empty`             | A required field is blank                                                                    |
-| `organization_write_forbidden`                                 | You are a viewer in this organization                                                        |
-| `bot_forbidden`                                                | A [bot](./auth-api-keys.md#bot-accounts) tried to create a project                           |
+| [Reason](./index.md#errors-over-mcp)               | Cause                                                                                        |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `Project is required: pass project=<id>...`        | The call has no `project`. An API key limited to projects needs one even to create a project |
+| `Title cannot be empty`, `Content cannot be empty` | A required field is blank                                                                    |
+| `organization_write_forbidden`                     | You are a viewer in this organization                                                        |
+| `bot_forbidden`                                    | A [bot](./auth-api-keys.md#bot-accounts) tried to create a project                           |

@@ -13,7 +13,7 @@ from sibyl.auth.mcp_auth import (
     insufficient_mcp_scope_message,
     mcp_scopes_allow,
 )
-from sibyl.mcp_tools.contracts import ToolRefusedError
+from sibyl.mcp_tools.contracts import PROJECT_REQUIRED_TO_SAVE, ToolRefusedError
 from sibyl.persistence.auth_runtime import (
     InvalidAuthClaimsError,
     UserNotFoundError,
@@ -314,7 +314,7 @@ async def resolve_project_scope(
             raise ToolRefusedError(f"Project access denied: {project}")
         return {project}
     if require_project_when_restricted:
-        raise ToolRefusedError("Project is required when MCP credentials are project-scoped.")
+        raise ToolRefusedError(PROJECT_REQUIRED_TO_SAVE)
     return accessible_projects
 
 

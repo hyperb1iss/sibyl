@@ -5,6 +5,7 @@ from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.types import Tool
 
 from sibyl.api.stored_text import refuse_unreadable_text
 from sibyl.auth.memory_targets import RelatedTargetNotFoundError, ReplacementRefusedError
@@ -55,8 +56,37 @@ def _outcome(result: Any) -> str:
     return "error" if answer.get("failure") == "unfinished" else "refused"
 
 
+def _without_generated_titles(schema: Any) -> Any:
+    """A tool's schema without the titles that pydantic makes from its names.
+
+    "Entity Ids" says no more than `entity_ids`, and every client pays for it
+    in every conversation. A parameter named `title` has a schema for a value,
+    not text, so it stays.
+    """
+    if isinstance(schema, list):
+        return [_without_generated_titles(part) for part in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {
+        key: _without_generated_titles(part)
+        for key, part in schema.items()
+        if key != "title" or not isinstance(part, str)
+    }
+
+
 class SibylMCPServer(MCPServer):
     """An MCP server that explains its refusals and counts its tool calls."""
+
+    async def list_tools(self) -> list[Tool]:
+        return [
+            tool.model_copy(
+                update={
+                    "input_schema": _without_generated_titles(tool.input_schema),
+                    "output_schema": _without_generated_titles(tool.output_schema),
+                }
+            )
+            for tool in await super().list_tools()
+        ]
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         started_at = time.perf_counter()

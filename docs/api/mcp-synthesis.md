@@ -26,7 +26,7 @@ Start with `synthesis_plan`, to see which sections have sources:
 }
 ```
 
-Then call `synthesis_draft`, here for release notes that everyone in the project can read:
+Then call `synthesis_draft`, here for release notes that every member of the organization can read:
 
 ```json
 {
@@ -40,6 +40,9 @@ Then call `synthesis_draft`, here for release notes that everyone in the project
   }
 }
 ```
+
+The document can quote memories that only you find, and whoever reads it can then read those
+excerpts. Before you save one for others, make it without `remember` and read it.
 
 A document with no sources cannot be saved. Searches for later documents skip documents saved this
 way, so that Sibyl does not end up quoting itself. To build on one, name it in `artifact_ids`.

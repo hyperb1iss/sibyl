@@ -54,8 +54,8 @@ fits, say so, and do not fill the gap with a guess.
   can stay, although the answer says `success: true`.
 - **Content:** what happened or was decided, why, and how to apply it, with full dates. Write for
   somebody who has not seen this conversation. One finding per memory.
-- `kind` is `episode` unless you name another: `decision`, `procedure` for steps, `rule`, `plan` or
-  `idea`.
+- `kind` is `episode` unless you name another: `decision`, `procedure` for steps, `error_pattern`
+  for an error and what solved it, `rule`, `plan` or `idea`.
 - Use `add` only for projects and tasks. A memory saved with it cannot be corrected, and you cannot
   choose its readers.
 

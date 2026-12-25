@@ -22,7 +22,7 @@ class ToolRegistry:
     def __init__(self):
         self.tools = {}
 
-    def tool(self):
+    def tool(self, **_about):
         def register(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -39,7 +39,7 @@ async def test_mcp_search_never_widens_an_unselected_project(project):
     with (
         patch("sibyl.mcp_tools.context.require_context", AsyncMock(return_value=ctx)),
         patch("sibyl_core.tools.core.search", AsyncMock()) as core,
-        pytest.raises(ValueError, match="all_projects=True"),
+        pytest.raises(ValueError, match="all_projects=true"),
     ):
         await registry.tools["search"]("telescope", project=project)
     core.assert_not_awaited()

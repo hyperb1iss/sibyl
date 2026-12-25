@@ -108,8 +108,8 @@ and the reason in each one's `metadata`.
 
 ## Errors
 
-| [Reason](./index.md#errors-over-mcp)                           | Cause                                                                         |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `Project is required when MCP credentials are project-scoped.` | `persist` is true and there is no `project`. You see this with any credential |
-| `organization_write_forbidden`                                 | You are a viewer. Viewers cannot call `reflect`, even without `persist`       |
-| `api_key_memory_space_denied`                                  | The API key is not allowed to write in the target scope                       |
+| [Reason](./index.md#errors-over-mcp)        | Cause                                                                         |
+| ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `Project is required: pass project=<id>...` | `persist` is true and there is no `project`. You see this with any credential |
+| `organization_write_forbidden`              | You are a viewer. Viewers cannot call `reflect`, even without `persist`       |
+| `api_key_memory_space_denied`               | The API key is not allowed to write in the target scope                       |
