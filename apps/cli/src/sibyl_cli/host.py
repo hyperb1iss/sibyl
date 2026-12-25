@@ -8,6 +8,7 @@ import plistlib
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -23,6 +24,8 @@ SIBYLD_LOG_FILE = SIBYL_RUN_DIR / "sibyld.log"
 SERVICE_LABEL = "tech.hyperbliss.sibyl"
 # The server finishes the jobs it is running before it exits, for up to 30 seconds.
 STOP_TIMEOUT_SECONDS = 35
+# A first start creates the database.
+START_TIMEOUT_SECONDS = 60
 
 
 def pid_alive(pid: int) -> bool:
@@ -170,19 +173,31 @@ def serve(
     if install:
         install_service(command, force=force)
     elif background:
-        start_in_background(command)
+        start_in_background(command, host, port)
         info(f"Connect this machine's CLI and agents: sibyl setup http://localhost:{port}")
     else:
         raise typer.Exit(subprocess.run(command, check=False).returncode)
 
 
-def start_in_background(command: list[str]) -> None:
+def _listens(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def start_in_background(command: list[str], host: str, port: int) -> None:
     if existing_pid := background_server_pid():
         error(f"sibyld is already running as pid {existing_pid}.")
         raise typer.Exit(1)
+    if _listens(host, port):
+        error(f"Port {port} is already in use. Choose another one with --port.")
+        raise typer.Exit(1)
 
     SIBYL_RUN_DIR.mkdir(parents=True, exist_ok=True)
-    with SIBYLD_LOG_FILE.open("a", encoding="utf-8") as log:
+    with SIBYLD_LOG_FILE.open("ab") as log:
+        logged_before = log.tell()
         process = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
@@ -191,6 +206,15 @@ def start_in_background(command: list[str]) -> None:
             start_new_session=True,
         )
     SIBYLD_PID_FILE.write_text(f"{process.pid}\n")
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    while process.poll() is None and not _listens(host, port) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if process.poll() is not None:
+        SIBYLD_PID_FILE.unlink(missing_ok=True)
+        said = SIBYLD_LOG_FILE.read_bytes()[logged_before:].decode(errors="replace")
+        error("sibyld stopped while it was starting:")
+        console.print("\n".join(said.splitlines()[-10:]), markup=False, highlight=False)
+        raise typer.Exit(1)
     success(f"Started sibyld as pid {process.pid}")
     console.print(f"  [{NEON_CYAN}]Logs:[/{NEON_CYAN}] {SIBYLD_LOG_FILE}")
 

@@ -15,6 +15,7 @@ from uuid import uuid4
 import pytest
 from typer.testing import CliRunner, Result
 
+from sibyl import embedded
 from sibyl.cli import migrate as migrate_cli
 from sibyl.cli.common import get_version, run_async
 from sibyl.persistence import row_owners
@@ -446,3 +447,27 @@ def test_a_row_moved_after_its_stamp_is_named_when_the_stamps_go_back(
 
     assert f"→ {organization.id}: reverted 7" in lines
     assert f"→ {organization.id}: 1 row(s) were moved since and keep their readers" in lines
+
+
+@pytest.mark.parametrize("flags", [[], ["--apply"]])
+@pytest.mark.parametrize("command", ["scope-backfill", "collapse-epics"])
+def test_no_migration_runs_beside_an_embedded_server(
+    command: str, flags: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = tmp_path / "embedded-surreal.lock"
+    url = f"surrealkv://{tmp_path}/data"
+    organizations = AsyncMock(return_value=[])
+    monkeypatch.setattr(embedded, "default_embedded_lock_path", lambda: lock)
+    monkeypatch.setattr(migrate_cli, "settings", SimpleNamespace(resolved_surreal_url=url))
+    monkeypatch.setattr(migrate_cli, "_org_ids_to_migrate", organizations)
+
+    with embedded.embedded_store_lock(url):
+        refused = CliRunner().invoke(migrate_cli.app, [command, *flags])
+    assert refused.exit_code == 1
+    assert "Another process has the embedded database" in refused.output
+    organizations.assert_not_awaited()
+
+    alone = CliRunner().invoke(migrate_cli.app, [command, *flags])
+    assert alone.exit_code == 0, alone.output
+    organizations.assert_awaited_once()
+    assert not lock.exists()

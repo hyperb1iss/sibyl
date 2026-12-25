@@ -7,7 +7,8 @@ import secrets
 import shlex
 import subprocess
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from enum import StrEnum
@@ -1688,6 +1689,19 @@ async def _org_ids_to_migrate(requested_org_id: str) -> list[str]:
     return org_ids
 
 
+@contextmanager
+def _no_server_on_an_embedded_store() -> Generator[None]:
+    """Refuse to work on the files of an embedded database that a server has open."""
+    from sibyl.embedded import EmbeddedStoreInUseError, embedded_store_lock
+
+    try:
+        with embedded_store_lock(settings.resolved_surreal_url):
+            yield
+    except EmbeddedStoreInUseError as refused:
+        error(str(refused))
+        raise typer.Exit(code=1) from None
+
+
 async def _graph_to_migrate(group_id: str, *, dry_run: bool) -> SurrealGraphClient | None:
     """One organization's graph, or None when a dry run finds that it has none.
 
@@ -1780,7 +1794,9 @@ def collapse_epics(
             success(f"Converted {total_epics} {noun}; repointed {total_children} children")
         return not any_error
 
-    if not _collapse():
+    with _no_server_on_an_embedded_store():
+        finished = _collapse()
+    if not finished:
         raise typer.Exit(code=1)
 
 
@@ -2020,7 +2036,9 @@ def scope_backfill(
         finished = [await _backfill_org(group_id) for group_id in await _org_ids_to_migrate(org_id)]
         return all(finished)
 
-    if not _backfill():
+    with _no_server_on_an_embedded_store():
+        finished = _backfill()
+    if not finished:
         raise typer.Exit(code=1)
 
 

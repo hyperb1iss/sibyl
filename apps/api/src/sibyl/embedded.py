@@ -1,16 +1,31 @@
-"""Embedded SurrealDB single-writer guardrails."""
+"""One process at a time on the files of an embedded database."""
 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import os
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
-from types import TracebackType
 
+import structlog
 import tomli_w
+
+from sibyl_core.backends.surreal.url_schemes import is_file_backed_surreal_url
+
+log = structlog.get_logger()
+
+
+class EmbeddedStoreInUseError(RuntimeError):
+    """Another process has the files of an embedded database open."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__(
+            f"Another process has the embedded database in {folder} open: a server, or a "
+            "migration. Stop it first, or wait until it is done."
+        )
 
 
 def default_embedded_data_dir() -> Path:
@@ -21,107 +36,73 @@ def default_embedded_lock_path() -> Path:
     return Path.home() / ".sibyl" / "run" / "embedded-surreal.lock"
 
 
-def pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
+@contextlib.contextmanager
+def embedded_store_lock(url: str) -> Generator[Path | None]:
+    """Hold the folder of an embedded database, and give it, while its files are open.
+
+    The engine inside each process misses what another one writes, and its own
+    writes fail from then on until it is started again. So a server and a
+    migration both take this first. A database behind a server needs no lock.
+    """
+    if not is_file_backed_surreal_url(url):
+        yield None
+        return
+    folder = Path(url.partition("://")[2].partition("?")[0]).expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    # The folder itself is locked, so that there is no file to clean up and
+    # everybody who can open the database finds the same lock.
+    held = os.open(folder, os.O_RDONLY)
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-@dataclass
-class EmbeddedSurrealLock:
-    data_dir: Path
-    lock_path: Path | None = None
-
-    def __post_init__(self) -> None:
-        if self.lock_path is None:
-            self.lock_path = default_embedded_lock_path()
-        self.data_dir = self.data_dir.expanduser()
-        self.lock_path = self.lock_path.expanduser()
-        self._file = None
-
-    def __enter__(self) -> EmbeddedSurrealLock:
-        self.acquire()
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        del exc_type, exc, traceback
-        self.release()
-
-    def acquire(self) -> None:
-        import fcntl
-
-        assert self.lock_path is not None
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
-        existing_pid = self._read_pid()
-        self._file = self.lock_path.open("a+", encoding="utf-8")
         try:
-            fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            detail = f"pid {existing_pid}" if existing_pid else "another process"
-            raise RuntimeError(f"Embedded SurrealDB is already locked by {detail}.") from exc
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise EmbeddedStoreInUseError(folder) from None
+        except OSError as exc:
+            # Some network file systems lock files only.
+            log.warning("embedded_folder_cannot_be_locked", folder=str(folder), error=str(exc))
+        with _lock_in_the_home_folder(folder):
+            yield folder
+    finally:
+        os.close(held)
 
-        if existing_pid and not pid_alive(existing_pid):
-            self._write_lock(recovered_stale_pid=existing_pid)
-        else:
-            self._write_lock()
 
-    def release(self) -> None:
-        import fcntl
+@contextlib.contextmanager
+def _lock_in_the_home_folder(folder: Path) -> Generator[None]:
+    """Hold the one lock that older servers know, which also tells `sibyl doctor` who runs.
 
-        if self._file is None:
+    It says which folder its holder has open. When that is another one, both run.
+    Without a home folder to write to, the lock on the database's own folder has
+    to do.
+    """
+    try:
+        lock_path = default_embedded_lock_path()
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock = lock_path.open("a+", encoding="utf-8")
+    except (OSError, RuntimeError) as exc:
+        log.warning("embedded_home_lock_unavailable", error=str(exc))
+        yield
+        return
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if _folder_of(lock_path) in {None, folder.resolve()}:
+                raise EmbeddedStoreInUseError(folder) from None
+            yield
             return
-        assert self.lock_path is not None
+        lock.truncate(0)
+        holder = {"pid": os.getpid(), "data_dir": str(folder.resolve())}
+        lock.write(tomli_w.dumps({**holder, "acquired_at": datetime.now(UTC).isoformat()}))
+        lock.flush()
         try:
-            self._file.seek(0)
-            self._file.truncate()
-            fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+            yield
         finally:
-            self._file.close()
-            self._file = None
-        with contextlib.suppress(OSError):
-            self.lock_path.unlink()
+            with contextlib.suppress(OSError):
+                lock_path.unlink()
 
-    def _read_pid(self) -> int | None:
-        assert self.lock_path is not None
-        if not self.lock_path.exists():
-            return None
-        try:
-            with self.lock_path.open("rb") as stream:
-                data = tomllib.load(stream)
-        except (OSError, tomllib.TOMLDecodeError):
-            return None
-        value = data.get("pid")
-        if not isinstance(value, int | str):
-            return None
-        try:
-            return int(value)
-        except ValueError:
-            return None
 
-    def _write_lock(self, *, recovered_stale_pid: int | None = None) -> None:
-        assert self.lock_path is not None
-        assert self._file is not None
-        payload: dict[str, object] = {
-            "pid": os.getpid(),
-            "data_dir": str(self.data_dir),
-            "acquired_at": datetime.now(UTC).isoformat(),
-        }
-        if recovered_stale_pid is not None:
-            payload["recovered_stale_pid"] = recovered_stale_pid
-        self._file.seek(0)
-        self._file.truncate()
-        self._file.write(tomli_w.dumps(payload))
-        self._file.flush()
-        os.fsync(self._file.fileno())
+def _folder_of(lock_path: Path) -> Path | None:
+    try:
+        return Path(tomllib.loads(lock_path.read_text())["data_dir"]).resolve()
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError):
+        return None

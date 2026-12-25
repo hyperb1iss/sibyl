@@ -244,7 +244,8 @@ sibyld migrate scope-backfill --apply
 
 Counting changes nothing in the database, so you can count at any time, with the new version against
 the database of the old one. Only an [embedded](../deployment/storage.md#embedded) database needs
-the old server stopped for that.
+the old server stopped for that. The command notices a server of this version, or an older
+`sibyl serve` of the same account, and refuses to run beside it. Stop any other one yourself.
 
 ### Upgrade With the Server Stopped {#old-memories-upgrade}
 

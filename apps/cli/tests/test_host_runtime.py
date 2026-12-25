@@ -27,10 +27,11 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     def popen(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
         commands.append(cmd)
-        return SimpleNamespace(pid=4242)
+        return SimpleNamespace(pid=4242, poll=lambda: None)
 
     monkeypatch.setattr(host.subprocess, "Popen", popen)
     monkeypatch.setattr(host, "pid_alive", lambda _pid: False)
+    monkeypatch.setattr(host, "_listens", lambda _host, _port: bool(commands))
     return commands
 
 
@@ -76,6 +77,38 @@ def test_a_second_background_server_is_refused(
 
     assert result.exit_code == 1
     assert "already running as pid 99" in result.output
+    assert started == []
+
+
+def test_a_background_server_that_stops_at_once_is_not_called_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refusing = tmp_path / "sibyld"
+    refusing.write_text("#!/bin/sh\necho 'Another process has the database open.'\nexit 1\n")
+    refusing.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda _name: str(refusing))
+    monkeypatch.setattr(host, "_listens", lambda _host, _port: False)
+    host.SIBYL_RUN_DIR.mkdir(parents=True)
+    host.SIBYLD_LOG_FILE.write_text("An older line.\n")
+
+    result = CliRunner().invoke(app, ["serve", "--background"])
+
+    assert result.exit_code == 1
+    assert "Another process has the database open." in result.output
+    assert "Started" not in result.output
+    assert "An older line." not in result.output
+    assert not host.SIBYLD_PID_FILE.exists()
+
+
+def test_a_background_server_needs_a_free_port(
+    started: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(host, "_listens", lambda _host, _port: True)
+
+    result = CliRunner().invoke(app, ["serve", "--background", "--port", "4444"])
+
+    assert result.exit_code == 1
+    assert "Port 4444 is already in use" in result.output
     assert started == []
 
 
