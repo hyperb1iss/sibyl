@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from sibyl_core.auth.memory_policy import memory_metadata_read_allowed, memory_row_scope_metadata
+from sibyl_core.auth.memory_policy import memory_metadata_read_allowed
 from sibyl_core.embeddings.providers import EmbeddingMetadata
 from sibyl_core.models.context import ContextFacet
 from sibyl_core.models.entities import EntityType
@@ -21,6 +21,10 @@ from sibyl_core.retrieval.candidates import (
     CandidateKind,
     CandidateScope,
     RetrievalCandidate,
+)
+from sibyl_core.services.graph_records import (
+    _relationship_metadata,
+    entity_metadata_from_surreal_row,
 )
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
 
@@ -41,28 +45,28 @@ def _candidate_from_node_record(
     embedding_metadata: EmbeddingMetadata | None = None,
 ) -> RetrievalCandidate:
     source_revision = row.get("revision")
-    attributes = _record_attributes(row)
-    entity_type = _entity_type_for_record(row, attributes)
-    content = _content_for_record(row, attributes)
-    project_id = _string_value(row.get("project_id") or attributes.get("project_id"))
+    # The gates judge a candidate by its metadata, so it is the one that the
+    # entity reader makes of the row. Whoever can't open a row can't find it.
+    stored = entity_metadata_from_surreal_row(row)
+    stored.pop("record_id", None)
+    entity_type = _entity_type_for_record(row, stored)
+    content = _content_for_record(row, stored)
+    project_id = _string_value(stored.get("project_id"))
     source = _string_value(
         row.get("source_id")
-        or attributes.get("source_id")
-        or attributes.get("source")
+        or stored.get("source_id")
+        or stored.get("source")
         or row.get("source_file")
-        or attributes.get("source_file")
+        or stored.get("source_file")
         or row.get("uuid")
     )
-    metadata = memory_row_scope_metadata(
-        {
-            **attributes,
-            **_selected_record_metadata(row),
-            "entity_type": entity_type,
-            "source_id": source,
-            "retrieval_signals": [signal.value],
-        },
-        row,
-    )
+    metadata = {
+        **_selected_record_metadata(row),
+        **stored,
+        "entity_type": entity_type,
+        "source_id": source,
+        "retrieval_signals": [signal.value],
+    }
     if embedding_metadata is not None:
         metadata["embedding_metadata"] = embedding_metadata.to_dict()
     visibility = "project" if project_id else "organization"
@@ -136,10 +140,10 @@ def _candidate_from_edge_record(
     score: float,
     embedding_metadata: EmbeddingMetadata | None = None,
 ) -> RetrievalCandidate:
-    attributes = _record_attributes(row)
-    source = _string_value(attributes.get("source_id") or row.get("uuid"))
+    stored = _relationship_metadata(row)
+    source = _string_value(stored.get("source_id") or row.get("uuid"))
     metadata = {
-        **attributes,
+        **stored,
         **_selected_edge_metadata(row),
         "entity_type": "claim",
         "relationship": _string_value(row.get("name")),
@@ -175,20 +179,13 @@ def _candidate_from_edge_record(
     )
 
 
-def _record_attributes(row: Mapping[str, object]) -> dict[str, Any]:
-    raw = row.get("attributes")
-    if not isinstance(raw, Mapping):
-        return {}
-    return {str(key): value for key, value in raw.items()}
-
-
 def _entity_type_for_record(
     row: Mapping[str, object],
     attributes: Mapping[str, Any],
 ) -> str:
     for value in (
-        attributes.get("entity_type"),
         row.get("entity_type"),
+        attributes.get("entity_type"),
         *_labels_without_entity_record(row),
     ):
         if text := _string_value(value):

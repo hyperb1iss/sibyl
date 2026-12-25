@@ -384,6 +384,61 @@ def test_raw_retry_reuses_operation_key_after_lost_acknowledgment(
     assert len({call.kwargs["_idempotency_key"] for call in calls}) == 3
 
 
+def test_a_copy_of_the_metadata_inside_it_goes_along_as_provenance(
+    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The team's server refuses one, and it names the project of the source."""
+    copy = {"project_id": "source"}
+    rows = [{**ROWS[0], "metadata": {"kept": 1, "metadata": copy}}]
+    monkeypatch.setattr(migrate, "_fetch_source_page", lambda *, start, **_: rows[start:])
+    client = _target(monkeypatch, TEAM)
+
+    assert _run().exit_code == 0
+
+    [sent] = client.remember_raw_memory.await_args_list
+    assert sent.kwargs["metadata"] == {"kept": 1}
+    assert sent.kwargs["provenance"]["migration"]["origin_inner_metadata"] == copy
+
+
+@pytest.mark.parametrize("answer", [200, 422, 503])
+def test_a_saved_write_is_built_again_only_after_the_server_refused_it(
+    ledger_dir: Path, monkeypatch: pytest.MonkeyPatch, answer: int
+) -> None:
+    """An earlier version saved the copy inside the metadata along with the rest.
+
+    A server that stored that write already has a receipt for exactly this body.
+    """
+    copy = {"project_id": "source"}
+    rows = [{**ROWS[0], "metadata": {"kept": 1, "metadata": copy}}]
+    monkeypatch.setattr(migrate, "_fetch_source_page", lambda *, start, **_: rows[start:])
+    client = _target(monkeypatch, TEAM)
+    client.remember_raw_memory.side_effect = [
+        SibylClientError("response lost", status_code=503),
+        *([SibylClientError("not stored", status_code=answer)] if answer != 200 else []),
+        {"id": "target-1"},
+    ]
+    assert _run().exit_code == 1
+
+    [intents_file] = [path for path in ledger_dir.rglob("*") if "intents" in path.name]
+    saved = json.loads(intents_file.read_text(encoding="utf-8"))
+    [intent] = saved["intents"].values()
+    intent["key"] = "saved-key"
+    intent["request"]["title"] = "As it was sent"
+    intent["request"]["metadata"]["metadata"] = copy
+    del intent["request"]["provenance"]["migration"]["origin_inner_metadata"]
+    intents_file.write_text(json.dumps(saved), encoding="utf-8")
+
+    assert _run().exit_code == (answer == 503)
+    first, *again = [call.kwargs for call in client.remember_raw_memory.await_args_list[1:]]
+    assert first == {**intent["request"], "_idempotency_key": "saved-key"}
+    provenance = intent["request"]["provenance"]
+    migration = {**provenance["migration"], "origin_inner_metadata": copy}
+    built = {**first, "metadata": {"kept": 1}, "provenance": {**provenance, "migration": migration}}
+    assert again == ([built] if answer == 422 else [])
+    left = json.loads(intents_file.read_text(encoding="utf-8"))["intents"]
+    assert left == (saved["intents"] if answer == 503 else {})
+
+
 def test_a_time_boxed_memory_keeps_its_end_and_an_ended_one_stays_behind(
     ledger_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -810,6 +865,38 @@ async def test_raw_undo_first_resolves_a_write_whose_answer_was_lost(tmp_path: P
 
     assert failures == [] and sent == ["original-key"]
     assert target.ids == set() and ledger == {} and intents == {}
+
+
+@pytest.mark.parametrize("landed", [True, False])
+async def test_raw_undo_asks_again_when_a_server_refuses_the_body_of_a_saved_write(
+    tmp_path: Path, landed: bool
+) -> None:
+    """The refusal is about the copy in the metadata, not about whether it landed."""
+    target = _Captures({})
+
+    async def remember_raw_memory(*, _idempotency_key: str, **request: Any) -> dict[str, Any]:
+        if "metadata" in request["metadata"]:
+            raise SibylClientError("no copy", status_code=422)
+        if landed:
+            raise SibylClientError("the key was used for another body", status_code=409)
+        target.revisions["cap-late"] = 1
+        return {"id": "cap-late", "revision": 1}
+
+    target.remember_raw_memory = remember_raw_memory  # type: ignore[attr-defined]
+    request = {"title": "t", "raw_content": "c", "metadata": {"metadata": {"project_id": "p"}}}
+    intents = {"src-lost": {"key": "original-key", "request": request}}
+    failures = await migrate._undo_raw(
+        target,
+        ledger_file=tmp_path / "raw.json",
+        route={"r": "1"},
+        ledger={},
+        revisions={},
+        dry_run=False,
+        intents=intents,
+    )
+
+    assert ["could not confirm" in failure for failure in failures] == [True] * landed
+    assert (target.ids, len(intents)) == (set(), landed)
 
 
 async def test_an_interrupted_raw_undo_leaves_an_accurate_ledger(tmp_path: Path) -> None:

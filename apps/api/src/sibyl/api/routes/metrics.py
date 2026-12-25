@@ -21,6 +21,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from sibyl.api.decorators import handle_workflow_errors
+from sibyl.api.routes.entity_policy import require_entity_read_access
 from sibyl.api.schemas import (
     AssigneeStats,
     OrgMetricsResponse,
@@ -32,12 +33,11 @@ from sibyl.api.schemas import (
     TaskStatusDistribution,
     TimeSeriesPoint,
 )
-from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.persistence.read_memo import OrgReadMemo
-from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
+from sibyl_core.auth import AuthOrganization, OrganizationRole
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services import KnowledgeReadService
 
@@ -642,14 +642,9 @@ async def get_project_metrics(
 ) -> ProjectMetricsResponse:
     """Get metrics for a specific project."""
     group_id = str(org.id)
-    # Metrics summarize a project's tasks, so reaching them requires the same
-    # membership that reading the project itself does.
-    await verify_entity_project_access(None, ctx, project_id, required_role=ProjectRole.VIEWER)
     service = await get_knowledge_read_adapter(group_id)
-
-    # Get project
     project = await service.get_entity(project_id)
-    if not project:
+    if project is None or project.entity_type != EntityType.PROJECT:
         raise HTTPException(
             status_code=404,
             detail=(
@@ -657,6 +652,8 @@ async def get_project_metrics(
                 "leave the project out."
             ),
         )
+    # The answer names the project, so it is for those who can open its page.
+    await require_entity_read_access(ctx, project)
 
     rollups = (await _load_task_rollups(group_id, service)).scoped({project_id})
     now = datetime.now(UTC)

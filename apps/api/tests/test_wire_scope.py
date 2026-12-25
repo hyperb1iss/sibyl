@@ -28,6 +28,7 @@ from sibyl.auth.dependencies import (
 )
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.auth.memory_policy import memory_scope_policy_key
+from sibyl_core.models.entities import EntityType
 from sibyl_core.models.memory_scope import MemoryScope
 
 ORG_ID = UUID("00000000-0000-0000-0000-000000000111")
@@ -236,10 +237,16 @@ class TestProjectMetricsWire:
             else AsyncMock(side_effect=ProjectAccessDeniedError("proj-x", "viewer", None))
         )
         service = AsyncMock()
-        service.get_entity.return_value = SimpleNamespace(id="proj-x", name="P", metadata={})
+        service.get_entity.return_value = SimpleNamespace(
+            id="proj-x", name="P", entity_type=EntityType.PROJECT, metadata={}
+        )
 
         with (
-            patch("sibyl.api.routes.metrics.verify_entity_project_access", acl),
+            patch("sibyl.api.routes.entity_policy.verify_entity_project_access", acl),
+            patch(
+                "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
+                AsyncMock(return_value=set()),
+            ),
             patch(
                 "sibyl.api.routes.metrics.get_knowledge_read_adapter",
                 AsyncMock(return_value=service),

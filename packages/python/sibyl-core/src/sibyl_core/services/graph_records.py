@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING, Any, cast
 import structlog
 from pydantic import ValidationError
 
-from sibyl_core.auth.memory_policy import UNREADABLE_PROJECT_ID, memory_row_scope_metadata
+from sibyl_core.auth.memory_policy import (
+    METADATA_COPY_KEY,
+    UNREADABLE_PROJECT_ID,
+    memory_row_scope_metadata,
+)
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.memory_pipeline.audit import decode_audit_metadata, encode_audit_metadata
 from sibyl_core.memory_pipeline.quality import (
@@ -135,7 +139,10 @@ _SNAPSHOT_SHADOWED_METADATA_KEYS = frozenset(
 )
 
 
-_AUDIENCE_KEYS = ("memory_scope", "project_id")
+# The key in a text that isn't JSON, with a value other than null or empty text.
+_AUDIENCE_IN_TEXT = {
+    key: re.compile(rf'"{key}"\s*:(?!\s*(?:null\b|""))') for key in ("memory_scope", "project_id")
+}
 
 
 def _snapshot_without_owned_keys(snapshot: Mapping[Any, Any]) -> dict[str, object]:
@@ -146,22 +153,49 @@ def _snapshot_without_owned_keys(snapshot: Mapping[Any, Any]) -> dict[str, objec
     }
 
 
+def _merged_with_copy(attributes: Mapping[str, object], copy: object) -> dict[str, object]:
+    metadata = dict(attributes)
+    if isinstance(copy, str):
+        copy = parsed_json(copy)
+    if isinstance(copy, dict):
+        metadata.pop(METADATA_COPY_KEY, None)
+        metadata = _snapshot_without_owned_keys(copy) | metadata
+    return metadata
+
+
+def _close_if_unreadable(metadata: dict[str, object], copy: object) -> None:
+    """Show a row to nobody if only a copy that can't be read says who may read it.
+
+    Without what the copy says, the row would look open.
+    """
+    if (
+        isinstance(copy, str)
+        and parsed_json(copy) is None
+        and any(
+            metadata.get(key) is None and named.search(copy)
+            for key, named in _AUDIENCE_IN_TEXT.items()
+        )
+    ):
+        metadata["project_id"] = UNREADABLE_PROJECT_ID
+
+
+def metadata_with_its_copy(metadata: Mapping[str, object]) -> dict[str, object]:
+    """``metadata`` with the copy that older rows hold inside it merged under it.
+
+    For what is stored anew, because no writer stores a copy.
+    """
+    copy = metadata.get(METADATA_COPY_KEY)
+    merged = _merged_with_copy(metadata, copy)
+    _close_if_unreadable(merged, copy)
+    return merged
+
+
 def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, object]:
     """The metadata readers see on a row, without building the entity."""
     normalized_row = {str(key): value for key, value in row.items()}
-    metadata = dict(_row_attributes(normalized_row))
-    raw_metadata = metadata.get("metadata", normalized_row.get("metadata"))
-    unreadable = ""
-    if isinstance(raw_metadata, str):
-        parsed = parsed_json(raw_metadata)
-        if isinstance(parsed, dict):
-            metadata.pop("metadata", None)
-            metadata = _snapshot_without_owned_keys(parsed) | metadata
-        elif parsed is None:
-            unreadable = raw_metadata
-    elif isinstance(raw_metadata, dict):
-        metadata.pop("metadata", None)
-        metadata = _snapshot_without_owned_keys(raw_metadata) | metadata
+    attributes = _row_attributes(normalized_row)
+    copy = attributes.get(METADATA_COPY_KEY, normalized_row.get(METADATA_COPY_KEY))
+    metadata = _merged_with_copy(attributes, copy)
 
     if metadata.get("category") is None:
         metadata.pop("category", None)
@@ -194,10 +228,7 @@ def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, obj
         value = normalized_row.get(key)
         if value is not None and metadata.get(key) is None:
             metadata[key] = value
-    # A snapshot that can't be read may be the only place that says who can
-    # read the row. Without it the row would look open, so nobody gets it.
-    if any(f'"{key}"' in unreadable and metadata.get(key) is None for key in _AUDIENCE_KEYS):
-        metadata["project_id"] = UNREADABLE_PROJECT_ID
+    _close_if_unreadable(metadata, copy)
     row_tags = normalized_row.get("tags")
     if row_tags is not None and metadata.get("tags") is None:
         metadata["tags"] = row_tags
@@ -832,6 +863,9 @@ def _metadata_datetime(value: object) -> datetime | None:
 def _entity_metadata(entity: Entity) -> dict[str, object]:
     normalized_metadata = normalize_memory_quality_metadata(entity.metadata or {})
     metadata = {str(key): _jsonable(value) for key, value in normalized_metadata.items()}
+    # A row keeps the copy it has, which a read has already merged. No write
+    # brings one, whatever bag the metadata was made from.
+    metadata.pop(METADATA_COPY_KEY, None)
     model_dump = entity.model_dump(
         mode="json",
         exclude={
@@ -872,4 +906,8 @@ def _jsonable(value: object) -> object:
     return value
 
 
-__all__ = ["entity_from_surreal_row", "relationship_from_surreal_row"]
+__all__ = [
+    "entity_from_surreal_row",
+    "metadata_with_its_copy",
+    "relationship_from_surreal_row",
+]

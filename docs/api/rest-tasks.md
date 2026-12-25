@@ -34,7 +34,8 @@ curl -s "$SERVER/api/tasks/$TASK/complete" -H "$AUTH" -H "$JSON" \
 
 Everything here needs an access token or an [API key](./auth-api-keys.md) with `api:write`, the
 organization role owner, admin, or member, and `project_contributor` on the task's project. Listing
-notes needs only `api:read` and `project_viewer`.
+notes needs only `api:read` and `project_viewer`. Under `/api/tasks`, the ID of anything but a task
+gets `404`, except that an epic can have notes too.
 
 A task is also an entity, and you read and delete it as one:
 

@@ -330,8 +330,16 @@ def _normalized_backup_metadata(metadata: Any) -> dict[str, Any]:
     somebody else's row, and a backup is the server's own record of a write it
     already performed rather than a caller naming a row, which is the same
     distinction that lets the capture pipeline re-attach it.
+
+    Backups of older rows can hold a second copy of the metadata inside it, and
+    it can be the only place that names the project or the owner. It is merged
+    the way a read does, because the writer leaves such a copy out.
     """
-    fields = dict(metadata) if isinstance(metadata, dict) else {}
+    from sibyl_core.services.graph_records import metadata_with_its_copy
+
+    fields: dict[str, Any] = (
+        dict(metadata_with_its_copy(metadata)) if isinstance(metadata, dict) else {}
+    )
     scope = fields.get("memory_scope")
     scope_key = fields.get("scope_key")
     principal_id = fields.get("principal_id")

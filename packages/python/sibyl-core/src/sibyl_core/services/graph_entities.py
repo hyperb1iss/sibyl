@@ -28,6 +28,7 @@ from sibyl_core.services.graph_entity_store import (
     _complete_embedding_manifest,
     _entity_update_patch,
     _heal_metadata_snapshots_for_write,
+    _heal_one_metadata_snapshot,
     _insert_entity_if_absent,
     _persisted_entity_embedding_text,
     _replace_entities_bulk,
@@ -478,6 +479,10 @@ class EntityManager(_EntityWorkItemManager):
                 {entity_id: patch_attributes},
                 group_id=self._group_id,
             )
+        if "project_id" in patch:
+            # The notes that go along are found by the project they share with the
+            # row, and a statement can't read that from the snapshot.
+            await _heal_one_metadata_snapshot(self._client, entity_id, group_id=self._group_id)
         mirror_content = "description" in updates and "content" not in updates
         # An `$expected_revision = NONE OR ...` disjunct makes 3.2.4 plan this
         # write as a table scan; the guard is spelled only when it applies.

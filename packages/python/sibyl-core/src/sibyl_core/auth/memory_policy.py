@@ -755,8 +755,22 @@ def stated_project_id(metadata: Mapping[str, Any] | None) -> str | None:
     return UNREADABLE_PROJECT_ID
 
 
-def require_text_project_id[Fields: Mapping[str, Any] | None](metadata: Fields) -> Fields:
-    """Refuse metadata for a new or edited row that nobody could open afterwards."""
+#: Rows from before Sibyl 1.3 hold a second copy of their metadata under this
+#: key of it, and readers fill the keys that a row lacks from that copy.
+METADATA_COPY_KEY = "metadata"
+
+
+def require_plain_metadata[Fields: Mapping[str, Any] | None](metadata: Fields) -> Fields:
+    """Refuse metadata that readers would take for more than its checks saw.
+
+    Every check of a write looks at the keys that were sent. A copy inside them
+    would count for readers without having been checked, so no write brings one.
+    A project that isn't text is refused because nobody could open the row.
+    """
+    if metadata and METADATA_COPY_KEY in metadata:
+        raise ValueError(
+            "metadata.metadata can't be set: send its keys in metadata itself, not one level down"
+        )
     if stated_project_id(metadata) == UNREADABLE_PROJECT_ID:
         raise ValueError("metadata.project_id must be text: the ID of a project")
     return metadata
@@ -979,6 +993,7 @@ __all__ = [
     "MEMORY_LINEAGE_METADATA_KEYS",
     "MEMORY_OWNER_METADATA_KEYS",
     "MEMORY_PROVENANCE_METADATA_KEYS",
+    "METADATA_COPY_KEY",
     "SERVER_OWNED_METADATA_KEYS",
     "UNREADABLE_PROJECT_ID",
     "WORK_ITEM_ACTOR_METADATA_KEYS",
@@ -994,7 +1009,7 @@ __all__ = [
     "memory_row_scope_metadata",
     "memory_scope_policy_key",
     "private_scope_granted_for",
-    "require_text_project_id",
+    "require_plain_metadata",
     "resolve_default_write_scope",
     "server_provenance_metadata",
     "stamp_memory_scope_metadata",

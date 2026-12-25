@@ -17,7 +17,7 @@ from tests.harness.auth import stub_auth_context
 async def test_verify_task_access_uses_knowledge_read_adapter() -> None:
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
     ctx = stub_auth_context()
-    entity = SimpleNamespace(metadata={"project_id": "project-1"})
+    entity = SimpleNamespace(entity_type=EntityType.TASK, metadata={"project_id": "project-1"})
     service = AsyncMock()
     service.get_entity.return_value = entity
     authorize = AsyncMock()

@@ -197,6 +197,30 @@ async def test_native_public_capture_retains_and_binds_deferred_source(capture_s
     assert not await unavailable_graph_derivation_ids(service.org, ids)
 
 
+async def test_a_capture_leaves_out_what_only_sibyl_writes(capture_service):
+    service = capture_service
+    user, _, headers = await service.actor()
+    request = payload(service.project)
+    unrequested = {
+        "organization_id": "another",
+        "created_by": "somebody",
+        "retrieval_count": 99,
+        "last_recalled_at": "2020-01-01T00:00:00Z",
+        "embedding_metadata": {"provider": "somebody"},
+    }
+    request["experience"]["metadata"] = {**unrequested, "feature": "queues"}
+    response = await service.api.post("/api/memory/experience", json=request, headers=headers)
+    assert response.status_code == 201, response.text
+
+    rows = await service.runtime.client.execute_query("SELECT attributes, created_by FROM entity;")
+    edges = await service.runtime.client.execute_query("SELECT attributes FROM relates_to;")
+    assert any(row["attributes"].get("feature") == "queues" for row in rows)
+    assert {row["created_by"] for row in rows} <= {user, None}
+    for row in (*rows, *edges):
+        attributes = row["attributes"]
+        assert [key for key, value in unrequested.items() if attributes.get(key) == value] == []
+
+
 @pytest.mark.parametrize(
     "change", ["none", "revoked", "source", "no_envelope", "midflight_revoke", "lost_ack", "scope"]
 )

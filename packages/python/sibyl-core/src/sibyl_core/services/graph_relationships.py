@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from surrealdb import RecordID
 
+from sibyl_core.auth.memory_policy import METADATA_COPY_KEY
 from sibyl_core.backends.surreal.connection import _is_transient_connection_error
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.embeddings.providers import EmbeddingProvider
@@ -927,7 +928,9 @@ def _relationship_record(
         metadata.get("fact_embedding") or metadata.get("embedding")
     )
     attributes = {
-        key: value for key, value in metadata.items() if key not in {"fact_embedding", "embedding"}
+        key: value
+        for key, value in metadata.items()
+        if key not in {"fact_embedding", "embedding", METADATA_COPY_KEY}
     }
     return {
         "operational_derivation_required": relationship.operational_derivation_required,

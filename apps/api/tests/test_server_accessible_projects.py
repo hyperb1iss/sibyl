@@ -1157,7 +1157,11 @@ async def test_manage_mcp_complete_task_routes_through_workflow_service(monkeypa
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
     manage = AsyncMock()
     entity_manager = SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(project_id="project-a", metadata={}))
+        get=AsyncMock(
+            return_value=SimpleNamespace(
+                entity_type=EntityType.TASK, project_id="project-a", metadata={}
+            )
+        )
     )
     runtime = SimpleNamespace(entity_manager=entity_manager)
     transition_result = WorkItemTransition(
@@ -1389,7 +1393,11 @@ async def test_manage_mcp_complete_task_records_cited_memories(monkeypatch) -> N
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
     manage = AsyncMock()
     entity_manager = SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(project_id="project-a", metadata={}))
+        get=AsyncMock(
+            return_value=SimpleNamespace(
+                entity_type=EntityType.TASK, project_id="project-a", metadata={}
+            )
+        )
     )
     runtime = SimpleNamespace(entity_manager=entity_manager)
     transition_result = WorkItemTransition(
@@ -1563,7 +1571,11 @@ async def test_manage_mcp_action_denies_missing_actor_with_policy_reason() -> No
     )
     manage = AsyncMock()
     entity_manager = SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(project_id="project-a", metadata={}))
+        get=AsyncMock(
+            return_value=SimpleNamespace(
+                entity_type=EntityType.TASK, project_id="project-a", metadata={}
+            )
+        )
     )
     runtime = SimpleNamespace(entity_manager=entity_manager)
 
@@ -2260,7 +2272,7 @@ async def test_manage_refuses_a_private_target_owned_by_another_principal(monkey
             metadata["principal_id"] = owner
         return SimpleNamespace(
             id="task_target",
-            entity_type=SimpleNamespace(value="task"),
+            entity_type=EntityType.TASK,
             name="Target",
             project_id="project-shared",
             metadata=metadata,
@@ -2314,7 +2326,7 @@ async def test_manage_dispatch_does_not_mutate_a_foreign_private_target(monkeypa
             metadata["principal_id"] = owner
         return SimpleNamespace(
             id="task_target",
-            entity_type=SimpleNamespace(value="task"),
+            entity_type=EntityType.TASK,
             name="Target",
             project_id="project-shared",
             metadata=metadata,

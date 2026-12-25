@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from sibyl_core.migrate import (
     AUTH_FILENAME,
@@ -18,6 +21,7 @@ from sibyl_core.migrate import (
     validate_archive,
     write_archive,
 )
+from sibyl_core.migrate.graph_companions import relationship_from_archive
 
 CANONICAL_ORG_ID = "org-canonical"
 
@@ -208,6 +212,30 @@ def test_merge_archives_collapses_entity_aliases_and_rewrites_graph_edges() -> N
     assert graph["episodes"][1]["group_id"] == CANONICAL_ORG_ID
     assert graph["episodes"][1]["entity_edges"][0] == "entity-bliss-a"
     assert graph["mentions"][1]["target_id"] == "entity-bliss-a"
+
+
+@pytest.mark.parametrize("encode", [dict, json.dumps])
+def test_merge_archives_rewrites_ids_that_only_a_copy_of_the_metadata_names(encode: Any) -> None:
+    """Older archives hold the copy as an object or as text, and readers take either."""
+    archives = []
+    for org, project in (("org-a", "project-a"), ("org-b", "project-b")):
+        copy = encode({"project_id": project, "weight": 0.4})
+        ends = {"source_id": f"task-{org}", "target_id": project, "relationship_type": "BELONGS_TO"}
+        graph: dict[str, object] = {
+            "version": "2.0",
+            "organization_id": org,
+            "entities": [{"id": project, "entity_type": "project", "name": "Keys"}],
+            "relationships": [{"id": f"link-{org}", **ends, "metadata": {"metadata": copy}}],
+        }
+        archives.append(_archive(org, graph=graph))
+
+    options = ArchiveMergeOptions(canonical_org_id=CANONICAL_ORG_ID)
+    merged = graph_payload_from_archive(merge_archives(archives, options=options).archive)
+
+    assert merged is not None
+    links = [relationship_from_archive(row) for row in merged["relationships"]]
+    read = [(link.target_id, link.metadata["project_id"], link.weight) for link in links]
+    assert read == [("project-a", "project-a", 0.4)] * 2
 
 
 def test_merge_archives_rewrites_auth_and_content_to_canonical_org() -> None:

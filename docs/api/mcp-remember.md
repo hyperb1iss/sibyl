@@ -34,7 +34,7 @@ interface RememberInput {
   kind?: MemoryKind; // Default "episode"
   domain?: string; // Subject area, e.g. "authentication"
   tags?: string[]; // For browsing. Tags do not affect search ranking
-  metadata?: Record<string, any>;
+  metadata?: Record<string, any>; // Your own data. A key named "metadata" in it is refused
 
   // Links
   related_to?: string[]; // IDs to link, such as "supersedes:decision_1f7b35da8d5d"

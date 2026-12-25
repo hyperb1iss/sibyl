@@ -20,7 +20,7 @@ from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
 from sibyl_core.config import settings
-from sibyl_core.embeddings.provenance import EMBEDDING_STAMP_KEY, provider_error_fields
+from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
 )
@@ -229,10 +229,8 @@ def _raw_memory_from_write(write: RawMemoryWrite, *, captured_at: datetime) -> R
         raise ValueError("shared memory scope is retired; use a verified team scope")
     models.validate_raw_memory_scope(normalized_scope, write.scope_key)
     metadata = normalize_memory_quality_metadata(write.metadata or {})
-    for key in MEMORY_PROVENANCE_METADATA_KEYS:
-        metadata.pop(key, None)
-    # The stamp is attached when this capture is embedded, never by the caller.
-    metadata.pop(EMBEDDING_STAMP_KEY, None)
+    # Sibyl counts the uses of a capture and stamps its vector, never the caller.
+    metadata = without_bookkeeping(metadata, CAPTURE_BOOKKEEPING | MEMORY_PROVENANCE_METADATA_KEYS)
     sources = declared_source_ids(metadata)
     if sources:
         metadata["raw_source_ids"] = list(sources)

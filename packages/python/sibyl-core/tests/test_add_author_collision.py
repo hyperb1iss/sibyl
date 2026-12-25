@@ -144,7 +144,7 @@ async def test_an_author_rewriting_their_title_keeps_their_id(runtime: GraphRunt
 
 
 @pytest.mark.asyncio
-async def test_a_row_with_no_recorded_author_keeps_its_id(runtime: GraphRuntime) -> None:
+async def test_a_row_with_no_recorded_author_is_not_taken_over(runtime: GraphRuntime) -> None:
     legacy_id = _generate_id("decision", "Legacy decision", "general")
     await runtime.entity_manager.create_direct(
         Entity(
@@ -158,10 +158,20 @@ async def test_a_row_with_no_recorded_author_keeps_its_id(runtime: GraphRuntime)
         generate_embedding=False,
     )
 
-    written = await _write("Legacy decision", "now claimed", principal=ALICE, scope="project")
+    written = await _write("Legacy decision", "Alice's own", principal=ALICE, scope="project")
+    again = await _write("Legacy decision", "Alice's own, again", principal=ALICE, scope="project")
 
-    assert written.success, written.message
-    assert written.id == legacy_id
+    assert written.success and again.success, (written.message, again.message)
+    assert written.id == again.id != legacy_id
+    legacy = await runtime.entity_manager.get(legacy_id)
+    assert (legacy.content, legacy.created_by, legacy.metadata.get("principal_id")) == (
+        "written before authors were recorded",
+        None,
+        None,
+    )
+
+    unsigned = await _write("Legacy decision", "Not signed", principal=None, scope=None)
+    assert unsigned.id == legacy_id, unsigned.message
 
 
 @pytest.mark.asyncio

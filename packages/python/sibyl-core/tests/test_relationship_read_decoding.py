@@ -116,6 +116,15 @@ async def test_relationship_native_pages_preserve_readable_tail_and_weight_seman
             ({"metadata": '{"weight":-1}'}, None),
             ({"weight": -1, "metadata": '{"weight":2}'}, None),
         ]
+
+        async def hold(edge_id, attributes):
+            """Store attributes as older versions did: the writer leaves a copy out."""
+            await client.execute_query(
+                "UPDATE relates_to SET attributes = $attributes WHERE uuid = $uuid;",
+                uuid=edge_id,
+                attributes=attributes,
+            )
+
         stamp = datetime(2026, 1, 1, tzinfo=UTC)
         expected = {}
         edges = []
@@ -135,6 +144,8 @@ async def test_relationship_native_pages_preserve_readable_tail_and_weight_seman
             if expected_weight is not None:
                 expected[identifier] = expected_weight
         assert await manager.create_direct_bulk(edges) == [edge.id for edge in edges]
+        for edge in edges:
+            await hold(edge.id, edge.metadata)
         stored = normalize_records(await client.execute_query("SELECT * FROM relates_to;"))
         assert len(stored) == len(variants)
         assert any(row["attributes"].get("weight") == -1 for row in stored)
@@ -157,9 +168,7 @@ async def test_relationship_native_pages_preserve_readable_tail_and_weight_seman
         collect = relationships.readable_legacy_relationship_metadata
         target = "edge-12"
         for next_weight in (-2, 2):
-            await manager.create_direct_bulk(
-                [edges[12].model_copy(update={"metadata": {"metadata": '{"weight":"-1"}'}})]
-            )
+            await hold(target, {"metadata": '{"weight":"-1"}'})
             changed = False
 
             async def replace_after_collection(*args, replacement_weight=next_weight, **kwargs):
@@ -167,15 +176,7 @@ async def test_relationship_native_pages_preserve_readable_tail_and_weight_seman
                 captured = await collect(*args, **kwargs)
                 if not changed:
                     assert '{"weight":"-1"}' in captured
-                    assert await manager.create_direct_bulk(
-                        [
-                            edges[12].model_copy(
-                                update={
-                                    "metadata": {"metadata": f'{{"weight":{replacement_weight}}}'}
-                                }
-                            )
-                        ]
-                    ) == [target]
+                    await hold(target, {"metadata": f'{{"weight":{replacement_weight}}}'})
                     changed = True
                 return captured
 

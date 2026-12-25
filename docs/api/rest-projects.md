@@ -137,8 +137,9 @@ Who can use a project, and whether new memories in it are private or shared, are
 GET /api/metrics/projects/{project_id}
 ```
 
-Counts the project's tasks. It needs the organization role owner, admin, or member. Viewers cannot
-use it.
+Counts the project's tasks. It needs the organization role owner, admin, or member, and
+`project_viewer`. Viewers of the organization cannot use it. The ID of anything that isn't a project
+gets `404`.
 
 **Response** (`200`):
 

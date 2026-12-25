@@ -28,7 +28,7 @@ from sibyl.persistence import content_runtime
 from sibyl.persistence.auth_runtime import create_project_record, resolve_accessible_team_scope_keys
 from sibyl.persistence.content_common import ApiIdempotencyRecord
 from sibyl_core.auth.memory_policy import (
-    require_text_project_id,
+    require_plain_metadata,
     server_provenance_metadata,
     stamp_memory_scope_metadata,
 )
@@ -135,7 +135,7 @@ def _refuse_before_claim(
 
     build_memory_structure(content.strip(), spans=spans, atomic=atomic, probes=probes)
     try:
-        require_text_project_id(metadata)
+        require_plain_metadata(metadata)
     except ValueError as exc:
         raise ToolRefusedError(str(exc)) from exc
 

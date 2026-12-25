@@ -13,7 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from sibyl_core.auth.memory_policy import require_text_project_id
+from sibyl_core.auth.memory_policy import require_plain_metadata
 from sibyl_core.memory_pipeline.retrieval_keys import (
     MAX_RETRIEVAL_KEY_LENGTH,
     MAX_RETRIEVAL_KEYS,
@@ -26,7 +26,7 @@ from sibyl_core.models.relations import DECLARABLE_PREDICATE_HELP
 
 # What a write may carry. Answers keep the plain type: they must be able to
 # show whatever is stored.
-WrittenMetadata = Annotated[dict[str, Any], AfterValidator(require_text_project_id)]
+WrittenMetadata = Annotated[dict[str, Any], AfterValidator(require_plain_metadata)]
 
 
 class MemorySpan(BaseModel):

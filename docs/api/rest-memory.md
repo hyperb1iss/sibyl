@@ -96,7 +96,7 @@ POST /api/memory/raw
 | `diary`           | boolean  | false                       | Save as an [agent diary](#agent-diary-memory) entry                                    |
 | `agent_id`        | string   | -                           | The agent whose diary it is                                                            |
 | `source_id`       | string   | -                           | Your own ID for where the text came from                                               |
-| `metadata`        | object   | `{}`                        | Your own data                                                                          |
+| `metadata`        | object   | `{}`                        | Your own data. A key named `metadata` inside it answers `422`                          |
 | `provenance`      | object   | `{}`                        | Details of the source                                                                  |
 | `capture_surface` | string   | `api`                       | Which tool saved it                                                                    |
 
