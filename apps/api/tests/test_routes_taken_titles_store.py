@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -339,6 +340,34 @@ async def test_creating_a_project_again_finishes_the_one_that_broke_off(
     assert await opened_by_ada(world, project) == 200
 
 
+async def delegate_to(world: SimpleNamespace, *people: str) -> str:
+    key, space = str(uuid4()), str(uuid4())
+    await world.auth.execute_query(
+        "CREATE memory_spaces CONTENT $space;",
+        space={
+            "uuid": space,
+            "organization_id": world.id,
+            "memory_scope": "delegated",
+            "scope_key": key,
+            "state": "active",
+            "created_by_user_id": world.ada,
+        },
+    )
+    for person in people:
+        await world.auth.execute_query(
+            "CREATE memory_space_members CONTENT $member;",
+            member={
+                "uuid": str(uuid4()),
+                "organization_id": world.id,
+                "space_id": space,
+                "principal_type": "user",
+                "principal_id": person,
+                "created_by_user_id": world.ada,
+            },
+        )
+    return key
+
+
 async def stored_as(world: SimpleNamespace, audience: str) -> tuple[dict[str, str], dict[str, str]]:
     """Where an entry with this audience is, and the scope that it names."""
     place = {"project_id": world.shared}
@@ -348,8 +377,13 @@ async def stored_as(world: SimpleNamespace, audience: str) -> tuple[dict[str, st
             "memory_scope": "team",
             "scope_key": team,
         }
+    if audience == "delegated":
+        key = await delegate_to(world, world.ada, world.grace)
+        return place, {"memory_scope": "delegated", "scope_key": key}
     return place, {
         "project": {"memory_scope": "project", "scope_key": world.shared},
+        # As 1.7.0 left it when it was moved: readable by who can open both.
+        "between_projects": {"memory_scope": "project", "scope_key": world.other},
         "organization": {"memory_scope": "organization", "principal_id": world.ada},
         "unnamed": {},
         "private": {"memory_scope": "private", "principal_id": world.ada},
@@ -389,11 +423,19 @@ async def opened_by(world: SimpleNamespace, row: str) -> set[str]:
 @pytest.mark.parametrize(
     ("write", "audience"),
     [
-        *((write, "team") for write in OVER_REST),
+        # An MCP save reads the project that it names, and so no entry like these.
+        *((write, audience) for write in OVER_REST for audience in ("team", "between_projects")),
         *(
             (write, audience)
             for write in (*OVER_REST, *OVER_MCP)
-            for audience in ("team_in_project", "project", "organization", "unnamed", "private")
+            for audience in (
+                "team_in_project",
+                "project",
+                "delegated",
+                "organization",
+                "unnamed",
+                "private",
+            )
         ),
     ],
 )
@@ -448,7 +490,9 @@ async def test_the_answer_names_the_readers_that_the_entry_has(
 
 
 @pytest.mark.parametrize("write", OVER_REST)
-@pytest.mark.parametrize("audience", ["team", "project", "organization", "unnamed"])
+@pytest.mark.parametrize(
+    "audience", ["team", "project", "between_projects", "delegated", "organization", "unnamed"]
+)
 async def test_a_narrower_scope_is_refused_under_the_title_of_a_shared_entry(
     world: SimpleNamespace, write: Write, audience: str
 ) -> None:
@@ -457,17 +501,22 @@ async def test_a_narrower_scope_is_refused_under_the_title_of_a_shared_entry(
     entry = await takes_the_id_of(world, write, writer=world.ada, place=place, **scope)
     before = await as_stored(world, entry)
 
+    # Naming the scope of the others is refused as well, so it is no way on.
     change = {
         "team": f"`--scope team --scope-key {scope.get('scope_key')}`",
-        "organization": None,
-    }.get(audience, "`--scope project`")
+        "project": "`--scope project`",
+        "unnamed": "`--scope project`",
+    }.get(audience)
+    shared_with = {
+        "unnamed": "project",
+        "between_projects": "project",
+        "delegated": "memory space",
+    }.get(audience, audience)
 
     with pytest.raises(AssertionError) as refused:
         await write(world, **place, memory_scope="private")
 
-    assert f"entry shared with the {'project' if audience == 'unnamed' else audience}. " in str(
-        refused.value
-    )
+    assert f"entry shared with the {shared_with}. " in str(refused.value)
     assert "Use another title for a new entry" in str(refused.value)
     assert ("--scope" in str(refused.value)) == (change is not None)
     assert change is None or f"or {change} to change that one" in str(refused.value)
@@ -573,7 +622,9 @@ async def correct(world: SimpleNamespace, memory: MemoryCaptureResult, action: s
     assert answer.status_code == 200, answer.text
 
 
-@pytest.mark.parametrize("action", ["delete", "mark_wrong"])
+@pytest.mark.parametrize(
+    "action", ["delete", "mark_wrong", "mark_stale", "hide", "mark_sensitive", "redact"]
+)
 async def test_what_was_shared_too_widely_is_taken_back_and_saved_again_for_one_person(
     world: SimpleNamespace, action: str
 ) -> None:

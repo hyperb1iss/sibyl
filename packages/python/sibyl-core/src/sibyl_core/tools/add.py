@@ -11,6 +11,7 @@ import structlog
 from pydantic import ValidationError as ModelValidationError
 
 from sibyl_core.auth.memory_policy import (
+    DefaultWriteScope,
     require_text_project_id,
     server_provenance_metadata,
     stamp_memory_scope_metadata,
@@ -45,6 +46,7 @@ from sibyl_core.models.entities import (
     Relationship,
     RelationshipType,
 )
+from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.relations import (
     SUPPRESSING_RELATIONSHIP_TYPES,
     parse_relation_declarations,
@@ -751,13 +753,44 @@ def refuse_narrower_scope(
     if _shared_with(memory_scope, scope_key, project) != _shared_with(
         scope, key, _row_project(row)
     ):
-        raise SharedEntryError(_shared_title(scope or "project", key))
+        raise SharedEntryError(_shared_title(row))
 
 
-def _shared_title(scope: str, key: str | None) -> str:
-    """Who has the title, and both ways on. Nobody may name the organization's scope."""
-    named = scope if scope == "project" else f"{scope} --scope-key {key}"
-    change = "" if scope == "organization" else f", or `--scope {named}` to change that one"
+def scope_of_save(
+    row: Entity | None, default: DefaultWriteScope, *, project: str | None
+) -> DefaultWriteScope:
+    """The scope of a save that names none: that of the row it edits, or the default.
+
+    Raises:
+        SharedEntryError: If the default is private and others read the row,
+            since nobody chose to show them the text. Also if the row is in one
+            project and its scope names another: only those who can open both
+            read it, and no scope says that about the text.
+    """
+    if row is None:
+        return default
+    if default.memory_scope is MemoryScope.PRIVATE:
+        refuse_narrower_scope(row, memory_scope="private", scope_key=None, project=project)
+    scope, scope_key = stored_scope(row)
+    if scope == "project" and project and scope_key not in (None, project):
+        raise SharedEntryError(_shared_title(row))
+    if scope is None:  # The project is its audience, or the writer outside of one.
+        scope, scope_key = ("project", project) if project else ("private", None)
+    return DefaultWriteScope(MemoryScope(scope), scope_key, "stored_entry_keeps_scope")
+
+
+# Scopes that an entry can have, and that every write naming them is refused for.
+SCOPES_NOBODY_NAMES = frozenset({"organization", "delegated"})
+
+
+def _shared_title(row: Entity) -> str:
+    """Who has the title, and how to go on. Some entries can't be saved by naming their scope."""
+    scope, key = stored_scope(row)
+    scope, project = scope or "project", _row_project(row)
+    named = scope if scope == "project" and project else f"{scope} --scope-key {key}"
+    between_projects = scope == "project" and project and key not in (None, project)
+    closed = scope in SCOPES_NOBODY_NAMES or between_projects
+    change = "" if closed else f", or `--scope {named}` to change that one"
     readers = "memory space" if scope == "delegated" else scope
     return (
         f"This title belongs to an entry shared with the {readers}. "
@@ -781,10 +814,15 @@ async def row_a_save_edits(
     principal_id: str | None,
     can_read: ScopeGuard,
     may_change: ChangeCheck,
+    refuse_taken: bool = False,
 ) -> Entity | None:
     """The stored row that add() would edit under this title, or None for a new one.
 
-    None also stands for a title that is taken: add() refuses that itself.
+    None also stands for a title that is taken, which add() refuses itself. A
+    caller that stores anything before it calls add() asks to hear of it here.
+
+    Raises:
+        EntityExistsError: If the title is taken, with ``refuse_taken`` only.
     """
     try:
         target = await resolve_write_target(
@@ -798,6 +836,8 @@ async def row_a_save_edits(
             may_change=may_change,
         )
     except EntityExistsError:
+        if refuse_taken:
+            raise
         return None
     return target.row
 
