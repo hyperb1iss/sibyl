@@ -372,5 +372,5 @@ entities are:
 
 - `400` `project_scope_key_mismatch`: `metadata` asks for `project` scope with a `scope_key` that is
   not its `project_id`. Send the same project in both, or leave out `scope_key`.
-- `409` `entity_locked`: another request is writing the same entity, and yours waited too long. Send
-  it again.
+- `409` `entity_locked`: another request is writing the same entity, and yours waited too long, or
+  the entity kept changing while you moved it to another project. Send it again.

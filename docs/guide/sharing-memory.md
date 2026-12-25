@@ -108,9 +108,13 @@ can read what an agent saves with them.
 ### When You Save a Title Again
 
 Saving a memory under a title you used before edits the entry that has it, and an edit never changes
-who can read an entry. So the server refuses a private text under the title of an entry that others
-read. Without `--scope` that happens too, when the project keeps new memories private. Use another
-title, or name the scope of that entry to change it. The text you sent is kept as a private memory.
+who can read an entry. Without `--scope`, the new text gets the readers of that entry, also in a
+project that shares new memories. The receipt says so.
+
+The server refuses a private text under the title of an entry that others read. Without `--scope`
+that happens too, when the project keeps new memories private. Nothing is stored then, and the
+message says how to go on: use another title, or name the scope of that entry to change it. If you
+piped the text in, `sibyl remember` prints it, so that you don't lose it.
 
 ## Check Where a Memory Went
 
@@ -124,14 +128,15 @@ title, or name the scope of that entry to change it. The text you sent is kept a
 
 The words in brackets say why:
 
-| The receipt says                         | What it means                                                                               |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `the project shares new memories`        | The project's default is `project`                                                          |
-| `the project keeps new memories private` | The project's default is `private`                                                          |
-| `sharing here needs contributor access`  | The project shares, but you only have the viewer role, so the memory stayed private         |
-| `this key is not granted project memory` | The project shares, but your API key may not write project memory, so it stayed private     |
-| `this key can only write project memory` | Your API key has no access to private memory, so the memory was **shared** with the project |
-| Nothing in brackets                      | You named the scope yourself, or the memory has no project                                  |
+| The receipt says                              | What it means                                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `the project shares new memories`             | The project's default is `project`                                                          |
+| `the project keeps new memories private`      | The project's default is `private`                                                          |
+| `sharing here needs contributor access`       | The project shares, but you only have the viewer role, so the memory stayed private         |
+| `this key is not granted project memory`      | The project shares, but your API key may not write project memory, so it stayed private     |
+| `this key can only write project memory`      | Your API key has no access to private memory, so the memory was **shared** with the project |
+| `the entry with this title keeps its readers` | You saved a title again, and the entry that has it decides                                  |
+| Nothing in brackets                           | You named the scope yourself, or the memory has no project                                  |
 
 `sibyl show <id>` prints the scope of any stored memory, and `sibyl show <project-id>` prints the
 project's default as `New memories`.
@@ -146,8 +151,9 @@ sibyl correct <id> --action delete --reason "Saved with the wrong scope"
 sibyl remember "<title>" "<body>" --scope private
 ```
 
-The one you took back no longer holds its title, so the second command makes a new entry. If you
-restore the old one later, you get it back as it was, beside the new one.
+The one you took back no longer holds its title, so the second command makes a new entry. Every
+correction that takes a memory out of recall frees its title, `hide`, `redact` and `mark_sensitive`
+too. If you restore the old one later, you get it back as it was, beside the new one.
 
 If the text held a secret, change the secret. [`sibyl correct`](../cli/memory.md#correct) explains
 what stays on the server.
@@ -237,13 +243,17 @@ sibyld migrate scope-backfill --apply
 Counting changes nothing in the database, so you can count at any time, with the new version against
 the database of the old one.
 
-So that nothing is hidden from its readers while you upgrade, stop the old server, apply the
-migration with the new version, and then start the new server. A server on version 1.7.0 or 1.7.1
-can also keep running while you apply it, unless its database is embedded. It then hides what was
-taken out of crawled pages until you upgrade, and you apply the migration once more afterwards, for
-what was saved in between. On 1.7.0, leave memories in their projects during that time. If somebody
-moves one to another project there after it was stamped, only those who can open both projects can
-read it, until it is moved away and back on the new version.
+To upgrade, stop the old server, apply the migration with the new version, and then start the new
+server. Nothing is hidden from its readers that way, and nobody can change a memory while the
+migration decides about it.
+
+If you can't stop it, a server on version 1.7.0 or 1.7.1 can keep running while you apply, unless
+its database is embedded. Apply once more after the upgrade, for what was saved in between. Until
+then the old server hides what was taken out of crawled pages. Ask people not to move anything to
+another project during that time. A memory that somebody moves can keep the scope of its old
+project: on 1.7.0 always, and on 1.7.1 if the migration writes it at that very moment. Then only
+those who can open both projects read it. Another run doesn't repair that, but moving the memory
+away and back on the new version does.
 
 Each memory gets the first of these that applies:
 
