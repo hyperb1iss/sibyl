@@ -19,12 +19,20 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     correction_event,
     merge_source_correction,
 )
+from sibyl_core.models.entities import Entity
 from sibyl_core.projection.pending import pending_patch
 from sibyl_core.projection.reconcile import RECONCILE_PENDING_KEY
 from sibyl_core.services import content_client, content_models
 from sibyl_core.services.content_raw_persistence import get_raw_memory, save_raw_memory
 from sibyl_core.services.graph_runtime import GraphRuntime
+from sibyl_core.services.memory_contract import LeftBehind
 from sibyl_core.services.memory_policy import _authorize_share_source_read
+from sibyl_core.services.revised_entries import (
+    follow_revised_text,
+    keeps_old_text,
+    leave_behind,
+    rebuild_revised_entry,
+)
 
 log = structlog.get_logger()
 _PAGE_SIZE = 512
@@ -35,6 +43,8 @@ class CorrectionPropagation:
     raw_memory_ids: list[str] = field(default_factory=list)
     entity_ids: list[str] = field(default_factory=list)
     complete: bool = True
+    # The entries that didn't get the memory's new text and that the caller may read.
+    left_behind: LeftBehind = field(default_factory=LeftBehind)
     # Internal bookkeeping must also reach successfully stamped private rows.
     stamped_entity_ids: list[str] = field(default_factory=list, repr=False)
 
@@ -249,6 +259,8 @@ async def propagate_source_correction(
                     entity_id=str(getattr(row, "id", "") or ""),
                 ),
             )
+            if readable and keeps_old_text(row, event):
+                leave_behind(receipt.left_behind, row, memory)
             metadata = merge_source_correction(row.metadata, event)
             patch: dict[str, object] = {CORRECTION_BLOCKERS_KEY: metadata[CORRECTION_BLOCKERS_KEY]}
             if row.metadata.get("raw_memory_id") == memory.id and row.metadata.get(
@@ -303,6 +315,16 @@ async def propagate_source_correction(
             except RevisionConflictError:
                 continue
 
+    followed: list[Entity] = []
+    if runtime is not None:
+        try:
+            followed = await follow_revised_text(
+                runtime, memory=memory, entity_ids=projected_entity_ids, reviser=principal_id
+            )
+        except Exception as exc:
+            # The walk still keeps the old text from everybody.
+            failed_row("entity", exc)
+
     try:
         while raw_frontier or graph_frontier or seeds:
             next_raw: list[str] = []
@@ -355,4 +377,11 @@ async def propagate_source_correction(
             source_id=memory.id,
             error_type=type(exc).__name__,
         )
+    # After the walk, which stamps the passages of the old text that this retires.
+    for entity in followed:
+        try:
+            if runtime is None or not await rebuild_revised_entry(runtime, entity):
+                receipt.complete = False
+        except Exception as exc:
+            failed_row("entity", exc)
     return receipt

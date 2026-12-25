@@ -29,6 +29,7 @@ __all__ = [
     "correction_blocked",
     "correction_event",
     "declared_source_ids",
+    "made_from_older_text",
     "merge_source_correction",
     "public_memory_metadata",
     "source_revision_bindings",
@@ -40,7 +41,9 @@ def public_memory_metadata(metadata: Mapping[str, object] | None) -> dict[str, o
 
     Call only after lifecycle and policy checks. Bindings can name ancestors
     outside the reader's scope, so they stay internal alongside correction
-    clocks. The row's admission state and authored nested maps remain visible.
+    clocks. The texts from before each revise are shown by the memory's own
+    history alone. The row's admission state and authored nested maps remain
+    visible.
     """
     public = {
         key: value
@@ -49,6 +52,7 @@ def public_memory_metadata(metadata: Mapping[str, object] | None) -> dict[str, o
         not in {
             CORRECTION_BLOCKERS_KEY,
             SOURCE_BINDINGS_KEY,
+            "content_revisions",
             "source_snapshot_sha256",
             "source_validation_context",
         }
@@ -320,6 +324,14 @@ def correction_event(memory: SourceMemoryView, *, blocking: bool) -> SourceCorre
     return event
 
 
+def made_from_older_text(metadata: Mapping[str, object] | None, event: SourceCorrection) -> bool:
+    """Whether a row was made from the source before its text was last revised."""
+    bound = _parse_bindings(metadata).get(event.root_id)
+    return event.content_revision > UNKNOWN_SOURCE_REVISION and (
+        bound is None or bound < event.content_revision
+    )
+
+
 def merge_source_correction(
     metadata: Mapping[str, object],
     event: SourceCorrection,
@@ -349,11 +361,7 @@ def merge_source_correction(
 
     _validate_event(event)
     stored_blockers = _parse_blockers(metadata)
-    bound = _parse_bindings(metadata).get(event.root_id)
-    stale_content = event.content_revision > UNKNOWN_SOURCE_REVISION and (
-        bound is None or bound < event.content_revision
-    )
-    effective = event.blocking or stale_content
+    effective = event.blocking or made_from_older_text(metadata, event)
 
     # Rewritten in canonical form: exactly one revision/blocking pair per root,
     # so the bag stays auditable and no reader has to guess at extra fields.

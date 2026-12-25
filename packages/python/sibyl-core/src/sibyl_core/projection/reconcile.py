@@ -45,6 +45,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
     SOURCE_VALIDATION_PENDING_KEY,
     SourceCorrection,
+    correction_blocked,
     merge_source_correction,
 )
 from sibyl_core.projection.inheritance import inherited_lifecycle_metadata
@@ -548,8 +549,11 @@ async def reconcile_with_capture(
             f"capture-signature-v1:{authority.removeprefix('capture:')}:{expected_signature}"
         )
 
+    behind = False
+
     async def read(row_metadata: Mapping[str, Any]) -> dict[str, Any]:
-        return await projected_row_lifecycle_stamp(
+        nonlocal behind
+        verdict = await projected_row_lifecycle_stamp(
             organization_id=organization_id,
             metadata={
                 **(metadata or {}),
@@ -559,8 +563,10 @@ async def reconcile_with_capture(
                 {"expected_signature": expected_signature} if expected_signature is not None else {}
             ),
         )
+        behind = behind or correction_blocked(verdict)
+        return verdict
 
-    return await _reconcile(
+    outcome = await _reconcile(
         entity_manager,
         operation="capture",
         authority=authority,
@@ -568,6 +574,12 @@ async def reconcile_with_capture(
         read_verdict=read,
         row_ids=row_ids,
     )
+    if behind and (memory_id := (metadata or {}).get("raw_memory_id")):
+        # A revise that ran before the row was there had no entry to update.
+        from sibyl_core.services.revised_entries import catch_up_with_memory
+
+        await catch_up_with_memory(organization_id, str(memory_id), row_ids)
+    return outcome
 
 
 async def reconcile_with_parent(

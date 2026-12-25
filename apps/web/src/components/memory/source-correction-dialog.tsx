@@ -21,6 +21,7 @@ import {
   type CorrectionChoice,
   noteIdFrom,
   previewSentences,
+  whatStaysHidden,
 } from './correction-actions';
 
 interface SourceCorrectionDialogProps {
@@ -96,6 +97,12 @@ export function SourceCorrectionDialog({
       }
       if (result.recall_impact.partially_applied) {
         toast.warning(`${choice.done}, but things made from it may still turn up in search`);
+      } else if (whatStaysHidden(result)) {
+        // It has a command to copy, so it stays until somebody closes it.
+        toast.warning(`${choice.done}. ${whatStaysHidden(result)}`, {
+          duration: Number.POSITIVE_INFINITY,
+          closeButton: true,
+        });
       } else {
         toast.success(choice.done);
       }

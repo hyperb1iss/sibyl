@@ -449,6 +449,26 @@ def test_explicit_preview_displays_the_lifecycle_plan(mock_get_client: MagicMock
     assert [call.kwargs["preview"] for call in client.correct_memory.await_args_list] == [True]
 
 
+@pytest.mark.parametrize("asked", [["--preview"], []])
+@patch("sibyl_cli.memory_admin.get_client")
+def test_it_says_which_entries_stay_hidden(mock_get_client: MagicMock, asked: list[str]) -> None:
+    """With a command that can be copied, so it isn't broken into lines or changed."""
+    command = f"`sibyl admin memory share {SOURCE_ID} --scope project --scope-key {'p' * 90}:key: --apply`"
+    notes = {"note": "An entry keeps its text", "command_note": f"To share it: {command}"}
+    impact = {"recall_impact": notes}
+    planned = {**_planned("revise", state="active", flags=[]), **impact}
+    client = _client(planned)
+    client.correct_memory = AsyncMock(
+        side_effect=lambda _id, **kw: planned if kw["preview"] else {**_applied(), **impact}
+    )
+    mock_get_client.return_value = _FakeClientContext(client)
+    change = ["--action", "revise", "--content", "New text", "--reason", "Moved"]
+    result = CliRunner().invoke(app, ["correct", SOURCE_ID, *change, *asked])
+    assert result.exit_code == 0, result.output
+    assert result.output.count(f"→ To share it: {command}.\n") == 1
+    assert "An entry keeps its text" not in result.output
+
+
 @patch("sibyl_cli.memory_admin.get_client")
 def test_a_lifecycle_apply_requires_an_observed_revision(mock_get_client: MagicMock) -> None:
     planned = _planned("delete", state="deleted", flags=[])

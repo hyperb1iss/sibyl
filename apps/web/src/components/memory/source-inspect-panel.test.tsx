@@ -291,9 +291,16 @@ describe('SourceInspectPanel', () => {
   });
 
   it.each([
-    [{ applied: true, recall_impact: { partially_applied: true } }, 'warning'],
+    [
+      { applied: true, recall_impact: { partially_applied: true } },
+      'Blacked out, but things made from it may still turn up in search',
+    ],
+    [
+      { applied: true, recall_impact: { note: 'target_scope=team', command_note: '--scope team' } },
+      'Blacked out. --scope team.',
+    ],
     [{ applied: false, reason: 'project_maintainer_required', recall_impact: {} }, 'refused'],
-  ])('never calls a partial or refused correction done', async (result, outcome) => {
+  ])('says what a correction did not do', async (result, outcome) => {
     const preview = {
       allowed: true,
       source_id: 'raw-1',
@@ -311,12 +318,8 @@ describe('SourceInspectPanel', () => {
     await user.click(screen.getByRole('button', { name: 'see what changes' }));
     await user.click(await screen.findByRole('button', { name: 'black it out' }));
 
-    if (outcome === 'warning') {
-      await waitFor(() =>
-        expect(toast.warning).toHaveBeenCalledWith(
-          'Blacked out, but things made from it may still turn up in search'
-        )
-      );
+    if (result.applied) {
+      await waitFor(() => expect(vi.mocked(toast.warning).mock.lastCall?.[0]).toBe(outcome));
     } else {
       expect(
         await screen.findByText("You don't have the rights to change this note.")

@@ -493,6 +493,10 @@ def correction_result_response(
         # this capture may still be servable. A caller told `applied: true`
         # with no qualifier has no other way to learn that.
         recall_impact["projection_walk_truncated"] = True
+    if result.note:
+        recall_impact["outdated_entity_ids"] = list(result.outdated_entity_ids)
+        recall_impact["note"] = result.note
+        recall_impact["command_note"] = result.command_note
     return response.model_copy(update={"recall_impact": recall_impact})
 
 

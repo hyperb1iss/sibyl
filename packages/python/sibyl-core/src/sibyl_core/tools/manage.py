@@ -1492,6 +1492,7 @@ async def _handle_source_action(
                 "allowed": result.preview.allowed,
                 "applied": result.applied,
                 "partially_applied": result.partially_applied,
+                "outdated_entity_ids": list(result.outdated_entity_ids),
                 "correction_action": result.preview.action,
                 "reason": result.preview.reason,
                 "revision": revision,
