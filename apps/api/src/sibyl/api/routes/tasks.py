@@ -25,7 +25,7 @@ from sibyl.api.idempotency import (
     save_idempotent_response,
     serialize_idempotent_request,
 )
-from sibyl.api.routes import entity_policy as policy
+from sibyl.api.routes import entity_policy as policy, memory_auth
 from sibyl.api.routes.net import (
     authorize_project_naming,
     caller_author,
@@ -80,6 +80,7 @@ from sibyl_core.services.net import (
 )
 from sibyl_core.tasks.notes import readable_task_notes, task_note_audience, write_task_note
 from sibyl_core.tasks.workflow import start_planned_epic
+from sibyl_core.tools.add import stored_scope
 from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
 
 log = structlog.get_logger()
@@ -149,6 +150,30 @@ async def _verify_task_access(
         entity if entity and entity.entity_type in kinds else None,
         required_role=required_role,
         missing=HTTPException(status_code=404, detail=f"Task not found: {task_id}"),
+    )
+
+
+async def _authorize_learnings(task: Any, *, ctx: AuthContext, request: Request) -> None:
+    """Hold an API key to its memory spaces for what finishing a task teaches.
+
+    A task is work of its project, and any key that may change it may finish it.
+    Its learnings are stored as memories for the people who read the task.
+    """
+    if ctx.api_key_memory_scope_keys is None:
+        return
+    project_id = _project_id_for_policy(task)
+    memory_scope, scope_key = stored_scope(task)
+    if memory_scope is None:
+        memory_scope = "project" if project_id else "private"
+    if memory_scope == "project":
+        scope_key = scope_key or project_id
+    await memory_auth.authorize_memory_capture(
+        ctx=ctx,
+        memory_scope=memory_scope,
+        scope_key=scope_key,
+        surface="task_learning",
+        request=request,
+        project_id=project_id,
     )
 
 
@@ -805,6 +830,8 @@ async def complete_task(
     )
 
     verified_task = await _verify_task_access(task_id, org, auth)
+    if request and request.learnings:
+        await _authorize_learnings(verified_task, ctx=auth, request=http_request)
     idempotency_path = f"/tasks/{task_id}/complete"
     idempotency_payload = {"body": request.model_dump(mode="json") if request else None}
     principal_id = _task_principal_id(auth)

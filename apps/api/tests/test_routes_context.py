@@ -20,7 +20,7 @@ from sibyl.api.schemas import (
 )
 from sibyl.auth.authorization import ProjectAuthorizationError
 from sibyl.auth.errors import ProjectAccessDeniedError
-from sibyl_core.auth import ProjectRole
+from sibyl_core.auth import OrganizationRole, ProjectRole
 from sibyl_core.embeddings.providers import (
     CachedEmbeddingProvider,
     EmbeddingMetadata,
@@ -135,6 +135,8 @@ def _pack_with_usage() -> ContextPack:
 def _ctx() -> SimpleNamespace:
     return SimpleNamespace(
         user_id="user-123",
+        organization_id="00000000-0000-0000-0000-000000000111",
+        org_role=OrganizationRole.MEMBER,
         api_key_memory_scope_keys=None,
         accessible_teams=frozenset(),
         accessible_delegations=frozenset(),
@@ -1150,6 +1152,11 @@ class TestReflectRoute:
 
         with (
             patch("sibyl.api.routes.memory_auth.resolve_capture_default_scope", shared),
+            patch("sibyl.api.routes.memory_auth.verify_entity_project_access", AsyncMock()),
+            patch(
+                "sibyl.api.routes.memory_auth.project_accessible_for_policy",
+                AsyncMock(return_value={"proj_1"}),
+            ),
             patch(
                 "sibyl.api.routes.memory_auth.maintained_projects_for_memory",
                 AsyncMock(return_value=set()),

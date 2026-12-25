@@ -713,6 +713,7 @@ class TestCompleteTaskRoute:
         org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
         auth = SimpleNamespace(
             user_id="user-1",
+            api_key_memory_scope_keys=None,
             to_memory_policy_context=MagicMock(
                 side_effect=lambda **kwargs: MemoryPolicyContext(
                     actor_user_id="user-1",
@@ -925,7 +926,7 @@ class TestCompleteTaskRoute:
     @pytest.mark.asyncio
     async def test_complete_task_replays_saved_idempotent_response(self) -> None:
         org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
-        auth = SimpleNamespace(user_id="user-1")
+        auth = SimpleNamespace(user_id="user-1", api_key_memory_scope_keys=None)
         request = CompleteTaskRequest(actual_hours=2.5, learnings="Already captured")
         payload = {"body": request.model_dump(mode="json")}
         record = ApiIdempotencyRecord(

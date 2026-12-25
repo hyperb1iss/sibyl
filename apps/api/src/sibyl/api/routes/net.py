@@ -96,7 +96,6 @@ from sibyl.persistence.auth_runtime import (
 )
 from sibyl_core.auth import AuthOrganization, ProjectRole
 from sibyl_core.auth.handles import SELF_HANDLE, closest_handles
-from sibyl_core.auth.memory_policy import MemoryPolicyAction
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services.graph_read_availability import rows_for_reader
@@ -299,12 +298,8 @@ async def _remember_decision(
         policy_action="write",
         request=http_request,
     )
-    await memory_auth.authorize_project_scope_write(
-        ctx=ctx, memory_scope=memory_scope, scope_key=scope_key
-    )
-    write_decision = await memory_auth.authorize_memory_policy(
+    write_decision = await memory_auth.authorize_memory_capture(
         ctx=ctx,
-        action=MemoryPolicyAction.WRITE,
         memory_scope=memory_scope,
         scope_key=scope_key,
         surface=NET_CAPTURE_SURFACE,

@@ -247,14 +247,8 @@ async def remember_raw(
             policy_action="write",
             request=http_request,
         )
-        await memory_auth.authorize_project_scope_write(
+        write_decision = await memory_auth.authorize_memory_capture(
             ctx=ctx,
-            memory_scope=request.memory_scope,
-            scope_key=request.scope_key,
-        )
-        write_decision = await memory_auth.authorize_memory_policy(
-            ctx=ctx,
-            action=MemoryPolicyAction.WRITE,
             memory_scope=request.memory_scope,
             scope_key=request.scope_key,
             surface="raw_remember",

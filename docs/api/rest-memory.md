@@ -338,6 +338,9 @@ Splits session notes into proposed memories. [The MCP page](./mcp-reflect.md) ex
 | `active_task`    | boolean  | true                 | When saving, link the project's one task in `doing`     |
 | `cited_ids`      | string[] | `[]`                 | Up to 100 memories that helped                          |
 
+What you save gets the scope of a [new memory](#remember-raw-memory) that names none, and takes the
+same access. If you can't write in that scope, you get `403` and nothing is saved.
+
 **Response** (`200`):
 
 ```json

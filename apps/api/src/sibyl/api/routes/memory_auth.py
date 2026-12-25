@@ -324,6 +324,32 @@ async def authorize_memory_policy(
     )
 
 
+async def authorize_memory_capture(
+    *,
+    ctx: AuthContext,
+    memory_scope: str,
+    scope_key: str | None,
+    surface: str,
+    request: Request | None = None,
+    project_id: str | None = None,
+) -> MemoryPolicyDecision:
+    """Hold a caller to what storing a memory in a scope takes, before it is stored.
+
+    ``POST /memory/raw`` asks this, and so does every other route that stores a
+    memory for its caller, whatever else the route does.
+    """
+    await authorize_project_scope_write(ctx=ctx, memory_scope=memory_scope, scope_key=scope_key)
+    return await authorize_memory_policy(
+        ctx=ctx,
+        action=MemoryPolicyAction.WRITE,
+        memory_scope=memory_scope,
+        scope_key=scope_key,
+        surface=surface,
+        request=request,
+        project_id=project_id,
+    )
+
+
 async def enforce_memory_policy_decision(
     *,
     ctx: AuthContext,

@@ -101,15 +101,19 @@ def test_an_uploaded_archive_is_refused() -> None:
 
 
 async def test_a_synthesis_artifact_is_refused() -> None:
-    with pytest.raises(HTTPException) as refused:
-        await synthesis._authorize_synthesis_artifact_write(
-            request=SynthesisDraftRequest(
-                goal="Summarize it", remember=True, memory_scope="organization"
-            ),
+    remember = AsyncMock()
+    with (
+        patch("sibyl_core.services.synthesis.remember_synthesis_artifact", remember),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await synthesis.draft_synthesis_route(
+            SynthesisDraftRequest(goal="Summarize it", remember=True, memory_scope="organization"),
+            org=ORG,
             ctx=stub_auth_context(),
         )
 
     assert (refused.value.status_code, refused.value.detail) == (403, "scope_not_enabled")
+    remember.assert_not_awaited()
 
 
 @pytest.fixture
