@@ -671,7 +671,7 @@ async def test_list_document_collections_route_returns_accessible_collections() 
         },
     )
     org = SimpleNamespace(id=org_id)
-    ctx = SimpleNamespace(user_id="user-1")
+    ctx = SimpleNamespace(user_id="user-1", api_key_memory_scope_keys=None)
 
     with (
         patch(

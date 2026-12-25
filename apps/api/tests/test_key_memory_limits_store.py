@@ -13,12 +13,16 @@ from typing import Any
 
 import pytest
 
-from sibyl.api.routes import memory as memory_routes
+from sibyl.api.routes import (
+    ingestion as ingestion_routes,
+    memory as memory_routes,
+)
 from sibyl.mcp_tools import context as mcp_context
 from sibyl.mcp_tools.boundary import SibylMCPServer
 from sibyl.mcp_tools.registration import register_tools
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services.graph import EntityManager
+from sibyl_core.services.surreal_content import remember_raw_memory
 from tests.test_every_named_entry_store import told
 from tests.test_every_read_agrees_store import (
     add,
@@ -174,4 +178,43 @@ async def test_an_inspected_memory_shows_its_text_to_a_key_that_can_read_it(
         (name, scope): (((name, scope) != (limited, "private")),) * 2
         for name in ada
         for scope in ("private", "project")
+    }
+
+
+async def test_a_collection_is_listed_to_a_key_for_its_project(
+    read: SimpleNamespace, ada: dict[str, str]
+) -> None:
+    read.app.include_router(ingestion_routes.router, prefix="/api")
+    for project, collection in ((read.shared, "shared pages"), (read.other, "other pages")):
+        await remember_raw_memory(
+            organization_id=read.id,
+            principal_id=read.ada,
+            source_id=f"import:{collection}",
+            raw_content="A page.",
+            memory_scope="project",
+            scope_key=project,
+            capture_surface="source_import",
+            metadata={
+                "source_type": "document",
+                "source_record_metadata": {"collection": collection},
+            },
+            accessible_projects=[project],
+            embedding_provider=None,
+        )
+    held = [("private", read.ada)]
+    _, private = await api_key(read, read.ada, projects=None, spaces=held)
+    listed = {
+        name: {
+            collection
+            for collection in ("shared pages", "other pages")
+            if collection in await ask(read, token, "GET", "/ingestion/collections")
+        }
+        for name, token in (ada | {"her key for her own memory": private}).items()
+    }
+    everything = {"shared pages", "other pages"}
+    assert listed == {
+        "her key for the project": {"shared pages"},
+        "her key without limits": everything,
+        "herself": everything,
+        "her key for her own memory": set(),
     }

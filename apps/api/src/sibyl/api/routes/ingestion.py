@@ -11,7 +11,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from sibyl.api.routes.memory_auth import enforce_memory_policy_decision
+from sibyl.api.routes.memory_auth import (
+    api_key_memory_scope_allowed,
+    enforce_memory_policy_decision,
+)
 from sibyl.api.schemas import (
     DocumentCollectionListResponse,
     DocumentCollectionResponse,
@@ -387,12 +390,14 @@ async def list_document_collections_route(
     """List document collections visible to the current principal."""
     _current_principal_id(ctx)
     project_ids = await list_accessible_project_graph_ids(ctx) or set()
+    readable = {
+        str(project_id)
+        for project_id in project_ids
+        if api_key_memory_scope_allowed(ctx, memory_scope="project", scope_key=str(project_id))
+    }
     captures = await _load_document_collection_captures(organization_id=org.id)
     return DocumentCollectionListResponse(
-        collections=_document_collections_from_captures(
-            captures,
-            accessible_project_ids={str(project_id) for project_id in project_ids},
-        )
+        collections=_document_collections_from_captures(captures, accessible_project_ids=readable)
     )
 
 
