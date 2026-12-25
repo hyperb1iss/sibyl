@@ -58,6 +58,10 @@ class SourceObservationConflictError(SibylError):
     """A source observation changed before a derived publication committed."""
 
 
+class OutdatedEvidenceError(SibylError, ValueError):
+    """An entry with this ID was made from an earlier state of its source."""
+
+
 class ValidationError(SibylError, ValueError):
     """Input that is missing, or that cannot be read. The message says which."""
 

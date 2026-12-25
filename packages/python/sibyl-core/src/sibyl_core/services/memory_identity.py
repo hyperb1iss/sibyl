@@ -10,6 +10,8 @@ from sibyl_core.models.entities import Entity
 
 IDENTITY_KEY = "reflection_identity"
 SOURCE_SNAPSHOT_KEY = "source_snapshot_sha256"
+# Which state of its sources a copy was shared from, when an earlier one has a copy too.
+SHARED_STATE_KEY = "share_source_generations"
 
 
 def reflection_identity(
@@ -49,6 +51,7 @@ def reflection_identity(
         "source_ids": sorted(source_ids),
         "review_capture_id": metadata.get("review_capture_id"),
         "imported_capture_id": metadata.get("imported_capture_id"),
+        SHARED_STATE_KEY: metadata.get(SHARED_STATE_KEY),
     }
     # Surreal NONE removes object keys. Canonical absence must therefore be
     # identical before serialization and after reading the stored evidence.

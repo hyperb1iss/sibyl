@@ -20,7 +20,7 @@ from sibyl_core.embeddings.provenance import (
     vector_identity_differs_predicate,
 )
 from sibyl_core.embeddings.providers import entity_embedding_text
-from sibyl_core.errors import WriteRefusedError
+from sibyl_core.errors import OutdatedEvidenceError, WriteRefusedError
 from sibyl_core.memory_pipeline.retrieval_keys import coerce_retrieval_keys
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import MAX_TITLE_LENGTH
@@ -340,15 +340,20 @@ async def _insert_entity_if_absent(
                 raise ValueError("graph derivation replay mismatch")
             saved_observations = existing.get("observations")
             expected_observations = association.get("observations")
-            if (
-                not isinstance(saved_observations, list)
-                or not isinstance(expected_observations, list)
-                or len(saved_observations) != len(expected_observations)
+            if not isinstance(saved_observations, list) or not isinstance(
+                expected_observations, list
             ):
                 raise ValueError("graph derivation replay mismatch")
+            saved = [observation_from_record(record) for record in saved_observations]
+            expected = [observation_from_record(record) for record in expected_observations]
             if any(
-                not observation_from_record(saved).same_evidence(observation_from_record(expected))
-                for saved, expected in zip(saved_observations, expected_observations, strict=True)
+                before.source == now.source and before.generation < now.generation
+                for before in saved
+                for now in expected
+            ):
+                raise OutdatedEvidenceError(f"{entity.id} was made from an earlier state")
+            if len(saved) != len(expected) or any(
+                not before.same_evidence(now) for before, now in zip(saved, expected, strict=True)
             ):
                 raise ValueError("graph derivation replay mismatch")
         return stored, created

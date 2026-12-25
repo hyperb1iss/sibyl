@@ -536,6 +536,35 @@ async def test_a_shared_copy_waits_until_it_is_shared_again(
     assert "vermilion" in (await found(ways, "grace", "vermilion"))["search"]
 
 
+@pytest.mark.parametrize("taken_away", ["hide", "mark_wrong"])
+@pytest.mark.parametrize("last", ["shared", "promoted"])
+async def test_a_restored_memory_can_be_shared_again(
+    ways: SimpleNamespace, last: str, taken_away: str
+) -> None:
+    """The answer to the restore asks for it, and the text is the one that has a copy."""
+    ada = ways.member("ada")
+    capture = await private_text(ada, "The code is heliotrope.")
+    await shared(ada, capture)
+    await correct(ada, capture, "revise", revised_content="The code is vermilion.")
+    await (shared if last == "shared" else promoted)(ada, capture)
+    copies = set()
+
+    for _ in range(2):
+        await correct(ada, capture, taken_away)
+        answer = await correct(ada, capture, "restore")
+        assert "to the readers that you name" in answer["recall_impact"]["note"]
+
+        for _ in range(2):
+            again = await shared(ada, capture)
+            assert again["applied"], again
+            copies.update(again["promoted_ids"])
+
+        by_the_new = (await found(ways, "grace", "vermilion"))["search"]
+        assert [copy in by_the_new for copy in again["promoted_ids"]] == [True]
+        assert "heliotrope" not in by_the_new
+    assert len(copies) == 2, "one for each time that it came back"
+
+
 class Waiting:
     """A queue that holds the saves back until the test runs them."""
 
