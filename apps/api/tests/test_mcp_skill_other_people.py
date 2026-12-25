@@ -26,6 +26,7 @@ from mcp.client.streamable_http import streamable_http_client
 from sibyl.mcp_tools.contracts import AFTER_CONTEXT, SaveScope
 from sibyl.server import INSTRUCTIONS, SKILL_DIR
 from tests.harness.embedded_daemon import embedded_daemon, expect
+from tests.test_mcp_tool_descriptions import ADDED_BY_CLIENTS, NOT_ABOUT_READERS
 
 pytest.importorskip("surrealdb")
 
@@ -819,6 +820,99 @@ async def test_a_restore_does_not_blame_a_correction_for_a_newer_entry(shop: Sho
         )
         with pytest.raises(RefusedError, match=r"leaves it out, a newer entry may have replaced"):
             await ada.correct(old, "restore")
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_adds_to_every_call_can_save_and_correct(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        # `manage` has an `action` of its own.
+        added = {name: value for name, value in ADDED_BY_CLIENTS.items() if name != "action"}
+        note = {"content": "Rowan berries cost six euros.", "project": shop.project}
+        saved = await ada.call("remember", title="Price of rowan berries", **note, **added)
+        assert saved["ignored_arguments"] == list(added)
+        await ada.finds("Price of rowan berries", "Rowan berries cost six euros.")
+        for tool, arguments in {
+            "add": {"title": "Rowan berries again", **note},
+            "reflect": note,
+            "synthesis_draft": {"goal": "rowan", "remember": True, "project": shop.project},
+            "manage": {
+                "action": "correct_memory",
+                "entity_id": saved["raw_memory_id"],
+                "data": {"action": "stale", "reason": "Out of season."},
+            },
+        }.items():
+            answer = await ada.call(tool, **arguments, **added)
+            assert answer.get("success", True), answer
+            assert answer["ignored_arguments"] == list(added), tool
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["add", "remember", "reflect"])
+async def test_a_save_stores_nothing_if_its_answer_would_tell_too_late(
+    shop: Shop, tool: str
+) -> None:
+    # The setting would show the text to everybody.
+    shop.new_memories_are("project")
+    text = f"Decision: we keep the spare key for {tool} in the red tin."
+    named = {"title": f"Spare key for {tool}"} if tool != "reflect" else {"persist": True}
+    call = {"content": text, "project": shop.project, **named}
+
+    def stored() -> list[Any]:
+        return [
+            row
+            for query in (
+                "SELECT uuid FROM entity WHERE content CONTAINS $text;",
+                "SELECT uuid FROM raw_captures WHERE raw_content CONTAINS $text;",
+            )
+            for row in shop.as_ada(
+                "POST", "/admin/debug/query", {"cypher": query, "params": {"text": text}}
+            )["rows"]
+        ]
+
+    async with shop.people() as (ada, ben):
+        with pytest.raises(RefusedError, match=r"Nothing was done.*`memory_scope`"):
+            await ada.call(tool, **call, visibility="private")
+        if tool != "reflect":
+            with pytest.raises(RefusedError, match=r"`memory_scope` in `metadata`.*take `memory_s"):
+                await ada.call(tool, **call, metadata={"memory_scope": "private"})
+        with pytest.raises(RefusedError, match=r"Nothing was done.*no trial run"):
+            await ada.call(tool, **call, memory_scope="private", dry_run=True)
+        assert not stored()
+        shop.new_memories_are("private")
+        if tool != "reflect":
+            call["metadata"] = NOT_ABOUT_READERS
+        saved = await ada.call(tool, **call, memory_scope="private", dry_run=False)
+        assert saved["ignored_arguments"] == ["dry_run"]
+        await ada.finds(text, text)
+        assert stored()
+        if tool != "reflect":
+            metadata = shop.as_ada("GET", f"/entities/{saved['id']}")["metadata"]
+            assert {key: metadata.get(key) for key in NOT_ABOUT_READERS} == NOT_ABOUT_READERS
+        assert text not in await ben.context(text)
+
+
+@pytest.mark.asyncio
+async def test_a_change_that_was_only_to_be_tried_is_not_made(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        task = {"entity_type": "task", "title": "Sweep the cellar", "content": "It is dusty."}
+        task_id = (await ada.call("add", **task, project=ada.project))["id"]
+        done = {
+            "action": "complete_task",
+            "entity_id": task_id,
+            "data": {"learnings": "Sweep the cellar before the coal comes."},
+        }
+
+        def stored() -> tuple[int, str]:
+            entity = shop.as_ada("GET", f"/entities/{task_id}")
+            return entity["revision"], entity["metadata"]["status"]
+
+        before = stored()
+        with pytest.raises(RefusedError, match=r"Nothing was done.*no trial run"):
+            await ada.call("manage", **done, dryRun=True)
+        assert stored() == before
+        answer = await ada.call("manage", **done, dryRun=False)
+        assert answer["ignored_arguments"] == ["dryRun"]
+        assert stored() == (before[0] + 1, "done")
 
 
 @pytest.mark.asyncio

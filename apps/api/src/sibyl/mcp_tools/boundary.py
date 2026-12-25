@@ -1,11 +1,13 @@
 """Where MCP tool calls enter: what a caller may read, and what is counted."""
 
+import re
 import time
 from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
-from mcp.types import Tool
+from mcp.types import CallToolResult, TextContent, Tool
+from pydantic_core import to_json
 
 from sibyl.api.stored_text import refuse_unreadable_text
 from sibyl.auth.memory_targets import RelatedTargetNotFoundError, ReplacementRefusedError
@@ -19,8 +21,10 @@ from sibyl_core.errors import (
     ValidationError,
     WriteRefusedError,
 )
+from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.observability import elapsed_ms, telemetry_registry
 from sibyl_core.services.source_observations import SourceUnavailableError
+from sibyl_core.tools.manage import ANALYSIS_ACTIONS
 
 # Raised below the tools, each with a message written for the person asking.
 _READABLE_REFUSALS = (
@@ -37,6 +41,27 @@ _READABLE_REFUSALS = (
 
 # The tools that save what they are sent. The others may be asked anything.
 _STORES_TEXT = frozenset({"add", "manage", "reflect", "remember", "synthesis_draft"})
+
+# What an unknown argument is about, by a word in its name, and what to say instead of
+# ignoring it. Once the answer could tell, others may have read the text, or what the
+# caller only wanted to see is done.
+_NO_TRIAL = "This call has no trial run."
+_ABOUT_READERS = ("scope", "visibility", "private", "public", "shared", "audience", "reader")
+_SAYS_WHO_READS = "The tools for new memories take `memory_scope`, which says who can read them."
+_TOLD_TOO_LATE = {
+    **dict.fromkeys(_ABOUT_READERS, _SAYS_WHO_READS),
+    **dict.fromkeys(("dry_run", "dryrun", "preview", "simulate"), _NO_TRIAL),
+}
+
+# The keys of the metadata that REST takes the readers from.
+_SCOPE_KEYS = frozenset({"memory_scope", "scope_key"})
+# The values that say who reads.
+_READERS = frozenset(
+    {
+        *MemoryScope,
+        *("org", "organisation", "everyone", "everybody", "anyone", "anybody", "me", "nobody"),
+    }
+)
 
 
 def refusal_reason(error: BaseException | None) -> str | None:
@@ -74,6 +99,56 @@ def _without_generated_titles(schema: Any) -> Any:
     }
 
 
+def _saves(name: str, arguments: dict[str, Any]) -> bool:
+    if name == "manage":
+        return str(arguments.get("action")).lower().strip() not in ANALYSIS_ACTIONS
+    switch = {"reflect": "persist", "synthesis_draft": "remember"}.get(name)
+    return name in _STORES_TEXT and (switch is None or bool(arguments.get(switch)))
+
+
+def _says_who_reads(key: str, value: Any) -> bool:
+    words = re.findall("[a-z]+", re.sub("(?<=[a-z])(?=[A-Z])", " ", key).lower())
+    if not any(word.removesuffix("s") in _ABOUT_READERS for word in words):
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() in _READERS
+    return isinstance(value, bool)
+
+
+def _refuse_readers_in_metadata(name: str, metadata: Any) -> None:
+    """REST takes the scope from the metadata, and a tool would only store it there.
+
+    Every other key is the caller's own, and most that sound like readers are
+    about something else, such as `public_url` or a `scope` of "frontend". So
+    those count only with a value that says who reads.
+    """
+    for key, value in metadata.items() if isinstance(metadata, dict) else ():
+        if key not in _SCOPE_KEYS and not _says_who_reads(key, value):
+            continue
+        reason = (
+            f"Nothing was done, because `{name}` doesn't read `{key}` in `metadata`. "
+            f"{_SAYS_WHO_READS}"
+        )
+        if key not in _SCOPE_KEYS and isinstance(value, bool):
+            reason += " If yours means something else, give it another name."
+        raise ToolRefusedError(reason)
+
+
+def _with_ignored_arguments(result: Any, ignored: list[str], *, is_list: bool) -> Any:
+    """Name what was ignored in both halves of an answer, as a client may show only one.
+
+    The text of an answer is its JSON, and stays that. A list has a text for each
+    entry, and gets one more.
+    """
+    if not ignored or not isinstance(result, CallToolResult):
+        return result
+    note = {"ignored_arguments": ignored}
+    answer = {**note, **(result.structured_content or {})}
+    text = TextContent(type="text", text=to_json(note if is_list else answer).decode())
+    content = [text, *result.content] if is_list else [text]
+    return result.model_copy(update={"content": content, "structured_content": answer})
+
+
 class SibylMCPServer(MCPServer):
     """An MCP server that explains its refusals and counts its tool calls."""
 
@@ -93,13 +168,31 @@ class SibylMCPServer(MCPServer):
         outcome = "cancelled"
         tool = self._tool_manager.get_tool(name)
         try:
+            takes = tool.parameters.get("properties", {}) if tool is not None else arguments
+            ignored = [given for given in arguments if given not in takes]
+            # `dry_run: false` asks for what happens. `public: false` asks for something else.
+            unheard = [
+                f"`{one}`. {why}"
+                for one in ignored
+                for word, why in _TOLD_TOO_LATE.items()
+                if word in one.lower() and not (why is _NO_TRIAL and arguments[one] is False)
+            ]
+            if unheard and _saves(name, arguments):
+                raise ToolRefusedError(
+                    f"Nothing was done, because `{name}` has no parameter {unheard[0]}"
+                )
             if tool is not None and name in _STORES_TEXT:
                 # Some clients send an object as JSON in a string. The tool gets
                 # the object, so that is what is checked.
-                refuse_unreadable_text(tool.fn_metadata.pre_parse_json(arguments))
+                sent = tool.fn_metadata.pre_parse_json(arguments)
+                if _saves(name, arguments):
+                    _refuse_readers_in_metadata(name, sent.get("metadata"))
+                refuse_unreadable_text(sent)
             result = await super().call_tool(name, arguments, context)
             outcome = _outcome(result)
-            return result
+            if tool is None:
+                return result
+            return _with_ignored_arguments(result, ignored, is_list=tool.fn_metadata.wrap_output)
         except UnexpectedToolError as exc:
             reason = refusal_reason(exc.__cause__)
             outcome = "error" if reason is None else "refused"

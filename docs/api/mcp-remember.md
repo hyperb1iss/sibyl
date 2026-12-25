@@ -35,7 +35,8 @@ interface RememberInput {
   kind?: MemoryKind; // Default "episode"
   domain?: string; // Subject area, e.g. "authentication"
   tags?: string[]; // For browsing. Tags do not affect search ranking
-  metadata?: Record<string, any>; // Your own data. A key named "metadata" in it is refused
+  // Your own data. A key named "metadata" is refused, and one that says who reads the memory
+  metadata?: Record<string, any>;
 
   // Links
   related_to?: string[]; // IDs to link, such as "supports:decision_1f7b35da8d5d"

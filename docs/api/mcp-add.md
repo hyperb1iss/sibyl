@@ -58,7 +58,8 @@ interface AddInput {
 
 `metadata` can hold a `status` for a task, epic, or project, and a `complexity` for a task. An
 `entity_type`, `status`, `priority`, `complexity`, or `due_date` that Sibyl cannot read is an error,
-and nothing is saved. So is a key named `metadata` inside it.
+and nothing is saved. So is a key named `metadata` inside it, and one that
+[says who can read the entity](./index.md#errors-over-mcp), such as `memory_scope`.
 [Knowledge Graph](../guide/knowledge-graph.md#entity-types) lists the types.
 
 To write a note on a task, use [`manage`](mcp-manage.md) with the action `add_note`. `add` refuses a

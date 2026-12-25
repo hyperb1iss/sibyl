@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import json
 import re
 from collections import defaultdict
 from types import SimpleNamespace
@@ -57,6 +58,42 @@ HINTS = (
     ReflectionPack.usage_hint,
     SearchResponse.usage_hint,
 )
+
+# Gemini CLI adds the first one to every call. n8n adds the others, some of them
+# only when a workflow starts with a webhook.
+ADDED_BY_CLIENTS = {
+    "wait_for_previous": True,
+    "sessionId": "8f1c",
+    "toolCallId": "call_1",
+    "chatInput": "Please save that.",
+    "action": "sendMessage",
+    "headers": {"host": "flows.example"},
+    "params": {},
+    "query": {"visibility": "private"},
+    "body": {"text": "private"},
+    "webhookUrl": "https://flows.example/webhook/till",
+    "executionMode": "production",
+}
+
+# With these, a tool that does more than one thing saves.
+SAVING = {
+    "manage": {"action": "add_note"},
+    "reflect": {"persist": True},
+    "synthesis_draft": {"remember": True},
+}
+
+# What an agent notes about its work, in words that could be about readers.
+NOT_ABOUT_READERS: dict[str, Any] = {
+    "public_url": "https://till.example/help",
+    "private_ip": "10.0.0.7",
+    "scope": "frontend",
+    "target_audience": "new developers",
+    "audience": "the team in Bern",
+    "shared_with": ["Team 7", "Ada"],
+    "visibility": 0.4,
+    "reader": {"model": "R2", "port": 3},
+    "publication_date": "May",
+}
 
 type Rows = dict[tuple[str, str], dict[str, Any]]
 
@@ -143,6 +180,169 @@ async def test_every_call_in_a_text_is_one_that_the_server_accepts() -> None:
     # Nobody who only has these tools could follow that.
     elsewhere = re.compile(r"\bsibyld? [a-z]+\b|\b(GET|POST|PATCH|DELETE) /|\bREST\b")
     assert not [text for text in texts if elsewhere.search(text)]
+
+
+async def refusal(tool: str, **arguments: Any) -> str:
+    """Why a call fails that nobody is signed in for."""
+    with pytest.raises(ToolError) as refused:
+        await create_mcp_server().call_tool(tool, arguments)
+    return str(refused.value)
+
+
+@pytest.mark.parametrize("tool", ["add", "manage", "reflect", "remember", "synthesis_draft"])
+@pytest.mark.parametrize(
+    ("said", "value", "why"),
+    [
+        *(
+            (said, "private", "The tools for new memories take `memory_scope`")
+            for said in (
+                "scope",
+                "memoryScope",
+                "visibility",
+                "is_private",
+                "for_audience",
+                "readers",
+            )
+        ),
+        # No less a word about readers than `true` would be.
+        ("public", False, "The tools for new memories take `memory_scope`"),
+        ("sharedWith", [], "The tools for new memories take `memory_scope`"),
+        *(
+            (said, True, "This call has no trial run.")
+            for said in ("dry_run", "dryRun", "preview", "simulate")
+        ),
+    ],
+)
+async def test_a_save_is_refused_for_what_the_answer_would_tell_too_late(
+    tool: str, said: str, value: Any, why: str
+) -> None:
+    """Others may have read it by then, or what was only to be tried is done."""
+    reason = await refusal(tool, **SAVING.get(tool, {}), **{said: value})
+    assert reason.startswith(f"Nothing was done, because `{tool}` has no parameter `{said}`. {why}")
+
+
+@pytest.mark.parametrize("tool", ["add", "remember"])
+@pytest.mark.parametrize("as_text", [False, True])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        # REST reads these two, whatever they hold.
+        ("memory_scope", "private"),
+        ("memory_scope", "frontend"),
+        ("scope_key", "project_1"),
+        ("scope", "project"),
+        ("scope", "organization"),
+        ("memoryScope", "Private"),
+        ("visibility", " PUBLIC "),
+        ("audience", "Everyone"),
+        ("readers", "team"),
+        ("sharedWith", "org"),
+        ("private", True),
+        ("is_private", False),
+    ],
+)
+async def test_metadata_does_not_say_who_reads_a_save(
+    tool: str, key: str, value: Any, as_text: bool
+) -> None:
+    """Over REST it does, so a caller that knows REST would believe that it counted."""
+    metadata: Any = {"shift": "early", key: value}
+    sent = {**SAVING.get(tool, {}), "metadata": json.dumps(metadata) if as_text else metadata}
+    # `public_beta: true` would be about something else, and only its caller knows.
+    otherwise = " If yours means something else, give it another name."
+    assert await refusal(tool, **sent) == (
+        f"Nothing was done, because `{tool}` doesn't read `{key}` in `metadata`. The tools for "
+        "new memories take `memory_scope`, which says who can read them."
+        f"{otherwise if isinstance(value, bool) else ''}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        # These save nothing.
+        ("manage", {"action": "estimate", "private": True}),
+        ("synthesis_draft", {"goal": "Till", "scope": "project"}),
+        ("reflect", {"content": "Till", "scope": "private"}),
+        ("reflect", {"content": "Till", "dry_run": True}),
+        ("search", {"query": "Till", "visibility": "private", "preview": True}),
+        # It asks for what happens anyway.
+        *(
+            (tool, {**SAVING.get(tool, {}), "dry_run": False, "preview": False})
+            for tool in ("add", "manage", "reflect", "remember", "synthesis_draft")
+        ),
+        # The word is only what somebody typed, and an answer can still tell the rest.
+        ("remember", {"title": "Till", "content": "It sticks.", "chatInput": "private"}),
+        ("remember", {"title": "Till", "content": "It sticks.", "project_id": "project_1"}),
+        ("manage", {"action": "complete_task", "learnings": "Oil it."}),
+        # The key or the value alone doesn't say who reads.
+        *(
+            (tool, {"title": "Till", "content": "It sticks.", "metadata": metadata})
+            for tool in ("add", "remember")
+            for metadata in (
+                *({key: value} for key, value in NOT_ABOUT_READERS.items()),
+                {"scope": ""},
+                {"scope": None},
+                {"till": "private"},
+                {"loud": True},
+                None,
+            )
+        ),
+    ],
+)
+async def test_no_other_argument_is_a_reason_to_refuse(
+    tool: str, arguments: dict[str, Any]
+) -> None:
+    assert "Nothing was done" not in await refusal(tool, **arguments)
+
+
+async def test_no_tool_refuses_what_a_client_adds_to_every_call() -> None:
+    for name, tool in (await tools_by_name()).items():
+        for added, value in ADDED_BY_CLIENTS.items():
+            if added not in tool.input_schema["properties"]:
+                reason = await refusal(name, **{**SAVING.get(name, {}), added: value})
+                assert "Nothing was done" not in reason, (name, added)
+
+
+async def test_a_reading_tool_ignores_what_it_does_not_take_and_says_so(
+    read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    memory = await capture(read, read.ada, "private")
+    read.captures = [memory]
+    rows = await fill(read, EntityType.RULE, {"raw_memory_id": memory}, copies=False)
+    await read.auth.execute_query(
+        "UPDATE users SET is_admin = true WHERE uuid = $uuid;", uuid=read.ada
+    )
+    await act_over_mcp(read, monkeypatch, read.ada)
+    server = create_mcp_server()
+    tools = await tools_by_name()
+    calls = [
+        *tool_calls(read, EntityType.RULE, rows),
+        ("fetch_slice", {"entity_id": f"raw_memory:{memory}"}),
+        ("logs", {}),
+        ("synthesis_draft", {"goal": "Quasarwombat"}),
+    ]
+    answered = set()
+    for name, asked in calls:
+        tool = tools[name]
+        reads = tool.annotations and tool.annotations.read_only_hint
+        if not reads and name != "synthesis_draft":
+            continue
+        extras = {
+            extra: value
+            for extra, value in {**ADDED_BY_CLIENTS, "scope": "private", "private": True}.items()
+            if extra not in tool.input_schema["properties"]
+        }
+        with contextlib.suppress(ToolError):
+            plain = await server.call_tool(name, asked)
+            answer = await server.call_tool(name, {**asked, **extras})
+            assert answer.structured_content["ignored_arguments"] == list(extras), name
+            assert json.loads(answer.content[0].text)["ignored_arguments"] == list(extras), name
+            assert "ignored_arguments" not in plain.structured_content
+            answered.add(name)
+    assert answered == {
+        "synthesis_draft",
+        *(name for name, tool in tools.items() if tool.annotations.read_only_hint),
+    }
 
 
 async def test_manage_names_each_of_its_actions() -> None:
