@@ -161,5 +161,6 @@ an `idempotency_key`, call again with the same one, and the server finishes that
 | -------------------------------------------------------------- | ------------------------------------------------------------ |
 | `Project is required when MCP credentials are project-scoped.` | The call has no `project`. You see this with any credential  |
 | `Related entity not found: <id>`                               | An ID in `related_to` does not exist, or you may not read it |
+| `Replacing <id> takes the right to correct it, ...`            | `supersedes:` names an entry that you may not correct        |
 | `organization_write_forbidden`                                 | You are a viewer in this organization                        |
 | `api_key_memory_space_denied`                                  | The API key is not allowed to write in this memory's scope   |

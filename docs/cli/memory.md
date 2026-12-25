@@ -75,8 +75,9 @@ scope was used. Name one to decide yourself: `--scope private` or `--scope proje
 
 **What it changes.** `--related-to` takes the whole IDs of tasks, memories or other records. A
 prefix says what this memory does to that one: `supersedes:`, `contradicts:`, `requires:`,
-`supports:` or `decides:`. Superseded and contradicted memories leave recall when you are allowed to
-change them.
+`supports:` or `decides:`. A superseded memory leaves the recall of everyone who can read the new
+one, and nobody else's. You need the right to correct it: you saved it, or you are a maintainer of
+its project.
 
 ```bash
 sibyl remember "Tokens live 30 days" "Raised from 14 after the support review." \
@@ -122,7 +123,7 @@ Add `--action` and `--reason` to change it:
 | ---------------- | -------------------------------------------------------------------------- |
 | `wrong`          | It was never true                                                          |
 | `stale`          | It was true and no longer is                                               |
-| `superseded`     | A newer memory replaces it. Name that one with `--replacement`             |
+| `superseded`     | A newer memory for the same readers replaces it. Name it: `--replacement`  |
 | `duplicate`      | Another memory says the same. Name the one to keep with `--duplicate-of`   |
 | `revise`         | The text needs fixing. Give the new text with `--content`, a file or stdin |
 | `hide`           | It is noise in recall                                                      |
