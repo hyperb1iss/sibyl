@@ -90,6 +90,13 @@ def _replacement(metadata: dict[str, object]) -> ReflectionCandidate:
     )
 
 
+def _readable_where_it_may_be_written(writable: set[str]) -> dict[str, str]:
+    """The project's readers for whoever writes to it. Anybody else can only keep a private copy."""
+    if _PROJECT not in writable:
+        return {"memory_scope": "private"}
+    return {"memory_scope": "project", "scope_key": _PROJECT, "project": _PROJECT}
+
+
 @pytest.mark.parametrize("key", ["supersedes_source_ids", "contradicts_source_ids"])
 @pytest.mark.parametrize(("author", "writable", "maintained", "retired"), _CORRECTION_CASES)
 async def test_retiring_a_project_capture_takes_correction_authority(
@@ -104,7 +111,7 @@ async def test_retiring_a_project_capture_takes_correction_authority(
         accessible_projects={_PROJECT},
         writable_projects=writable,
         maintained_projects=maintained,
-        memory_scope="private",
+        **_readable_where_it_may_be_written(writable),
     )
 
     assert result.response.success
@@ -135,7 +142,7 @@ async def test_superseding_a_project_entity_takes_correction_authority(
         accessible_projects={_PROJECT},
         writable_projects=writable,
         maintained_projects=maintained,
-        memory_scope="private",
+        **_readable_where_it_may_be_written(writable),
     )
 
     assert result.response.success
@@ -149,6 +156,41 @@ async def test_superseding_a_project_entity_takes_correction_authority(
         assert result.metadata["invalidated_entity_ids"] == []
         assert created.metadata["supersedes_entity_ids"] == []
         assert "invalid_at" not in stored_prior.metadata
+
+
+async def test_a_private_replacement_leaves_the_projects_memory_to_the_project(
+    runtime, content_store
+):
+    """Its author may retire it, but nobody else could read what would take its place."""
+    prior = await _project_entity(runtime, owner=_PROMOTER, entity_id="decision_prior")
+    source = await _project_capture(runtime, author=_PROMOTER, promoted_entity_id=prior.id)
+    own = await remember_raw_memory(
+        organization_id=runtime.client.group_id,
+        principal_id=_PROMOTER,
+        source_id="personal-prior",
+        title="Personal guidance",
+        raw_content="Use my own convention.",
+        embedding_provider=None,
+    )
+    result = await persist_reflection_candidate(
+        candidate=_replacement(
+            {"supersedes_source_ids": [source.id, own.id], "supersedes_entity_ids": [prior.id]}
+        ),
+        organization_id=runtime.client.group_id,
+        principal_id=_PROMOTER,
+        accessible_projects={_PROJECT},
+        writable_projects={_PROJECT},
+        memory_scope="private",
+    )
+
+    assert result.response.success
+    assert result.metadata["invalidated_source_ids"] == [own.id]
+    assert result.metadata["invalidation_skipped_source_ids"] == [source.id]
+    assert result.metadata["invalidated_entity_ids"] == []
+    created = await runtime.entity_manager.get(result.response.id)
+    assert created.metadata["supersedes_entity_ids"] == [prior.id]
+    assert await get_raw_memory(organization_id=own.organization_id, memory_id=source.id) == source
+    assert "invalid_at" not in (await runtime.entity_manager.get(prior.id)).metadata
 
 
 @pytest.mark.parametrize(("maintained", "retired"), [(set(), False), ({_PROJECT}, True)])
@@ -170,7 +212,8 @@ async def test_promotion_hands_maintainer_grants_to_invalidation(
         raw_memory_id=replacement.id,
         organization_id=replacement.organization_id,
         principal_id=_PROMOTER,
-        promote_to_scope="private",
+        promote_to_scope="project",
+        promote_to_scope_key=_PROJECT,
         accessible_projects={_PROJECT},
         writable_projects={_PROJECT},
         maintained_projects=maintained,

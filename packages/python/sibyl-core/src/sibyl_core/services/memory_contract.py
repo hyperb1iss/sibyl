@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from sibyl_core.auth.memory_policy import MemoryPolicyDecision
 from sibyl_core.memory_pipeline.observations import SourceObservation
+from sibyl_core.models.memory_scope import correction_refusal
 from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
 from sibyl_core.tools.responses import AddResponse
@@ -161,7 +162,7 @@ class MemoryCorrectionResult:
     def summary(self) -> str:
         """The outcome in one line, for a caller that reads a message."""
         if not self.applied:
-            return f"Memory correction denied: {self.preview.reason}"
+            return f"Memory correction denied: {correction_refusal(self.preview.reason)}"
         if self.partially_applied:
             return (
                 f"Memory correction only partly applied: {self.preview.action}. The memory "

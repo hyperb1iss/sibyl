@@ -501,7 +501,7 @@ async def persist_reflection_candidate(
         writable_projects=writable_projects,
         maintained_projects=maintained_projects,
         candidate=candidate,
-        replacement_entity_id=created_id,
+        replacement=stored,
         replacement_source_ids=source_ids,
         authorized_entity_ids=superseded_ids,
         candidate_author_id=candidate_author_id,

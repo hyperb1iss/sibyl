@@ -12,6 +12,7 @@ from sibyl_core.errors import RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import (
     RECALL_EXCLUDED_METADATA_KEYS,
 )
+from sibyl_core.models.memory_scope import FEWER_READERS
 from sibyl_core.models.reflection import (
     MemoryLifecycle,
     MemoryLifecycleFlag,
@@ -35,6 +36,7 @@ from sibyl_core.services.memory_policy import (
     _metadata_dict_values,
     _metadata_str,
     _metadata_str_values,
+    _replacement_keeps_readers,
 )
 from sibyl_core.services.surreal_content import (
     RawMemory,
@@ -208,6 +210,8 @@ async def _validate_correction_reference(
         return None, f"{reference_kind}_source_not_found"
     if not raw_memory_recallable(reference):
         return None, f"{reference_kind}_source_not_recallable"
+    if not _replacement_keeps_readers(reference, memory, principal_id=principal_id):
+        return None, f"{reference_kind}_source{FEWER_READERS}"
     return reference, None
 
 

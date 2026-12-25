@@ -44,16 +44,18 @@ async def test_project_supersession_takes_correction_authority(
     result = await persist_reflection_candidate(
         candidate=ReflectionCandidate(
             kind="decision",
-            title="New personal decision",
-            content="New private guidance",
-            reason="Personal update",
+            title="New decision",
+            content="New guidance",
+            reason="Update",
             confidence=1.0,
             metadata={"supersedes": ["project-target"]},
         ),
         organization_id=runtime.client.group_id,
         principal_id="owner",
         accessible_projects={"project_b"},
-        memory_scope="private",
+        # Whoever may not write to the project keeps a private copy.
+        memory_scope="project" if writable else "private",
+        scope_key="project_b" if writable else None,
         writable_projects=(value for value in writable),
         maintained_projects=(value for value in maintained),
         related_to=["project-target"],
@@ -103,7 +105,9 @@ async def test_retiring_a_memory_leaves_it_where_somebody_just_moved_it(runtime,
         candidate_author_id=None,
         invalid_at=datetime.now(UTC),
         reason="Replaced",
-        replacement_entity_id="new",
+        replacement=Entity(
+            id="new", name="New", entity_type=EntityType.DECISION, metadata=readers("project_a")
+        ),
         replacement_source_ids=[],
     ) == ["old"]
 

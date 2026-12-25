@@ -236,6 +236,25 @@ def test_a_denied_preview_stops_before_the_apply(mock_get_client: MagicMock) -> 
     assert [call.kwargs["preview"] for call in client.correct_memory.await_args_list] == [True]
 
 
+@pytest.mark.parametrize("asked", [["--preview"], []])
+@patch("sibyl_cli.memory_admin.get_client")
+def test_a_replacement_with_fewer_readers_says_what_works(
+    mock_get_client: MagicMock, asked: list[str]
+) -> None:
+    denied = {**_planned("supersede", state="contested", flags=[])}
+    denied.update(allowed=False, applied=False, reason="replacement_source_has_fewer_readers")
+    client = _client(denied)
+    client.correct_memory = AsyncMock(return_value=denied)
+    mock_get_client.return_value = _FakeClientContext(client)
+    named = ["--action", "superseded", "--replacement", SOURCE_ID, "--reason", "Newer"]
+
+    result = CliRunner().invoke(app, ["correct", SOURCE_ID, *named, *asked])
+
+    assert result.exit_code == 1
+    assert "replacement_source_has_fewer_readers" in _flat(result.output)
+    assert "Name one with the same readers, or revise this one" in _flat(result.output)
+
+
 @patch("sibyl_cli.memory_admin.get_client")
 def test_an_unknown_action_names_every_action_and_alias(mock_get_client: MagicMock) -> None:
     result = CliRunner().invoke(

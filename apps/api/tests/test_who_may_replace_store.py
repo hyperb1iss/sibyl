@@ -326,6 +326,13 @@ async def remember(caller: Caller, word: str, **fields: Any) -> tuple[str, str]:
     return row.id, row.metadata["raw_memory_id"]
 
 
+async def private_text(caller: Caller, word: str) -> str:
+    body = {"title": word, "raw_content": f"Quasarwombat {word}", "memory_scope": "private"}
+    answer = await caller.ask("POST", "/memory/raw", json=body)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["id"]
+
+
 async def correct(caller: Caller, capture: str, action: str, **fields: Any) -> dict[str, Any]:
     answer = await caller.ask(
         "POST",
@@ -372,3 +379,45 @@ async def test_an_entry_comes_back_when_the_new_one_is_taken_back(
         found = found_in(answer.json())
         assert new in found
         assert old not in found
+
+
+@pytest.mark.parametrize(
+    ("action", "named"),
+    [("supersede", "replacement_source_id"), ("mark_duplicate", "duplicate_of_source_id")],
+)
+async def test_a_correction_names_a_memory_with_as_many_readers(
+    ways: SimpleNamespace, action: str, named: str
+) -> None:
+    grace = ways.member("grace")
+    old, capture = await remember(grace, "ledger", project=ways.shared)
+    _, same = await remember(grace, "beacon", project=ways.shared)
+    behind_private, mine = [await private_text(grace, word) for word in ("canary", "harbor")]
+
+    before = await stored(ways)
+    for step in ("/preview", ""):
+        answer = await grace.ask(
+            "POST",
+            f"/memory/inspect/{capture}/corrections{step}",
+            json={"action": action, "reason": "Seen since.", named: behind_private},
+        )
+        assert answer.json()["allowed"] is False, answer.text
+        assert answer.json()["reason"] == f"{named.removesuffix('_id')}_has_fewer_readers".replace(
+            "duplicate_of_source", "duplicate_source"
+        )
+    status, told = await grace.use(
+        "manage",
+        {
+            "action": "correct_memory",
+            "entity_id": capture,
+            "data": {"action": action, "reason": "Seen since.", named: behind_private},
+        },
+    )
+    assert status == 200
+    assert "Name one with the same readers, or revise this one" in told
+    assert await stored(ways) == before
+    assert (old,) in await found_by(ways, "ada", old)
+
+    assert (await correct(grace, capture, action, **{named: same}))["applied"] is True
+    # What only she can read is hers to replace with anything that she can read.
+    assert (await correct(grace, behind_private, action, **{named: mine}))["applied"] is True
+    assert (await correct(grace, mine, action, **{named: same}))["applied"] is True

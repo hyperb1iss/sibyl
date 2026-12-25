@@ -26,7 +26,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_VALIDATION_PENDING_KEY,
     declared_source_ids,
 )
-from sibyl_core.models.entities import Relationship, RelationshipType
+from sibyl_core.models.entities import Entity, Relationship, RelationshipType
 from sibyl_core.models.reflection import (
     ReflectionCandidate,
     ReflectionFindingKind,
@@ -47,6 +47,7 @@ from sibyl_core.services.memory_policy import (
     _promoted_entity_owner_id,
     _promoted_entity_retirement_allowed,
     _raw_memory_retirement_allowed,
+    _replacement_keeps_readers,
     raw_memory_source_fingerprint,
 )
 from sibyl_core.services.surreal_content import (
@@ -853,12 +854,12 @@ async def _invalidate_promoted_entity_targets(
     candidate_author_id: str | None,
     invalid_at: datetime,
     reason: str,
-    replacement_entity_id: str,
+    replacement: Entity,
     replacement_source_ids: Sequence[str],
 ) -> list[str]:
     updated: list[str] = []
     for entity_id in dict.fromkeys(entity_ids):
-        if not entity_id or entity_id == replacement_entity_id:
+        if not entity_id or entity_id == replacement.id:
             continue
         target = await runtime.entity_manager.get(entity_id)
         if target is None:
@@ -869,13 +870,13 @@ async def _invalidate_promoted_entity_targets(
             writable_projects=writable_projects,
             maintained_projects=maintained_projects,
             candidate_author_id=candidate_author_id,
-        ):
+        ) or not _replacement_keeps_readers(replacement, target, principal_id=principal_id):
             continue
         metadata = _temporal_invalidation_metadata(
             target.metadata,
             invalid_at=invalid_at,
             reason=reason,
-            replacement_entity_id=replacement_entity_id,
+            replacement_entity_id=replacement.id,
             replacement_source_ids=replacement_source_ids,
         )
         # A value sent back as it was read would undo a move made since.
@@ -895,7 +896,7 @@ async def _apply_candidate_temporal_invalidations(
     writable_projects: Iterable[str] | None,
     maintained_projects: Iterable[str] | None,
     candidate: ReflectionCandidate,
-    replacement_entity_id: str,
+    replacement: Entity,
     replacement_source_ids: Sequence[str],
     authorized_entity_ids: Sequence[str],
     candidate_author_id: str | None = None,
@@ -904,7 +905,9 @@ async def _apply_candidate_temporal_invalidations(
 
     Each target is retired only under the correction rule: its author may
     retire it, and anyone else needs project maintainer on its project. A
-    promoted candidate's author counts as an author of their own targets.
+    promoted candidate's author counts as an author of their own targets. The
+    stamp is there for every reader, so each of them has to have the promoted
+    entry to read instead.
     """
     targets = _candidate_temporal_invalidation_targets(candidate)
     invalid_at = _temporal_invalidation_cutoff(candidate)
@@ -928,6 +931,7 @@ async def _apply_candidate_temporal_invalidations(
                     maintained_projects=maintained_projects,
                     candidate_author_id=candidate_author_id,
                 )
+                and _replacement_keeps_readers(replacement, candidate, principal_id=principal_id)
             ),
             None,
         )
@@ -938,7 +942,7 @@ async def _apply_candidate_temporal_invalidations(
             memory.metadata,
             invalid_at=invalid_at,
             reason=target.reason,
-            replacement_entity_id=replacement_entity_id,
+            replacement_entity_id=replacement.id,
             replacement_source_ids=replacement_source_ids,
         )
         await save_raw_memory(replace(memory, metadata=metadata))
@@ -955,7 +959,7 @@ async def _apply_candidate_temporal_invalidations(
                     candidate_author_id=candidate_author_id,
                     invalid_at=invalid_at,
                     reason=target.reason,
-                    replacement_entity_id=replacement_entity_id,
+                    replacement=replacement,
                     replacement_source_ids=replacement_source_ids,
                 )
             )
@@ -970,7 +974,7 @@ async def _apply_candidate_temporal_invalidations(
             candidate_author_id=candidate_author_id,
             invalid_at=invalid_at,
             reason="supersession",
-            replacement_entity_id=replacement_entity_id,
+            replacement=replacement,
             replacement_source_ids=replacement_source_ids,
         )
     )

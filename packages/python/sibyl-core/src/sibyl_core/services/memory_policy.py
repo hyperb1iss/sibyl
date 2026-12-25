@@ -546,3 +546,36 @@ def _promoted_entity_retirement_allowed(
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
     )
+
+
+def _replacement_keeps_readers(new: Any, old: Any, *, principal_id: str | None) -> bool:
+    """Whether everybody who reads a memory can also read the one that replaces it.
+
+    Asked before a memory is marked as replaced, because the mark takes it out
+    of everybody's recall. A private one has a single reader, who has to be the
+    one replacing it with something that they can read. For any other, the two
+    have to name the same audience, or the new one the whole organization: who
+    is in a team and in a project can't be told from the memories. A project
+    that only the new one names would keep somebody out.
+    """
+    old_scope, old_key, old_project = _named_audience(old)
+    if old_scope is MemoryScope.PRIVATE:
+        reader = old.principal_id if isinstance(old, RawMemory) else graph_row_only_reader(old)
+        return reader is not None and reader == principal_id
+    scope, key, project = _named_audience(new)
+    if not {project, key if scope is MemoryScope.PROJECT else None} <= {
+        old_project,
+        old_key if old_scope is MemoryScope.PROJECT else None,
+        None,
+    }:
+        return False
+    if scope in (MemoryScope.ORGANIZATION, MemoryScope.PUBLIC):
+        return True
+    return scope is not MemoryScope.PRIVATE and (scope, key) == (old_scope, old_key)
+
+
+def _named_audience(memory: Any) -> tuple[MemoryScope, str | None, str | None]:
+    if isinstance(memory, RawMemory):
+        return memory.memory_scope, memory.scope_key, memory.project_id
+    metadata, scope, scope_key = _promoted_entity_scope(memory)
+    return scope, scope_key, _metadata_str(metadata, "project_id")
