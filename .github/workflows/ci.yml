@@ -660,26 +660,38 @@ jobs:
             task: api:test-live
             select: raw_repair_writes_stay_flat
             shard: 1/1
-          - part: runtime 1/5
+          - part: runtime 1/8
             task: api:test-live
             select: not raw_repair_writes_stay_flat
-            shard: 1/5
-          - part: runtime 2/5
+            shard: 1/8
+          - part: runtime 2/8
             task: api:test-live
             select: not raw_repair_writes_stay_flat
-            shard: 2/5
-          - part: runtime 3/5
+            shard: 2/8
+          - part: runtime 3/8
             task: api:test-live
             select: not raw_repair_writes_stay_flat
-            shard: 3/5
-          - part: runtime 4/5
+            shard: 3/8
+          - part: runtime 4/8
             task: api:test-live
             select: not raw_repair_writes_stay_flat
-            shard: 4/5
-          - part: runtime 5/5
+            shard: 4/8
+          - part: runtime 5/8
             task: api:test-live
             select: not raw_repair_writes_stay_flat
-            shard: 5/5
+            shard: 5/8
+          - part: runtime 6/8
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat
+            shard: 6/8
+          - part: runtime 7/8
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat
+            shard: 7/8
+          - part: runtime 8/8
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat
+            shard: 8/8
           - part: core 1/3
             task: core:test-live
             select: ""
@@ -766,7 +778,7 @@ jobs:
         run: moon run ${{ matrix.task }}
 
       - name: Run local embedding dimension backfill
-        if: matrix.part == 'runtime 1/5'
+        if: matrix.part == 'runtime 1/8'
         env:
           PYTEST_ADDOPTS: >-
             -k live_surreal_server_batches_fenced_entity_embedding_backfill -x
