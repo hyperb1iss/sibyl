@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sibyl.api.routes.memory_auth import (
     api_key_memory_scope_allowed,
     enforce_memory_policy_decision,
+    verify_key_reaches_memory,
 )
 from sibyl.api.schemas import (
     DocumentCollectionListResponse,
@@ -401,6 +402,21 @@ async def list_document_collections_route(
     )
 
 
+async def own_source_import(
+    import_id: str, *, org: AuthOrganization, ctx: AuthContext
+) -> dict[str, Any]:
+    """An import that the caller started, into memory that their API key reaches."""
+    status = await get_source_import_status(
+        import_id, organization_id=str(org.id), principal_id=_current_principal_id(ctx)
+    )
+    await verify_key_reaches_memory(
+        ctx,
+        memory_scope=str(status["target_memory_scope"] or "private"),
+        scope_key=_optional_str(status["target_scope_key"]),
+    )
+    return status
+
+
 @router.get("/imports/{import_id:path}", response_model=SourceImportStatusResponse)
 async def get_source_import_route(
     import_id: str,
@@ -409,12 +425,7 @@ async def get_source_import_route(
 ) -> SourceImportStatusResponse:
     """Get source-safe import progress for the current organization."""
     try:
-        principal_id = _current_principal_id(ctx)
-        payload = await get_source_import_status(
-            import_id,
-            organization_id=str(org.id),
-            principal_id=principal_id,
-        )
+        payload = await own_source_import(import_id, org=org, ctx=ctx)
     except (KeyError, PermissionError) as exc:
         raise _source_import_http_error(exc) from exc
     return _source_import_response(payload)
@@ -430,11 +441,7 @@ async def resume_source_import_route(
     """Queue a source import drain from its last persisted checkpoint."""
     try:
         principal_id = _current_principal_id(ctx)
-        status = await get_source_import_status(
-            import_id,
-            organization_id=str(org.id),
-            principal_id=principal_id,
-        )
+        status = await own_source_import(import_id, org=org, ctx=ctx)
         if status["status"] == "canceled":
             raise ValueError("source_import_canceled")
         if status["status"] == "completed":
@@ -466,11 +473,11 @@ async def cancel_source_import_route(
 ) -> SourceImportStatusResponse:
     """Cancel a resumable source import."""
     try:
-        principal_id = _current_principal_id(ctx)
+        await own_source_import(import_id, org=org, ctx=ctx)
         payload = await cancel_source_import(
             import_id,
             organization_id=str(org.id),
-            principal_id=principal_id,
+            principal_id=_current_principal_id(ctx),
         )
     except (KeyError, PermissionError) as exc:
         raise _source_import_http_error(exc) from exc

@@ -591,7 +591,7 @@ async def test_resume_source_import_route_enqueues_drain_without_inline_batch() 
         "scope_key": None,
     }
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
-    ctx = SimpleNamespace(user_id="user-1")
+    ctx = SimpleNamespace(user_id="user-1", api_key_memory_scope_keys=None)
 
     with (
         patch(

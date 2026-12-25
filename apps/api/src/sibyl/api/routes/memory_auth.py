@@ -15,7 +15,7 @@ from sibyl.api.schemas import (
     ReflectionPromotionRequest,
 )
 from sibyl.auth.api_key_common import api_key_memory_scope_key
-from sibyl.auth.authorization import verify_entity_project_access
+from sibyl.auth.authorization import verify_api_key_project_scope, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.persistence.auth_runtime import (
     get_project_default_memory_scope,
@@ -245,6 +245,20 @@ def api_key_memory_scope_allowed(
     effective_scope_key = ctx.user_id if memory_scope == "private" and not scope_key else scope_key
     scope_key_id = api_key_memory_scope_key(memory_scope, effective_scope_key)
     return scope_key_id in allowed_scope_keys
+
+
+async def verify_key_reaches_memory(
+    ctx: AuthContext, *, memory_scope: str, scope_key: str | None
+) -> None:
+    """Refuse an API key that is held to other projects or other memory spaces.
+
+    For what a person may see whatever they can read, like an import that they
+    started. Whether it is theirs is for the caller to ask.
+    """
+    if memory_scope == "project":
+        await verify_api_key_project_scope(ctx, scope_key)
+    if not api_key_memory_scope_allowed(ctx, memory_scope=memory_scope, scope_key=scope_key):
+        raise HTTPException(status_code=403, detail="api_key_memory_space_denied")
 
 
 def _api_key_memory_scope_denial(

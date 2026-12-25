@@ -8,6 +8,7 @@ SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -240,6 +241,48 @@ async def test_a_reflection_that_stores_nothing_asks_for_no_memory_space(
     token = await held_to(writer, ("project", writer.shared))
     asked = ("POST", "/context/reflect", {"content": f"Decision: {WORD} pages by cursor."})
     assert await stores(writer, token, asked) == ("stored", set())
+
+
+async def test_an_import_is_followed_with_a_key_that_reaches_its_memory(
+    writer: SimpleNamespace,
+) -> None:
+    app = writer
+    private, shared, other = ("private", app.ada), ("project", app.shared), ("project", app.other)
+    imports = {}
+    for scope in (private, shared, other):
+        target = {
+            "target_memory_scope": scope[0],
+            "target_scope_key": None if scope == private else scope[1],
+        }
+        notes = {"source_uri": str(app.imported), "adapter_name": "document_file"}
+        started = await ask(
+            app, token_for(app, app.ada), "POST", "/ingestion/imports", json={**notes, **target}
+        )
+        assert started.startswith("2"), started
+        imports[scope] = json.loads(started[4:])["import_id"]
+    everything = {private, shared, other}
+    of_the_project = (await api_key(app, app.ada, projects=[app.shared]))[1]
+    followed = {}
+    for name, token, reaches in (
+        ("herself", token_for(app, app.ada), everything),
+        ("her key for her own memory", await held_to(app, private), {private}),
+        ("her key for the project's memory", await held_to(app, shared), {shared}),
+        ("her key for the project", of_the_project, {private, shared}),
+    ):
+        for scope, started in imports.items():
+            for method, path in (
+                ("GET", f"/ingestion/imports/{started}"),
+                ("GET", f"/memory/source-imports/{started}"),
+                ("POST", f"/ingestion/imports/{started}/resume"),
+                ("POST", f"/ingestion/imports/{started}/cancel"),
+            ):
+                answer = await ask(
+                    app, token, method, path, **({"json": {}} if method == "POST" else {})
+                )
+                followed[(name, scope, path)] = answer[:3], scope in reaches
+    assert {
+        asked: seen for asked, seen in followed.items() if seen[0] != ("200" if seen[1] else "403")
+    } == {}
 
 
 async def test_a_viewer_stores_no_memory_of_their_own(writer: SimpleNamespace) -> None:
