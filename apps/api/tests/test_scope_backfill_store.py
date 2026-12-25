@@ -7,6 +7,7 @@ server.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Awaitable, Callable
 from random import Random
 from types import SimpleNamespace
 from typing import Any
@@ -33,6 +34,7 @@ from sibyl_core.migrate.unopened_rows import (
     count_unopened_rows,
 )
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.graph import EntityManager
 from sibyl_core.services.graph_capture_availability import SourceLookupError
 from sibyl_core.services.surreal_content import remember_raw_memory
 from tests.test_routes_net import (
@@ -437,3 +439,58 @@ async def test_the_count_holds_for_any_mix_of_rows(world: SimpleNamespace) -> No
         said[who_opens(readers[row], people)][kind] += 1
     assert done.said_organization == said
     assert len(said) == 3
+
+
+def before_the_write(
+    monkeypatch: pytest.MonkeyPatch, work: Callable[[], Awaitable[object]]
+) -> None:
+    """Let work land once, after a route decided on a row and before it writes that row."""
+    update = EntityManager.update
+
+    async def after_work(manager: EntityManager, *args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(EntityManager, "update", update)
+        await work()
+        return await update(manager, *args, **kwargs)
+
+    monkeypatch.setattr(EntityManager, "update", after_work)
+
+
+async def move(world: SimpleNamespace, person: str, row: str, project: str) -> Any:
+    async with client_for(world, person) as client:
+        return await client.patch(
+            f"/api/entities/{row}", json={"metadata": {"project_id": project}}
+        )
+
+
+async def test_a_move_that_meets_the_stamp_ends_with_the_readers_of_its_project(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stamp names the project that Grace takes the memory out of. Ada isn't in that one."""
+    row = await seed(world, "memory", by=world.grace, project_id=world.secret)
+    before_the_write(monkeypatch, lambda: backfill(world, dry_run=False))
+
+    moved = await move(world, world.grace, row, world.shared)
+
+    assert moved.status_code == 200, moved.text
+    assert (await opened_by(world, [world.ada, world.grace]))[row] == {world.ada, world.grace}
+    stored = (await world.graph.entity_manager.get(row)).metadata
+    assert (stored["memory_scope"], stored["scope_key"]) == ("project", world.shared)
+
+
+async def test_a_move_does_not_take_a_memory_that_was_saved_again(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The memory that Grace moves is gone, and Ada kept the new one to herself."""
+    row = await seed(world, "memory", by=world.ada, project_id=world.shared)
+
+    async def saved_as_private() -> None:
+        await world.graph.entity_manager.delete(row)
+        private = {"memory_scope": "private", "principal_id": world.ada}
+        await seed(world, "memory", by=world.ada, project_id=world.shared, **private)
+
+    before_the_write(monkeypatch, saved_as_private)
+
+    moved = await move(world, world.grace, row, world.secret)
+
+    assert moved.status_code == 404, moved.text
+    assert (await opened_by(world, [world.ada, world.grace]))[row] == {world.ada}

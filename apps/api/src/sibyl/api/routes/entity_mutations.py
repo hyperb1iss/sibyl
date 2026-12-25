@@ -962,7 +962,7 @@ async def _update_entity(
 
             # Perform update
             updated = await runtime.entity_manager.update(
-                entity_id, update_data, expected_revision=existing.observed_revision
+                entity_id, update_data, expected_row=existing
             )
             if not updated:
                 raise HTTPException(status_code=500, detail="Update failed")
