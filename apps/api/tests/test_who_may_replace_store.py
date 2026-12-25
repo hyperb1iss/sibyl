@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -18,8 +20,11 @@ import pytest
 
 from sibyl.api.routes import memory as memory_routes
 from sibyl.jobs import queue
+from sibyl.jobs.lifecycle_repair import resolve_source_authority
 from sibyl.mcp_tools import context as mcp_context
 from sibyl_core.models.entities import EntityType, RelationshipType
+from sibyl_core.services.memory_expiry import capture_expiry_stamp, expire_due_captures
+from sibyl_core.services.surreal_content import get_raw_memory, save_raw_memory
 from tests.test_every_named_entry_store import Caller, Jobs, stored
 from tests.test_every_read_agrees_store import add, link, read as read  # noqa: PLC0414
 from tests.test_routes_net import (
@@ -45,6 +50,10 @@ def ways(read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamesp
         )
         return caller
 
+    # What a promoted entry was made from is proven as its author, whom the server looks up.
+    monkeypatch.setattr(
+        "sibyl_core.runtime_ports._source_authority_resolver", resolve_source_authority
+    )
     read.member = member
     read.in_project = {"project_id": read.shared}
     return read
@@ -187,6 +196,18 @@ def found_in(answer: dict[str, Any]) -> str:
     return json.dumps(answer.get("results") or answer.get("sections") or [])
 
 
+async def searched_by(app: SimpleNamespace, name: str, *rows: str) -> set[tuple[str, ...]]:
+    """Which of the entries each way to search the graph names."""
+    answers = set()
+    for enhanced in (True, False):
+        words = {"query": "Quasarwombat", "limit": 50, "use_enhanced": enhanced}
+        answer = await call(app, "POST", "/search", user=getattr(app, name), json=words)
+        assert answer.status_code == 200, answer.text
+        found = found_in(answer.json())
+        answers.add(tuple(row for row in rows if row in found))
+    return answers
+
+
 async def found_by(
     app: SimpleNamespace, name: str, *rows: str, project: str | None = None
 ) -> set[tuple[str, ...]]:
@@ -223,8 +244,15 @@ async def found_by(
         ({"memory_scope": "private"}, "new", "old"),
         ({"project_id": "secret"}, "old", "new"),
         ({"raw_memory_id": "private"}, "new", "old"),
+        ({"lifecycle_reconciliation_pending": True}, "old", "old"),
     ],
-    ids=["for the same readers", "for one reader", "in another project", "from a private capture"],
+    ids=[
+        "for the same readers",
+        "for one reader",
+        "in another project",
+        "from a private capture",
+        "that isn't finished",
+    ],
 )
 async def test_an_entry_stays_with_those_who_cannot_open_the_new_one(
     ways: SimpleNamespace, audience: dict[str, Any], for_ada: str, for_grace: str
@@ -294,12 +322,14 @@ async def test_the_last_entry_of_a_line_is_the_one_a_reader_can_open(
     assert await found_by(ways, "grace", first, second, third) == {(third,)}
 
 
+@pytest.mark.parametrize("kind", [EntityType.DECISION, EntityType.PLAN])
 async def test_a_pack_lists_the_related_entry_that_a_reader_still_needs(
-    ways: SimpleNamespace,
+    ways: SimpleNamespace, kind: EntityType
 ) -> None:
+    """Also one of a kind that this pack doesn't search for itself, as a plan is."""
     anchor = await decision(ways, "ada", "anchor")
     fields = {"created_by": ways.ada, "metadata": ways.in_project}
-    old = await add(ways, EntityType.DECISION, "Ledger", **fields)
+    old = await add(ways, kind, "Ledger", **fields)
     new = await decision(ways, "ada", "canary", project_id=ways.secret)
     await link(ways, anchor, old, RelationshipType.RELATED_TO)
     await link(ways, new, old, RelationshipType.SUPERSEDES)
@@ -374,6 +404,7 @@ async def test_an_entry_comes_back_when_the_new_one_is_taken_back(
         assert (old in found) is comes_back, (name, action)
 
     if comes_back:
+        assert all(old in one for one in await found_by(ways, "ada", old, new))
         assert (await correct(grace, capture, "restore"))["applied"] is True
         answer = await call(ways, "POST", "/search", user=ways.grace, json=searched)
         found = found_in(answer.json())
@@ -421,3 +452,139 @@ async def test_a_correction_names_a_memory_with_as_many_readers(
     # What only she can read is hers to replace with anything that she can read.
     assert (await correct(grace, behind_private, action, **{named: mine}))["applied"] is True
     assert (await correct(grace, mine, action, **{named: same}))["applied"] is True
+
+
+async def let_time_pass(app: SimpleNamespace, capture: str) -> None:
+    """The memory's time is over, and the server's schedule hasn't run yet."""
+    text = await get_raw_memory(organization_id=app.id, memory_id=capture)
+    assert text is not None
+    assert text.metadata["expires_at"] > capture_expiry_stamp(datetime.now(UTC))
+    over = capture_expiry_stamp(datetime.now(UTC) - timedelta(minutes=1))
+    await save_raw_memory(replace(text, metadata={**text.metadata, "expires_at": over}))
+
+
+@pytest.mark.parametrize("by_hand", ["never", "before", "after", "restored", "restored and again"])
+async def test_an_entry_comes_back_when_the_new_one_runs_out(
+    ways: SimpleNamespace, by_hand: str
+) -> None:
+    """A temporary replacement lasts for its time. Marking one out of date is for good."""
+    ada = ways.member("ada")
+    old, _ = await remember(ada, "ledger", project=ways.shared)
+    fields = {"project": ways.shared, "related_to": [f"supersedes:{old}"]}
+    new, capture = await remember(ada, "canary", expires="1m", **fields)
+
+    async def found() -> set[tuple[str, ...]]:
+        return {one for name in ("ada", "grace") for one in await searched_by(ways, name, old, new)}
+
+    if by_hand == "before":
+        assert (await correct(ada, capture, "mark_stale", reason="expired"))["applied"] is True
+    await let_time_pass(ways, capture)
+    if by_hand == "after":
+        assert (await correct(ada, capture, "mark_stale"))["applied"] is True
+    # It holds until the schedule has run, however long that takes.
+    assert await found() == {() if by_hand in {"before", "after"} else (new,)}
+    assert len((await expire_due_captures()).expired) == 1
+    if by_hand.startswith("restored"):
+        assert await found() == {(old,)}
+        assert (await correct(ada, capture, "restore"))["applied"] is True
+        assert await found() == {(new,)}
+    if by_hand == "restored and again":
+        assert (await correct(ada, capture, "mark_stale"))["applied"] is True
+
+    expected = {"never": (old,), "restored": (new,)}.get(by_hand, ())
+    assert await found() == {expected}
+    if expected:
+        for name in ("ada", "grace"):
+            assert all(expected[0] in one for one in await found_by(ways, name, old, new))
+
+
+async def made_of(app: SimpleNamespace, *notes: str) -> str:
+    """A text of the shared project that was made from others, as a summary is."""
+    from tests.test_scope_backfill_store import capture
+
+    summary = await capture(app, app.ada, "project", app.shared)
+    text = await get_raw_memory(organization_id=app.id, memory_id=summary)
+    assert text is not None
+    await save_raw_memory(replace(text, metadata={**text.metadata, "raw_source_ids": [*notes]}))
+    return summary
+
+
+async def promoted(caller: Caller, capture: str, *, supersedes: str | None = None) -> str:
+    """Publish a private text to the shared project, and return the entry."""
+    answer = await caller.ask(
+        "POST",
+        "/memory/promote",
+        json={
+            "candidate_id": capture,
+            "promote_to_scope": "project",
+            "promote_to_scope_key": caller.app.shared,
+            "project": caller.app.shared,
+        },
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["success"], answer.text
+    entry = answer.json()["promoted_id"]
+    if supersedes:
+        await link(caller.app, entry, supersedes, RelationshipType.SUPERSEDES)
+    return entry
+
+
+@pytest.mark.parametrize(
+    ("action", "comes_back"), [("mark_stale", False), ("hide", False), ("mark_wrong", True)]
+)
+async def test_an_entry_made_from_a_private_text_replaces_for_all_its_readers(
+    ways: SimpleNamespace, action: str, comes_back: bool
+) -> None:
+    """What becomes of the text is the same for whoever can't read that text."""
+    ada = ways.member("ada")
+    old = await decision(ways, "ada", "ledger")
+    capture = await private_text(ada, "canary")
+    new = await promoted(ada, capture, supersedes=old)
+    for name in ("ada", "grace"):
+        assert await searched_by(ways, name, old, new) == {(new,)}
+
+    assert (await correct(ada, capture, action))["applied"] is True
+    for name in ("ada", "grace"):
+        assert await searched_by(ways, name, old, new) == {(old,) if comes_back else ()}, name
+
+
+async def test_an_entry_comes_back_when_the_new_one_cannot_be_proven_any_more(
+    ways: SimpleNamespace,
+) -> None:
+    """What a private text became is served for as long as its author may read that text."""
+    old = await decision(ways, "grace", "ledger")
+    capture = await private_text(ways.member("ada"), "canary")
+    new = await promoted(ways.member("ada"), capture, supersedes=old)
+    assert await searched_by(ways, "grace", old, new) == {(new,)}
+
+    await ways.auth.execute_query(
+        "DELETE organization_members WHERE organization_id = $org AND user_id = $user;",
+        org=ways.id,
+        user=ways.ada,
+    )
+    assert await searched_by(ways, "grace", old, new) == {(old,)}
+
+
+@pytest.mark.parametrize("notes", ["private", "deleted", "out of date"])
+async def test_an_entry_made_from_a_summary_replaces_as_far_as_its_notes_reach(
+    ways: SimpleNamespace, notes: str
+) -> None:
+    from tests.test_scope_backfill_store import capture
+
+    shared = ("project", ways.shared)
+    note = await capture(ways, ways.ada, *(("private",) if notes == "private" else shared))
+    summary = await made_of(ways, note)
+    old = await decision(ways, "ada", "ledger")
+    new = await decision(ways, "ada", "canary", raw_memory_id=summary)
+    await link(ways, new, old, RelationshipType.SUPERSEDES)
+    if notes != "private":
+        action = "delete" if notes == "deleted" else "mark_stale"
+        assert (await correct(ways.member("ada"), note, action))["applied"] is True
+
+    expected = {
+        "private": {"ada": (new,), "grace": (old,)},
+        "deleted": {"ada": (old,), "grace": (old,)},
+        "out of date": {"ada": (), "grace": ()},
+    }[notes]
+    for name, theirs in expected.items():
+        assert await searched_by(ways, name, old, new) == {theirs}, name

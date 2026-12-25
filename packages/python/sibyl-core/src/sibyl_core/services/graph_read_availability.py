@@ -24,10 +24,7 @@ from sibyl_core.services.eval_publication_guards import (
     available_graph_entity_rows,
     unavailable_publication_ids,
 )
-from sibyl_core.services.graph_capture_availability import (
-    available_capture_projection_rows,
-    rows_not_taken_back,
-)
+from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
 from sibyl_core.services.graph_read_validation import GraphReadValidation, entity_row_evidence
 from sibyl_core.services.graph_runtime import GraphRuntime, get_surreal_graph_runtime
 from sibyl_core.services.graph_visibility import GraphRowReader
@@ -246,13 +243,18 @@ async def standing_replacements(
 
     An entry leaves a reader's recall when they can open the one that replaced
     it. Anybody else still needs the old one, and so does everybody once the
-    new one was deleted or marked wrong. One that is hidden, out of date or
-    replaced in turn doesn't bring the old one back, which is no better then.
+    new one was deleted, marked wrong or ran out. One that somebody hid, marked
+    out of date or replaced in turn doesn't bring the old one back, which is no
+    better then.
     """
     opened = await rows_for_reader(organization_id, rows, reader, graph_client=graph_client)
     standing = {str(row.id) for row in opened}
-    if retired := [row for row in rows if str(row.id) not in standing]:
-        standing |= await rows_not_taken_back(organization_id, retired, reader)
+    if closed := {str(row.id): row for row in rows if str(row.id) not in standing}:
+        standing |= (
+            await available_capture_projection_rows(
+                organization_id, closed, graph_client=graph_client, reader=reader, retired=True
+            )
+        ).keys()
     return standing
 
 
