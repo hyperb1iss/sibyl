@@ -869,6 +869,22 @@ async def list_archived_copy_writers(organization_id: str) -> dict[str, str]:
     return {entity_id: names[0] for entity_id, names in writers.items() if len(names) == 1}
 
 
+async def list_revised_raw_memory_ids(organization_id: str) -> list[str]:
+    """Every capture whose text was revised, whatever its scope and state.
+
+    No index serves this, so it reads the history of each capture. It is for a
+    command that somebody runs, and not for a request or a server start.
+    """
+    async with content_client.surreal_content_client() as client:
+        rows = await content_client.select_many(
+            client,
+            "SELECT uuid FROM raw_captures WHERE organization_id = $organization_id "
+            "AND metadata.correction_history.action CONTAINS 'revise' ORDER BY uuid;",
+            organization_id=organization_id,
+        )
+    return [str(row["uuid"]) for row in rows]
+
+
 async def get_raw_memory_by_source_id(
     *,
     organization_id: str,

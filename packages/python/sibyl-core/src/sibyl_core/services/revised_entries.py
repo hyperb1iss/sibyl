@@ -75,6 +75,7 @@ def keeps_old_text(row: Entity, event: SourceCorrection) -> bool:
 
 
 def correction_of(memory: RawMemory) -> SourceCorrection:
+    """What a memory says now about every row that was made from it."""
     recallable = raw_memory_lifecycle_recallable(memory, include_source_corrections=False)
     return correction_event(memory, blocking=not recallable)
 
@@ -204,12 +205,14 @@ async def follow_revised_text(
     memory: RawMemory,
     entity_ids: Sequence[str],
     reviser: str | None = None,
+    dry_run: bool = False,
 ) -> list[Entity]:
     """Write a revised memory's text onto its entry, and return the entries that got it.
 
     Everything else about an entry stays: its ID, title, links and readers. The
     text and the word that it is current land in one write, at the revision
-    that was read, so the old text is never taken for the new one.
+    that was read, so the old text is never taken for the new one. With
+    ``dry_run``, nothing is written and the entries that are due are returned.
     """
     event = correction_of(memory)
     followed: list[Entity] = []
@@ -222,6 +225,9 @@ async def follow_revised_text(
             if edit is None or row.observed_revision is None:
                 break
             _enforce_entity_content_limit([row.model_copy(update={"content": edit["content"]})])
+            if dry_run:
+                followed.append(row)
+                break
             await _drop_links_from_old_text(runtime, entity_id)
             try:
                 updated = await runtime.entity_manager.update(
