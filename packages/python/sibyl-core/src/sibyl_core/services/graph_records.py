@@ -15,6 +15,8 @@ from pydantic import ValidationError
 from sibyl_core.auth.memory_policy import (
     METADATA_COPY_KEY,
     UNREADABLE_PROJECT_ID,
+    memory_row_names_audience,
+    memory_row_only_reader,
     memory_row_scope_metadata,
 )
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
@@ -31,6 +33,7 @@ from sibyl_core.models.entities import (
     Relationship,
     RelationshipType,
 )
+from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.tasks import (
     Task,
     TaskComplexity,
@@ -139,9 +142,11 @@ _SNAPSHOT_SHADOWED_METADATA_KEYS = frozenset(
 )
 
 
+_AUDIENCE_KEYS = ("memory_scope", "project_id")
+_PERSON_KEYS = ("principal_id", "scope_key", "created_by")
 # The key in a text that isn't JSON, with a value other than null or empty text.
-_AUDIENCE_IN_TEXT = {
-    key: re.compile(rf'"{key}"\s*:(?!\s*(?:null\b|""))') for key in ("memory_scope", "project_id")
+_IN_TEXT = {
+    key: re.compile(rf'"{key}"\s*:(?!\s*(?:null\b|""))') for key in (*_AUDIENCE_KEYS, *_PERSON_KEYS)
 }
 
 
@@ -166,16 +171,19 @@ def _merged_with_copy(attributes: Mapping[str, object], copy: object) -> dict[st
 def _close_if_unreadable(metadata: dict[str, object], copy: object) -> None:
     """Show a row to nobody if only a copy that can't be read says who may read it.
 
-    Without what the copy says, the row would look open.
+    Without what the copy says, the row would look open, or be somebody else's.
     """
-    if (
-        isinstance(copy, str)
-        and parsed_json(copy) is None
-        and any(
-            metadata.get(key) is None and named.search(copy)
-            for key, named in _AUDIENCE_IN_TEXT.items()
-        )
+    if not isinstance(copy, str) or parsed_json(copy) is not None:
+        return
+    needed = [key for key in _AUDIENCE_KEYS if metadata.get(key) is None]
+    for_one_person = metadata.get("memory_scope") == MemoryScope.PRIVATE.value or (
+        not memory_row_names_audience(metadata)
+    )
+    if for_one_person and not memory_row_only_reader(
+        metadata, row_author_id=_optional_text(metadata.get("created_by"))
     ):
+        needed += _PERSON_KEYS
+    if any(_IN_TEXT[key].search(copy) for key in needed):
         metadata["project_id"] = UNREADABLE_PROJECT_ID
 
 

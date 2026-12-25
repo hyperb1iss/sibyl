@@ -388,8 +388,9 @@ nobody can read, and names the reason:
   open its project. It stays theirs.
 - Its scope lets nobody in. `public` and the old `shared` are like that, and so is a scope for a
   project or a team that doesn't say which one.
-- Its `project_id` isn't text, so it names no project. The migration doesn't guess which one was
-  meant.
+- What says who reads it is damaged. Its `project_id` isn't text, or an old copy of the memory's
+  data can't be read and is the only place that names a scope, a project or the person it is private
+  to. The migration doesn't guess what was meant.
 - The capture or memory it was taken from is gone or was replaced, or its readers can't read that
   one.
 

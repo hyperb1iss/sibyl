@@ -209,6 +209,10 @@ def test_a_private_row_stays_its_owners_whatever_its_project_is() -> None:
         ({"note": "project_id"}, {}, {"ada"}),
         ({"project_id": None, "memory_scope": "private"}, {}, set()),
         ({"project_id": 5}, {}, set()),
+        ({"principal_id": "grace"}, {"memory_scope": "private"}, set()),
+        ({"principal_id": "grace"}, {"memory_scope": "private", "principal_id": "ada"}, {"ada"}),
+        ({"created_by": "grace"}, {"project_id": "team"}, {"ada", "grace"}),
+        ({"created_by": "grace"}, {"created_by": "ada"}, {"ada"}),
     ],
 )
 def test_a_snapshot_that_cannot_be_read_opens_nothing(

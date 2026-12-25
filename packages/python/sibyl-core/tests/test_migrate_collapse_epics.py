@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from sibyl_core.auth.memory_policy import UNREADABLE_PROJECT_ID
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.migrate.collapse_epics import (
@@ -31,6 +32,7 @@ from sibyl_core.services.graph_entity_store import (
     _ENTITY_BULK_UPSERT_QUERY,
     _entity_record,
 )
+from sibyl_core.services.graph_visibility import graph_row_read_allowed
 from tests.conftest import StoreConnection
 
 
@@ -410,6 +412,46 @@ async def test_only_what_makes_an_epic_a_task_is_written() -> None:
     await collapse_epics_in_org(client, group_id=client.group_id, reverse=True, dry_run=False)
     restored = await _stored(client)
     assert changed(restored, epic.id) == changed(restored, child.id) == {"revision"}
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_an_epic_whose_old_metadata_cannot_be_read_stays_closed_until_its_repair(
+    connection: StoreConnection,
+) -> None:
+    """The text names the project. What stands for it when it is read is not stored."""
+    client, manager = await _make_graph("org-epics-unreadable", connection)
+    epic = _epic(title="Launch", status=EpicStatus.IN_PROGRESS, project_id="proj-a")
+    await manager.create_direct(epic)
+
+    async def store_text(odd: str) -> None:
+        await client.execute_query(
+            "UPDATE entity SET project_id = NONE, attributes.project_id = NONE,"
+            " attributes.metadata = $text;",
+            text=f'{{"project_id": "proj-a", "odd": {odd}}}',
+        )
+
+    async def opens() -> bool:
+        return graph_row_read_allowed(
+            await manager.get(epic.id),
+            principal_id="ada",
+            accessible_projects={"proj-a"},
+            allowed_memory_scope_keys=None,
+        )
+
+    for reverse, entity_type in ((False, "task"), (True, "epic")):
+        await store_text(r'"\ud83d"')
+        done = await collapse_epics_in_org(
+            client, group_id=client.group_id, reverse=reverse, dry_run=False
+        )
+        assert (done.success, done.epics_converted) == (True, 1)
+        row = (await _stored(client))[epic.id]
+        assert (row["entity_type"], row.get("project_id")) == (entity_type, None)
+        assert UNREADABLE_PROJECT_ID not in json.dumps(row, default=str)
+        assert not await opens()
+
+        await store_text(r'"\ud83d\ude00"')
+        assert await opens()
     await client.close()
 
 

@@ -565,6 +565,24 @@ async def test_a_row_keeps_the_audience_only_its_old_copy_names() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [EntityType.TASK, EntityType.EPIC, EntityType.EPISODE])
+async def test_a_private_row_whose_old_copy_names_nobody_goes_to_its_writer(
+    kind: EntityType, connection: StoreConnection
+) -> None:
+    async with _graph(f"private-old-copy-{kind.value}", connection) as (client, manager):
+        private = {"memory_scope": "private"}
+        await _seed(manager, [_row("row", entity_type=kind, created_by="ada", metadata=private)])
+        await _keep_only_in_the_json_copy(client, "row")
+        assert await _readers(client) == {"row": set()}
+
+        result = await _run(client)
+
+        assert result.stamped_by_rule == {SOURCE_RECORDED_WRITER: {kind.value: 1}}
+        assert (result.repaired, result.outstanding, result.left) == (1, 0, {})
+        assert await _readers(client) == {"row": {"ada"}}
+
+
+@pytest.mark.asyncio
 async def test_what_was_taken_out_of_a_memory_stays_with_the_memory() -> None:
     """A passage holds the memory's own words, and records no writer of its own."""
     async with _graph("derived-rows") as (client, manager):
@@ -841,14 +859,14 @@ async def test_a_project_that_is_not_text_is_not_guessed(project: object) -> Non
                 ),
                 fact("bos_fact", created_by="bo", metadata={"source_entity_id": "memory"}),
                 fact("a_fact", metadata={"source_entity_id": "memory"}),
-                # These say whose they are.
+                # This one says whose it is.
                 _row("private", metadata={**there, "memory_scope": "private", "scope_key": "ada"}),
                 _row("lost", created_by="ada", metadata={**there, "memory_scope": "private"}),
                 fact("its_fact", created_by="bo", metadata={"source_entity_id": "private"}),
             ],
         )
         captures = {"raw-1": ("private", None, "ada")}
-        unreadable = ["captured", "memory", "task"]
+        unreadable = ["captured", "lost", "memory", "task"]
         stored = "SELECT * FROM entity WHERE uuid IN $names ORDER BY uuid;"
         before = await client.execute_query(stored, names=unreadable)
         assert await _waiting(client, _Captures(captures)) == 4
@@ -865,14 +883,86 @@ async def test_a_project_that_is_not_text_is_not_guessed(project: object) -> Non
             "bos_fact": {"bo"},
             "a_fact": {"olive"},
             "private": {"ada"},
-            "lost": {"ada"},
             "its_fact": {"ada"},
         }
-        # What stands for such a project when a row is read is not written to one.
-        theirs = "SELECT VALUE attributes.project_id FROM entity WHERE uuid IN $names;"
-        assert await client.execute_query(theirs, names=["private", "lost"]) == [project] * 2
         back = await _run(client, reverse=True)
         assert (back.reverted, back.moved_since) == (done.stamped, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_row_whose_old_metadata_cannot_be_read_waits_for_its_repair(
+    connection: StoreConnection,
+) -> None:
+    """The text says who the row is for, so nothing beside it is asked to guess."""
+    said = {
+        "captured": {"memory_scope": "project", "scope_key": "proj-a", "project_id": "proj-a"},
+        "adas": {"project_id": "proj-a"},
+        "lost": {"project_id": "proj-a", "principal_id": "bo"},
+        "task": {"memory_scope": "private", "principal_id": "bo"},
+        "bos": {"principal_id": "bo"},
+        "bos_by_key": {"scope_key": "bo"},
+        "bo_wrote_it": {"created_by": "bo"},
+    }
+    # These name nobody, so they are their writer's like any other row.
+    free = {"adas_own": {"project_id": "", "memory_scope": None}, "own_task": {"project_id": ""}}
+    private = {"memory_scope": "private"}
+    beside = {
+        "captured": {"raw_memory_id": "raw-1"},
+        **dict.fromkeys(["lost", "bos", "bos_by_key", "bo_wrote_it"], private),
+    }
+    captures = {"raw-1": ("private", None, "ada")}
+    async with _graph("unreadable-old-copy", connection) as (client, manager):
+        kinds = {"task": EntityType.TASK, "own_task": EntityType.TASK}
+        await _seed(
+            manager,
+            [
+                *(
+                    _row(name, entity_type=kinds.get(name, EntityType.EPISODE), created_by="ada")
+                    for name in (*said, *free)
+                ),
+                _row(
+                    "fact",
+                    entity_type=EntityType.CLAIM,
+                    created_by="ada",
+                    metadata={"source_entity_id": "adas"},
+                ),
+            ],
+        )
+
+        async def store_text(odd: str, rows: dict[str, dict[str, Any]]) -> None:
+            for name, metadata in rows.items():
+                text = f'{json.dumps(metadata)[:-1]}, "odd": {odd}}}'
+                await client.execute_query(
+                    "UPDATE entity SET attributes = $attributes WHERE uuid = $uuid;",
+                    attributes={"metadata": text, **beside.get(name, {})},
+                    uuid=name,
+                )
+
+        await store_text(r'"\ud83d"', said | free)
+        stored = "SELECT * FROM entity WHERE uuid IN $names ORDER BY uuid;"
+        before = await client.execute_query(stored, names=list(said))
+        assert await _waiting(client, _Captures(captures)) == 2
+
+        planned = await _run(client, captures=captures, owner="olive", dry_run=True)
+        done = await _run(client, captures=captures, owner="olive")
+
+        assert planned.left == done.left == dict.fromkeys(said, LEFT_PROJECT_UNREADABLE)
+        assert set(planned.planned) == {"adas_own", "fact"}
+        assert await client.execute_query(stored, names=list(said)) == before
+        hers = {name: {"ada"} for name in ("fact", *free)}
+        assert await _readers(client) == {**{name: set() for name in said}, **hers}
+
+        await store_text(r'"\ud83d\ude00"', said)
+        assert await _readers(client) == {
+            "captured": {"ada", "bo"},
+            "adas": {"ada", "bo"},
+            "lost": {"bo"},
+            "task": {"bo"},
+            "bos": {"bo"},
+            "bos_by_key": {"bo"},
+            "bo_wrote_it": set(),
+            **hers,
+        }
 
 
 @pytest.mark.asyncio

@@ -57,8 +57,9 @@ downgraded and a second run is a no-op. That leaves two kinds as they are: the
 rows whose own writer said ``organization``, and those with a scope that lets
 nobody in, because it is retired, unknown or empty, or because it takes a key
 and has none. The pass doesn't guess who should read them. Nor does it for a row
-whose project isn't text: it was for a project's members, and nothing says for
-which, so it stays as it is and passes no audience on.
+whose project isn't text, or whose old copy can't be read and names a scope or
+project that the row has nowhere else. Such a row was for somebody, and nothing
+says for whom. It stays as it is until it is repaired, and passes no audience on.
 
 Every row records which rule applied, what the pass overwrote and what it left,
 which lets ``reverse`` put the prior values back exactly rather than guess which
@@ -148,16 +149,16 @@ _PRIVATE_WITHOUT_OWNER = (
     f" AND attributes.principal_id IN {_BLANK} AND attributes.scope_key IN {_BLANK})"
 )
 # A statement can look into the JSON copy but not parse it. Readers merge what
-# it says under the values beside it.
-_PROJECT_IN_OLD_COPY = (
-    "(string::contains(string::replace(<string>(attributes.metadata ?? ''), ' ', ''),"
-    """ '"project_id":"'))"""
+# it says under the values beside it, and empty text names nothing there either.
+_AUDIENCE_IN_OLD_COPY = (
+    "(string::matches(<string>(attributes.metadata ?? ''),"
+    """ '"(memory_scope|project_id)" *: *"[^"]'))"""
 )
 _NO_PROJECT = f"(project_id IN {_BLANK} AND attributes.project_id IN {_BLANK})"
 # The writer is the column, or the bag when the column is empty, as for a reader.
 _OWN_WORK_ITEM = (
     f"(entity_type IN ['{EntityType.TASK.value}', '{EntityType.EPIC.value}']"
-    f" AND {_NO_PROJECT} AND NOT {_PROJECT_IN_OLD_COPY} AND (created_by IN $members"
+    f" AND {_NO_PROJECT} AND NOT {_AUDIENCE_IN_OLD_COPY} AND (created_by IN $members"
     f" OR (created_by IN {_BLANK} AND attributes.created_by IN $members)))"
 )
 # Shared by the walk and the post-run sweep so the two cannot disagree about
@@ -523,10 +524,11 @@ class _Audiences:
     async def of(self, entity: Entity, *, depth: int = 0) -> _Audience | str:
         if (stated := _own_audience(entity)) is not None:
             return stated
-        if _lost_its_owner(entity):
-            return await self._traced_person(entity, depth=depth)
+        # Whatever can't be read may also say whose a private row is.
         if stated_project_id(entity.metadata) == UNREADABLE_PROJECT_ID:
             return LEFT_PROJECT_UNREADABLE
+        if _lost_its_owner(entity):
+            return await self._traced_person(entity, depth=depth)
         if (captured := await self._captured(entity)) is not None:
             return captured
         lost_its_capture = _was_captured(entity)

@@ -789,6 +789,10 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
         "write id guard: finds the project an existing row lives in so a write "
         "never moves it; does not decide who may see the row"
     ),
+    "services/graph_records.py::_close_if_unreadable": (
+        "marks a row whose old copy can't be parsed, so that the read rule closes it; "
+        "never opens one"
+    ),
     "services/graph_task_notes.py::_in_project": (
         "write stamp: puts a new note in the project its task is in by then, unless "
         "the note names readers that are not a project's"
