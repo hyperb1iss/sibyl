@@ -965,6 +965,71 @@ async def test_a_new_task_has_no_lesson_until_it_is_finished(
     assert rows == []
 
 
+@pytest.mark.parametrize(
+    ("order", "edit"),
+    [
+        ("worked off", {}),
+        ("worked off", {"tags": ["lanes"]}),
+        ("worked off", {"content": "Ask the quasarwombat first."}),
+        ("worked off", {"description": "Ask the quasarwombat first."}),
+        ("in order", {}),
+        ("newest first", {}),
+    ],
+)
+async def test_a_procedure_goes_when_the_last_learnings_have_no_steps(
+    world: SimpleNamespace, workers: Workers, order: str, edit: dict[str, Any]
+) -> None:
+    """Unless a person edited its text."""
+    task_id = await new_task(world, world.ada)
+    procedure = f"procedure_{task_id}"
+    await workers.rest()
+    if order != "worked off":
+        workers.hold("create_learning_episode", "create_learning_procedure")
+    await finish(world, task_id, "1. Pause the quasarwombat lane.\n2. Drain it.")
+    await workers.rest()
+    if order == "worked off":
+        assert "quasarwombat" in (await read(world, world.ada, procedure))["content"]
+    if edit:
+        async with client_for(world, world.ada) as client:
+            changed = await client.patch(f"/api/entities/{procedure}", json=edit)
+        assert changed.status_code == 200, changed.text
+        await workers.rest()
+    await finish(world, task_id, "Use lane 3.")
+    await workers.let_go(newest_first=order == "newest first")
+
+    lesson = (await read(world, world.ada, f"episode_{task_id}"))["content"]
+    assert "Use lane 3." in lesson
+    assert "quasarwombat" not in lesson
+    async with client_for(world, world.ada) as client:
+        left = await client.get(f"/api/entities/{procedure}")
+    stays = bool(edit.keys() & {"content", "description"})
+    assert left.status_code == (200 if stays else 404), left.text
+    assert not stays or left.json() | edit == left.json()
+
+
+@pytest.mark.parametrize("edited", [False, True])
+async def test_a_procedure_of_1_7_1_goes_unless_a_person_edited_it(
+    world: SimpleNamespace, workers: Workers, edited: bool
+) -> None:
+    """It doesn't tell what they edited, so it's theirs whatever that was."""
+    task_id = await new_task(world, world.ada)
+    procedure = f"procedure_{task_id}"
+    await finish(world, task_id, "1. Pause the quasarwombat lane.\n2. Drain it.")
+    await workers.rest()
+    await world.graph.client.execute_query(
+        "UPDATE entity SET attributes.distilled_text_sha256 = NONE, modified_by = $editor "
+        "WHERE uuid = $procedure;",
+        procedure=procedure,
+        editor=world.ada if edited else None,
+    )
+    await finish(world, task_id, "Use lane 3.")
+    await workers.rest()
+
+    async with client_for(world, world.ada) as client:
+        left = await client.get(f"/api/entities/{procedure}")
+    assert left.status_code == (200 if edited else 404), left.text
+
+
 async def _until_stored(world: SimpleNamespace, entity_id: str, word: str) -> None:
     for _ in range(500):
         rows = await world.graph.client.execute_query(

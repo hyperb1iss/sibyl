@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Sequence
+from hashlib import sha256
 
-from sibyl_core.models.entities import EntityType, Episode, Procedure, ProcedureStep
+from sibyl_core.models.entities import Entity, EntityType, Episode, Procedure, ProcedureStep
 from sibyl_core.models.tasks import Task
 from sibyl_core.services.graph_capture_availability import origin_of
 from sibyl_core.tasks.notes import task_note_audience
@@ -122,7 +124,7 @@ def build_learning_procedure(task: Task, note_contents: Sequence[str] = ()) -> P
 
     estimated_minutes = int(task.actual_hours * 60) if task.actual_hours else None
 
-    return Procedure(
+    procedure = Procedure(
         id=f"procedure_{task.id}",
         entity_type=EntityType.PROCEDURE,
         name=f"Procedure: {task.title}",
@@ -145,6 +147,28 @@ def build_learning_procedure(task: Task, note_contents: Sequence[str] = ()) -> P
             "notes_used": len([note for note in note_contents if note.strip()]),
         },
     )
+    procedure.metadata[_TEXT_AS_DISTILLED] = _digest_of_text(procedure)
+    return procedure
+
+
+# Tells an edit of the text from one of the tags, which leave the same mark on a row.
+_TEXT_AS_DISTILLED = "distilled_text_sha256"
+
+
+def _digest_of_text(entity: Entity) -> str:
+    text = [part.strip() for part in (entity.name, entity.description, entity.content)]
+    return sha256(json.dumps(text).encode()).hexdigest()
+
+
+def text_was_edited(procedure: Entity) -> bool:
+    """Whether somebody changed the text of a procedure since it was distilled.
+
+    One that a server of 1.7.1 stored doesn't tell, so there any edit counts.
+    """
+    distilled = procedure.metadata.get(_TEXT_AS_DISTILLED)
+    if distilled is None:
+        return bool(procedure.modified_by)
+    return distilled != _digest_of_text(procedure)
 
 
 def _distill_steps(task: Task, note_contents: Sequence[str]) -> tuple[list[ProcedureStep], str]:

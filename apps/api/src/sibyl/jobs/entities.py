@@ -8,6 +8,7 @@ with. So it does not matter in which order the jobs of two saves run.
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from typing import Any
 
 import structlog
@@ -26,7 +27,7 @@ from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
     configured_embedding_provider,
 )
-from sibyl_core.errors import EntityExistsError
+from sibyl_core.errors import EntityExistsError, RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.models.tasks import Task
 from sibyl_core.projection import (
@@ -44,7 +45,11 @@ from sibyl_core.services.graph_write_authority import (
 )
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import MemoryScope
-from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
+from sibyl_core.tasks.distillation import (
+    build_learning_episode,
+    build_learning_procedure,
+    text_was_edited,
+)
 from sibyl_core.tasks.notes import shared_task_note_contents
 from sibyl_core.tasks.workflow import start_planned_epic
 from sibyl_core.tools.add import _build_relationship, _create_entity_record, _existing_row
@@ -1234,6 +1239,26 @@ async def create_learning_episode(
         raise
 
 
+async def _drop_outgrown_procedure(entity_manager: Any, task_id: str, group_id: str) -> None:
+    """Delete the procedure of a task whose learnings hold no steps any more.
+
+    It came from the learnings of an earlier completion. One whose text a
+    person edited since is theirs and stays.
+    """
+    procedure = await _existing_row(entity_manager, f"procedure_{task_id}")
+    if procedure is None or text_was_edited(procedure):
+        return
+    with suppress(RevisionConflictError):
+        await entity_manager.delete_many(
+            [procedure.id], at_revision=(procedure.id, procedure.revision)
+        )
+        await _safe_broadcast(
+            WSEvent.ENTITY_DELETED,
+            {"id": procedure.id, "entity_type": "procedure"},
+            org_id=group_id,
+        )
+
+
 async def create_learning_procedure(
     ctx: dict[str, Any],  # noqa: ARG001
     task_data: dict[str, Any],
@@ -1267,6 +1292,7 @@ async def create_learning_procedure(
             )
             procedure = build_learning_procedure(task, note_contents)
             if procedure is None:
+                await _drop_outgrown_procedure(entity_manager, task.id, group_id)
                 return {
                     "procedure_id": None,
                     "task_id": task.id,

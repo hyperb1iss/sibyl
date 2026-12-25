@@ -177,10 +177,11 @@ POST /api/tasks/{task_id}/complete
 
 - `learnings`: what you found out. Sibyl saves it on the task and turns it into an `episode` and a
   `procedure` in the background, so later work can find it. The procedure also draws on the task's
-  notes, but only on those that everyone who can read the project may read. An API key bound to
-  memory spaces needs the project's for this, or your private one if only you can read the task.
-  Without it you get `403`, and the task stays as it is. Such a key can still finish the task
-  without `learnings`.
+  notes, but only on those that everyone who can read the project may read. If you complete the task
+  again, the new learnings replace the old ones in both. Learnings without steps remove the
+  procedure, unless somebody has edited its text since. An API key bound to memory spaces needs the
+  project's for `learnings`, or your private one if only you can read the task. Without it you get
+  `403`, and the task stays as it is. Such a key can still finish the task without them.
 - `cited_ids`: memories that helped. Sibyl uses this when it ranks memories later.
 
 ### Status
