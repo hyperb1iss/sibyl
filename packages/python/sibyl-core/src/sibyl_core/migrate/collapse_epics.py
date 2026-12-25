@@ -37,10 +37,10 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.migrate.row_changes import RowChange, write_unchanged_rows
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import EpicStatus, TaskStatus
+from sibyl_core.services.graph_common import normalize_graph_records
 from sibyl_core.services.graph_records import _entity_from_row
 
 if TYPE_CHECKING:
@@ -249,7 +249,7 @@ async def _list_entities_by_type(
     entities: list[Entity] = []
     offset = 0
     while True:
-        rows = normalize_records(
+        rows = normalize_graph_records(
             await client.execute_query(
                 """
                 SELECT *

@@ -81,10 +81,10 @@ import structlog
 
 from sibyl_core.auth.memory_policy import UNREADABLE_PROJECT_ID, stated_project_id
 from sibyl_core.backends.surreal.in_clumps import clumped
-from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.migrate.row_changes import RowChange, write_unchanged_rows
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.memory_scope import MemoryScope
+from sibyl_core.services.graph_common import normalize_graph_records
 from sibyl_core.services.graph_records import _entity_from_row
 
 if TYPE_CHECKING:
@@ -413,7 +413,7 @@ async def _count_rows(
 async def _count_by_type(
     client: SurrealGraphClient, *, group_id: str, members: Collection[str], predicate: str
 ) -> Counter[str]:
-    rows = normalize_records(
+    rows = normalize_graph_records(
         await client.execute_query(
             "SELECT entity_type, count() AS n FROM entity"
             f" WHERE group_id = $group_id AND {predicate} GROUP BY entity_type;",
@@ -662,7 +662,7 @@ class _Audiences:
         )
 
     async def _row(self, entity_id: str) -> Entity | None:
-        rows = normalize_records(
+        rows = normalize_graph_records(
             await self._client.execute_query(
                 "SELECT * FROM entity WHERE group_id = $group_id AND uuid = $uuid LIMIT 1;",
                 group_id=self._group_id,
@@ -898,7 +898,7 @@ async def _iter_entities_matching(
     """
     cursor = ""
     while True:
-        rows = normalize_records(
+        rows = normalize_graph_records(
             await client.execute_query(
                 f"""
                 SELECT *
@@ -953,7 +953,7 @@ async def _still_matching(
     rows = await client.execute_query(
         f"RETURN {statement};", group_id=group_id, members=sorted(members), **lookups
     )
-    return [_entity_from_row(row) for row in normalize_records(rows)]
+    return [_entity_from_row(row) for row in normalize_graph_records(rows)]
 
 
 async def _write(

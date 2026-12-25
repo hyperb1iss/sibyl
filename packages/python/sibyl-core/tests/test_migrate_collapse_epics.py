@@ -287,7 +287,7 @@ async def test_what_changes_during_the_run_is_not_written_over(
     """An epic moves together with its tasks, or waits for the next run."""
     client, manager = await _make_graph(f"org-epics-moving-{reverse}", connection)
     children: dict[str, str] = {}
-    for name in ("still", "edited", "gone", "edited_child", "gone_child"):
+    for name in ("still", "edited", "gone", "again", "edited_child", "gone_child"):
         epic = _epic(title=name, status=EpicStatus.IN_PROGRESS)
         epic.id = name
         await manager.create_direct(epic)
@@ -297,7 +297,7 @@ async def test_what_changes_during_the_run_is_not_written_over(
     if reverse:
         assert (
             await collapse_epics_in_org(client, group_id=client.group_id, dry_run=False)
-        ).epics_converted == 5
+        ).epics_converted == 6
     before = await _stored(client)
     write = client.execute_query_raw
 
@@ -305,6 +305,10 @@ async def test_what_changes_during_the_run_is_not_written_over(
         monkeypatch.setattr(client, "execute_query_raw", write)
         await manager.update("edited", {"content": "new body"})
         await manager.delete("gone")
+        # The same id at the same revision, and still another row.
+        again = await manager.get("again")
+        await manager.delete("again")
+        await manager.create_direct(again.model_copy(update={"content": "saved again"}))
         await manager.update(children["edited_child"], {"content": "new body"})
         await manager.delete(children["gone_child"])
         return await write(*args, **kwargs)
@@ -319,7 +323,10 @@ async def test_what_changes_during_the_run_is_not_written_over(
     assert after["edited"]["content"] == after[children["edited_child"]]["content"] == "new body"
     old, new = ("task", "epic") if reverse else ("epic", "task")
     kinds = {name: after[name]["entity_type"] for name in children if name in after}
-    assert kinds == {"still": new, "edited": old, "edited_child": old, "gone_child": old}
+    assert kinds == {"still": new} | dict.fromkeys(
+        ("edited", "again", "edited_child", "gone_child"), old
+    )
+    assert after["again"]["revision"] == before["again"]["revision"]
     parents = {
         name: after[child].get("parent_task_id")
         for name, child in children.items()
@@ -328,11 +335,11 @@ async def test_what_changes_during_the_run_is_not_written_over(
     assert parents["still"] == (None if reverse else "still")
     assert parents["edited"] == before[children["edited"]].get("parent_task_id")
     # The run says what it did and what is left, and the next one reaches it.
-    assert (result.epics_converted, result.children_repointed, result.epics_left) == (1, 1, 3)
+    assert (result.epics_converted, result.children_repointed, result.epics_left) == (1, 1, 4)
     again = await collapse_epics_in_org(
         client, group_id=client.group_id, reverse=reverse, dry_run=False
     )
-    assert (again.epics_converted, again.epics_left) == (3, 0)
+    assert (again.epics_converted, again.epics_left) == (4, 0)
     final = await _stored(client)
     assert {final[name]["entity_type"] for name in kinds} == {new}
     assert final["edited"]["content"] == final[children["edited_child"]]["content"] == "new body"

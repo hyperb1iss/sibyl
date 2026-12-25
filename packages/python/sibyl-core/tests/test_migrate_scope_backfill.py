@@ -1684,6 +1684,35 @@ async def test_what_lands_between_the_read_and_the_write_stays(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reverse", [False, True])
+async def test_a_memory_deleted_and_saved_again_is_another_row(
+    connection: StoreConnection, reverse: bool
+) -> None:
+    """Its title gives it the same id, and it can be at the same revision."""
+    async with _graph(f"again-{reverse}", connection) as (client, manager):
+        await _seed(manager, [_row("again", metadata={"project_id": "proj-a"})])
+        if reverse:
+            await _run(client)
+        old = await manager.get("again")
+
+        async def saved_as_private(client: SurrealGraphClient, manager: EntityManager) -> None:
+            await manager.delete("again")
+            private = {"project_id": "proj-a", "memory_scope": "private", "principal_id": "ada"}
+            await _seed(manager, [_row("again", metadata=private)])
+            await client.execute_query(
+                "UPDATE entity SET revision = $revision;", revision=old.revision
+            )
+
+        with _somebody_works(_once(saved_as_private), manager):
+            result = await _run(client, reverse=reverse)
+
+        assert (await _readers(client))["again"] == {"ada"}
+        assert (await manager.get("again")).revision == old.revision
+        assert (result.success, result.stamped, result.reverted) == (True, 0, 0)
+        assert (await _run(client, reverse=reverse)).scanned == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reverse", [False, True])
 async def test_a_row_that_never_rests_waits_for_the_next_run(
     connection: StoreConnection, reverse: bool
 ) -> None:

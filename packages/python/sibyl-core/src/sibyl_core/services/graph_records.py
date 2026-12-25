@@ -293,7 +293,22 @@ def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
     entity.observed_revision = (
         observed_revision if type(observed_revision) is int and observed_revision > 0 else None
     )
+    entity.observed_record = normalized_row.get("record_id") or normalized_row.get("id")
     return entity
+
+
+def observed_row(entity: Entity) -> dict[str, object]:
+    """Which stored row an entity was read from, and at which revision."""
+    return {"record": entity.observed_record, "revision": entity.revision}
+
+
+def still_as_read(observed: str) -> str:
+    """The condition that a row is still the one that `observed_row` names in `observed`.
+
+    An id comes from the title. So a memory that was deleted and saved again has
+    the id of the old one and starts at revision 1 as well, but its record is new.
+    """
+    return f"id = {observed}.record AND (revision ?? 1) = {observed}.revision"
 
 
 def _entity_from_row(row: SurrealRecord) -> Entity:
