@@ -58,12 +58,12 @@ at `reason`.
 The scope of a memory decides who can read it. [Sharing Memory](../guide/sharing-memory.md) helps
 you choose.
 
-| Scope       | Who can read it                                  | `scope_key`    |
-| ----------- | ------------------------------------------------ | -------------- |
-| `private`   | Only the person who saved it                     | Leave it out   |
-| `project`   | Everyone with access to the project              | Project ID     |
-| `team`      | Members of the team                              | Team ID        |
-| `delegated` | People and agents who were given that delegation | Delegation key |
+| Scope       | Who can read it                                                                        | `scope_key`    |
+| ----------- | -------------------------------------------------------------------------------------- | -------------- |
+| `private`   | The person who saved it. The organization's owners and whoever runs the server can too | Leave it out   |
+| `project`   | Everyone with access to the project                                                    | Project ID     |
+| `team`      | Members of the team                                                                    | Team ID        |
+| `delegated` | People and agents who were given that delegation                                       | Delegation key |
 
 A shared scope without its key gets `400` `missing_scope_key`. The schema also lists `organization`,
 `shared`, and `public`. They are refused with `403` `scope_not_enabled`. The server itself stores
