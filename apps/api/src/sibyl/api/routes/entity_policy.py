@@ -503,6 +503,7 @@ async def validate_related_to_targets_for_write(
             related_to=related_to,
             reader=scope,
             projects=correction_grants(ctx),
+            ctx=ctx,
         )
     except RelatedTargetNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

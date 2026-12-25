@@ -43,7 +43,7 @@ from sibyl.api.schemas import (
 )
 from sibyl.api.stored_text import readable_body
 from sibyl.api.websocket import broadcast_event
-from sibyl.auth.authorization import may_change_row
+from sibyl.auth.authorization import may_change_row, role_to_retire
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     bot_forbidden,
@@ -894,9 +894,13 @@ async def _require_edit_access(
         raise HTTPException(
             status_code=403, detail="An edit can't change whose entry this is or who can read it"
         )
-    author = ctx.user is not None and row_author(existing) == str(ctx.user.id)
-    if not author and not graph_metadata_recallable(edited.metadata):
-        await _require_delete_access(existing.id, existing, ctx=ctx)
+    if not graph_metadata_recallable(edited.metadata):
+        await policy.require_entity_access(
+            ctx,
+            existing,
+            required_role=role_to_retire(ctx, existing),
+            missing=_entity_not_found(existing.id),
+        )
     if existing.entity_type == EntityType.TASK:
         stored = existing.metadata or {}
         named = {

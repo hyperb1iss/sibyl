@@ -279,6 +279,33 @@ async def may_change_row(ctx: AuthContext, row: Entity) -> bool:
     return True
 
 
+def role_to_retire(ctx: AuthContext, row: Entity) -> ProjectRole:
+    """The role that taking a stored row out of recall needs. Its author needs only an editor's."""
+    author = ctx.user is not None and row_author(row) == str(ctx.user.id)
+    return ProjectRole.CONTRIBUTOR if author else ProjectRole.MAINTAINER
+
+
+async def may_retire_row(ctx: AuthContext, row: Entity) -> bool:
+    """Whether the caller could take a stored row out of recall by an edit.
+
+    Outside a project the organization's owner and admins hold every role.
+    """
+    try:
+        await verify_entity_project_access(
+            None,
+            ctx,
+            row_project(row),
+            required_role=role_to_retire(ctx, row),
+            require_existing_project=True,
+            only_reader=graph_row_only_reader(row),
+        )
+    except HTTPException as exc:
+        if exc.status_code not in {status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND}:
+            raise
+        return False
+    return True
+
+
 async def require_readable_project(
     request: Request,
     ctx: AuthContext = Depends(get_auth_context),

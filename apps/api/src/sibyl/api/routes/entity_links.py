@@ -73,6 +73,7 @@ async def add_entity_links(
             links.related_to,
             reader=await policy.reader_scope(ctx),
             projects=policy.correction_grants(ctx),
+            ctx=ctx,
         )
     except ReplacementRefusedError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

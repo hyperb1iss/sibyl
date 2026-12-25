@@ -146,6 +146,50 @@ async def test_whoever_replaces_an_entry_may_correct_it(
         assert status in {200, 201}, (name, answer)
 
 
+@pytest.mark.parametrize("way", WAYS)
+async def test_an_entry_for_the_whole_organization_is_replaced_by_whoever_may_edit_it(
+    ways: SimpleNamespace, way: str
+) -> None:
+    """Outside a project those are the owner and the admins, whoever wrote the entry."""
+    ada = ways.member("ada")
+    everybody = {"memory_scope": "organization", "project_id": None}
+    for role in ("member", "admin", "owner"):
+        await ways.auth.execute_query(
+            "UPDATE organization_members SET role = $role "
+            "WHERE organization_id = $org AND user_id = $user;",
+            role=role,
+            org=ways.id,
+            user=ways.ada,
+        )
+        old = await decision(ways, "ada", role, **everybody)
+        status, answer = await replace_over(way, ways, ada, old)
+        hide = {"metadata": {"excluded_from_recall": True}}
+        edited = await ada.ask("PATCH", f"/entities/{old}", json=hide)
+        if role == "member":
+            assert (status in {403, 404}, edited.status_code) == (True, 403), answer
+            assert "the owner and admins of the organization" in answer
+        else:
+            assert (status in {200, 201}, edited.status_code) == (True, 200), (answer, edited.text)
+
+
+async def test_an_entry_for_everybody_in_a_project_is_its_authors_and_maintainers_to_replace(
+    ways: SimpleNamespace,
+) -> None:
+    everybody = {"memory_scope": "organization"}
+    hers, theirs = [
+        await decision(ways, author, "ledger", **everybody) for author in ("ada", "grace")
+    ]
+    retire = {"metadata": {"excluded_from_recall": True}}
+    for name, old, may in (("ada", theirs, False), ("ada", hers, True), ("grace", theirs, True)):
+        caller = ways.member(name)
+        for way in ("saved at once", "add"):
+            status, answer = await replace_over(way, ways, caller, old)
+            assert (status in {200, 201}) is may, (name, way, answer)
+            assert ("the maintainers of its project" in answer) is not may
+        edited = await caller.ask("PATCH", f"/entities/{old}", json=retire)
+        assert (edited.status_code == 200) is may, edited.text
+
+
 async def test_a_refused_text_can_be_sent_again(ways: SimpleNamespace) -> None:
     """A refusal keeps no claim on the request, so the answer stays the same."""
     theirs = await decision(ways, "grace", "ledger")
