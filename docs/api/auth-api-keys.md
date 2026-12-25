@@ -65,19 +65,19 @@ You can bind a key to projects, to memory spaces, or to both:
 
 Binding also limits administration, even when the key's owner is an admin or owns the project:
 
-| To do this with a bound key                                                 | The key needs                                                                                                               |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Read a project's settings, or list its members                              | That project                                                                                                                |
-| Change a project's settings or members, or link it to a team                | That project, and its memory space if the key is bound to memory spaces                                                     |
-| Add or remove a team member, or delete a team                               | Every project linked to the team. If the key is bound to memory spaces, also each project's memory space and the team's own |
-| Manage organization members, roles, invitations, or the organization itself | Not possible                                                                                                                |
-| Create or revoke API keys, manage bots, or change account details           | Not possible                                                                                                                |
-| Change or delete work that belongs to no project                            | Your private memory space. Not possible if the key is bound to projects                                                     |
-| Manage memory spaces, or preview what they show a person                    | Not possible                                                                                                                |
-| Add, change, crawl, or delete documentation sources and their pages         | Not possible                                                                                                                |
-| Read the audit log                                                          | Not possible                                                                                                                |
-| Run backups, restores, organization-wide repairs, jobs, or debug queries    | Not possible                                                                                                                |
-| Change server settings, or read server logs and telemetry                   | Not possible                                                                                                                |
+| To do this with a bound key                                                               | The key needs                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read a project's settings, or list its members                                            | That project                                                                                                                                                               |
+| Change a project's settings or members, or link it to a team                              | That project, and its memory space if the key is bound to memory spaces                                                                                                    |
+| Add or remove a team member, or delete a team                                             | Every project linked to the team. If the key is bound to memory spaces, also each project's memory space and the team's own                                                |
+| Manage organization members, roles, invitations, or the organization itself               | Not possible                                                                                                                                                               |
+| Create or revoke API keys, manage bots, call `PATCH /api/auth/me`, or delete your account | Not possible. Under `/api/users/me` the key can still change your profile and display preferences, end your sessions, and change your password if it sends the current one |
+| Change or delete work that belongs to no project                                          | Your private memory space. Not possible if the key is bound to projects                                                                                                    |
+| Manage memory spaces, or preview what they show a person                                  | Not possible                                                                                                                                                               |
+| Add, change, crawl, or delete documentation sources and their pages                       | Not possible                                                                                                                                                               |
+| Read the audit log                                                                        | Not possible                                                                                                                                                               |
+| Run backups, restores, organization-wide repairs, jobs, or debug queries                  | Not possible                                                                                                                                                               |
+| Change server settings, or read server logs and telemetry                                 | Not possible                                                                                                                                                               |
 
 Deleting a bound project or memory space removes it from the key, and the key stays restricted. A
 key whose last bound project was deleted reaches no projects at all.
