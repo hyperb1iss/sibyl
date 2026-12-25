@@ -18,6 +18,7 @@ from sibyl_core.services.memory_expiry import (
     CAPTURE_EXPIRED_AT_METADATA_KEY,
     CAPTURE_EXPIRES_AT_METADATA_KEY,
     capture_expiry_stamp,
+    capture_ran_out,
     expire_due_captures,
     parse_capture_ttl,
     resolve_capture_expiry,
@@ -221,6 +222,29 @@ async def test_resolved_early_notice_is_not_corrected_twice(
     assert stored is not None
     assert [entry["reason"] for entry in stored.metadata["correction_history"]] == ["resolved"]
     assert stored.metadata.get(CAPTURE_EXPIRES_AT_METADATA_KEY) is None
+    assert stored.metadata.get(CAPTURE_EXPIRED_AT_METADATA_KEY) is None
+
+
+def _corrected(action: str, reason: str = "seen since") -> dict[str, str]:
+    return {"action": action, "reason": reason}
+
+
+@pytest.mark.parametrize(
+    ("history", "ran_out"),
+    [
+        ([_corrected("mark_stale", "expired")], True),
+        ([_corrected("mark_stale")], False),
+        ([], False),
+        ([_corrected("mark_stale", "expired"), _corrected("restore")], False),
+        ([_corrected("mark_stale", "expired"), _corrected("restore"), _corrected("hide")], False),
+        ([_corrected("mark_stale", "expired"), _corrected("hide")], True),
+    ],
+)
+def test_a_stamp_alone_does_not_say_that_a_capture_ran_out(history, ran_out) -> None:
+    """Earlier sweeps stamped captures that somebody had retired, and restoring one kept the stamp."""
+    stamped = {CAPTURE_EXPIRED_AT_METADATA_KEY: "2026-10-30T13:00:00Z"}
+    assert capture_ran_out({**stamped, "correction_history": history}) is ran_out
+    assert not capture_ran_out({"correction_history": history})
 
 
 async def test_restore_after_expiry_keeps_the_notice_live(
@@ -246,6 +270,9 @@ async def test_restore_after_expiry_keeps_the_notice_live(
 
     assert result.expired == []
     assert note.id in await available_graph_entities(group, [note.id], runtime=runtime)
+    stored = await get_raw_memory(organization_id=group, memory_id=memory.id)
+    assert stored is not None
+    assert stored.metadata.get(CAPTURE_EXPIRED_AT_METADATA_KEY) is None
 
 
 async def test_capture_not_yet_due_is_untouched(runtime, content_store, monkeypatch) -> None:

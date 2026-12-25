@@ -10,14 +10,18 @@ checks expiry.
 The stamp lives in capture metadata under `expires_at`, which is server-owned
 (`auth/memory_policy.py`): callers state a duration or an instant, this module
 validates it against the cap, and only the write path stores it. Once the sweep
-has handled a capture it moves the stamp to `expired_at`, which takes the row
-out of the due index, so a resolved-early capture is never corrected twice and
-a later restore is never undone by the next sweep.
+has handled a capture it clears the stamp, which takes the row out of the due
+index, so a resolved-early capture is never corrected twice and a later restore
+is never undone by the next sweep. The correction that retires a capture moves
+the stamp to `expired_at` in the same write. So that key says that the capture
+ran out, which is not the same as somebody marking it stale: see
+`capture_ran_out`.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -109,6 +113,23 @@ def capture_expiry_metadata(expires_at: datetime | None) -> dict[str, str]:
     return {CAPTURE_EXPIRES_AT_METADATA_KEY: capture_expiry_stamp(expires_at)}
 
 
+def capture_ran_out(metadata: Mapping[str, Any]) -> bool:
+    """Whether its expiry retired this capture, and nobody has restored it since.
+
+    The key alone doesn't say so for every stored row: the sweep used to set it
+    on a capture that somebody had retired before its time as well.
+    """
+    if not metadata.get(CAPTURE_EXPIRED_AT_METADATA_KEY):
+        return False
+    history = metadata.get("correction_history") or ()
+    for entry in reversed([entry for entry in history if isinstance(entry, Mapping)]):
+        if entry.get("action") == "restore":
+            return False
+        if (entry.get("action"), entry.get("reason")) == ("mark_stale", CAPTURE_EXPIRY_REASON):
+            return True
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class ExpiredCapture:
     memory: RawMemory
@@ -171,11 +192,9 @@ async def _retire_expiry_stamp(
 ) -> RawMemory:
     from sibyl_core.services.surreal_content import save_raw_memory
 
-    metadata = dict(memory.metadata)
     # The save merges metadata into the stored row, so dropping the key would
     # leave the stored stamp behind; an explicit null clears it.
-    metadata[CAPTURE_EXPIRED_AT_METADATA_KEY] = metadata.get(CAPTURE_EXPIRES_AT_METADATA_KEY)
-    metadata[CAPTURE_EXPIRES_AT_METADATA_KEY] = None
+    metadata = {**memory.metadata, CAPTURE_EXPIRES_AT_METADATA_KEY: None}
     if refused_reason:
         metadata[CAPTURE_EXPIRY_REFUSED_METADATA_KEY] = refused_reason
     return await save_raw_memory(
@@ -211,6 +230,7 @@ async def expire_capture(memory: RawMemory, *, now: datetime) -> ExpiredCapture 
         action="mark_stale",
         reason=CAPTURE_EXPIRY_REASON,
         expected_revision=memory.observed_revision,
+        stamps={CAPTURE_EXPIRED_AT_METADATA_KEY: stamp, CAPTURE_EXPIRES_AT_METADATA_KEY: None},
         **_capture_authority(memory),
     )
     if not result.applied or result.updated_memory is None:
@@ -225,9 +245,8 @@ async def expire_capture(memory: RawMemory, *, now: datetime) -> ExpiredCapture 
         return ExpiredCapture(
             memory=memory, expires_at=stamp, corrected=False, refused_reason=reason
         )
-    saved = await _retire_expiry_stamp(result.updated_memory)
     return ExpiredCapture(
-        memory=saved,
+        memory=result.updated_memory,
         expires_at=stamp,
         corrected=True,
         affected_entity_ids=tuple(result.affected_entity_ids),
@@ -284,6 +303,7 @@ __all__ = [
     "ExpirySweepResult",
     "capture_expiry_metadata",
     "capture_expiry_stamp",
+    "capture_ran_out",
     "expire_capture",
     "expire_due_captures",
     "parse_capture_ttl",

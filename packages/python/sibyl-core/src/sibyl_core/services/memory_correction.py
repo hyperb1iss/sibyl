@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -98,6 +98,7 @@ _RETIREMENT_METADATA_KEYS = (
     "archived_at",
     "deleted_at",
     "duplicate_at",
+    "expired_at",
     "hidden_at",
     "lifecycle_action",
     "lifecycle_reason",
@@ -709,7 +710,12 @@ async def apply_memory_correction(
     duplicate_of_source_id: str | None = None,
     revised_content: str | None = None,
     expected_revision: int | None = None,
+    stamps: Mapping[str, object] | None = None,
 ) -> MemoryCorrectionResult:
+    """Correct a memory and what was made from it.
+
+    ``stamps`` is metadata that the server writes in the same save.
+    """
     accessible_projects = None if accessible_projects is None else tuple(accessible_projects)
     writable_projects = None if writable_projects is None else tuple(writable_projects)
     maintained_projects = None if maintained_projects is None else tuple(maintained_projects)
@@ -784,6 +790,7 @@ async def apply_memory_correction(
     if preview.action == "restore" and "review_state" in metadata:
         # A review keeps a copy of its verdict here, and graph rows read it.
         metadata["review_state"] = review_state
+    metadata |= stamps or {}
     updated = replace(
         memory,
         raw_content=revised_content if preview.action == "revise" else memory.raw_content,
