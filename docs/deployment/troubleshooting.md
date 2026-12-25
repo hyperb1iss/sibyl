@@ -249,6 +249,42 @@ sibyl logs tail -n 500 | grep -E "raw_memory_embedding_failed|graph_embedding_fa
 Correct the key in the web app, or in the [server's settings](./environment.md#embeddings) and
 restart. Sibyl then adds the missing vectors by itself, within about an hour.
 
+### A Revised Memory Is Not Found
+
+After `sibyl correct <id> --action revise`, search finds the memory by its new text. It does not
+find:
+
+- **A memory that was revised before Sibyl had the command below,** until the next correction of it.
+  To update all of them, run this once on the server after the upgrade:
+
+  ```bash
+  sibyld db backfill-revised-entries           # count them; changes nothing
+  sibyld db backfill-revised-entries --apply   # give them the new text
+  ```
+
+  It can run next to a server, unless the database is [embedded](./storage.md#embedded): then stop
+  the server first. Ctrl-C lets it finish the memory at hand, and the next run does the rest. Add
+  `--org-id <id>` for one organization.
+
+- **A copy that was promoted or shared.** Sharing the memory again publishes the new text, so
+  somebody has to decide who can read it. The command above counts these copies and leaves them as
+  they are.
+
+- **An entry that somebody edited or moved before the revise.** It stays as it is, because an edited
+  text is nowhere else. To show the new one to the readers of the memory, share the memory with the
+  scope that it has. The command counts these entries too.
+
+  For both, name the scope and its key. Without the key, `--scope project` means the project that
+  your directory is linked to:
+
+  ```bash
+  sibyl admin memory share <id> --scope project --scope-key <project-id> --apply
+  sibyl admin memory share <id> --scope team --scope-key <team-uuid> --apply
+  sibyl admin memory share <id> --scope private --apply
+  ```
+
+  When you revise a memory, `sibyl correct` fills this in for the memory's own entry.
+
 ### Out of Memory
 
 Kubernetes shows `OOMKilled` in `kubectl describe pod`. Raise `backend.resources.limits.memory` or

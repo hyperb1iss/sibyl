@@ -451,6 +451,21 @@ POST /api/memory/inspect/{source_id}/corrections
 `reason` can have up to 2,000 characters. `expected_revision` and an `Idempotency-Key` header are
 optional.
 
+After a `revise`, the memory's own entry has the new text, and the same people find it under the
+same ID. These stay hidden:
+
+- The memory's own entry, if somebody edited it, or moved it to people who can't read the memory. It
+  stays as it is, because an edited text is nowhere else. To show the new one to the readers of the
+  memory, share the memory with the scope that it has, also when that is `private`.
+- Copies that were promoted or shared. Sharing the memory again publishes the new text, so a person
+  decides who can read it.
+
+`recall_impact` then lists the ones you may read in `outdated_entity_ids`, and `note` says what to
+do with [`POST /api/memory/share`](#share-memories). For the memory's own entry it has every field
+filled in: `source_ids`, `target_scope` and `target_scope_key`. For copies you choose the last two.
+`command_note` says the same with the `sibyl` command. The preview has all of this before anything
+changes.
+
 When the server could not take out every entry made from the memory, `recall_impact` has
 `"partially_applied": true`. The memory changed, but those entries can still turn up in search.
 

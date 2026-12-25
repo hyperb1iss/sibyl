@@ -96,6 +96,13 @@ the first; both would keep coming back.
 | Should not be recalled     | `sibyl correct <id> --action delete --reason "<why>" --yes`                  |
 
 - `--preview` shows what would change. Correcting a memory also retires the entries made from it.
+  After a `revise`, its own entry has the new text instead. If somebody edited or moved that entry,
+  it stays hidden, and the answer prints the command that shows the memory's readers the new text.
+  Copies that were promoted or shared stay hidden too. Who gets to read the new text there is up to
+  the person you work for: ask, then run
+  `sibyl admin memory share <id> --scope <scope> --scope-key <key> --apply`. Always name the key,
+  because without one `share` takes the project that your directory is linked to. With a team, add
+  `--project <id>` if only those of the team who are in that project should read it.
 - `delete` and `redact` hide the text, but the server keeps it and `restore` brings it back. Whoever
   saved it may still have a private copy in the web app's captures. If a password or key was saved,
   change it as well.
