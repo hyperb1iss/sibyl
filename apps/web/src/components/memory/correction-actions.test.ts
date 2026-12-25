@@ -83,6 +83,9 @@ describe('previewSentences', () => {
     expect(
       previewSentences({ ...preview, allowed: false, reason: 'missing_replacement_source' })
     ).toEqual(['Say which note replaces it.']);
+    expect(previewSentences({ ...preview, allowed: false, reason: 'nothing_to_restore' })).toEqual([
+      "This note isn't hidden, so there is nothing to bring back.",
+    ]);
     expect(previewSentences({ ...preview, allowed: false, reason: 'project_mismatch' })).toEqual([
       "You don't have the rights to change this note.",
     ]);

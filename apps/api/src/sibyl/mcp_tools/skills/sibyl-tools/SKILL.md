@@ -96,7 +96,8 @@ Every `action` in `data` needs a `reason`:
 - `stale`: it is outdated, and nothing has replaced it.
 - `wrong`: it was never true.
 - `delete`: it is no longer wanted. The server keeps the text.
-- `restore`: a correction hid it by mistake. To undo a `revise`, `revise` again with the old text.
+- `restore`: a correction hid it by mistake. Shared copies stay hidden until the person shares it
+  again. To undo a `revise`, `revise` again with the old text.
 
 Before you correct:
 

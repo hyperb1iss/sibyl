@@ -56,13 +56,14 @@ async def test_unbound_graph_descendant_keeps_unknown_content_epoch_after_restor
     assert not await available_capture_projection_rows(
         runtime.client.group_id, rows, graph_client=runtime.client
     )
-    restored = await apply_memory_correction(
-        organization_id=runtime.client.group_id,
-        source_id=memory.id,
-        principal_id="user_a",
-        action="restore",
-    )
-    assert restored.applied
+    for step in ("hide", "restore") if action == "revise" else ("restore",):
+        restored = await apply_memory_correction(
+            organization_id=runtime.client.group_id,
+            source_id=memory.id,
+            principal_id="user_a",
+            action=step,
+        )
+        assert restored.applied
     available = await available_capture_projection_rows(
         runtime.client.group_id, rows, graph_client=runtime.client
     )
@@ -223,7 +224,11 @@ async def test_authorized_bound_publication_remains_readable_to_project_member(
         graph_client=runtime.client,
         reader=ReaderByOneRule(visible),
     )
-    for action, extra in (("revise", {"revised_content": "New source advice"}), ("restore", {})):
+    for action, extra in (
+        ("revise", {"revised_content": "New source advice"}),
+        ("hide", {}),
+        ("restore", {}),
+    ):
         correction = await apply_memory_correction(
             organization_id=runtime.client.group_id,
             source_id=memory.id,

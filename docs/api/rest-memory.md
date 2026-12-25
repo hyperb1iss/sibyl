@@ -444,7 +444,7 @@ POST /api/memory/inspect/{source_id}/corrections
 | `revise`         | Replaces the text with `revised_content` (up to 1,048,576 characters)                        |
 | `hide`           | Keeps it out of searches                                                                     |
 | `mark_sensitive` | Flags it as sensitive                                                                        |
-| `restore`        | Brings back a memory that an earlier correction retired                                      |
+| `restore`        | Brings back a memory that an earlier correction hid. Its text stays as it is                 |
 | `redact`         | Hides the text. The server keeps it, and `restore` brings it back                            |
 | `delete`         | Takes it out of recall and hides the text. The server keeps it, and `restore` brings it back |
 
@@ -466,8 +466,15 @@ filled in: `source_ids`, `target_scope` and `target_scope_key`. For copies you c
 `command_note` says the same with the `sibyl` command. The preview has all of this before anything
 changes.
 
+`restore` brings back the memory and its own entry. Copies that were promoted or shared stay hidden
+until you [share the memory](#share-memories) again.
+
+If no correction hides the memory, `restore` changes nothing. The response has `"applied": false`
+and the `reason` `nothing_to_restore`.
+
 When the server could not take out every entry made from the memory, `recall_impact` has
-`"partially_applied": true`. The memory changed, but those entries can still turn up in search.
+`"partially_applied": true`. The memory changed, but those entries can still turn up in search, or
+be missing from it after a `restore`.
 
 Whoever saved the memory with the CLI has a private copy, which `redact` and `delete` do not reach.
 See [Captures](./rest-entities.md#captures).

@@ -29,6 +29,7 @@ __all__ = [
     "correction_blocked",
     "correction_event",
     "declared_source_ids",
+    "holds_back",
     "made_from_older_text",
     "merge_source_correction",
     "public_memory_metadata",
@@ -387,6 +388,14 @@ def merge_source_correction(
         # content it never read. Bindings are set once, where the row is built.
         merged[SOURCE_BINDINGS_KEY] = dict(stored_bindings)
     return merged
+
+
+def holds_back(metadata: Mapping[str, object], event: SourceCorrection) -> bool:
+    """Whether a derived row still blocks on a root that ``event`` would clear."""
+    _revision, blocking = _parse_blockers(metadata).get(event.root_id, (0, False))
+    if not blocking:
+        return False
+    return not _parse_blockers(merge_source_correction(metadata, event))[event.root_id][1]
 
 
 def source_revision_bindings(memories: Sequence[SourceMemoryView]) -> dict[str, int]:

@@ -56,6 +56,7 @@ const REFUSALS: Record<string, string> = {
   memory_source_not_found: "This note isn't here any more.",
   missing_duplicate_source: 'Say which note it repeats.',
   missing_replacement_source: 'Say which note replaces it.',
+  nothing_to_restore: "This note isn't hidden, so there is nothing to bring back.",
   replacement_source_has_fewer_readers:
     "Somebody who can read this note can't read the one that replaces it.",
   replacement_source_not_found: "The note that replaces it isn't here, or you can't read it.",

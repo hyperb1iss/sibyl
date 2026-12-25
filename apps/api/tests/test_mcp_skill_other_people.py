@@ -127,8 +127,12 @@ class Shop:
         ):
             yield Person(client, self.project)
 
-    def as_ada(self, method: str, path: str, body: dict[str, Any]) -> Any:
+    def as_ada(
+        self, method: str, path: str, body: dict[str, Any] | None = None, *, key: str = ""
+    ) -> Any:
         headers = {"Authorization": f"Bearer {self.tokens['ada']}"}
+        if key:
+            headers["Idempotency-Key"] = key
         response = self.api.request(method, path, json=body, headers=headers)
         return expect(response, 200, self.log).json()
 
@@ -599,12 +603,8 @@ async def test_restore_brings_back_what_was_hidden_and_never_an_older_text(shop:
     async with shop.people() as (ada, _ben):
         memory = await ada.remember("Price of plums", "Plums cost two euros.")
         await ada.correct(memory, "revise", revised_content="Plums cost four euros.")
-        await ada.call(
-            "manage",
-            action="correct_memory",
-            entity_id=memory["raw_memory_id"],
-            data={"action": "restore", "reason": "It changed."},
-        )
+        with pytest.raises(RefusedError, match="hides this memory, so there is nothing to restore"):
+            await ada.correct(memory, "restore")
         await ada.finds("Price of plums", "Plums cost four euros.")
         assert "Plums cost two" not in await ada.context("Price of plums")
 
@@ -616,7 +616,80 @@ async def test_restore_brings_back_what_was_hidden_and_never_an_older_text(shop:
         await ada.correct(memory, "revise", revised_content="Plums cost two euros.")
         await ada.finds("Price of plums", "Plums cost two euros.")
     assert "`restore`: a correction hid it by mistake." in SKILL
+    # `test_a_restore_leaves_the_copies_hidden` holds it.
+    assert "Shared copies stay hidden until the person shares it again." in SKILL
     assert "To undo a `revise`, `revise` again with the old text." in SKILL
+
+
+@pytest.mark.asyncio
+async def test_a_restore_that_found_nothing_hidden_does_nothing_later_either(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        memory = await ada.remember("Price of quinces", "Quinces cost six euros.")
+        saved_id = memory["raw_memory_id"]
+        body = {"action": "restore", "reason": "Is it hidden?"}
+
+        async def restored(way: str) -> dict[str, Any]:
+            if way == "mcp":
+                return await ada.call(
+                    "manage",
+                    action="correct_memory",
+                    entity_id=saved_id,
+                    data={**body, "idempotency_key": "quinces"},
+                )
+            path = f"/memory/inspect/{saved_id}/corrections"
+            answer = shop.as_ada("POST", path, body, key="quinces")
+            return {"success": answer["applied"], "data": answer}
+
+        def stored() -> list[Any]:
+            memory = shop.as_ada("GET", f"/memory/inspect/{saved_id}")
+            # The audit log notes the refusals too, and they are listed with the corrections.
+            history = [one for one in memory["correction_history"] if "audit_event_id" not in one]
+            return [memory["revision"], memory["lifecycle"]["state"], history]
+
+        before = stored()
+        for way in ("mcp", "rest"):
+            first = await restored(way)
+            assert first["success"] is False
+            assert first["data"]["reason"] == "nothing_to_restore"
+            assert stored() == before
+        # Somebody hides it, and only then do the retries arrive.
+        await ada.correct(memory, "stale")
+        hidden = stored()
+        for way in ("mcp", "rest"):
+            assert (await restored(way))["success"] is False
+            assert stored() == hidden
+        assert "Quinces" not in await ada.context("Price of quinces")
+
+        await ada.correct(memory, "restore")
+        await ada.finds("Price of quinces", "Quinces cost six euros.")
+
+
+@pytest.mark.asyncio
+async def test_a_restored_memory_keeps_the_text_that_it_has(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        memory = await ada.remember("Price of medlars", "Medlars cost six euros.")
+        await ada.correct(memory, "stale")
+        await ada.correct(memory, "revise", revised_content="Medlars cost nine euros.")
+        answer = await ada.call(
+            "manage",
+            action="correct_memory",
+            entity_id=memory["raw_memory_id"],
+            data={"action": "restore", "reason": "It is right after all."},
+        )
+        assert answer["message"].endswith("Its text is the same as before.")
+        await ada.finds("Price of medlars", "Medlars cost nine euros.")
+
+
+@pytest.mark.asyncio
+async def test_a_restore_does_not_blame_a_correction_for_a_newer_entry(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        old = await ada.remember("Price of sloes", "Sloes cost six euros.")
+        await ada.finds("Price of sloes", "Sloes cost six euros.")
+        await ada.remember(
+            "New price of sloes", "Sloes cost nine euros.", related_to=[f"supersedes:{old['id']}"]
+        )
+        with pytest.raises(RefusedError, match=r"leaves it out, a newer entry may have replaced"):
+            await ada.correct(old, "restore")
 
 
 @pytest.mark.asyncio

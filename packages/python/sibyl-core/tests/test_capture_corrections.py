@@ -4,13 +4,23 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
+from sibyl_core.models.entities import (
+    Entity,
+    EntityType,
+    Relationship,
+    RelationshipType,
+)
 from sibyl_core.services.graph_read_availability import available_graph_entities
 from sibyl_core.services.memory_correction import (
     apply_memory_correction,
     preview_memory_correction,
 )
-from sibyl_core.services.surreal_content import remember_raw_memory
+from sibyl_core.services.surreal_content import (
+    get_raw_memory,
+    raw_memory_recallable,
+    remember_raw_memory,
+)
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
 
@@ -269,3 +279,105 @@ async def test_preview_retains_readable_declared_ids_when_provenance_lookup_fail
     assert preview.affected_derived_ids == [note.id]
     assert preview.metadata["derived_lookup_complete"] is False
     assert (await runtime.entity_manager.get(note.id)).model_dump() == original.model_dump()
+
+
+@pytest.mark.parametrize(
+    "before", [(), ("revise",), ("hide", "restore"), ("revise", "hide", "restore")]
+)
+async def test_a_restore_with_nothing_hidden_changes_nothing(
+    runtime, content_store, monkeypatch, before
+):
+    memory, note = await captured_note(runtime, monkeypatch)
+    call = {
+        "organization_id": runtime.client.group_id,
+        "source_id": memory.id,
+        "principal_id": "user_a",
+    }
+    for action in before:
+        text = {"revised_content": "The deployment requires both."} if action == "revise" else {}
+        assert (await apply_memory_correction(**call, action=action, **text)).applied
+    stored = await get_raw_memory(organization_id=runtime.client.group_id, memory_id=memory.id)
+    entry = await runtime.entity_manager.get(note.id)
+
+    preview = await preview_memory_correction(**call, action="restore")
+    result = await apply_memory_correction(**call, action="restore")
+
+    assert (preview.allowed, preview.reason) == (False, "nothing_to_restore")
+    assert (result.applied, result.preview.reason) == (False, "nothing_to_restore")
+    assert stored == await get_raw_memory(
+        organization_id=runtime.client.group_id, memory_id=memory.id
+    )
+    assert entry == await runtime.entity_manager.get(note.id)
+
+
+@pytest.mark.parametrize("left", ["entry", "link", "memory"])
+async def test_a_second_restore_brings_back_what_the_first_one_missed(
+    runtime, content_store, monkeypatch, left
+):
+    memory, note = await captured_note(runtime, monkeypatch)
+    call = {
+        "organization_id": runtime.client.group_id,
+        "source_id": memory.id,
+        "principal_id": "user_a",
+    }
+    made_from_it = await remember_raw_memory(
+        organization_id=runtime.client.group_id,
+        principal_id="user_a",
+        source_id="derived-capture",
+        raw_content="Violet means yes.",
+        metadata={"raw_source_ids": [memory.id]},
+        embedding_provider=None,
+    )
+    assert (await apply_memory_correction(**call, action="hide")).applied
+    execute = runtime.client.execute_query
+
+    async def fails_to_delete(query, **values):
+        if query.strip().startswith("DELETE"):
+            raise RuntimeError("not now")
+        return await execute(query, **values)
+
+    if left == "link":
+        # An older version of the server made one of these for each replacement.
+        await runtime.entity_manager.create_direct(
+            Entity(id="newer", name="Newer", entity_type=EntityType.NOTE),
+            generate_embedding=False,
+        )
+        await runtime.relationship_manager.create(
+            Relationship(
+                id="old-link",
+                source_id="newer",
+                target_id=note.id,
+                relationship_type=RelationshipType.SUPERSEDES,
+                metadata={
+                    "native_write_path": "memory_correction",
+                    "correction_root_id": memory.id,
+                },
+            )
+        )
+    with monkeypatch.context() as broken:
+        if left == "link":
+            broken.setattr(runtime.client, "execute_query", fails_to_delete)
+        elif left == "memory":
+            broken.setattr(
+                "sibyl_core.services.memory_lineage.save_raw_memory",
+                AsyncMock(side_effect=RuntimeError("not now")),
+            )
+        else:
+            broken.setattr(
+                runtime.entity_manager, "update", AsyncMock(side_effect=RuntimeError("not now"))
+            )
+        first = await apply_memory_correction(**call, action="restore")
+    assert first.applied and first.partially_applied
+    assert first.summary.endswith("entries made from it may still be hidden")
+
+    second = await apply_memory_correction(**call, action="restore")
+
+    assert second.applied and not second.partially_applied
+    assert graph_metadata_recallable((await runtime.entity_manager.get(note.id)).metadata)
+    current = await get_raw_memory(
+        organization_id=runtime.client.group_id, memory_id=made_from_it.id
+    )
+    assert current is not None
+    assert raw_memory_recallable(current)
+    third = await apply_memory_correction(**call, action="restore")
+    assert third.preview.reason == "nothing_to_restore"

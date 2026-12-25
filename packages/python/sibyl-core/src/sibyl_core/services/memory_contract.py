@@ -239,18 +239,22 @@ class MemoryCorrectionResult:
         )
 
     @property
-    def summary(self) -> str:
-        """The outcome in one line, for a caller that reads a message."""
+    def outcome(self) -> str:
+        """What became of the correction, without what is left to do."""
         if not self.applied:
             return f"Memory correction denied: {correction_refusal(self.preview.reason)}"
         if self.partially_applied:
-            outcome = (
+            left = "hidden" if self.preview.action == "restore" else "readable"
+            return (
                 f"Memory correction only partly applied: {self.preview.action}. The memory "
-                "changed, but entries made from it may still be readable"
+                f"changed, but entries made from it may still be {left}"
             )
-        else:
-            outcome = f"Memory correction applied: {self.preview.action}"
-        return f"{outcome}. {self.note}." if self.note else outcome
+        return f"Memory correction applied: {self.preview.action}"
+
+    @property
+    def summary(self) -> str:
+        """The outcome in one line, for a caller that reads a message."""
+        return f"{self.outcome}. {self.note}." if self.note else self.outcome
 
 
 @dataclass(frozen=True, slots=True)

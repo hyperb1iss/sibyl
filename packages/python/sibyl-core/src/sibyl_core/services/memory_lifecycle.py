@@ -24,7 +24,9 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     CORRECTION_BLOCKERS_KEY,
     SOURCE_BINDINGS_KEY,
     SOURCE_VALIDATION_PENDING_KEY,
+    correction_event,
     declared_source_ids,
+    holds_back,
 )
 from sibyl_core.models.entities import Entity, Relationship, RelationshipType
 from sibyl_core.models.reflection import (
@@ -677,6 +679,48 @@ async def _project_correction_to_graph(
     )
 
 
+# The replacement links that older versions made for a correction.
+_CORRECTION_SUPERSESSIONS = """
+            FROM relates_to
+            WHERE group_id = $group_id
+              AND name = $predicate
+              AND target_id IN $target_ids
+              AND (attributes.correction_root_id = $correction_root_id
+                   OR attributes.correction_root_id IS NONE)
+              AND attributes.native_write_path = $write_path
+"""
+
+
+async def restore_left_something_hidden(
+    runtime: Any, *, memory: RawMemory, entity_ids: Sequence[str], raw_memory_ids: Sequence[str]
+) -> bool:
+    """Whether an earlier restore of this memory missed something made from it.
+
+    A row that isn't there counts as missed, so that another restore tries it
+    again and reports what it could not reach.
+    """
+    event = correction_event(memory, blocking=False)
+    for entity_id in entity_ids:
+        entity = await runtime.entity_manager.get(entity_id)
+        if entity is None or holds_back(entity.metadata, event):
+            return True
+    for memory_id in raw_memory_ids:
+        row = await get_raw_memory(organization_id=memory.organization_id, memory_id=memory_id)
+        if row is None or holds_back(row.metadata, event):
+            return True
+    if not entity_ids:
+        return False
+    links = await runtime.client.execute_query(
+        f"SELECT uuid {_CORRECTION_SUPERSESSIONS} LIMIT 1;",
+        group_id=str(memory.organization_id),
+        predicate=RelationshipType.SUPERSEDES.value,
+        target_ids=list(entity_ids),
+        correction_root_id=memory.id,
+        write_path=_CORRECTION_NATIVE_WRITE_PATH,
+    )
+    return bool(normalize_records(links))
+
+
 async def _unlink_graph_supersession(
     runtime: Any,
     *,
@@ -698,15 +742,7 @@ async def _unlink_graph_supersession(
         return True
     try:
         await runtime.client.execute_query(
-            """
-            DELETE FROM relates_to
-            WHERE group_id = $group_id
-              AND name = $predicate
-              AND target_id IN $target_ids
-              AND (attributes.correction_root_id = $correction_root_id
-                   OR attributes.correction_root_id IS NONE)
-              AND attributes.native_write_path = $write_path;
-            """,
+            f"DELETE {_CORRECTION_SUPERSESSIONS};",
             group_id=str(organization_id),
             predicate=RelationshipType.SUPERSEDES.value,
             target_ids=list(restored_entity_ids),

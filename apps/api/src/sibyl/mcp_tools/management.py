@@ -37,6 +37,7 @@ from sibyl_core.auth.memory_policy import MemoryPolicyDecision
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services.graph_visibility import graph_row_only_reader
+from sibyl_core.services.memory_correction import NOTHING_TO_RESTORE_REASON
 from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.surreal_content import (
     MemoryScope,
@@ -564,11 +565,24 @@ async def _manage_memory_correction(
             "target_lifecycle_flags": result.preview.target_lifecycle_flags,
         },
     )
+    message = result.summary
+    if not result.applied and result.preview.reason == NOTHING_TO_RESTORE_REASON:
+        message = (
+            "No correction hides this memory, so there is nothing to restore. If `search` leaves "
+            "it out, a newer entry may have replaced it. To undo a revise, revise again with the "
+            "old text."
+        )
+    elif result.applied and result.preview.action == "restore":
+        # Whoever wants to undo a revise tries this first, and has to learn
+        # from the answer that the text is still the revised one.
+        message = f"{result.outcome}. Its text is the same as before."
+        if result.note:
+            message = f"{message} {result.note}."
     payload = {
         "success": result.applied and not result.partially_applied,
         "action": "correct_memory",
         "entity_id": entity_id,
-        "message": result.summary,
+        "message": message,
         "data": response_data,
     }
     if policy_decision is not None:
@@ -737,9 +751,16 @@ async def _manage_mcp_action(
 
     # Only what was done is replayed. A refusal saved nothing, and the reason for
     # it, such as another writer's lock, may be gone when the caller asks again.
-    # A correction that left copies behind has no success, but it was done.
+    # A correction that left copies behind has no success, but it was done. So was
+    # a restore that found nothing hidden: carried out later, the same call would
+    # bring back what somebody has hidden since.
     if idempotency_claim is not None and (
-        payload["success"] or payload["data"].get("partially_applied")
+        payload["success"]
+        or payload["data"].get("partially_applied")
+        or (
+            payload["data"].get("applied") is False
+            and payload["data"].get("reason") == NOTHING_TO_RESTORE_REASON
+        )
     ):
         await complete_idempotency_record(
             idempotency_claim,

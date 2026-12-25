@@ -58,6 +58,9 @@ async def _correction_kwargs(store, target, action, principal_id, maintained):
         kwargs[key] = reference.id
     if action == "revise":
         kwargs["revised_content"] = "Rewritten advice"
+    if action == "restore":
+        # Only what a correction hid comes back, and hiding takes the same rights.
+        await apply_memory_correction(**{**kwargs, "action": "hide"})
     return kwargs
 
 
