@@ -20,6 +20,10 @@ from sibyl_core.services.graph_entity_store import (
 from sibyl_core.services.graph_records import _snapshot_without_owned_keys, entity_from_surreal_row
 from sibyl_core.services.graph_task_notes import insert_where_they_belong
 
+# How much of its content a new row takes for a description that nobody wrote.
+DESCRIPTION_EXCERPT_CHARS = 500
+_WORK_ITEM_TYPES = frozenset({"task", "epic", "project"})
+
 _FINGERPRINT = f"crypto::sha256(type::string((SELECT {EDITED_ENTITY_FIELDS} FROM $existing)))"
 
 
@@ -163,3 +167,23 @@ async def replace_authorized_entity(
     if result.id != entity.id or type(result.revision) is not int or result.revision < 1:
         raise RuntimeError("Protected entity write returned an invalid transaction receipt")
     return result
+
+
+def stored_description(entity_type: str, content: str, description: str | None = None) -> str:
+    """The description a new row keeps: the one given, or one taken from its content.
+
+    A work item is read through its description, so it repeats the content in
+    full; everything else keeps an excerpt.
+    """
+    given = (description or "").strip()
+    if given:
+        return given
+    content = content.strip()
+    return content if entity_type in _WORK_ITEM_TYPES else content[:DESCRIPTION_EXCERPT_CHARS]
+
+
+def description_is_filled_in(stored: Entity) -> bool:
+    """Whether a row's description was taken from its content, which it then follows."""
+    body = stored.content.strip()
+    filled_in = (stored.name, body, body[:DESCRIPTION_EXCERPT_CHARS].strip(), "")
+    return stored.description.strip() in filled_in

@@ -76,6 +76,7 @@ from sibyl_core.services.graph_write_authority import (
 from sibyl_core.services.graph_write_authority import (
     row_project as _row_project,
 )
+from sibyl_core.services.graph_write_authority import stored_description
 from sibyl_core.tools.helpers import (
     MAX_CONTENT_LENGTH,
     MAX_TITLE_LENGTH,
@@ -850,23 +851,6 @@ async def row_a_save_edits(
 
 def _base_parts(title: str, category: str | None) -> tuple[str, str]:
     return title.strip(), category or "general"
-
-
-_WORK_ITEM_TYPES = frozenset({"task", "epic", "project"})
-_DESCRIPTION_EXCERPT_CHARS = 500
-
-
-def stored_description(entity_type: str, content: str, description: str | None = None) -> str:
-    """The description a new row keeps: the one given, or one taken from its content.
-
-    A work item is read through its description, so it repeats the content in
-    full; everything else keeps an excerpt.
-    """
-    given = (description or "").strip()
-    if given:
-        return given
-    content = content.strip()
-    return content if entity_type in _WORK_ITEM_TYPES else content[:_DESCRIPTION_EXCERPT_CHARS]
 
 
 def _choice[ChoiceT: StrEnum](options: type[ChoiceT], value: object, field: str) -> ChoiceT:
