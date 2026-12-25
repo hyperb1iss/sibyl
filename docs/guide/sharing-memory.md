@@ -169,7 +169,8 @@ key with `--projects` does not change that. You have two ways to keep it out:
   never sees yours. This is the better choice for an agent that works on its own.
 - **Limit the key to memory spaces** with `--memory-spaces`. An organization admin
   [creates them](../api/rest-memory.md#memory-space-administration) first. The key then reads and
-  writes only the memories in those spaces.
+  writes only the memories in those spaces. Over REST it still reaches tasks, notes, and entries
+  without a scope in all of your projects. Add `--projects` to limit those too.
 
 ## Move a Private Memory to a Project or a Team
 

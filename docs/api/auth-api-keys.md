@@ -58,7 +58,9 @@ You can bind a key to projects, to memory spaces, or to both:
   [bot account](../guide/bot-accounts.md).
 - **Bound to memory spaces:** the key reads and writes only the memory in those spaces. A
   [memory space](./rest-memory.md#memory-space-administration) is one audience for memory: a
-  person's private memory, a project's, or a team's.
+  person's private memory, a project's, or a team's. Tasks, notes, and entries without a
+  `memory_scope` are in no memory space. Over REST the key reads and writes them wherever its owner
+  can. To limit those as well, bind the key to projects too.
 - **Not bound:** the key has all the access its owner has in the organization.
 
 Binding also limits administration, even when the key's owner is an admin or owns the project:

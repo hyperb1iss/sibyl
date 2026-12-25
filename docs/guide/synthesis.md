@@ -63,8 +63,9 @@ sibyl synthesis draft "How checkout handles failed payments" --save --tags check
 ```
 
 `--save` stores it as an `artifact`, private unless you choose another [scope](./sharing-memory.md).
-A document with gaps is saved too, together with its gaps. One without any source, or with a
-redacted memory in it, is not saved.
+Everybody who can read that scope can read what the document quotes, also from your private
+memories. A document with gaps is saved too, together with its gaps. One without any source, or with
+a redacted memory in it, is not saved.
 
 A saved document is never a source for the next one, so summaries do not pile up on summaries. To
 use one anyway, name it with `--from`.
