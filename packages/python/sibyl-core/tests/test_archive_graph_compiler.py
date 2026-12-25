@@ -1023,15 +1023,24 @@ async def test_graph_compiler_native_actual_competing_transactions(
     async def canonical():
         return await execute_once(native.writer, operation, params)
 
+    async def win():
+        # The engine's own index upkeep can collide with this COMMIT as well.
+        # That says nothing about the race, so the winner tries again while the
+        # other transaction still sleeps.
+        while True:
+            try:
+                return await (canonical() if winner == "canonical" else apply())
+            except SurrealError as error:
+                if "can be retried" not in str(error) or pending.done():
+                    raise
+
     try:
         pending = asyncio.create_task(apply() if winner == "canonical" else canonical())
         await asyncio.sleep(0.25)
         assert not pending.done(), (
             "delayed transaction exited before the competing transaction began"
         )
-        immediate = await asyncio.gather(
-            canonical() if winner == "canonical" else apply(), return_exceptions=True
-        )
+        immediate = await asyncio.gather(win(), return_exceptions=True)
         assert not isinstance(immediate[0], Exception), str(immediate[0])
         assert not pending.done(), "transactions did not overlap"
         result = await asyncio.gather(pending, return_exceptions=True)
@@ -1041,10 +1050,12 @@ async def test_graph_compiler_native_actual_competing_transactions(
     attempts = [
         event for event in trace if event["query"].lstrip().startswith("BEGIN TRANSACTION;")
     ]
-    assert len(attempts) == 2 and {
-        role: sum(event["role"] == role for event in attempts)
-        for role in ("phase", "canonical_writer")
-    } == {"phase": 1, "canonical_writer": 1}
+    winning, losing = (
+        ("canonical_writer", "phase") if winner == "canonical" else ("phase", "canonical_writer")
+    )
+    tries = [event["role"] for event in attempts]
+    assert tries.count(losing) == 1 and tries.count(winning) >= 1, tries
+    lost = native_conflicts([event for event in trace if event["role"] == losing])
     sockets = {
         role: {event["socket"] for event in trace if event["role"] == role}
         for role in ("phase", "canonical_writer")
@@ -1057,11 +1068,11 @@ async def test_graph_compiler_native_actual_competing_transactions(
     receipt = await read_archive_phase_receipt(native.client.execute_query, key=key, token=token)
     if mutation == "unrelated_edge":
         assert not isinstance(result[0], Exception), str(result[0])
-        assert not native_conflicts(trace) and receipt is not None
+        assert not lost and receipt is not None
         assert before == await cut(native.client, org, identity)
     else:
         assert isinstance(result[0], SurrealError), str(result[0])
-        assert native_conflicts(trace), str(result[0])
+        assert lost, str(result[0])
         if mutation == "same_admission":
             assert receipt is not None and len(receipt.introduced) == 3
         else:
@@ -1082,7 +1093,7 @@ async def test_graph_compiler_native_actual_competing_transactions(
             "mutation": mutation,
             "winner": winner,
             "sockets": {key: sorted(values) for key, values in sockets.items()},
-            "native_conflicts": native_conflicts(trace),
+            "native_conflicts": lost,
             "first_attempts": len(attempts),
             "before_cuts": before_cuts,
             "after_cuts": [
