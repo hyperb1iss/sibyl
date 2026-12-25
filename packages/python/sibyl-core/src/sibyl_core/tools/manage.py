@@ -905,7 +905,7 @@ async def _task_for_status_edit(
 
 
 def _title_too_long(updates: Mapping[str, Any]) -> bool:
-    """Whether the stored row could not be loaded as a task again."""
+    """Whether to refuse now. A queued update is refused by the store, where nobody sees it."""
     return len(str(updates.get("title") or "")) > MAX_TITLE_LENGTH
 
 

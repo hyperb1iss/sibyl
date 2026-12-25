@@ -380,22 +380,19 @@ async def test_a_reader_who_loses_the_task_loses_what_was_posted_about_it(
     assert readers(await feeds(net)) == {"ada", "owen", "ada's limited key"}
 
 
-async def test_a_stored_task_that_no_model_takes_costs_only_its_own_notices(
-    net: SimpleNamespace,
-) -> None:
-    fine, broken = [await task(net, "@grace") for _ in range(2)]
-    for task_id in (fine, broken):
+async def test_a_stored_title_over_the_limit_keeps_every_notice(net: SimpleNamespace) -> None:
+    fine, overlong = [await task(net, "@grace") for _ in range(2)]
+    for task_id in (fine, overlong):
         await call(net, "POST", f"/tasks/{task_id}/start")
     await net.graph.client.execute_query(
         "UPDATE entity SET name = $name, attributes.title = $name WHERE uuid = $uuid;",
         name=TITLE * 40,
-        uuid=broken,
+        uuid=overlong,
     )
 
     seen = await feeds(net, channel="@grace")
 
-    assert sum(TITLE in body for body in seen["ada"]) >= 1
-    assert len(seen["ada"]) == 2
+    assert [TITLE in body for body in seen["ada"]] == [True, True]
 
 
 async def test_a_private_task_never_reaches_what_its_project_remembers(

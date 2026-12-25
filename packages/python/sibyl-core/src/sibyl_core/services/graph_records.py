@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -13,7 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 import structlog
 from pydantic import ValidationError
 
-from sibyl_core.auth.memory_policy import memory_row_scope_metadata
+from sibyl_core.auth.memory_policy import UNREADABLE_PROJECT_ID, memory_row_scope_metadata
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.memory_pipeline.audit import decode_audit_metadata, encode_audit_metadata
 from sibyl_core.memory_pipeline.quality import (
@@ -34,7 +33,11 @@ from sibyl_core.models.tasks import (
     TaskPriority,
     TaskStatus,
 )
-from sibyl_core.services.graph_common import SurrealRecord, normalize_graph_records
+from sibyl_core.services.graph_common import (
+    SurrealRecord,
+    normalize_graph_records,
+    parsed_json,
+)
 
 if TYPE_CHECKING:
     from sibyl_core.services.graph_client import SurrealGraphClient
@@ -132,6 +135,9 @@ _SNAPSHOT_SHADOWED_METADATA_KEYS = frozenset(
 )
 
 
+_AUDIENCE_KEYS = ("memory_scope", "project_id")
+
+
 def _snapshot_without_owned_keys(snapshot: Mapping[Any, Any]) -> dict[str, object]:
     return {
         str(key): value
@@ -141,22 +147,18 @@ def _snapshot_without_owned_keys(snapshot: Mapping[Any, Any]) -> dict[str, objec
 
 
 def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, object]:
-    """The metadata readers see on a row, without building the entity.
-
-    A stored row can hold a value its entity type refuses, such as a title over
-    the limit, and it still has a lifecycle.
-    """
+    """The metadata readers see on a row, without building the entity."""
     normalized_row = {str(key): value for key, value in row.items()}
     metadata = dict(_row_attributes(normalized_row))
     raw_metadata = metadata.get("metadata", normalized_row.get("metadata"))
+    unreadable = ""
     if isinstance(raw_metadata, str):
-        try:
-            parsed = json.loads(raw_metadata)
-        except json.JSONDecodeError:
-            parsed = None
+        parsed = parsed_json(raw_metadata)
         if isinstance(parsed, dict):
             metadata.pop("metadata", None)
             metadata = _snapshot_without_owned_keys(parsed) | metadata
+        elif parsed is None:
+            unreadable = raw_metadata
     elif isinstance(raw_metadata, dict):
         metadata.pop("metadata", None)
         metadata = _snapshot_without_owned_keys(raw_metadata) | metadata
@@ -192,6 +194,10 @@ def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, obj
         value = normalized_row.get(key)
         if value is not None and metadata.get(key) is None:
             metadata[key] = value
+    # A snapshot that can't be read may be the only place that says who can
+    # read the row. Without it the row would look open, so nobody gets it.
+    if any(f'"{key}"' in unreadable and metadata.get(key) is None for key in _AUDIENCE_KEYS):
+        metadata["project_id"] = UNREADABLE_PROJECT_ID
     row_tags = normalized_row.get("tags")
     if row_tags is not None and metadata.get("tags") is None:
         metadata["tags"] = row_tags
@@ -217,6 +223,12 @@ def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, obj
 
 
 def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
+    """The entity on a stored row, whatever its fields hold.
+
+    Metadata is free-form, so a value that a field can't take is left out of
+    that field. Nothing here may raise: one row would take down every list,
+    graph and check that reads it together with others.
+    """
     normalized_row = {str(key): value for key, value in row.items()}
     attributes = _row_attributes(normalized_row)
     metadata = entity_metadata_from_surreal_row(normalized_row)
@@ -461,13 +473,6 @@ def _entity_to_task(entity: Entity) -> Task:
 
 def _entity_to_procedure(entity: Entity) -> Procedure:
     meta = entity.metadata or {}
-    steps: list[ProcedureStep] = []
-    for raw_step in meta.get("steps") or []:
-        if isinstance(raw_step, ProcedureStep):
-            steps.append(raw_step)
-        elif isinstance(raw_step, Mapping):
-            steps.append(ProcedureStep.model_validate(raw_step))
-
     return Procedure(
         id=entity.id,
         entity_type=EntityType.PROCEDURE,
@@ -483,12 +488,23 @@ def _entity_to_procedure(entity: Entity) -> Procedure:
         updated_at=entity.updated_at,
         source_file=entity.source_file,
         embedding=entity.embedding,
-        steps=steps,
+        steps=_procedure_steps(meta.get("steps")),
         required_tools=_metadata_str_list(meta.get("required_tools")) or [],
         category=str(meta.get("category") or ""),
         estimated_minutes=_optional_int(meta.get("estimated_minutes")),
         automation_level=str(meta.get("automation_level") or "manual"),
     )
+
+
+def _procedure_steps(value: object) -> list[ProcedureStep]:
+    """The stored steps, without any that aren't one. ``metadata`` still has them all."""
+    steps: list[ProcedureStep] = []
+    for raw_step in value if isinstance(value, list | tuple) else ():
+        try:
+            steps.append(ProcedureStep.model_validate(raw_step))
+        except ValidationError:
+            continue
+    return steps
 
 
 def _optional_text(value: object) -> str | None:
@@ -499,7 +515,7 @@ def _int_value(value: object) -> int:
     if isinstance(value, int):
         return value
     if isinstance(value, float):
-        return int(value)
+        return int(value) if math.isfinite(value) else 0
     if isinstance(value, str):
         try:
             return int(value)
@@ -515,12 +531,10 @@ def _optional_int(value: object) -> int | None:
 
 
 def _float_value(value: object) -> float | None:
-    if isinstance(value, int | float):
-        return float(value)
-    if isinstance(value, str):
+    if isinstance(value, int | float | str):
         try:
             return float(value)
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
     return None
 
@@ -573,14 +587,10 @@ def _relationship_metadata(row: Mapping[str, object]) -> dict[str, object]:
     metadata = dict(attributes)
     raw_metadata = metadata.get("metadata", row.get("metadata"))
     if isinstance(raw_metadata, str):
-        try:
-            parsed = json.loads(raw_metadata)
-        except json.JSONDecodeError:
-            metadata.pop("metadata", None)
-        else:
-            metadata.pop("metadata", None)
-            if isinstance(parsed, dict):
-                metadata = {str(key): value for key, value in parsed.items()} | metadata
+        parsed = parsed_json(raw_metadata)
+        metadata.pop("metadata", None)
+        if isinstance(parsed, dict):
+            metadata = {str(key): value for key, value in parsed.items()} | metadata
     elif isinstance(raw_metadata, Mapping):
         metadata.pop("metadata", None)
         metadata = {str(key): value for key, value in raw_metadata.items()} | metadata

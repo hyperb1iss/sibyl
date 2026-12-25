@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -23,6 +22,7 @@ from sibyl_core.embeddings.providers import entity_embedding_text
 from sibyl_core.errors import WriteRefusedError
 from sibyl_core.memory_pipeline.retrieval_keys import coerce_retrieval_keys
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.tasks import MAX_TITLE_LENGTH
 from sibyl_core.services.bookkeeping import ENTITY_BOOKKEEPING
 from sibyl_core.services.graph_client import (
     SurrealGraphClient,
@@ -31,6 +31,7 @@ from sibyl_core.services.graph_client import (
 )
 from sibyl_core.services.graph_common import (
     SurrealRecord,
+    parsed_json,
 )
 from sibyl_core.services.graph_common import (
     normalize_graph_records as normalize_records,
@@ -224,13 +225,34 @@ def _enforce_entity_content_limit(entities: Sequence[Entity]) -> None:
         raise WriteRefusedError(msg)
 
 
+def titles_over_limit(*titles: object) -> list[object]:
+    return [title for title in titles if len(str(title or "")) > MAX_TITLE_LENGTH]
+
+
+def enforce_title_limit(*titles: object) -> None:
+    """Refuse a title that is too long for a task. Other entities can have any."""
+    if too_long := titles_over_limit(*titles):
+        raise WriteRefusedError(
+            f"Title exceeds {MAX_TITLE_LENGTH} characters, the limit for a task. "
+            f"It has {len(str(too_long[0])):,}."
+        )
+
+
+def _enforce_entity_limits(entities: Sequence[Entity]) -> None:
+    _enforce_entity_content_limit(entities)
+    for entity in entities:
+        if entity.entity_type == EntityType.TASK:
+            title = getattr(entity, "title", None) or (entity.metadata or {}).get("title")
+            enforce_title_limit(entity.name, title)
+
+
 async def _replace_entity(
     client: SurrealGraphClient,
     entity: Entity,
     *,
     group_id: str,
 ) -> SurrealRecord:
-    _enforce_entity_content_limit([entity])
+    _enforce_entity_limits([entity])
     record = _entity_record(entity, group_id=group_id)
     await heal_entity_metadata_snapshots(client, [record], group_id=group_id)
     try:
@@ -267,7 +289,7 @@ async def _insert_entity_if_absent(
         execute_query = client.execute_query
     elif derivation is None:
         raise ValueError("explicit insertion requires a typed derivation")
-    _enforce_entity_content_limit([entity])
+    _enforce_entity_limits([entity])
     record = _entity_record(entity, group_id=group_id)
     record["id"] = entity.id
     if derivation is not None:
@@ -358,7 +380,7 @@ async def _replace_entities_bulk(
     group_id: str,
     projection_source=None,
 ) -> list[SurrealRecord]:
-    _enforce_entity_content_limit(entities)
+    _enforce_entity_limits(entities)
     records = [_entity_record(entity, group_id=group_id) for entity in entities]
     if not records:
         return []
@@ -590,10 +612,7 @@ async def _rows_with_metadata_snapshots(
 
 def _parsed_metadata_snapshot(raw: object) -> dict[str, object] | None:
     if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            return None
+        parsed = parsed_json(raw)
         return parsed if isinstance(parsed, dict) else None
     if isinstance(raw, Mapping):
         return {str(key): value for key, value in raw.items()}
@@ -1246,7 +1265,7 @@ async def _publish_operational_inventory(
     if source.observation.source.organization_id != group_id:
         raise SourceUnavailableError()
     await source.current()
-    _enforce_entity_content_limit(projection.entities)
+    _enforce_entity_limits(projection.entities)
     records = [_entity_record(entity, group_id=group_id) for entity in projection.entities]
     statement, lookups = target_snapshot_statement(
         group_id, {entity.id for entity in projection.entities} | set(retired_ids)

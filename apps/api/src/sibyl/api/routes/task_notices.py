@@ -19,7 +19,6 @@ from uuid import UUID
 
 import structlog
 from fastapi import HTTPException
-from pydantic import ValidationError
 
 from sibyl.api.routes import entity_policy as policy
 from sibyl.auth.context import AuthContext
@@ -30,7 +29,6 @@ from sibyl.persistence.auth_runtime import (
     resolve_auth_context,
 )
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
-from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
@@ -246,23 +244,9 @@ async def assignment_warnings(organization_id: str, row: Any, assignees: object)
 
 
 async def stored_tasks(organization_id: str, task_ids: Iterable[str]) -> list[Any]:
-    """These tasks as they are stored now, without the ones that are gone.
-
-    A stored row can hold a value its model refuses. Nobody can open such a
-    task, and it must not cost the others their answer.
-    """
-    wanted = list(dict.fromkeys(task_ids))
+    """These tasks as they are stored now, without the ones that are gone."""
     manager = (await get_entity_graph_runtime(organization_id)).entity_manager
-    try:
-        return await manager.get_many(wanted, include_embeddings=False)
-    except ValidationError:
-        tasks = []
-        for task_id in wanted:
-            try:
-                tasks.append(await manager.get(task_id))
-            except (EntityNotFoundError, ValidationError):
-                continue
-        return tasks
+    return await manager.get_many(list(dict.fromkeys(task_ids)), include_embeddings=False)
 
 
 async def without_closed_notices(

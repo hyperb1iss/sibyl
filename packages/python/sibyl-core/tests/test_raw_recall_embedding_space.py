@@ -7,12 +7,13 @@ from collections.abc import Sequence
 from uuid import uuid4
 
 import httpx
+import pytest
 
 from sibyl_core.ai.bedrock import BedrockSettings
 from sibyl_core.backends.surreal.content_schema import EMBEDDING_DIM
 from sibyl_core.embeddings.bedrock import BedrockEmbeddingProvider
 from sibyl_core.embeddings.providers import EmbeddingMetadata
-from sibyl_core.services import content_models
+from sibyl_core.services import content_client, content_models
 from sibyl_core.services.content_models import RawMemory, RawMemoryWrite
 from sibyl_core.services.content_raw_recall import RAW_VECTOR_EMBEDDINGS_MISSING
 from sibyl_core.services.surreal_content import (
@@ -155,6 +156,31 @@ async def test_scope_holding_only_another_models_vectors_reports_them_missing(
     assert lanes["raw_vector"].candidates == ()
     assert lanes["raw_vector"].failure is not None
     assert lanes["raw_vector"].failure.error_type == RAW_VECTOR_EMBEDDINGS_MISSING
+
+
+@pytest.mark.parametrize("stamped", ["5", "['cohere.embed-v4:0']", "{ name: 'cohere' }"])
+async def test_a_stamp_whose_model_is_no_text_breaks_no_search(
+    content_store, monkeypatch, stamped
+) -> None:
+    org = str(uuid4())
+    query_model = StaticProvider("bedrock", "cohere.embed-v4:0", NEAR)
+    monkeypatch.setattr(
+        content_models, "configured_raw_memory_embedding_provider", lambda: query_model
+    )
+    odd = await capture(org, "odd", query_model)
+    async with content_client.surreal_content_client() as client:
+        await client.execute_query(
+            "UPDATE raw_captures SET metadata.embedding_metadata.model = "
+            f"{stamped} WHERE uuid = $uuid;",
+            uuid=odd.id,
+        )
+
+    alone = (await recall(org))["raw_vector"]
+    assert alone.failure is not None
+    assert alone.failure.error_type == RAW_VECTOR_EMBEDDINGS_MISSING
+    fine = await capture(org, "fine", query_model)
+    both = (await recall(org))["raw_vector"]
+    assert ([memory.id for memory in both.candidates], both.failure) == ([fine.id], None)
 
 
 def test_space_normalizes_bedrock_profiles_and_arns_only_for_bedrock() -> None:

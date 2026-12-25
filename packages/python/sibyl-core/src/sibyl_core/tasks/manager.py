@@ -441,6 +441,8 @@ class TaskManager:
         Returns:
             Task instance
         """
+        if isinstance(entity, Task):
+            return entity
         # This is simplified - real implementation would properly deserialize
         # task-specific fields from entity.metadata
         return Task(

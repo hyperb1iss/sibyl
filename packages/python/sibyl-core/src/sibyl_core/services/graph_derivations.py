@@ -332,12 +332,9 @@ def _verdict_rows(
 
     targets = {}
     for row in target_rows:
-        try:
-            target = entity_from_surreal_row(row)
-            if target.organization_id == organization_id:
-                targets[target.id] = target
-        except (TypeError, ValueError, KeyError):
-            continue
+        target = entity_from_surreal_row(row)
+        if target.organization_id == organization_id:
+            targets[target.id] = target
 
     associations = {}
     duplicate_associations = set()

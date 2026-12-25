@@ -326,9 +326,11 @@ def rollups_from_surreal_payload(payload: Mapping[str, object]) -> OrgTaskRollup
 
 
 # The reader resolves attributes.* over the top-level column, so every group
-# key coalesces the same way. The not-archived predicate filters after the
-# entity_type index access; a grouped answer is bounded by distinct
-# (project, status, priority) combinations, never by the task count.
+# key coalesces the same way. Attributes can hold anything, and a status that
+# isn't text would fail the whole statement, so it is cast. The not-archived
+# predicate filters after the entity_type index access; a grouped answer is
+# bounded by distinct (project, status, priority) combinations, never by the
+# task count.
 # Completions are selected as rows: completed_at is stored as ISO text, so
 # the window is bounded by the datetime column updated_at or by the text
 # itself (ISO text orders lexicographically to the day), and Python reads
@@ -344,7 +346,7 @@ RETURN {
         FROM entity
         WHERE group_id = $group_id
           AND entity_type = $task_type
-          AND string::lowercase(attributes.status ?? status ?? '') != 'archived'
+          AND string::lowercase(<string>(attributes.status ?? status ?? '')) != 'archived'
         GROUP BY project_id, status, priority
     ),
     assignees: (
@@ -355,7 +357,7 @@ RETURN {
         FROM entity
         WHERE group_id = $group_id
           AND entity_type = $task_type
-          AND string::lowercase(attributes.status ?? status ?? '') != 'archived'
+          AND string::lowercase(<string>(attributes.status ?? status ?? '')) != 'archived'
           AND attributes.assignees != NONE
         GROUP BY project_id, assignees, status
     ),
@@ -365,7 +367,7 @@ RETURN {
         FROM entity
         WHERE group_id = $group_id
           AND entity_type = $task_type
-          AND string::lowercase(attributes.status ?? status ?? '') != 'archived'
+          AND string::lowercase(<string>(attributes.status ?? status ?? '')) != 'archived'
           AND created_at >= $created_cutoff
         GROUP BY project_id
     ),
@@ -376,7 +378,7 @@ RETURN {
         FROM entity
         WHERE group_id = $group_id
           AND entity_type = $task_type
-          AND string::lowercase(attributes.status ?? status ?? '') = 'done'
+          AND string::lowercase(<string>(attributes.status ?? status ?? '')) = 'done'
           AND (updated_at >= $completed_cutoff
                OR attributes.completed_at >= $completed_cutoff_text)
     ),
@@ -387,7 +389,7 @@ RETURN {
         FROM entity
         WHERE group_id = $group_id
           AND entity_type = $task_type
-          AND string::lowercase(attributes.status ?? status ?? '') NOT IN ['archived', 'done']
+          AND string::lowercase(<string>(attributes.status ?? status ?? '')) NOT IN ['archived', 'done']
           AND attributes.due_date != NONE
     ),
 };

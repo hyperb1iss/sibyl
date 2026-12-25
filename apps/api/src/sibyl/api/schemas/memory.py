@@ -12,6 +12,7 @@ from .common import (
     MemorySpaceStateLiteral,
     MutationReceipt,
 )
+from .entities import WrittenMetadata
 
 
 class RawMemoryRememberRequest(BaseModel):
@@ -35,7 +36,7 @@ class RawMemoryRememberRequest(BaseModel):
         default_factory=list,
         description="Browse-only metadata tags; tags do not affect ranked recall",
     )
-    metadata: dict[str, Any] = Field(default_factory=dict, description="Auxiliary metadata")
+    metadata: WrittenMetadata = Field(default_factory=dict, description="Auxiliary metadata")
     provenance: dict[str, Any] = Field(default_factory=dict, description="Source provenance")
     capture_surface: str = Field(default="api", description="Capture surface")
     expires_in: str | None = Field(

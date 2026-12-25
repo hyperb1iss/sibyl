@@ -12,7 +12,7 @@ from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.graph_common import execute_graph_transaction, normalize_graph_records
 from sibyl_core.services.graph_entity_store import (
     _ENTITY_BULK_UPSERT_QUERY,
-    _enforce_entity_content_limit,
+    _enforce_entity_limits,
     _entity_record,
     _parsed_metadata_snapshot,
 )
@@ -51,7 +51,7 @@ async def replace_authorized_entity(
     """Commit only while the exact row authorized by this request still exists."""
     if not principal_id:
         raise WriteRefusedError("Protected entity writes require an authenticated principal")
-    _enforce_entity_content_limit([entity])
+    _enforce_entity_limits([entity])
     snapshots = await execute_graph_transaction(
         client,
         f"""

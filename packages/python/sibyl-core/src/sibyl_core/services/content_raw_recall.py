@@ -188,10 +188,11 @@ def _raw_vector_model_key(space: models.RawEmbeddingSpace) -> str:
     A Bedrock stamp may name its model through an inference-profile or
     foundation-model ARN, so it is matched by the last path segment, which is
     the model or profile ID the ARN ends in. Other providers' model names can
-    contain slashes of their own, so they are matched whole.
+    contain slashes of their own, so they are matched whole. Metadata can hold
+    anything, so the model is cast before it is split.
     """
     if space.provider == "bedrock":
-        return "array::last(string::split(metadata.embedding_metadata.model ?? '', '/'))"
+        return "array::last(string::split(<string>(metadata.embedding_metadata.model ?? ''), '/'))"
     return "metadata.embedding_metadata.model"
 
 

@@ -144,6 +144,23 @@ async def test_live_region_prefixed_bedrock_stamp_matches_the_base_model(
     assert {memory.id for memory in lane.candidates} == same_model
 
 
+async def test_live_a_stamp_whose_model_is_no_text_breaks_no_search(
+    live_content, monkeypatch
+) -> None:
+    org = str(uuid4())
+    model = StaticProvider("bedrock", "cohere.embed-v4:0", NEAR)
+    monkeypatch.setattr(content_models, "configured_raw_memory_embedding_provider", lambda: model)
+    fine, odd = [await capture(org, source, model) for source in ("fine", "odd")]
+    await live_content.execute_query(
+        "UPDATE raw_captures SET metadata.embedding_metadata.model = 5 WHERE uuid = $uuid;",
+        uuid=odd.id,
+    )
+
+    lane = await vector_lane(org)
+
+    assert ([memory.id for memory in lane.candidates], lane.failure) == ([fine.id], None)
+
+
 async def test_live_other_model_scope_reports_missing_until_repaired(
     live_content, monkeypatch
 ) -> None:

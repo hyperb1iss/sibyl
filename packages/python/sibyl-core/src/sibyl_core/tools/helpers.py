@@ -13,6 +13,7 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.models.entities import EntityType
+from sibyl_core.models.tasks import MAX_TITLE_LENGTH as MAX_TITLE_LENGTH
 
 log = structlog.get_logger()
 
@@ -28,7 +29,6 @@ AUTO_LINK_ENTITY_TYPES = (
 )
 
 # Validation constants
-MAX_TITLE_LENGTH = 200
 MAX_CONTENT_LENGTH = 50000
 
 

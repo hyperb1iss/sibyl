@@ -443,16 +443,13 @@ async def _graph_ancestry(organization_id, rows, graph_client, *, refresh_ids, r
                         )
                     )
                     for record in records:
-                        try:
-                            parent = entity_from_surreal_row(record)
-                            if (
-                                parent.id in requested
-                                and parent.organization_id == organization_id
-                                and parent.observed_revision is not None
-                            ):
-                                current[parent.id] = parent
-                        except (TypeError, ValueError, KeyError):
-                            continue
+                        parent = entity_from_surreal_row(record)
+                        if (
+                            parent.id in requested
+                            and parent.organization_id == organization_id
+                            and parent.observed_revision is not None
+                        ):
+                            current[parent.id] = parent
                 except Exception as exc:
                     log.warning(
                         "graph_parent_lookup_failed",

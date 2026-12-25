@@ -1519,7 +1519,7 @@ class TestGetProjectSummaries:
         assert execute.await_args.args == (str(mock_org.id), TASK_ROLLUP_STATEMENT)
         assert "GROUP BY project_id, status, priority" in TASK_ROLLUP_STATEMENT
         assert (
-            "string::lowercase(attributes.status ?? status ?? '') != 'archived'"
+            "string::lowercase(<string>(attributes.status ?? status ?? '')) != 'archived'"
             in TASK_ROLLUP_STATEMENT
         )
         assert result.projects_summary[0].id == "proj_a"

@@ -35,7 +35,7 @@ from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_records import (
     ENTITY_ROW_FIELDS_WITHOUT_VECTORS,
     _metadata_float_list,
-    entity_from_surreal_row,
+    entities_from_rows,
     entity_metadata_from_surreal_row,
 )
 
@@ -89,24 +89,15 @@ async def _served_entity_ids(
     from sibyl_core.services.eval_publication_guards import available_graph_entity_rows
     from sibyl_core.services.graph_read_validation import GraphReadValidation
 
-    entities = await compute_rows(len(rows), _loadable_entities, rows)
+    entities = await compute_rows(len(rows), entities_from_rows, rows)
     return set(
         await available_graph_entity_rows(
-            group_id, entities, graph_client=client, read=GraphReadValidation(group_id)
+            group_id,
+            {entity.id: entity for entity in entities},
+            graph_client=client,
+            read=GraphReadValidation(group_id),
         )
     )
-
-
-def _loadable_entities(rows: Sequence[dict[str, Any]]) -> dict[str, Entity]:
-    """The rows by id, less any whose own type refuses to load it."""
-    entities = {}
-    for row in rows:
-        try:
-            entity = entity_from_surreal_row(row)
-        except ValueError:
-            continue
-        entities[entity.id] = entity
-    return entities
 
 
 async def _entity_with_native_embedding(

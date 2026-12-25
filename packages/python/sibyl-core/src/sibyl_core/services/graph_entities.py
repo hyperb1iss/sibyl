@@ -11,7 +11,7 @@ from sibyl_core.backends.surreal.schema_version import SurrealExecute
 from sibyl_core.embeddings.provenance import same_vector_identity
 from sibyl_core.embeddings.providers import entity_embedding_text
 from sibyl_core.errors import RevisionConflictError
-from sibyl_core.models.entities import Entity
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.bookkeeping import ACTIVITY_FIELDS
 from sibyl_core.services.graph_common import (
     execute_graph_transaction as _execute_graph_transaction,
@@ -34,6 +34,8 @@ from sibyl_core.services.graph_entity_store import (
     _replace_entity,
     _stamp_entities_owed_a_vector,
     _update_entity_embeddings_if_current,
+    enforce_title_limit,
+    titles_over_limit,
 )
 from sibyl_core.services.graph_entity_work_items import _EntityWorkItemManager
 from sibyl_core.services.graph_records import _entity_from_row, entity_from_surreal_row
@@ -464,6 +466,7 @@ class EntityManager(_EntityWorkItemManager):
         if expected_revision is not None and expected_revision < 1:
             raise ValueError("expected_revision must be at least 1")
 
+        await self._refuse_long_title(entity_id, updates)
         patch = _entity_update_patch(updates, updated_at=datetime.now(UTC))
         # A patch removes a key by writing it as NONE, which Surreal drops, so on
         # a pre-flattening row the snapshot would answer for the empty slot and
@@ -558,6 +561,24 @@ class EntityManager(_EntityWorkItemManager):
         if not rows:
             return None
         return _entity_from_row(rows[0])
+
+    async def _refuse_long_title(self, entity_id: str, updates: Mapping[str, Any]) -> None:
+        """Hold a new title to the limit, and let a stored one be sent back as it is."""
+        metadata = updates.get("metadata")
+        too_long = titles_over_limit(
+            updates.get("name"),
+            updates.get("title"),
+            metadata.get("title") if isinstance(metadata, Mapping) else None,
+        )
+        if not too_long:
+            return
+        try:
+            stored = await self.get(entity_id)
+        except KeyError:
+            return
+        if stored.entity_type == EntityType.TASK:
+            known = (stored.name, (stored.metadata or {}).get("title"))
+            enforce_title_limit(*(title for title in too_long if title not in known))
 
     async def write_bookkeeping(self, entity_id: str, fields: Mapping[str, object]) -> None:
         """Merge bookkeeping values onto a row without bumping its revision.

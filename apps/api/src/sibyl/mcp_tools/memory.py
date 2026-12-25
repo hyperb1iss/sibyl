@@ -27,7 +27,11 @@ from sibyl.mcp_tools.contracts import DeclaredRelatedTo, MemoryKind, ToolRefused
 from sibyl.persistence import content_runtime
 from sibyl.persistence.auth_runtime import create_project_record, resolve_accessible_team_scope_keys
 from sibyl.persistence.content_common import ApiIdempotencyRecord
-from sibyl_core.auth.memory_policy import server_provenance_metadata, stamp_memory_scope_metadata
+from sibyl_core.auth.memory_policy import (
+    require_text_project_id,
+    server_provenance_metadata,
+    stamp_memory_scope_metadata,
+)
 from sibyl_core.memory_pipeline.capture import MemoryCaptureRequest, MemoryCaptureService
 from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
@@ -114,6 +118,28 @@ def _normalized_idempotency_key(idempotency_key: str | None) -> str | None:
     return key
 
 
+def _refuse_before_claim(
+    content: str,
+    metadata: dict[str, Any] | None,
+    *,
+    spans: list[dict[str, Any]] | None,
+    atomic: bool,
+    probes: list[str] | None,
+) -> None:
+    """Refuse what can't be stored, ahead of the idempotency claim.
+
+    A refused call must not consume the key, or the caller's corrected retry
+    would replay the rejection.
+    """
+    from sibyl_core.memory_pipeline.structure import build_memory_structure
+
+    build_memory_structure(content.strip(), spans=spans, atomic=atomic, probes=probes)
+    try:
+        require_text_project_id(metadata)
+    except ValueError as exc:
+        raise ToolRefusedError(str(exc)) from exc
+
+
 @mcp_idempotency.serialize_request("mcp/remember")
 async def _remember_mcp_memory(
     *,
@@ -134,7 +160,6 @@ async def _remember_mcp_memory(
     probes: list[str] | None = None,
     expires: str | None = None,
 ) -> dict[str, Any]:
-    from sibyl_core.memory_pipeline.structure import build_memory_structure
     from sibyl_core.services.surreal_content import remember_raw_memory
     from sibyl_core.tools.core import add
 
@@ -150,9 +175,7 @@ async def _remember_mcp_memory(
     idempotency_key = _normalized_idempotency_key(idempotency_key)
     expires_at = resolve_capture_expiry(expires_in=expires)
 
-    # Ahead of the idempotency claim: a refused plan must not consume the key,
-    # or the caller's corrected retry would replay the rejection.
-    build_memory_structure(content.strip(), spans=spans, atomic=atomic, probes=probes)
+    _refuse_before_claim(content, metadata, spans=spans, atomic=atomic, probes=probes)
 
     resolved_scope = await mcp_policy.resolve_capture_default_scope(ctx, project=project)
     memory_scope = resolved_scope.memory_scope.value

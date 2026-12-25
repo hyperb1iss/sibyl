@@ -22,7 +22,7 @@ def memory_metadata_score(metadata: Mapping[str, object], key: str) -> float | N
         return None
     try:
         score = float(value)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     if not isfinite(score):
         return None

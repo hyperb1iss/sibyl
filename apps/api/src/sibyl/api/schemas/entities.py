@@ -4,8 +4,16 @@ import unicodedata
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
+from sibyl_core.auth.memory_policy import require_text_project_id
 from sibyl_core.memory_pipeline.retrieval_keys import (
     MAX_RETRIEVAL_KEY_LENGTH,
     MAX_RETRIEVAL_KEYS,
@@ -15,6 +23,10 @@ from sibyl_core.memory_pipeline.spans import MAX_AGENT_SPANS, MAX_SPAN_LABEL_CHA
 from sibyl_core.memory_pipeline.structure import MAX_PROBE_CHARS, MAX_PROBES_PER_MEMORY
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.relations import DECLARABLE_PREDICATE_HELP
+
+# What a write may carry. Answers keep the plain type: they must be able to
+# show whatever is stored.
+WrittenMetadata = Annotated[dict[str, Any], AfterValidator(require_text_project_id)]
 
 
 class MemorySpan(BaseModel):
@@ -57,7 +69,7 @@ class EntityBase(BaseModel):
 
     name: str = Field(..., description="Entity name/title")
     description: str = Field(default="", description="Short description")
-    content: str = Field(default="", max_length=50000, description="Full content")
+    content: str = Field(default="", description="Full content")
     category: str | None = Field(default=None, description="Category for organization")
     languages: list[str] = Field(default_factory=list, description="Programming languages")
     tags: list[str] = Field(
@@ -71,6 +83,8 @@ class EntityCreate(EntityBase, MemoryStructureFields):
     """Schema for creating a new entity."""
 
     name: str = Field(..., max_length=200, description="Entity name/title")
+    content: str = Field(default="", max_length=50000, description="Full content")
+    metadata: WrittenMetadata = Field(default_factory=dict, description="Additional metadata")
     entity_type: EntityType = Field(default=EntityType.EPISODE, description="Type of entity")
     probes: list[Annotated[str, StringConstraints(max_length=MAX_PROBE_CHARS)]] | None = Field(
         default=None,
@@ -157,7 +171,7 @@ class EntityUpdate(BaseModel):
     category: str | None = None
     languages: list[str] | None = None
     tags: list[str] | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: WrittenMetadata | None = None
     spans: list[MemorySpan] | None = Field(
         default=None,
         max_length=MAX_AGENT_SPANS,
@@ -189,6 +203,17 @@ class EntityResponse(EntityBase):
     @classmethod
     def filter_source_clocks(cls, value: dict[str, Any]) -> dict[str, Any]:
         return public_memory_metadata(value)
+
+    @field_validator("tags", "languages", mode="before")
+    @classmethod
+    def _only_words(cls, value: object) -> list[str]:
+        """These come from a row's free-form metadata, which can hold anything."""
+        return [str(word) for word in value] if isinstance(value, list | tuple | set) else []
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _as_text(cls, value: object) -> str | None:
+        return None if value is None else str(value)
 
     id: str = Field(..., description="Unique entity ID")
     revision: int | None = Field(default=None, ge=1, description="Stored graph revision")

@@ -167,14 +167,14 @@ async def test_summary_names_only_the_rows_its_reader_is_answered() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_task_that_cannot_be_read_takes_nothing_else_with_it() -> None:
+async def test_a_task_with_a_title_over_the_limit_is_named_like_the_others() -> None:
     too_long = _task("long", "doing") | {"name": "x" * 201}
     client = _SummaryClient({"status_counts": [], "doing": [too_long, _task("d1", "doing")]})
     manager = EntityManager(client, group_id=GROUP_ID)  # type: ignore[arg-type]
 
     summary = await manager.get_project_summary(PROJECT_ID, readable=everything)
 
-    assert [task["id"] for task in summary["actionable_tasks"]] == ["d1"]
+    assert [task["id"] for task in summary["actionable_tasks"]] == ["long", "d1"]
 
 
 @pytest.fixture(params=["embedded", "live"])

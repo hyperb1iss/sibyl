@@ -170,15 +170,15 @@ POST /api/entities
 
 These `metadata` keys have a meaning:
 
-| Key                                       | Meaning                                                          |
-| ----------------------------------------- | ---------------------------------------------------------------- |
-| `project_id`                              | The project it belongs to                                        |
-| `memory_scope`                            | `private` or `project`. The project's default applies without it |
-| `epic_id`                                 | The epic a task belongs to                                       |
-| `status`, `priority`                      | Task, epic, and project fields. An unknown value answers `422`   |
-| `complexity`                              | A task field. An unknown value answers `422`                     |
-| `assignees`, `technologies`, `depends_on` | Task fields                                                      |
-| `tech_stack`                              | What a project is built with. Without it, `languages` is used    |
+| Key                                       | Meaning                                                                               |
+| ----------------------------------------- | ------------------------------------------------------------------------------------- |
+| `project_id`                              | The ID of its project. `null` means none, and a number, list, or object answers `422` |
+| `memory_scope`                            | `private` or `project`. The project's default applies without it                      |
+| `epic_id`                                 | The epic a task belongs to                                                            |
+| `status`, `priority`                      | Task, epic, and project fields. An unknown value answers `422`                        |
+| `complexity`                              | A task field. An unknown value answers `422`                                          |
+| `assignees`, `technologies`, `depends_on` | Task fields                                                                           |
+| `tech_stack`                              | What a project is built with. Without it, `languages` is used                         |
 
 The response is `201` with the entity, in the same form as when you get it. **It is still being
 stored**, so reading or searching for it can fail for a moment. `created_at` is `null` until then,
@@ -243,7 +243,8 @@ Changes the fields you send and leaves the rest. The response is the updated ent
 
 It accepts `name`, `description`, `content`, `category`, `languages`, `tags`, `metadata`, `spans`,
 and `atomic`. Lists are replaced. `metadata` is merged with what is there, and keys that Sibyl
-manages are left alone.
+manages are left alone. A new title for a task takes up to 200 characters, also as `metadata.title`.
+A longer one that is stored already can be sent back unchanged.
 
 Only the entity's author or a `project_maintainer` can take it out of search with an edit, for
 example by setting `metadata.lifecycle_state` to `archived`. Anyone else gets `403`.
