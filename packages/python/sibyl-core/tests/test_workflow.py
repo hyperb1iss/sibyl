@@ -1007,8 +1007,6 @@ class TestWorkflowEngine:
         assert result is True
         epic = mock_entity_manager.entities[epic_id]
         assert epic.metadata["status"] == "completed"
-        assert epic.metadata["total_tasks"] == 2
-        assert epic.metadata["completed_tasks"] == 2
 
     @pytest.mark.asyncio
     async def test_archive_from_archived_raises(

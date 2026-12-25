@@ -1,6 +1,5 @@
 """Canonical reads ownership for entity routes."""
 
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any
@@ -210,13 +209,6 @@ async def _list_entities_bounded(
     return page_entities, total, has_more
 
 
-async def _rows_named_to_reader(
-    organization_id: str, reader: policy.ReaderScope, rows: Mapping[str, Any]
-) -> dict[str, Any]:
-    """The rows, by id, that an answer about another entity may name or count."""
-    return {row.id: row for row in await rows_for_reader(organization_id, rows.values(), reader)}
-
-
 async def _enrich_entity_with_related(
     entity: Any,
     entity_id: str,
@@ -234,7 +226,7 @@ async def _enrich_entity_with_related(
     """
     metadata = getattr(entity, "metadata", {}) or {}
     related = preloaded_related
-    readable = partial(_rows_named_to_reader, organization_id, reader)
+    readable = partial(rows_for_reader, organization_id, reader=reader)
 
     # Enrich projects with actionable task summary
     if entity.entity_type == "project":
@@ -271,16 +263,8 @@ async def _enrich_entity_with_related(
     # Enrich epics with progress stats
     elif entity.entity_type == "epic":
         try:
-            progress = await entity_manager.get_epic_progress(entity_id, readable=readable)
-            metadata = {
-                **metadata,
-                "total_tasks": progress.get("total_tasks", 0),
-                "completed_tasks": progress.get("completed_tasks", 0),
-                "in_progress_tasks": progress.get("in_progress_tasks", 0),
-                "blocked_tasks": progress.get("blocked_tasks", 0),
-                "in_review_tasks": progress.get("in_review_tasks", 0),
-                "completion_pct": progress.get("completion_pct", 0.0),
-            }
+            progress = await entity_manager.epic_progress([entity_id], readable=readable)
+            metadata = {**metadata, **progress[entity_id]}
         except Exception as epic_err:
             log.debug("Failed to fetch epic progress", error=str(epic_err))
 
@@ -359,9 +343,8 @@ async def _fetch_related_entity_summaries(
         if not related_pairs:
             return None
 
-        named = await _rows_named_to_reader(
-            organization_id, reader, {entity.id: entity for entity, _ in related_pairs}
-        )
+        related = [entity for entity, _ in related_pairs]
+        named = {row.id for row in await rows_for_reader(organization_id, related, reader)}
         seen_ids: set[str] = set()
         deduped: list[RelatedEntitySummary] = []
         for rel_entity, rel in related_pairs:

@@ -329,7 +329,11 @@ async def explore(
             )
             accessible_filter = {request.project}
         else:
-            accessible_filter = await list_accessible_project_graph_ids(ctx)
+            accessible_filter = set()
+        if request.mode == "list" or not accessible_filter:
+            # `project_ids` picks the rows of a list. What its reader can open is
+            # another question: an epic can have tasks in several projects.
+            accessible_filter |= await list_accessible_project_graph_ids(ctx)
 
         result = await core_explore(
             mode=request.mode,

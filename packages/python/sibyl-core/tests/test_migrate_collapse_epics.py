@@ -521,8 +521,7 @@ async def test_round_trip_preserves_epic_only_metadata() -> None:
         title="Launch",
         project_id="project-7",
         status=EpicStatus.COMPLETED,
-        total_tasks=4,
-        completed_tasks=4,
+        learnings="Ship on Tuesdays.",
     )
     epic.metadata["custom_key"] = "keep-me"
     await manager.create_direct(epic)
@@ -536,7 +535,7 @@ async def test_round_trip_preserves_epic_only_metadata() -> None:
     assert meta.get("status") == EpicStatus.COMPLETED.value
     assert meta.get("project_id") == "project-7"
     assert meta.get("custom_key") == "keep-me"
-    assert int(meta.get("total_tasks") or 0) == 4
+    assert meta.get("learnings") == "Ship on Tuesdays."
     assert MIGRATED_FROM_EPIC_STATUS_KEY not in meta
 
     await client.close()

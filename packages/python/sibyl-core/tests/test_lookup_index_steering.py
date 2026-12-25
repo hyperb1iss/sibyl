@@ -69,15 +69,16 @@ async def test_community_ids_hint_the_source_index() -> None:
 
 
 async def test_epic_progress_binds_one_equality_per_epic() -> None:
-    client = _RecordingClient(
-        batch_results=[
-            [{"status": "done", "task_count": 2}, {"status": "doing", "task_count": 1}],
-            [],
-        ]
-    )
+    tasks = [
+        {"uuid": f"task_{index}", "entity_type": "task", "name": "Task", "status": status}
+        for index, status in enumerate(["done", "done", "doing"])
+    ]
+    client = _RecordingClient(batch_results=[tasks, []])
     manager = EntityManager(client, group_id="org")  # type: ignore[arg-type]
 
-    progress = await manager._epic_progress_map({"epic_b", "epic_a"}, project_id="project_a")
+    progress = await manager.epic_progress(
+        ["epic_b", "epic_a"], readable=AsyncMock(side_effect=lambda rows: rows)
+    )
 
     assert set(progress) == {"epic_a", "epic_b"}
     assert progress["epic_a"]["total_tasks"] == 3
@@ -87,17 +88,12 @@ async def test_epic_progress_binds_one_equality_per_epic() -> None:
     statements = query.split("\n")
     assert len(statements) == 2
     for index, statement in enumerate(statements):
-        assert statement == (
-            "SELECT status, count() AS task_count FROM entity "
-            "WHERE group_id = $group_id AND entity_type = 'task' "
-            f"AND parent_task_id = $epic_{index} AND project_id = $project_id GROUP BY status;"
+        assert statement.endswith(
+            "FROM entity WHERE group_id = $group_id AND entity_type = 'task' "
+            f"AND parent_task_id = $epic_{index};"
         )
-    assert not re.search(r"parent_task_id IN|attributes\.|WITH INDEX", query)
-    assert (params["epic_0"], params["epic_1"], params["project_id"]) == (
-        "epic_a",
-        "epic_b",
-        "project_a",
-    )
+    assert not re.search(r"parent_task_id IN|WITH INDEX", query)
+    assert (params["epic_0"], params["epic_1"]) == ("epic_a", "epic_b")
     assert client.calls == []
 
 
@@ -106,7 +102,7 @@ async def test_epic_progress_without_epics_issues_no_query() -> None:
     manager = EntityManager(client, group_id="org")  # type: ignore[arg-type]
     manager._client.execute_query_batch = AsyncMock()  # type: ignore[method-assign]
 
-    assert await manager._epic_progress_map(set()) == {}
+    assert await manager.epic_progress([], readable=AsyncMock()) == {}
     manager._client.execute_query_batch.assert_not_awaited()  # type: ignore[union-attr]
 
 

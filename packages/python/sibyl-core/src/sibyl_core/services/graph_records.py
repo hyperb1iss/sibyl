@@ -271,6 +271,11 @@ def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
     normalized_row = {str(key): value for key, value in row.items()}
     attributes = _row_attributes(normalized_row)
     metadata = entity_metadata_from_surreal_row(normalized_row)
+    entity_type = _entity_type_from_row(normalized_row, attributes=attributes)
+    if entity_type is EntityType.EPIC:
+        # These covered every task. `epic_progress` counts for each reader.
+        metadata.pop("total_tasks", None)
+        metadata.pop("completed_tasks", None)
     entity_id = _entity_id_from_row(normalized_row)
     name = _first_text(normalized_row.get("name"), normalized_row.get("title"), entity_id)
     identity = metadata.get("reflection_identity")
@@ -289,7 +294,7 @@ def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
     ) or datetime.now(UTC)
     entity = Entity(
         id=entity_id,
-        entity_type=_entity_type_from_row(normalized_row, attributes=attributes),
+        entity_type=entity_type,
         name=name,
         description=_first_text(
             normalized_row.get("description"),

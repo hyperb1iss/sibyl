@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -25,7 +25,7 @@ READERS = [
 ]
 
 
-async def everything(rows: Mapping[str, Entity]) -> Mapping[str, Entity]:
+async def everything(rows: Sequence[Entity]) -> Sequence[Entity]:
     return rows
 
 
@@ -111,7 +111,7 @@ async def test_summary_only_asks_progress_for_the_epics_it_lists() -> None:
         metadata={"status": "active"},
     )
     manager.list_epics_for_project = AsyncMock(return_value=[epic])  # type: ignore[method-assign]
-    manager._epic_progress_map = AsyncMock(  # type: ignore[method-assign]
+    manager.epic_progress = AsyncMock(  # type: ignore[method-assign]
         return_value={"epic_one": {"total_tasks": 4, "completed_tasks": 1}}
     )
 
@@ -126,12 +126,11 @@ async def test_summary_only_asks_progress_for_the_epics_it_lists() -> None:
     manager.list_epics_for_project.assert_awaited_once_with(
         PROJECT_ID,
         limit=2,
-        enrich_progress=False,
         exclude_private_memory=False,
         private_memory_owner="ada",
         shared_audiences=[("team", "core")],
     )
-    manager._epic_progress_map.assert_awaited_once_with({"epic_one"}, project_id=PROJECT_ID)
+    manager.epic_progress.assert_awaited_once_with({"epic_one"}, readable=everything)
     assert summary["epics"] == [
         {
             "id": "epic_one",
@@ -154,9 +153,9 @@ async def test_summary_names_only_the_rows_its_reader_is_answered() -> None:
     manager = EntityManager(client, group_id=GROUP_ID)  # type: ignore[arg-type]
     asked: list[set[str]] = []
 
-    async def hers(rows: Mapping[str, Entity]) -> Mapping[str, Entity]:
-        asked.append(set(rows))
-        return {"hers": rows["hers"]}
+    async def hers(rows: Sequence[Entity]) -> Sequence[Entity]:
+        asked.append({row.id for row in rows})
+        return [row for row in rows if row.id == "hers"]
 
     summary = await manager.get_project_summary(PROJECT_ID, readable=hers)
 

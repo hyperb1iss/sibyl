@@ -19,6 +19,7 @@ from uuid import uuid4
 
 import pytest
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from sibyl.api.app import create_api_app
 from sibyl.api.routes import (
@@ -676,6 +677,75 @@ async def test_every_route_and_tool_is_asked_or_names_no_entry() -> None:
         name for name, _ in calls
     }
     assert {call_["action"] for _, call_ in calls if "action" in call_} == ANALYSIS_ACTIONS
+
+
+def counted(answer: Any, epic: str) -> set[int]:
+    """How many tasks an answer says that the epic has."""
+    parts = answer.values() if isinstance(answer, dict) else answer
+    found = set().union(*(counted(part, epic) for part in parts if isinstance(part, dict | list)))
+    if isinstance(answer, dict) and answer.get("id", answer.get("entity_id")) == epic:
+        fields = {**answer, **(answer.get("metadata") or {})}
+        found |= {fields["total_tasks"]} if "total_tasks" in fields else set()
+    return found
+
+
+@pytest.mark.parametrize("made_from", ["nothing", "Ada's private capture"])
+async def test_an_epic_has_as_many_tasks_as_its_reader_can_open(
+    read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, made_from: str
+) -> None:
+    """Its page, every list with it and its project's page count the same tasks."""
+    memory = await source(read, made_from)
+    read.captures = [memory] if memory else []
+    made = {"raw_memory_id": memory} if memory else {}
+    rows = await fill(read, EntityType.TASK, made, copies=False)
+    await read.graph.entity_manager.update(read.epic, {"project_id": read.shared})
+    await read.graph.entity_manager.write_bookkeeping(read.epic, {"total_tasks": len(rows)})
+    tools = MCPServer("test")
+    register_tools(tools)
+    lists = [{"mode": "list", "types": types} for types in (["epic"], ["epic", "project"])]
+    lists.append({**lists[0], "project": read.shared})
+    named, words = {"entity_id": read.epic}, {"query": "Marsupials", "limit": 50}
+    page = f"/entities/{read.epic}"
+
+    said: dict[str, dict[str, set[int]]] = defaultdict(dict)
+    for reader in ("ada", "grace"):
+        user = getattr(read, reader)
+        await act_over_mcp(read, monkeypatch, user)
+        text = await pages(read, user, rows)
+        opened = sum(word in text for word in rows.values())
+        assert opened < len(rows)
+        asked = [
+            *requests(read, "epic", rows),
+            *(("POST", "/search/explore", {"json": body}) for body in lists),
+            ("POST", "/search", {"json": words}),
+            ("POST", "/search/slice", {"json": named}),
+            ("GET", page, {"params": {"include_summary": False}}),
+            ("PATCH", page, {"json": {"name": "Marsupials"}}),
+        ]
+        used = [
+            *tool_calls(read, "epic", rows),
+            *(("explore", arguments) for arguments in lists),
+            ("search", {**words, "all_projects": True}),
+            ("fetch_slice", named),
+        ]
+        for method, path, request in asked:
+            answer = await call(read, method, path, user=user, **request)
+            if answer.status_code == 200 and (count := counted(answer.json(), read.epic)):
+                said[f"{method} {path} {request}"][reader] = count - {opened}
+        for tool, arguments in used:
+            try:
+                answer = (await tools.call_tool(tool, arguments)).structured_content
+            except ToolError:
+                continue
+            if count := counted(answer or {}, read.epic):
+                said[f"MCP {tool} {arguments}"][reader] = count - {opened}
+    assert {where.partition(" {")[0] for where in said} == {
+        "MCP explore",
+        "POST /search/explore",
+        f"GET {page}",
+        f"GET /entities/{read.shared}",
+    }
+    assert {where: wrong for where, wrong in said.items() if any(wrong.values())} == {}
 
 
 async def test_a_pack_has_what_its_reader_wrote_in_no_project(read: SimpleNamespace) -> None:

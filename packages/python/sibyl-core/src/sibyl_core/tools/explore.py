@@ -1,6 +1,7 @@
 """Explore tool for navigating the Sibyl knowledge graph."""
 
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
@@ -486,7 +487,6 @@ async def _explore_list(
             feature=feature,
             tags=tag_list,
             include_archived=include_archived,
-            enrich_epic_progress=entity_type == EntityType.EPIC,
         )
         if len(entities) >= fetch_limit:
             window_full = True
@@ -503,7 +503,7 @@ async def _explore_list(
     actual_total = len(filtered_entities)
     paginated_entities = filtered_entities[offset : offset + limit]
     has_more = offset + len(paginated_entities) < actual_total or window_full
-    results = _entity_summaries(paginated_entities)
+    results = await _entity_summaries(paginated_entities, runtime, group_id, reader)
 
     return ExploreResponse(
         mode="list",
@@ -561,7 +561,6 @@ async def _explore_list_window(
         feature=feature,
         tags=tag_list,
         include_archived=include_archived,
-        enrich_epic_progress=entity_type == EntityType.EPIC,
         # A summary carries name, description and metadata; the prose and
         # vectors were most of a 100-task page's bytes.
         include_content=False,
@@ -591,7 +590,7 @@ async def _explore_list_window(
     ]
 
     page = await rows_for_reader(group_id, candidates, reader, graph_client=runtime.client)
-    results = _entity_summaries(page)
+    results = await _entity_summaries(page, runtime, group_id, reader)
     return ExploreResponse(
         mode="list",
         entities=results,
@@ -606,14 +605,20 @@ async def _explore_list_window(
     )
 
 
-def _entity_summaries(entities: list[Entity]) -> list[EntitySummary]:
+async def _entity_summaries(
+    entities: list[Entity], runtime: Any, group_id: str, reader: GraphRowReader
+) -> list[EntitySummary]:
+    progress: dict[str, dict[str, Any]] = {}
+    if epics := {entity.id for entity in entities if entity.entity_type == EntityType.EPIC}:
+        readable = partial(rows_for_reader, group_id, reader=reader, graph_client=runtime.client)
+        progress = await runtime.entity_manager.epic_progress(epics, readable=readable)
     return [
         EntitySummary(
             id=entity.id,
             type=entity.entity_type.value,
             name=entity.name,
             description=entity.description[:200] if entity.description else "",
-            metadata=_build_entity_metadata(entity),
+            metadata={**_build_entity_metadata(entity), **progress.get(entity.id, {})},
             revision=getattr(entity, "revision", None),
         )
         for entity in entities
