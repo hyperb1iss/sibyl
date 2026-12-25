@@ -376,7 +376,8 @@ note it was saved from, and agents go on recalling that. To take such a memory o
 the action `delete` to [the corrections route](./rest-memory.md#correct-a-memory) with the
 `raw_memory_id` from the entity's `metadata`. The graph entry goes with it.
 
-Returns `204` with no body. Two query parameters make a delete safer:
+Returns `204` with no body. If the entity is saved again while the delete runs, the delete gets
+`409` `revision_conflict` and removes nothing. Two query parameters make a delete safer:
 
 | Parameter           | Description                                                                              |
 | ------------------- | ---------------------------------------------------------------------------------------- |

@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
+from sibyl.locks import entity_lock
 from sibyl.persistence.auth_common import project_not_found_detail
 from sibyl.persistence.surreal.auth_runtime._common import (
     _ENABLED_MEMORY_SPACE_SCOPES,
@@ -320,7 +321,12 @@ async def create_project_record(
     name: str,
     description: str | None = None,
 ) -> SurrealRecord:
-    async with _auth_client_scope() as client:
+    # A project is deleted under this lock, row first and record last. One that is
+    # saved again in between waits here, or it would lose its record to that delete.
+    async with (
+        entity_lock(str(organization_id), graph_project_id),
+        _auth_client_scope() as client,
+    ):
         repo = _SurrealRepository(client)
         existing = await repo.select_one(
             "SELECT * FROM projects "

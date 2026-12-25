@@ -952,6 +952,7 @@ async def delete_graph_data(group_id: str) -> None:
 
 
 async def delete_project_graph_data(group_id: str, project_id: str) -> None:
+    """Delete what is in a project. Its own row is gone, or a new one under the same name."""
     runtime = await _get_graph_runtime(group_id)
     driver = runtime.client
     from sibyl_core.backends.surreal.records import raise_on_error
@@ -960,8 +961,7 @@ async def delete_project_graph_data(group_id: str, project_id: str) -> None:
         BEGIN TRANSACTION;
         LET $project_entity_ids = (
             SELECT VALUE uuid FROM entity
-            WHERE group_id = $group_id
-              AND (project_id = $project_id OR uuid = $project_id)
+            WHERE group_id = $group_id AND project_id = $project_id
         );
         LET $project_episode_ids = (
             SELECT VALUE uuid FROM episode
@@ -974,8 +974,7 @@ async def delete_project_graph_data(group_id: str, project_id: str) -> None:
         WHERE group_id = $group_id
           AND (source_id IN $project_episode_ids OR target_id IN $project_entity_ids);
         DELETE FROM entity
-        WHERE group_id = $group_id
-          AND (project_id = $project_id OR uuid = $project_id);
+        WHERE group_id = $group_id AND project_id = $project_id;
         DELETE FROM episode
         WHERE group_id = $group_id AND project_id = $project_id;
         COMMIT TRANSACTION;

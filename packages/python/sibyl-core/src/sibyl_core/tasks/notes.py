@@ -80,8 +80,9 @@ async def write_task_note(
     )
     try:
         await relationship_manager.create(link)
-    except ValueError:
+    except Exception:
         # A link needs both its ends, and the task can go right after the write.
+        # Which error that is depends on the moment and on the engine.
         await entity_manager.get(task.id)
         raise
     return stored

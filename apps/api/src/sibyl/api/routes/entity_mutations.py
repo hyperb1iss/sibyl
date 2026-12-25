@@ -1175,6 +1175,10 @@ async def _deletable_notes(runtime: Any, existing: Any, *, ctx: AuthContext) -> 
     return notes
 
 
+def _passages_of(note: Any) -> list[str]:
+    return possible_passage_ids(note.id) if should_project_passages(note) else []
+
+
 async def _check_delete(
     runtime: Any, existing: Any, *, expected_revision: int | None, if_unshared: bool
 ) -> None:
@@ -1287,13 +1291,12 @@ async def delete_entity(
             # can have hundreds of notes, and few are long enough for passages.
             doomed = [entity_id, *possible_passage_ids(entity_id)]
             for note in notes:
-                doomed.append(note.id)
-                if should_project_passages(note):
-                    doomed.extend(possible_passage_ids(note.id))
+                doomed += [note.id, *_passages_of(note)]
             try:
+                # What was saved since this request read the entry isn't what it
+                # was asked to delete.
                 deleted = await runtime.entity_manager.delete_many(
-                    doomed,
-                    at_revision=None if at_revision is None else (entity_id, at_revision),
+                    doomed, at_revision=(entity_id, at_revision or existing.revision)
                 )
             except RevisionConflictError as exc:
                 raise revision_conflict(exc) from exc
@@ -1303,14 +1306,16 @@ async def delete_entity(
             # A note can join its task until the task is gone, and a passage its note
             # until the note is. Neither can from here on.
             late = await _deletable_notes(runtime, existing, ctx=ctx)
-            leftovers = [note.id for note in late] + [
-                passage_id
-                for note in [*notes, *late]
-                if should_project_passages(note)
-                for passage_id in possible_passage_ids(note.id)
-            ]
-            if leftovers:
-                await runtime.entity_manager.delete_many(leftovers)
+            if orphans := [passage_id for note in notes for passage_id in _passages_of(note)]:
+                await runtime.entity_manager.delete_many(orphans)
+            if late:
+                # Once the task is saved again, under the same ID, they are the notes on
+                # that one. No row is at revision 0, so this deletes while there is none.
+                with suppress(RevisionConflictError):
+                    await runtime.entity_manager.delete_many(
+                        [id_ for note in late for id_ in (note.id, *_passages_of(note))],
+                        at_revision=(entity_id, 0),
+                    )
 
             if existing.entity_type == EntityType.PROJECT:
                 await delete_project_record(

@@ -9,6 +9,7 @@ the ones of test_saves_reach_the_store.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -18,10 +19,13 @@ import pytest
 from sibyl.mcp_tools.memory import _add_mcp_entity
 from sibyl_core.embeddings.providers import configured_embedding_provider, entity_embedding_text
 from sibyl_core.services import graph_write_authority as authority
+from sibyl_core.services.graph import EntityManager
 from sibyl_core.services.usage import USAGE_STAMP_FIELDS
+from tests.harness.cases import each_case, every
 from tests.queue_workers import Workers
 from tests.test_routes_net import client_for
 from tests.test_saves_reach_the_store import (
+    _until_stored,
     call_mcp_as,
     decisions,
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -695,3 +699,80 @@ async def test_an_answer_says_since_when_an_entry_exists(world: Any, workers: Wo
     assert first["id"] == again["id"]
     assert first["created_at"] == again["created_at"] == kept["created_at"]
     assert again["updated_at"] > first["updated_at"]
+
+
+@each_case(
+    every(
+        surface=["mcp", "rest", "rest sync"],
+        kind=["decision", "task", "project"],
+        moment=["afterwards", "before it commits", "before it answers"],
+    ),
+    every(surface=["bulk"], kind=["decision"], moment=["before it commits", "before it answers"]),
+)
+async def test_an_entry_that_is_saved_again_outlives_the_delete_of_the_old_one(
+    world: Any,
+    workers: Workers,
+    monkeypatch: pytest.MonkeyPatch,
+    surface: str,
+    kind: str,
+    moment: str,
+) -> None:
+    """Also when the delete is still running, and has read the old one or taken it out."""
+    add = adder(surface, world, monkeypatch)
+    old = await add(kind, world.title, long_text("quasarwombat"))
+    await workers.rest()
+    delete_many = EntityManager.delete_many
+    again: list[asyncio.Task[str]] = []
+
+    async def save_again() -> None:
+        # A project is answered once a delete that is running is through.
+        again.append(asyncio.create_task(add(kind, world.title, long_text("nebulaferret"))))
+        await _until_stored(world, old, "nebulaferret")
+        await asyncio.wait(again, timeout=1)
+        if kind == "task":
+            await act(world, old, "notes", content="Said on the new task.")
+
+    async def meanwhile(self: EntityManager, ids: Any, **more: Any) -> set[str]:
+        if old not in ids:
+            return await delete_many(self, ids, **more)
+        patched.undo()
+        if moment == "before it commits":
+            await save_again()
+        deleted = await delete_many(self, ids, **more)
+        if moment == "before it answers":
+            await save_again()
+        return deleted
+
+    with monkeypatch.context() as patched:
+        patched.setattr(EntityManager, "delete_many", meanwhile)
+        async with client_for(world, world.ada if kind == "project" else world.grace) as client:
+            answer = await client.delete(f"/api/entities/{old}")
+    if moment == "afterwards":
+        await save_again()
+    new = await again[0]
+    await workers.rest()
+
+    refused = moment == "before it commits"
+    assert (answer.status_code, "It changed since" in answer.text) == (
+        409 if refused else 204,
+        refused,
+    )
+    assert new == old
+    stored = await answered_with(world, f"/api/entities/{new}")
+    assert "nebulaferret" in stored["content"]
+    assert not [text for text in await passages(world, new) if "quasarwombat" in text]
+    if kind == "task":
+        notes = (await answered_with(world, f"/api/tasks/{new}/notes"))["notes"]
+        assert [note["content"] for note in notes] == ["Said on the new task."]
+    if kind == "project":
+        inside = {"project_id": new}
+        assert (await answered(world, name=f"In {world.title}", content="One.", metadata=inside))[
+            "id"
+        ]
+
+
+async def answered_with(world: Any, path: str) -> dict[str, Any]:
+    async with client_for(world, world.ada) as client:
+        answer = await client.get(path)
+    assert answer.status_code == 200, answer.text
+    return answer.json()

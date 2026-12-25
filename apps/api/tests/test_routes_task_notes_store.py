@@ -32,6 +32,7 @@ from sibyl_core.projection import possible_passage_ids, project_entity_passages
 from sibyl_core.services import (
     document_search,
     graph_entity_store,
+    graph_relationships,
     graph_task_notes,
     graph_write_authority,
 )
@@ -345,6 +346,30 @@ async def test_a_note_for_a_task_deleted_meanwhile_is_refused(
 
     assert (answer.status_code, answer.json()) == (404, {"detail": f"Task not found: {doomed}"})
     assert (missing.status_code, missing.json()) == (answer.status_code, answer.json())
+
+
+async def test_a_note_whose_task_goes_before_the_link_is_refused(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link looks its ends up first, and the task can go between that and the write."""
+    before = await stored_ids(world)
+    task_id = await create_work_item(world, EntityType.TASK)
+    look_up = graph_relationships._record_id
+
+    async def then_deleted(client: Any, uuid: str) -> object | None:
+        record = await look_up(client, uuid)
+        if uuid == task_id:
+            async with client_for(world, world.grace) as deleting:
+                deleted = await deleting.delete(f"/api/entities/{task_id}")
+            assert deleted.status_code == 204, deleted.text
+        return record
+
+    monkeypatch.setattr(graph_relationships, "_record_id", then_deleted)
+    async with client_for(world, world.ada) as client:
+        answer = await client.post(f"/api/tasks/{task_id}/notes", json={"content": "Too late"})
+
+    assert answer.status_code == 404, answer.text
+    assert await stored_ids(world) == before
 
 
 async def test_the_add_note_action_finds_its_task_deleted(
