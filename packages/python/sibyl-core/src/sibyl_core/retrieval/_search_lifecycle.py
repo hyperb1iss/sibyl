@@ -25,10 +25,11 @@ from sibyl_core.services.graph_read_availability import (
     GraphReadMemo,
     available_graph_entities,
     available_graph_relationships,
+    standing_replacements,
 )
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.graph_runtime import GraphRuntime
-from sibyl_core.services.graph_visibility import ReaderByOneRule
+from sibyl_core.services.graph_visibility import GraphRowReader, ReaderByOneRule
 
 _SUPERSEDES_PREDICATE = "SUPERSEDES"
 # One `IN` clump per lookup: past it neither planner serves `target_id IN` from
@@ -45,8 +46,13 @@ async def _superseded_candidate_uuids(
     group_id: str,
     uuids: Sequence[str],
     memo: GraphReadMemo | None = None,
+    reader: GraphRowReader | None = None,
 ) -> tuple[set[str], int]:
     """Resolve every inbound supersession edge for the candidate set.
+
+    With a ``reader`` an edge counts only while its source stands in for the
+    candidate for them, as `standing_replacements` says. Without one, which is
+    for work nobody reads, every edge counts.
 
     Candidate ids are batched to keep the indexed ``IN`` lookup bounded. Edge
     rows are paged independently because one retired candidate can have many
@@ -63,9 +69,7 @@ async def _superseded_candidate_uuids(
 
     if not uuids:
         return set(), 0
-    if memo is None:
-        rows = await _supersession_edge_rows(client, group_id=group_id, uuids=uuids)
-        return _resolve_superseded(rows), len(rows)
+    memo = memo or GraphReadMemo(group_id)
     memo._check_org(group_id)
 
     async def load(missing: list[str]) -> dict[str, tuple[dict[str, object], ...]]:
@@ -78,7 +82,20 @@ async def _superseded_candidate_uuids(
 
     edges_by_target = await memo.once("supersession_edges", list(uuids), load, missing=())
     rows = [row for edges in edges_by_target.values() for row in edges]
-    return _resolve_superseded(rows), len(rows)
+    edge_count = len(rows)
+    sources = [source for row in rows if (source := _string_value(row.get("source_id")))]
+    if reader is not None and sources:
+
+        async def stand(missing: list[str]) -> dict[str, bool]:
+            manager = EntityManager(client, group_id=group_id)
+            rows = await manager.get_many(missing, include_embeddings=False)
+            return dict.fromkeys(
+                await standing_replacements(group_id, rows, reader, graph_client=client), True
+            )
+
+        stands = await memo.once("replacements", sources, stand, missing=False)
+        rows = [row for row in rows if stands.get(_string_value(row.get("source_id")) or "", True)]
+    return _resolve_superseded(rows), edge_count
 
 
 async def _supersession_edge_rows(
@@ -481,6 +498,7 @@ async def _apply_supersession_gate(
                 group_id=group_id,
                 uuids=node_uuids,
                 memo=memo,
+                reader=_plan_reader(plan, anywhere=True),
             )
         except Exception as exc:
             error_type = type(exc).__name__
@@ -549,10 +567,21 @@ def _merged_supersession_metadata(
     return {"supersession_gate": merged}
 
 
-def _plan_reader(plan: RetrievalPlan | None) -> ReaderByOneRule | None:
-    """Who a plan reads for. Its rule covers what was asked for as well."""
+def _plan_reader(plan: RetrievalPlan | None, *, anywhere: bool = False) -> ReaderByOneRule | None:
+    """Who a plan reads for. Its rule covers what was asked for as well.
+
+    With ``anywhere`` it covers only what they can open: an entry of the project
+    that was asked for can have been replaced by one in another.
+    """
     if plan is None:
         return None
+    if anywhere:
+        projects = plan.readable_projects
+        plan = replace(
+            plan,
+            project=None,
+            accessible_projects=plan.accessible_projects if projects is None else projects,
+        )
     return ReaderByOneRule(lambda row: _source_candidate_allowed(row, plan))
 
 

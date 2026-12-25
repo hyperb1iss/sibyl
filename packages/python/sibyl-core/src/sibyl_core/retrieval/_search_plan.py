@@ -106,6 +106,9 @@ class RetrievalPlan:
     accessible_teams: frozenset[str] = frozenset()
     accessible_delegations: frozenset[str] = frozenset()
     allowed_memory_scope_keys: frozenset[str] | None = None
+    # Every project the reader can open, when accessible_projects holds only
+    # those that were asked for.
+    readable_projects: frozenset[str] | None = None
     graph_expansion_depth: int = 1
     vector_min_score: float = 0.0
     filter_selectivity: float | None = None
@@ -169,6 +172,7 @@ def build_context_retrieval_plan(
     limit: int = 24,
     allowed_memory_scope_keys: Iterable[str] | None = None,
     knn_type_overfetch: int = 0,
+    readable_projects: Iterable[str] | None = None,
 ) -> RetrievalPlan:
     scopes: list[ScopeSpec] = []
     denied_scopes: list[MemoryPolicyDecision] = []
@@ -196,17 +200,22 @@ def build_context_retrieval_plan(
         if normalized_scope_keys is None
         or memory_scope_policy_key(MemoryScope.DELEGATED, key) in normalized_scope_keys
     )
+
     # accessible_projects gates project graph entities (tasks, epics) that carry
     # no memory_scope metadata. When an API key narrows memory grants, trim it to
     # the projects the key actually holds a project grant for, so a key without a
     # project grant cannot surface project context through an unscoped pack.
-    scoped_accessible_projects = normalized_accessible_projects
-    if normalized_scope_keys is not None and normalized_accessible_projects is not None:
-        scoped_accessible_projects = frozenset(
+    def granted(projects: Iterable[str] | None) -> frozenset[str] | None:
+        if projects is None:
+            return None
+        return frozenset(
             project_id
-            for project_id in normalized_accessible_projects
-            if memory_scope_policy_key(MemoryScope.PROJECT, project_id) in normalized_scope_keys
+            for project_id in map(str, projects)
+            if normalized_scope_keys is None
+            or memory_scope_policy_key(MemoryScope.PROJECT, project_id) in normalized_scope_keys
         )
+
+    scoped_accessible_projects = granted(normalized_accessible_projects)
 
     for decision, project_id, scoped_agent_id in _scope_decisions(
         principal_id=principal_id,
@@ -262,6 +271,7 @@ def build_context_retrieval_plan(
         accessible_teams=scoped_teams,
         accessible_delegations=scoped_delegations,
         allowed_memory_scope_keys=normalized_scope_keys,
+        readable_projects=granted(readable_projects),
         filter_selectivity=_project_filter_selectivity(project, scoped_accessible_projects),
     )
 

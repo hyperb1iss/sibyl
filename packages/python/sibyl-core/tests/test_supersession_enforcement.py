@@ -33,6 +33,7 @@ from sibyl_core.retrieval.search import (
 )
 from sibyl_core.services import memory_correction as memory_module
 from sibyl_core.services import memory_lifecycle as memory_lifecycle_module
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
 from sibyl_core.tools.context import compile_context
 from sibyl_core.tools.responses import SearchResponse, SearchResult
@@ -96,6 +97,16 @@ class _SupersessionGraphClient:
             if "SUPERSEDES" in excluded:
                 return []
             return [{"uuid": SUPERSEDED_ID, "relationship": "SUPERSEDES"}]
+        if any(SUCCESSOR_ID in value for value in params.values() if isinstance(value, list)):
+            return [
+                {
+                    "uuid": SUCCESSOR_ID,
+                    "group_id": "org-123",
+                    "name": "Deploy to Hetzner",
+                    "entity_type": "decision",
+                    "attributes": {"project_id": "project_123"},
+                }
+            ]
         if "FROM entity" in query:
             return [
                 {
@@ -1895,3 +1906,32 @@ async def test_a_transient_write_failure_is_retried_rather_than_escaping(
     assert len(attempts) == 2, "the first failure is retried rather than raised"
     assert attempts == [3, 3], "and the retry still carries the fence"
     assert outcome.restamped == 1
+
+
+def test_a_retired_row_is_still_closed_to_those_outside_its_project() -> None:
+    from sibyl_core.models.entities import Entity, EntityType
+
+    row = Entity(
+        id="entry",
+        entity_type=EntityType.DECISION,
+        name="Entry",
+        metadata={
+            "memory_scope": "team",
+            "scope_key": "team_a",
+            "project_id": "project_a",
+            "excluded_from_recall": True,
+        },
+    )
+    outside, inside = [
+        ReaderScope(
+            user_id="ada",
+            accessible_projects=frozenset(projects),
+            memory_grants=None,
+            accessible_teams=frozenset({"team_a"}),
+        )
+        for projects in ((), ("project_a",))
+    ]
+    assert outside.can_read(row)
+    assert not outside.could_open(row)
+    assert inside.could_open(row)
+    assert not inside.may_open(row)

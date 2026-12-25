@@ -802,7 +802,7 @@ class TestContextPackRoute:
         with (
             patch(
                 "sibyl.api.routes.context.list_accessible_project_graph_ids",
-                AsyncMock(return_value=["proj_1"]),
+                AsyncMock(return_value=["proj_1", "proj_2"]),
             ) as list_projects,
             patch(
                 "sibyl.api.routes.context.verify_entity_project_access",
@@ -822,7 +822,6 @@ class TestContextPackRoute:
                 ctx=ctx,
             )
 
-        list_projects.assert_not_awaited()
         verify_project.assert_awaited_once_with(
             None,
             ctx,
@@ -832,6 +831,9 @@ class TestContextPackRoute:
         )
         assert compile_context.await_args.kwargs["project"] == "proj_1"
         assert compile_context.await_args.kwargs["accessible_projects"] == {"proj_1"}
+        # An entry of this project can have been replaced by one in another.
+        list_projects.assert_awaited_once_with(ctx)
+        assert compile_context.await_args.kwargs["readable_projects"] == {"proj_1", "proj_2"}
         assert compile_context.await_args.kwargs["include_related"] is True
         assert compile_context.await_args.kwargs["related_limit"] == 5
 
@@ -865,6 +867,10 @@ class TestContextPackRoute:
         ctx = _ctx()
 
         with (
+            patch(
+                "sibyl.api.routes.context.list_accessible_project_graph_ids",
+                AsyncMock(return_value=["proj_1"]),
+            ),
             patch(
                 "sibyl.api.routes.context.verify_entity_project_access",
                 AsyncMock(),

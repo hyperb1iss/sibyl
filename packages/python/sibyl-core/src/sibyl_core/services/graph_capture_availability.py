@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Set
-from contextlib import AsyncExitStack
+from collections.abc import Iterable, Mapping, Set
+from contextlib import AsyncExitStack, suppress
 from dataclasses import replace
 from typing import Any
 
@@ -13,6 +13,7 @@ import structlog
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.memory_pipeline.lifecycle import (
     graph_metadata_recallable,
+    memory_lifecycle_state,
     raw_memory_lifecycle_recallable,
 )
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
@@ -23,6 +24,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     merge_source_correction,
 )
 from sibyl_core.models.entities import Entity
+from sibyl_core.models.reflection import MemoryLifecycleState
 from sibyl_core.services import content_client, content_models
 from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_read_validation import entity_evidence_values
@@ -265,6 +267,45 @@ async def available_capture_projection_rows[T](
         )
     )
     return available
+
+
+async def rows_not_taken_back(
+    organization_id: str, rows: Iterable[Any], reader: GraphRowReader
+) -> set[str]:
+    """The IDs of the retired rows that nobody took back, of those meant for this reader.
+
+    A row can be hidden, out of date or replaced and still have been right. One
+    that was marked wrong or deleted, or whose text was, is taken back.
+    """
+    behind: dict[str, set[str]] = {}
+    for row in rows:
+        with suppress(TypeError, ValueError):
+            if reader.could_open(row) and not _taken_back(row.metadata):
+                behind[str(row.id)] = _capture_ids(row.metadata)
+    standing: set[str] = set()
+    for batch in content_client.value_batches(
+        sorted(set().union(*behind.values())), batch_size=content_client.ID_LOOKUP_BATCH_SIZE
+    ):
+        async with content_client.surreal_content_client() as client:
+            records = await content_client.select_many(
+                client,
+                "SELECT * OMIT raw_content, embedding FROM raw_captures WHERE uuid IN $ids;",
+                ids=batch,
+            )
+        standing |= {
+            memory.id
+            for memory in map(content_models.raw_memory_from_record, records)
+            if memory.organization_id == organization_id
+            and memory.deleted_at is None
+            and reader.can_read(_capture_policy_row(memory))
+            and not _taken_back(memory.metadata, review_state=memory.review_state)
+        }
+    return {identifier for identifier, captures in behind.items() if captures <= standing}
+
+
+def _taken_back(metadata: Mapping[str, object], *, review_state: str = "pending") -> bool:
+    state = memory_lifecycle_state(metadata, review_state=review_state)
+    return state == MemoryLifecycleState.DELETED.value or bool(metadata.get("wrong_at"))
 
 
 def _dependent_rows(rows: Mapping[str, Any]) -> tuple[dict[str, Any], set[str]]:

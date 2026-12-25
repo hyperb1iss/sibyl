@@ -48,6 +48,9 @@ class _NamedReader:
     def can_read(self, row: Any) -> bool:
         return self._report(row, self._reader.can_read(row))
 
+    def could_open(self, row: Any) -> bool:
+        return self._report(row, self._reader.could_open(row))
+
     def _report(self, row: Any, decision: bool) -> bool:
         if not decision and not self._reported:
             self._reported = True
