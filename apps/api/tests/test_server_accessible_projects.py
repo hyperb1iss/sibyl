@@ -1530,6 +1530,8 @@ async def test_manage_mcp_project_analysis_uses_registered_read_grants(monkeypat
         organization_id=ctx.org_id,
         principal_id=ctx.user_id,
         accessible_projects={"project-a"},
+        accessible_teams=set(),
+        accessible_delegations=set(),
         allowed_memory_scope_keys=None,
     )
 

@@ -1824,7 +1824,7 @@ async def list_notes(
         task_id,
         entity_manager=runtime.entity_manager,
         group_id=group_id,
-        visible=policy.reader_filter(auth, projects),
+        reader=policy.reader_of(auth, projects),
         limit=limit,
     )
 

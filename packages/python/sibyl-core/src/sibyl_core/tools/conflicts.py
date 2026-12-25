@@ -15,12 +15,9 @@ from typing import TYPE_CHECKING, Literal
 
 import structlog
 
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
+from sibyl_core.services.graph_read_availability import rows_for_reader
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.tools.responses import ConflictWarning
 
 if TYPE_CHECKING:
@@ -91,31 +88,25 @@ async def find_similar_entities(
             limit=limit * 2,  # Fetch extra for filtering
         )
 
-        similar: list[tuple[str, str, str, float]] = []
-        for entity, score in results:
-            if score < min_score:
-                continue
-            # A conflict warning quotes the matched row's name and the first
-            # 200 characters of its body, so a duplicate check against a
-            # private memory would read it back to whoever triggered it.
-            if not memory_metadata_read_allowed(
-                getattr(entity, "metadata", None),
-                principal_id=principal_id,
-                row_author_id=getattr(entity, "created_by", None),
+        scores = {entity.id: score for entity, score in results if score >= min_score}
+        # A conflict warning quotes the matched row's name and the first 200
+        # characters of its body, so a duplicate check against a private
+        # memory would read it back to whoever triggered it.
+        readable = await rows_for_reader(
+            organization_id,
+            [entity for entity, _score in results if entity.id in scores],
+            ReaderScope(
+                user_id=principal_id,
                 accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                private_scope_granted=private_scope_granted_for(
-                    allowed_memory_scope_keys, principal_id=principal_id
-                ),
-                row_project_id=memory_row_project_id(
-                    getattr(entity, "metadata", None),
-                    entity_type=getattr(getattr(entity, "entity_type", None), "value", None),
-                    entity_id=getattr(entity, "id", None),
-                ),
-            ):
-                continue
+                memory_grants=allowed_memory_scope_keys,
+            ),
+            graph_client=runtime.client,
+        )
+
+        similar: list[tuple[str, str, str, float]] = []
+        for entity in readable:
             content_preview = (entity.content or entity.description or "")[:200]
-            similar.append((entity.id, entity.name, content_preview, score))
+            similar.append((entity.id, entity.name, content_preview, scores[entity.id]))
 
         # Sort by score and limit
         similar.sort(key=lambda x: x[3], reverse=True)

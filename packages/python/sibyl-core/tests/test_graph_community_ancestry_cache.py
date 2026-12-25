@@ -2,6 +2,7 @@
 
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services.graph_proof import GraphDigests, ProvenGraph
+from sibyl_core.services.graph_visibility import ReaderByOneRule
 
 
 def fingerprint(order: tuple[str, ...] = ("one", "two"), *, hidden: str = "", **moved: str) -> str:
@@ -22,7 +23,7 @@ def fingerprint(order: tuple[str, ...] = ("one", "two"), *, hidden: str = "", **
         entities=entities,
         relationships={"edge": edge},
     )
-    return graph.reader_view(lambda row: row.id != hidden).fingerprint
+    return graph.reader_view(ReaderByOneRule(lambda row: row.id != hidden)).fingerprint
 
 
 def test_view_fingerprint_ignores_order_but_tracks_content() -> None:

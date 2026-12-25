@@ -3,20 +3,32 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Coroutine, Hashable, Mapping, Sequence, Set
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Coroutine,
+    Hashable,
+    Iterable,
+    Mapping,
+    Sequence,
+    Set,
+)
 from typing import Any
 
 from pydantic import ValidationError
 
 from sibyl_core.models.entities import Entity, Relationship
-from sibyl_core.services.eval_publication_guards import available_graph_entity_rows
+from sibyl_core.services.eval_publication_guards import (
+    available_graph_entity_rows,
+    unavailable_publication_ids,
+)
+from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
 from sibyl_core.services.graph_read_validation import GraphReadValidation, entity_row_evidence
 from sibyl_core.services.graph_runtime import GraphRuntime, get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.services.source_observations import SourceUnavailableError
 
 _READ_BATCH_SIZE = 512
-
-type SourceVisible = Callable[[Any], bool]
 
 
 class GraphReadMemo:
@@ -47,8 +59,8 @@ class GraphReadMemo:
             raise SourceUnavailableError()
 
     @staticmethod
-    def reader_scope(source_visible: SourceVisible | None) -> str:
-        return "unscoped" if source_visible is None else "scoped"
+    def reader_scope(reader: GraphRowReader | None) -> str:
+        return "unscoped" if reader is None else "scoped"
 
     async def once[K: Hashable, V](
         self,
@@ -95,14 +107,12 @@ class GraphReadMemo:
         self,
         organization_id: str,
         rows: Mapping[str, Mapping[str, object] | None],
-        *,
-        load: Callable[..., Awaitable[set[str]]],
     ) -> set[str]:
         """The protected-ledger verdict per row id, each id proven once."""
         self._check_org(organization_id)
 
         async def load_missing(missing: list[str]) -> dict[str, bool]:
-            unavailable = await load(
+            unavailable = await unavailable_publication_ids(
                 organization_id, {identifier: rows[identifier] for identifier in missing}
             )
             return dict.fromkeys(unavailable, True)
@@ -110,29 +120,50 @@ class GraphReadMemo:
         verdicts = await self.once("publication", list(rows), load_missing, missing=False)
         return {identifier for identifier, unavailable in verdicts.items() if unavailable}
 
-    async def available_capture_projection_rows[T](
+    async def current_rows[T](
         self,
         organization_id: str,
         rows: Mapping[str, T],
         *,
-        load: Callable[..., Awaitable[Mapping[str, T]]],
         graph_client: Any,
-        source_visible: SourceVisible | None,
+        reader: GraphRowReader | None,
+    ) -> dict[str, T]:
+        """The rows that this reader could open, by id. See `rows_for_reader`."""
+        available, unavailable = await asyncio.gather(
+            self._available_rows(organization_id, rows, graph_client=graph_client, reader=reader),
+            self.unavailable_publication_ids(
+                organization_id,
+                {identifier: getattr(row, "metadata", None) for identifier, row in rows.items()},
+            ),
+        )
+        return {
+            identifier: row
+            for identifier, row in available.items()
+            if identifier not in unavailable
+        }
+
+    async def _available_rows[T](
+        self,
+        organization_id: str,
+        rows: Mapping[str, T],
+        *,
+        graph_client: Any,
+        reader: GraphRowReader | None,
     ) -> dict[str, T]:
         """The capture-ancestry verdict per row id, each id proven once."""
         self._check_org(organization_id)
 
         async def load_missing(missing: list[str]) -> dict[str, bool]:
-            available = await load(
+            available = await available_capture_projection_rows(
                 organization_id,
                 {identifier: rows[identifier] for identifier in missing},
                 graph_client=graph_client,
-                source_visible=source_visible,
+                reader=reader,
             )
             return dict.fromkeys(available, True)
 
         verdicts = await self.once(
-            f"capture_rows:{self.reader_scope(source_visible)}",
+            f"capture_rows:{self.reader_scope(reader)}",
             list(rows),
             load_missing,
             missing=False,
@@ -140,6 +171,37 @@ class GraphReadMemo:
         return {
             identifier: rows[identifier] for identifier, available in verdicts.items() if available
         }
+
+
+async def rows_for_reader[T](
+    organization_id: str,
+    rows: Iterable[T],
+    reader: GraphRowReader | None,
+    *,
+    graph_client: Any = None,
+    memo: GraphReadMemo | None = None,
+) -> list[T]:
+    """The rows that this reader could open, in the order given.
+
+    Every answer that takes text, a title, an id or a count from stored rows
+    asks this about them, so that none of them says more than the entry's own
+    page. A row counts when it is current, its project and its audience are
+    open to the reader, and so is everything that it was made from. Without a
+    reader the audience isn't asked about, which is for work nobody reads.
+
+    A memo keeps the verdicts of one request, so whoever asks again about the
+    same rows is answered without another query.
+    """
+    # What the row says itself is asked first, because it takes no query.
+    by_id = {
+        str(getattr(row, "id", "")): row for row in rows if reader is None or reader.may_open(row)
+    }
+    if not by_id:
+        return []
+    current = await (memo or GraphReadMemo(organization_id)).current_rows(
+        organization_id, by_id, graph_client=graph_client, reader=reader
+    )
+    return [row for identifier, row in by_id.items() if identifier in current]
 
 
 async def _each_batch[T, R](
@@ -162,14 +224,14 @@ async def available_graph_entities(
     *,
     runtime: GraphRuntime | None = None,
     read: GraphReadValidation | None = None,
-    source_visible: SourceVisible | None = None,
+    reader: GraphRowReader | None = None,
     memo: GraphReadMemo | None = None,
     include_embeddings: bool = True,
 ) -> dict[str, Entity]:
     """Refresh actual rows and reject missing, retired, or unavailable ancestry.
 
     A supplied runtime must be the existing GraphRuntime for this organization.
-    Callers retain their principal/project scope filters and render these current
+    A reader gets only the rows that they could open. Callers render these current
     rows, rather than cached values with the same IDs. Each standalone call owns
     a fresh validation phase unless its caller supplies one. A memo settles each
     id once for the request that owns it, and cannot share an explicit phase.
@@ -188,13 +250,13 @@ async def available_graph_entities(
         memo._check_org(organization_id)
         rows_kind = "rows" if include_embeddings else "rows_without_vectors"
         verdicts = await memo.once(
-            f"entity:{memo.reader_scope(source_visible)}:{rows_kind}",
+            f"entity:{memo.reader_scope(reader)}:{rows_kind}",
             ids,
             lambda missing: _load_available_graph_entities(
                 organization_id,
                 missing,
                 runtime=runtime,
-                source_visible=source_visible,
+                reader=reader,
                 include_embeddings=include_embeddings,
             ),
             missing=None,
@@ -205,7 +267,7 @@ async def available_graph_entities(
         ids,
         runtime=runtime,
         read=read,
-        source_visible=source_visible,
+        reader=reader,
         include_embeddings=include_embeddings,
     )
 
@@ -216,7 +278,7 @@ async def _load_available_graph_entities(
     *,
     runtime: GraphRuntime | None,
     read: GraphReadValidation | None = None,
-    source_visible: SourceVisible | None,
+    reader: GraphRowReader | None,
     include_embeddings: bool = True,
 ) -> dict[str, Entity]:
     graph = runtime or await get_surreal_graph_runtime(organization_id, ensure_schema=False)
@@ -241,7 +303,7 @@ async def _load_available_graph_entities(
         current,
         graph_client=graph.client,
         read=validation,
-        source_visible=source_visible,
+        reader=reader,
     )
 
 
@@ -251,7 +313,7 @@ async def available_graph_relationships(
     *,
     runtime: GraphRuntime | None = None,
     read: GraphReadValidation | None = None,
-    source_visible: SourceVisible | None = None,
+    reader: GraphRowReader | None = None,
     memo: GraphReadMemo | None = None,
     proven_endpoints: Mapping[str, Entity] | None = None,
 ) -> dict[str, Relationship]:
@@ -259,8 +321,8 @@ async def available_graph_relationships(
 
     The first validation phase is private. The final phase can share its source
     proof with a caller that records the complete response read footprint.
-    ``source_visible`` narrows the endpoints an edge may stand on to the rows
-    this reader can see, which is the check an edge reader applies afterwards
+    ``reader`` narrows the endpoints an edge may stand on to the rows
+    this reader can open, which is the check an edge reader applies afterwards
     in any case; proving it here lets a memo settle each endpoint once.
     ``proven_endpoints`` hands over the rows the caller already proved in the same
     phase; an edge then stands only on those, and its endpoints are compared
@@ -278,13 +340,13 @@ async def available_graph_relationships(
             raise ValueError("a read memo cannot share an explicit validation phase")
         memo._check_org(organization_id)
         verdicts = await memo.once(
-            f"relationship:{memo.reader_scope(source_visible)}",
+            f"relationship:{memo.reader_scope(reader)}",
             ids,
             lambda missing: _load_available_graph_relationships(
                 organization_id,
                 missing,
                 runtime=runtime,
-                source_visible=source_visible,
+                reader=reader,
                 memo=memo,
             ),
             missing=None,
@@ -295,7 +357,7 @@ async def available_graph_relationships(
         ids,
         runtime=runtime,
         read=read,
-        source_visible=source_visible,
+        reader=reader,
         proven_endpoints=proven_endpoints,
     )
 
@@ -306,7 +368,7 @@ async def _load_available_graph_relationships(
     *,
     runtime: GraphRuntime | None,
     read: GraphReadValidation | None = None,
-    source_visible: SourceVisible | None,
+    reader: GraphRowReader | None,
     memo: GraphReadMemo | None = None,
     proven_endpoints: Mapping[str, Entity] | None = None,
 ) -> dict[str, Relationship]:
@@ -365,7 +427,7 @@ async def _load_available_graph_relationships(
                 sorted(all_endpoints),
                 runtime=graph,
                 read=None if memo is not None else read,
-                source_visible=source_visible,
+                reader=reader,
                 memo=memo,
                 include_embeddings=False,
             )

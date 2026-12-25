@@ -31,7 +31,7 @@ from sibyl_core.models.entities import Entity
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
 from sibyl_core.services.graph_records import entities_from_rows
-from sibyl_core.services.graph_visibility import graph_row_only_reader
+from sibyl_core.services.graph_visibility import ReaderByOneRule, graph_row_only_reader
 
 if TYPE_CHECKING:
     from sibyl_core.services.graph_client import SurrealGraphClient
@@ -160,7 +160,7 @@ async def _opened(
     for rule, admitting in by_rule.items():
         opened |= (
             await available_capture_projection_rows(
-                group_id, admitting, graph_client=client, source_visible=rule, strict=True
+                group_id, admitting, graph_client=client, reader=ReaderByOneRule(rule), strict=True
             )
         ).keys()
     return opened

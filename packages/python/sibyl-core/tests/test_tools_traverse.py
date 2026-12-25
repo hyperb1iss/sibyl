@@ -311,7 +311,7 @@ async def traversal_proof_store(monkeypatch):
             await store.relationship_manager.create_direct_bulk([edge for _, edge in pairs])
             return fake
 
-        async def entity_rows(organization_id, rows, *, graph_client, read, source_visible):
+        async def entity_rows(organization_id, rows, *, graph_client, read, reader):
             store = await initialize()
             await store.entity_manager.create_direct_bulk(list(rows.values()))
             stored = await store.entity_manager.get_many(list(rows))
@@ -320,7 +320,7 @@ async def traversal_proof_store(monkeypatch):
                 {row.id: row for row in stored},
                 graph_client=store.client,
                 read=read,
-                source_visible=source_visible,
+                reader=reader,
             )
             return {identifier: rows[identifier] for identifier in valid}
 

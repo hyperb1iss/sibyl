@@ -6,11 +6,6 @@ from typing import Any
 
 import structlog
 
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.tasks import (
     SimilarTaskInfo,
@@ -19,6 +14,8 @@ from sibyl_core.models.tasks import (
     TaskKnowledgeSuggestion,
     TaskStatus,
 )
+from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_visibility import GraphRowReader
 
 log = structlog.get_logger()
 
@@ -120,9 +117,7 @@ class TaskManager:
         technologies: list[str],
         limit: int = 5,
         *,
-        principal_id: str | None = None,
-        accessible_projects: set[str] | None = None,
-        allowed_memory_scope_keys: set[str] | None = None,
+        reader: GraphRowReader,
     ) -> TaskKnowledgeSuggestion:
         """Suggest relevant knowledge for a new task.
 
@@ -159,37 +154,41 @@ class TaskManager:
             ),
         )
 
-        def _visible(results: list[tuple[Any, float]]) -> list[tuple[str, float]]:
-            # Suggestions name knowledge rows by id, which is enough to
-            # enumerate private memories to whoever asks for a hint.
-            return [
-                (entity.id, score)
-                for entity, score in results
-                if memory_metadata_read_allowed(
-                    getattr(entity, "metadata", None),
-                    principal_id=principal_id,
-                    row_author_id=getattr(entity, "created_by", None),
-                    accessible_projects=accessible_projects,
-                    allowed_memory_scope_keys=allowed_memory_scope_keys,
-                    private_scope_granted=private_scope_granted_for(
-                        allowed_memory_scope_keys, principal_id=principal_id
-                    ),
-                    row_project_id=memory_row_project_id(
-                        getattr(entity, "metadata", None),
-                        entity_type=getattr(getattr(entity, "entity_type", None), "value", None),
-                        entity_id=getattr(entity, "id", None),
-                    ),
-                )
-            ]
+        # Suggestions name knowledge rows by id, which is enough to enumerate
+        # private memories to whoever asks for a hint.
+        found = [patterns, rules, templates, procedures, episodes, error_patterns]
+        readable = {
+            entity.id
+            for entity, _score in await self.readable(
+                [hit for hits in found for hit in hits], reader
+            )
+        }
+        visible = [
+            [(entity.id, score) for entity, score in hits if entity.id in readable]
+            for hits in found
+        ]
 
         return TaskKnowledgeSuggestion(
-            patterns=_visible(patterns),
-            rules=_visible(rules),
-            templates=_visible(templates),
-            procedures=_visible(procedures),
-            past_learnings=_visible(episodes),
-            error_patterns=_visible(error_patterns),
+            patterns=visible[0],
+            rules=visible[1],
+            templates=visible[2],
+            procedures=visible[3],
+            past_learnings=visible[4],
+            error_patterns=visible[5],
         )
+
+    async def readable(
+        self, results: list[tuple[Any, float]], reader: GraphRowReader
+    ) -> list[tuple[Any, float]]:
+        """The search results that this reader could open."""
+        rows = await rows_for_reader(
+            self._entity_manager._group_id,
+            [entity for entity, _score in results],
+            reader,
+            graph_client=self._entity_manager._client,
+        )
+        readable = {entity.id for entity in rows}
+        return [(entity, score) for entity, score in results if entity.id in readable]
 
     async def find_similar_tasks(
         self,
@@ -197,9 +196,7 @@ class TaskManager:
         status_filter: list[TaskStatus] | None = None,
         limit: int = 10,
         *,
-        principal_id: str | None = None,
-        accessible_projects: set[str] | None = None,
-        allowed_memory_scope_keys: set[str] | None = None,
+        reader: GraphRowReader,
     ) -> list[tuple[Task, float]]:
         """Find tasks similar to the given task.
 
@@ -224,26 +221,10 @@ class TaskManager:
 
         # Filter and convert to Task objects
         results = []
-        for entity, score in similar:
-            # This search spans the organization rather than the seed task's
-            # project, so each candidate answers to the caller before its
-            # title reaches an estimate.
-            if not memory_metadata_read_allowed(
-                getattr(entity, "metadata", None),
-                principal_id=principal_id,
-                row_author_id=getattr(entity, "created_by", None),
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                private_scope_granted=private_scope_granted_for(
-                    allowed_memory_scope_keys, principal_id=principal_id
-                ),
-                row_project_id=memory_row_project_id(
-                    getattr(entity, "metadata", None),
-                    entity_type=getattr(getattr(entity, "entity_type", None), "value", None),
-                    entity_id=getattr(entity, "id", None),
-                ),
-            ):
-                continue
+        # This search spans the organization rather than the seed task's
+        # project, so each candidate answers to the caller before its title
+        # reaches an estimate.
+        for entity, score in await self.readable(similar, reader):
             # Skip self
             if entity.id == task.id:
                 continue
@@ -267,9 +248,7 @@ class TaskManager:
         self,
         task: Task,
         *,
-        principal_id: str | None = None,
-        accessible_projects: set[str] | None = None,
-        allowed_memory_scope_keys: set[str] | None = None,
+        reader: GraphRowReader,
     ) -> TaskEstimate:
         """Estimate task effort based on similar completed tasks.
 
@@ -286,9 +265,7 @@ class TaskManager:
             task,
             status_filter=[TaskStatus.DONE],
             limit=20,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
 
         if not similar:

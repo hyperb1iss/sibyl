@@ -9,7 +9,7 @@ import structlog
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.tasks import MAX_TITLE_LENGTH as MAX_TITLE_LENGTH
-from sibyl_core.services.graph_visibility import graph_row_scope_allowed
+from sibyl_core.services.graph_visibility import GraphRowReader, ReaderByOneRule, ReaderScope
 
 log = structlog.get_logger()
 
@@ -28,7 +28,37 @@ AUTO_LINK_ENTITY_TYPES = (
 MAX_CONTENT_LENGTH = 50000
 
 
-def memory_scope_guard(
+class _NamedReader:
+    """A reader whose missing name is reported the first time it costs a row.
+
+    Asking for nobody denies every scoped row, so a caller that forgot to
+    thread its principal gets an empty result that is indistinguishable from
+    having found nothing. An operator browsing anonymously opts out through
+    enforce_memory_scope instead.
+    """
+
+    def __init__(self, reader: ReaderScope, surface: str) -> None:
+        self._reader = reader
+        self._surface = surface
+        self._reported = reader.user_id is not None
+
+    def may_open(self, row: Any) -> bool:
+        return self._report(row, self._reader.may_open(row))
+
+    def can_read(self, row: Any) -> bool:
+        return self._report(row, self._reader.can_read(row))
+
+    def _report(self, row: Any, decision: bool) -> bool:
+        if not decision and not self._reported:
+            self._reported = True
+            log.warning(
+                f"{self._surface}_scope_filtered_without_principal",
+                entity_id=getattr(row, "id", None),
+            )
+        return decision
+
+
+def row_reader(
     *,
     principal_id: str | None,
     accessible_projects: set[str] | None,
@@ -37,42 +67,25 @@ def memory_scope_guard(
     accessible_delegations: set[str] | None = None,
     enforce_memory_scope: bool = True,
     surface: str = "explore",
-) -> ScopeGuard:
-    """Build the per-entity scope check graph navigation shares with search.
-
-    Project membership alone does not authorize a private memory, so browsing
-    and traversal answer to the same rule the retrieval candidate filter uses.
-    """
+) -> GraphRowReader:
+    """Who a graph navigation answers, by the rule that it shares with search."""
     if not enforce_memory_scope:
-        return lambda _entity: True
-
-    # Enforcing against no reader denies every scoped row, so a caller that
-    # forgot to thread its principal gets an empty result that is
-    # indistinguishable from having found nothing. Say so the first time it
-    # actually costs a row; an operator browsing anonymously opts out through
-    # enforce_memory_scope instead.
-    unauthenticated = principal_id is None
-    reported = False
-
-    def allowed(entity: Any) -> bool:
-        nonlocal reported
-        decision = graph_row_scope_allowed(
-            entity,
-            principal_id=principal_id,
+        return ReaderByOneRule(lambda _row: True)
+    return _NamedReader(
+        ReaderScope(
+            user_id=principal_id,
             accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            memory_grants=allowed_memory_scope_keys,
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,
-        )
-        if not decision and unauthenticated and not reported:
-            reported = True
-            log.warning(
-                f"{surface}_scope_filtered_without_principal",
-                entity_id=getattr(entity, "id", None),
-            )
-        return decision
+        ),
+        surface,
+    )
 
-    return allowed
+
+def memory_scope_guard(**reader: Any) -> ScopeGuard:
+    """Whether a row's audience has this reader in it, for a check on a write."""
+    return row_reader(**reader).can_read
 
 
 def _get_field(entity: Any, field: str, default: Any = None) -> Any:
@@ -100,7 +113,8 @@ def _project_id_for_policy(entity: Any) -> str | None:
         return str(entity_id) if entity_id is not None else None
 
     project_id = getattr(entity, "project_id", None) or metadata.get("project_id")
-    return str(project_id) if project_id is not None else None
+    # Empty text names no project, as everywhere in the read rule.
+    return str(project_id) if project_id not in (None, "") else None
 
 
 def _build_entity_metadata(entity: Any) -> dict[str, Any]:

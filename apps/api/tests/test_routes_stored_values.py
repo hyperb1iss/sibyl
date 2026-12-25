@@ -77,7 +77,14 @@ async def act_over_mcp(app: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, us
         authority = await mcp_context._resolve_principal_authority(
             user_id=user, org_id=app.id, scopes=None
         )
-        return mcp_context.McpContext(org_id=app.id, user_id=user, authority=authority)
+        return mcp_context.McpContext(
+            org_id=app.id,
+            user_id=user,
+            org_role=authority.org_role.value,
+            accessible_teams=authority.accessible_teams,
+            accessible_delegations=authority.accessible_delegations,
+            authority=authority,
+        )
 
     monkeypatch.setattr(mcp_context, "require_context", caller)
 

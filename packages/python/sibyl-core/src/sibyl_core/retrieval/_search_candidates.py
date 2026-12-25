@@ -402,7 +402,7 @@ def _candidate_project_id(candidate: RetrievalCandidate) -> str | None:
     """
     if candidate.type == EntityType.PROJECT.value:
         return candidate.id or None
-    return candidate.project_id
+    return candidate.project_id or None
 
 
 def _candidate_scope_allowed(candidate: RetrievalCandidate, plan: RetrievalPlan) -> bool:

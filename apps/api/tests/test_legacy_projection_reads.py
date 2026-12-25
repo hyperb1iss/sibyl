@@ -367,18 +367,15 @@ async def test_mcp_explore_preserves_private_parent_audience(legacy_store, reade
 
 @pytest.mark.parametrize("reader", ["owner", "outsider"])
 async def test_graph_connection_counts_preserve_private_parent_audience(legacy_store, reader):
-    from functools import partial
-
-    from sibyl_core.services.graph_visibility import graph_row_read_allowed
+    from sibyl_core.services.graph_visibility import ReaderScope
 
     store = legacy_store
     counts = await GraphQueryAdapter(store.runtime, str(store.org.id)).get_connection_counts(
         ["ordinary-org-resource"],
-        entity_visible=partial(
-            graph_row_read_allowed,
-            principal_id=str(getattr(store, reader).user.id),
+        reader=ReaderScope(
+            user_id=str(getattr(store, reader).user.id),
             accessible_projects={"project-a"},
-            allowed_memory_scope_keys=None,
+            memory_grants=None,
         ),
     )
     assert counts == {"ordinary-org-resource": 1 if reader == "owner" else 0}

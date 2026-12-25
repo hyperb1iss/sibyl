@@ -9,7 +9,7 @@ from sibyl_core.models.entities import Entity, EntityType, Relationship, Relatio
 from sibyl_core.retrieval._search_lifecycle import _apply_supersession_gate
 from sibyl_core.retrieval._search_plan import RetrievalSignal, build_context_retrieval_plan
 from sibyl_core.retrieval.candidates import CandidateKind, RetrievalCandidate
-from sibyl_core.tools.helpers import memory_scope_guard
+from sibyl_core.tools.helpers import row_reader
 from tests.test_graph_passage_derivations import published_passages
 from tests.test_synthesis_source_observations import content_store as content_store
 from tests.test_synthesis_source_observations import (
@@ -69,7 +69,7 @@ async def related(runtime, seed, monkeypatch, principal="user_a"):
         filters={},
         mode="related",
         group_id=runtime.client.group_id,
-        scope_guard=memory_scope_guard(
+        reader=row_reader(
             principal_id=principal, accessible_projects=None, allowed_memory_scope_keys=None
         ),
     )

@@ -231,7 +231,7 @@ class TestRagRelatedEntitiesWire:
                 AsyncMock(return_value=SimpleNamespace(entity_manager=entity_manager)),
             ),
             patch(
-                "sibyl.api.routes.rag.list_accessible_project_graph_ids",
+                "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
                 AsyncMock(return_value=set()),
             ),
             patch("sibyl.api.routes.rag.get_content_read_session") as session,
@@ -424,6 +424,12 @@ class TestInaccessibleProjectWire:
         )
         adapter = SimpleNamespace(get_connection_counts=AsyncMock(return_value={}))
 
+        def rows_open_to(_org, _ids, *, reader, **_options):
+            return {entity.id: entity for entity in [victim, mine] if reader.may_open(entity)}
+
+        def view_open_to(_org, _ids, _edges, *, reader, **_options):
+            return rows_open_to(_org, _ids, reader=reader), {}
+
         with (
             patch(
                 "sibyl.api.routes.graph.get_entity_graph_runtime",
@@ -431,18 +437,18 @@ class TestInaccessibleProjectWire:
             ),
             patch(
                 "sibyl.api.routes.graph.available_graph_entities",
-                AsyncMock(return_value={entity.id: entity for entity in [victim, mine]}),
+                AsyncMock(side_effect=rows_open_to),
             ),
             patch(
                 "sibyl.api.routes.graph.available_graph_view",
-                AsyncMock(return_value=({entity.id: entity for entity in [victim, mine]}, {})),
+                AsyncMock(side_effect=view_open_to),
             ),
             patch(
                 "sibyl.api.routes.graph.get_graph_query_adapter",
                 AsyncMock(return_value=adapter),
             ),
             patch(
-                "sibyl.api.routes.graph.list_accessible_project_graph_ids",
+                "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
                 AsyncMock(return_value=accessible),
             ),
             _wire(graph_routes.router, OUTSIDER_ID) as client,

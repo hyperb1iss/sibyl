@@ -10,7 +10,6 @@ import pytest
 from fastapi import HTTPException
 
 from sibyl.api.routes import entities, epics
-from sibyl.api.routes.entity_policy import entity_visible_to_reader
 from sibyl.api.routes.entity_reads import (
     get_entity,
     should_fallback_to_document_entity,
@@ -31,6 +30,7 @@ from sibyl_core.models.entities import (
     RelationshipType,
 )
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.storage import EntityBundle
 from tests.harness.auth import stub_auth_context
 from tests.test_public_membership_adapters import (
@@ -51,6 +51,10 @@ class _AsyncContext:
 
 def _ctx() -> AuthContext:
     return stub_auth_context()
+
+
+def _reader(user_id: str) -> ReaderScope:
+    return ReaderScope(user_id=user_id, accessible_projects=set(), memory_grants=None)
 
 
 @pytest.mark.parametrize(
@@ -188,12 +192,7 @@ def test_entity_visibility_matches_the_search_rule_on_every_scope(
     reader = "reader-1"
     entity = SimpleNamespace(metadata=metadata)
 
-    route_allows = entity_visible_to_reader(
-        entity,
-        reader_user_id=reader,
-        accessible_projects=set(),
-        allowed_memory_scope_keys=None,
-    )
+    route_allows = _reader(reader).may_open(entity)
     search_allows = memory_metadata_read_allowed(
         metadata,
         principal_id=reader,
@@ -252,10 +251,8 @@ def test_related_summaries_hide_a_private_neighbour_but_keep_your_own() -> None:
 
     summaries = summarize_related_entities(
         "task-1",
-        related_entities=neighbours,
+        related_entities=[row for row in neighbours if _reader(reader).may_open(row)],
         relationships=relationships,
-        accessible_projects=set(),
-        reader_user_id=reader,
     )
 
     assert [summary.id for summary in summaries or []] == ["decision_mine", "episode_mine"]
@@ -268,18 +265,8 @@ def test_entity_visibility_treats_scope_key_as_a_private_owner_channel() -> None
     owned = SimpleNamespace(metadata={"memory_scope": "private", "scope_key": reader})
     other = SimpleNamespace(metadata={"memory_scope": "private", "scope_key": "someone-else"})
 
-    assert (
-        entity_visible_to_reader(
-            owned, reader_user_id=reader, accessible_projects=set(), allowed_memory_scope_keys=None
-        )
-        is True
-    )
-    assert (
-        entity_visible_to_reader(
-            other, reader_user_id=reader, accessible_projects=set(), allowed_memory_scope_keys=None
-        )
-        is False
-    )
+    assert _reader(reader).may_open(owned) is True
+    assert _reader(reader).may_open(other) is False
 
 
 @pytest.mark.asyncio
@@ -856,33 +843,15 @@ async def test_entity_detail_refuses_retired_memory_on_every_read_branch(
     assert exc.value.status_code == 404
 
 
-def test_related_summary_and_entity_policy_hide_corrected_projection() -> None:
+def test_a_corrected_projection_is_open_to_nobody() -> None:
     entity = Entity(
         id="retired-note",
         entity_type=EntityType.NOTE,
         name="Withdrawn fact",
+        created_by="reader-1",
         metadata={"correction_blockers": {"raw-1": {"revision": 2, "blocking": True}}},
     )
-    assert not entity_visible_to_reader(
-        entity, reader_user_id="reader-1", accessible_projects=set(), allowed_memory_scope_keys=None
-    )
-    relationship = Relationship(
-        id="retired-link",
-        source_id="parent",
-        target_id=entity.id,
-        relationship_type=RelationshipType.RELATED_TO,
-    )
-    assert (
-        summarize_related_entities(
-            "parent",
-            related_entities=[entity],
-            relationships=[relationship],
-            reader_user_id="reader-1",
-            accessible_projects=set(),
-            allowed_memory_scope_keys=None,
-        )
-        is None
-    )
+    assert not _reader("reader-1").may_open(entity)
 
 
 def test_archived_task_stays_readable_when_memory_correction_is_restored() -> None:
@@ -896,9 +865,7 @@ def test_archived_task_stays_readable_when_memory_correction_is_restored() -> No
             "correction_blockers": {"raw-1": {"revision": 3, "blocking": False}},
         },
     )
-    assert entity_visible_to_reader(
-        entity, reader_user_id="reader-1", accessible_projects=set(), allowed_memory_scope_keys=None
-    )
+    assert _reader("reader-1").may_open(entity)
 
 
 @pytest.mark.asyncio

@@ -3,7 +3,6 @@
 import asyncio
 import types
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -32,7 +31,6 @@ from sibyl_core.auth.memory_policy import (
     MemoryScope,
     authorize_memory_correction,
     authorize_memory_read,
-    memory_metadata_read_allowed,
     private_scope_granted_for,
     stated_project_id,
 )
@@ -43,8 +41,8 @@ from sibyl_core.models.relations import (
     SUPPRESSING_RELATIONSHIP_TYPES,
     parse_relation_declarations,
 )
-from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
-from sibyl_core.services.graph_visibility import graph_row_scope_allowed
+from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory import declared_suppression_allowed
 
 log = structlog.get_logger()
@@ -199,85 +197,16 @@ def entity_read_project_id(entity: Any) -> str | None:
     return _entity_project_id(entity)
 
 
-def entity_visible_to_projects(entity: Any, accessible_projects: set[str]) -> bool:
-    project_id = entity_read_project_id(entity)
-    return project_id is None or project_id in accessible_projects
-
-
-def entity_visible_to_reader(
-    entity: Any,
-    *,
-    reader_user_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-) -> bool:
-    if not graph_metadata_recallable(getattr(entity, "metadata", None)):
-        return False
-    # Reading a row here and finding it through search are the same question,
-    # so they answer to one implementation. A local copy handled only project
-    # and private and served every other scope to the whole organization.
-    return memory_metadata_read_allowed(
-        getattr(entity, "metadata", None),
-        principal_id=reader_user_id,
-        row_author_id=getattr(entity, "created_by", None),
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-        private_scope_granted=private_scope_granted_for(
-            allowed_memory_scope_keys, principal_id=reader_user_id
-        ),
-        row_project_id=entity_read_project_id(entity),
-    )
-
-
-def related_entity_visible(
-    entity: Any,
-    *,
-    reader_user_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-) -> bool:
-    """Both constraints a neighbour has to clear before its name is returned.
-
-    Project membership and memory scope are orthogonal: a work item is
-    addressed by its project and carries no scope, while a private memory
-    carries a scope and no project. Checking either one alone lets the other
-    kind through, and a neighbour summary carries the entity's name.
-    """
-    return entity_visible_to_projects(entity, accessible_projects) and entity_visible_to_reader(
-        entity,
-        reader_user_id=reader_user_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-    )
-
-
-def private_row_narrowing(
-    *, reader_user_id: str | None, allowed_memory_scope_keys: set[str] | None
-) -> dict[str, Any]:
+def private_row_narrowing(reader: ReaderScope) -> dict[str, Any]:
     """Which private rows a listing statement can leave out for this reader."""
-    if reader_user_id is not None and private_scope_granted_for(
-        allowed_memory_scope_keys, principal_id=reader_user_id
+    if reader.user_id is not None and private_scope_granted_for(
+        reader.memory_grants, principal_id=reader.user_id
     ):
-        return {"private_memory_owner": reader_user_id}
+        return {"private_memory_owner": reader.user_id}
     return {"exclude_private_memory": True}
 
 
-def reader_row_narrowing(
-    *,
-    reader_user_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-) -> dict[str, Any]:
+def reader_row_narrowing(reader: ReaderScope) -> dict[str, Any]:
     """Which rows a listing statement can leave out for this reader.
 
     The shared audiences come from the read rule itself, asked about a row that
@@ -285,27 +214,20 @@ def reader_row_narrowing(
     the rule would have let through.
     """
     memberships = {
-        MemoryScope.PROJECT: accessible_projects,
-        MemoryScope.TEAM: accessible_teams,
-        MemoryScope.DELEGATED: accessible_delegations,
+        MemoryScope.PROJECT: reader.accessible_projects,
+        MemoryScope.TEAM: reader.accessible_teams,
+        MemoryScope.DELEGATED: reader.accessible_delegations,
     }
     return {
-        **private_row_narrowing(
-            reader_user_id=reader_user_id, allowed_memory_scope_keys=allowed_memory_scope_keys
-        ),
+        **private_row_narrowing(reader),
         "shared_audiences": [
             (scope.value, scope_key)
             for scope, scope_keys in memberships.items()
             for scope_key in sorted(scope_keys or ())
-            if entity_visible_to_reader(
+            if reader.can_read(
                 types.SimpleNamespace(
                     metadata={"memory_scope": scope.value, "scope_key": scope_key}
-                ),
-                reader_user_id=reader_user_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
+                )
             )
         ],
     }
@@ -355,50 +277,24 @@ async def resolve_entity_list_project_filter(
     return effective_project_ids, sorted(accessible_projects), True
 
 
-@dataclass(frozen=True, slots=True)
-class ReaderScope:
-    """One snapshot of what a caller may read, taken before anything is written.
-
-    Resolving membership per entry let a mid-request change make sibling order
-    matter, and re-resolving after persistence meant an auth-store failure
-    could raise with rows already in the graph.
-    """
-
-    user_id: str | None
-    accessible_projects: set[str]
-    memory_grants: set[str] | None
-    accessible_teams: frozenset[str] = frozenset()
-    accessible_delegations: frozenset[str] = frozenset()
-
-    @classmethod
-    def of(cls, ctx: AuthContext, accessible_projects: set[str]) -> "ReaderScope":
-        return cls(
-            user_id=reader_user_id(ctx),
-            accessible_projects=accessible_projects,
-            memory_grants=reader_memory_grants(ctx),
-            accessible_teams=frozenset(ctx.accessible_teams),
-            accessible_delegations=frozenset(ctx.accessible_delegations),
-        )
-
-    def can_read(self, entity: Any) -> bool:
-        """Whether the caller is among a row's readers, retired rows included."""
-        return graph_row_scope_allowed(
-            entity,
-            principal_id=self.user_id,
-            accessible_projects=self.accessible_projects,
-            allowed_memory_scope_keys=self.memory_grants,
-            accessible_teams=set(self.accessible_teams),
-            accessible_delegations=set(self.accessible_delegations),
-        )
+def reader_of(ctx: AuthContext, accessible_projects: set[str]) -> ReaderScope:
+    """The caller as a reader of graph rows, with the projects that are open to them."""
+    return ReaderScope(
+        user_id=reader_user_id(ctx),
+        accessible_projects=accessible_projects,
+        memory_grants=reader_memory_grants(ctx),
+        accessible_teams=frozenset(ctx.accessible_teams),
+        accessible_delegations=frozenset(ctx.accessible_delegations),
+    )
 
 
 async def reader_scope(ctx: AuthContext) -> ReaderScope:
-    return ReaderScope.of(ctx, await accessible_project_ids_for_read(ctx))
+    return reader_of(ctx, await accessible_project_ids_for_read(ctx))
 
 
 def reader_filter(ctx: AuthContext, accessible_projects: set[str]) -> Callable[[Any], bool]:
     """The read rule for graph rows, bound to one caller."""
-    scope = ReaderScope.of(ctx, accessible_projects)
+    scope = reader_of(ctx, accessible_projects)
     return lambda entity: (
         graph_metadata_recallable(getattr(entity, "metadata", None)) and scope.can_read(entity)
     )
@@ -412,7 +308,7 @@ def work_item_visible(ctx: AuthContext, entity: Any) -> bool:
     has to look missing to everyone else, an administrator included.
     """
     project_id = entity_read_project_id(entity)
-    return ReaderScope.of(ctx, {project_id} if project_id else set()).can_read(entity)
+    return reader_of(ctx, {project_id} if project_id else set()).can_read(entity)
 
 
 async def verify_epic(
@@ -429,14 +325,7 @@ async def verify_epic(
         epic = await entity_manager.get(epic_id)
     except (EntityNotFoundError, KeyError) as exc:
         raise missing from exc
-    if epic is None or not related_entity_visible(
-        epic,
-        reader_user_id=reader_user_id(ctx),
-        accessible_projects=await accessible_project_ids_for_read(ctx),
-        allowed_memory_scope_keys=reader_memory_grants(ctx),
-        accessible_teams=set(ctx.accessible_teams),
-        accessible_delegations=set(ctx.accessible_delegations),
-    ):
+    if epic is None or not (await reader_scope(ctx)).may_open(epic):
         raise missing
     if refusal := epic_refusal(epic, epic_id, project_id):
         raise HTTPException(status_code=400, detail=refusal)
@@ -451,12 +340,8 @@ async def require_entity_scope_visible(
     accessible_projects = await accessible_project_ids_for_read(ctx)
     if project_id is not None:
         accessible_projects.add(project_id)
-    visible = reader_filter(ctx, accessible_projects)
-    if not visible(entity):
-        raise HTTPException(status_code=404, detail="Entity not found")
-    if entity.id not in await available_capture_projection_rows(
-        str(ctx.organization_id), {entity.id: entity}, source_visible=visible
-    ):
+    reader = reader_of(ctx, accessible_projects)
+    if not await rows_for_reader(str(ctx.organization_id), [entity], reader):
         raise HTTPException(status_code=404, detail="Entity not found")
     return accessible_projects
 
@@ -630,11 +515,7 @@ def entity_matches_list_filters(
     project_ids: list[str] | None,
     real_project_ids: list[str],
     has_unassigned: bool,
-    reader_user_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
+    reader: ReaderScope,
     language: str | None,
     category: str | None,
     search: str | None,
@@ -650,14 +531,7 @@ def entity_matches_list_filters(
     ):
         return False
 
-    if not entity_visible_to_reader(
-        entity,
-        reader_user_id=reader_user_id,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-        accessible_projects=accessible_projects,
-    ):
+    if not reader.may_open(entity):
         return False
 
     if language:

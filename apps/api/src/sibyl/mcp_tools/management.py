@@ -36,7 +36,8 @@ from sibyl_core.auth import ProjectRole
 from sibyl_core.auth.memory_policy import MemoryPolicyDecision
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
-from sibyl_core.services.graph_visibility import graph_row_only_reader
+from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_visibility import ReaderScope, graph_row_only_reader
 from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.surreal_content import (
     MemoryScope,
@@ -76,13 +77,12 @@ def _target_not_found(entity_id: str) -> ToolRefusedError:
 
 
 async def _readable_target(ctx: mcp_context.McpContext, entity_id: str) -> Any:
-    """The row a manage action names, once the caller is known to be able to read it.
+    """The row a manage action names, once the caller is known to be able to open it.
 
     The rule is the one every read tool applies, and it runs before any write
     check, whose refusal would tell the caller about a row it cannot see.
     """
     from sibyl_core.services.graph import get_surreal_graph_runtime
-    from sibyl_core.tools.helpers import memory_scope_guard
 
     runtime = await get_surreal_graph_runtime(ctx.org_id)
     try:
@@ -90,15 +90,14 @@ async def _readable_target(ctx: mcp_context.McpContext, entity_id: str) -> Any:
     except (EntityNotFoundError, KeyError):
         entity = None
     grants = ctx.api_key_memory_scope_keys
-    readable = memory_scope_guard(
-        principal_id=ctx.user_id,
+    reader = ReaderScope(
+        user_id=ctx.user_id,
         accessible_projects=await mcp_context.get_accessible_projects(ctx),
+        memory_grants=set(grants) if grants is not None else None,
         accessible_teams=set(ctx.accessible_teams),
         accessible_delegations=set(ctx.accessible_delegations),
-        allowed_memory_scope_keys=set(grants) if grants is not None else None,
-        surface="manage",
     )
-    if entity is None or not readable(entity):
+    if entity is None or not await rows_for_reader(ctx.org_id, [entity], reader):
         raise _target_not_found(entity_id)
     return entity
 
@@ -734,6 +733,8 @@ async def _manage_mcp_action(
             organization_id=ctx.org_id,
             principal_id=ctx.user_id,
             accessible_projects=accessible_projects,
+            accessible_teams=set(ctx.accessible_teams),
+            accessible_delegations=set(ctx.accessible_delegations),
             allowed_memory_scope_keys=(
                 set(ctx.api_key_memory_scope_keys)
                 if ctx.api_key_memory_scope_keys is not None

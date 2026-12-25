@@ -39,8 +39,8 @@ class RelationshipReaderScope:
         user_id: str | None,
         accessible_projects: Iterable[str] | None,
         memory_grants: Iterable[str] | None,
-        accessible_teams: Iterable[str],
-        accessible_delegations: Iterable[str],
+        accessible_teams: Iterable[str] | None,
+        accessible_delegations: Iterable[str] | None,
     ) -> RelationshipReaderScope:
         return cls(
             user_id=user_id,
@@ -50,8 +50,8 @@ class RelationshipReaderScope:
                 if memory_grants is not None
                 else None
             ),
-            accessible_teams=frozenset(accessible_teams),
-            accessible_delegations=frozenset(accessible_delegations),
+            accessible_teams=frozenset(accessible_teams or ()),
+            accessible_delegations=frozenset(accessible_delegations or ()),
         )
 
 

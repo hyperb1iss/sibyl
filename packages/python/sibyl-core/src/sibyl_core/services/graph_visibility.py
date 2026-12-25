@@ -1,6 +1,11 @@
 """Shared scope and lifecycle predicate for public graph rows."""
 
+from collections.abc import Callable, Set
+from dataclasses import dataclass
+from typing import Any, Protocol
+
 from sibyl_core.auth.memory_policy import (
+    UNREADABLE_PROJECT_ID,
     memory_metadata_read_allowed,
     memory_row_names_audience,
     memory_row_only_reader,
@@ -37,10 +42,10 @@ def graph_row_scope_allowed(
     row: Entity | Relationship,
     *,
     principal_id: str | None,
-    accessible_projects: set[str] | None,
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
+    accessible_projects: Set[str] | None,
+    allowed_memory_scope_keys: Set[str] | None,
+    accessible_teams: Set[str] | None = None,
+    accessible_delegations: Set[str] | None = None,
 ) -> bool:
     """Whether this reader is in a graph row's audience.
 
@@ -73,20 +78,95 @@ def graph_row_read_allowed(
     entity: Entity | Relationship,
     *,
     principal_id: str | None,
-    accessible_projects: set[str] | None,
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
+    accessible_projects: Set[str] | None,
+    allowed_memory_scope_keys: Set[str] | None,
+    accessible_teams: Set[str] | None = None,
+    accessible_delegations: Set[str] | None = None,
 ) -> bool:
-    # A visualization node carries the entity's label and metadata bag, so a
-    # private memory reaches the picture as a readable title unless the same
-    # scope rule that governs search is applied here too. Work items are
-    # deliberately unstamped, so their project is the channel that gates them.
-    return graph_metadata_recallable(getattr(entity, "metadata", None)) and graph_row_scope_allowed(
-        entity,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+    """Whether this reader could open a row, as far as the row itself says.
+
+    Its project has to be open to them whatever its audience is, as on its own
+    page: a team's memory in a project is for those of the team who are in the
+    project too. Nobody is in a project that isn't text, so there the audience
+    alone decides, and it closes a row that names no other one.
+    """
+    project_id = _row_project_id(entity)
+    return (
+        (project_id in (None, UNREADABLE_PROJECT_ID) or project_id in (accessible_projects or ()))
+        and graph_metadata_recallable(getattr(entity, "metadata", None))
+        and graph_row_scope_allowed(
+            entity,
+            principal_id=principal_id,
+            accessible_projects=accessible_projects,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            accessible_teams=accessible_teams,
+            accessible_delegations=accessible_delegations,
+        )
     )
+
+
+class GraphRowReader(Protocol):
+    """Who an answer is for, as the check on its rows asks about them."""
+
+    def may_open(self, row: Any) -> bool:
+        """Whether they could open the row, as far as the row itself says."""
+        ...
+
+    def can_read(self, row: Any) -> bool:
+        """Whether they are among a row's readers.
+
+        A row is made from others, and this is all that is asked about those.
+        An entry that was moved to another project still stands on a memory in
+        the old one, which nobody has to be able to open there.
+        """
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ReaderScope:
+    """One snapshot of what a caller may read, taken before anything is written.
+
+    Resolving membership per entry let a mid-request change make sibling order
+    matter, and re-resolving after persistence meant an auth-store failure
+    could raise with rows already in the graph.
+    """
+
+    user_id: str | None
+    accessible_projects: Set[str] | None
+    memory_grants: Set[str] | None
+    accessible_teams: Set[str] | None = None
+    accessible_delegations: Set[str] | None = None
+
+    def may_open(self, row: Any) -> bool:
+        return graph_row_read_allowed(
+            row,
+            principal_id=self.user_id,
+            accessible_projects=self.accessible_projects,
+            allowed_memory_scope_keys=self.memory_grants,
+            accessible_teams=self.accessible_teams,
+            accessible_delegations=self.accessible_delegations,
+        )
+
+    def can_read(self, row: Any) -> bool:
+        """Whether the caller is among a row's readers, retired rows included."""
+        return graph_row_scope_allowed(
+            row,
+            principal_id=self.user_id,
+            accessible_projects=self.accessible_projects,
+            allowed_memory_scope_keys=self.memory_grants,
+            accessible_teams=self.accessible_teams,
+            accessible_delegations=self.accessible_delegations,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ReaderByOneRule:
+    """A reader whose one rule decides about a row and about what it was made from."""
+
+    rule: Callable[[Any], bool]
+
+    def may_open(self, row: Any) -> bool:
+        return self.rule(row)
+
+    def can_read(self, row: Any) -> bool:
+        return self.rule(row)

@@ -61,6 +61,7 @@ async def main():
         SurrealGraphClient,
         prepare_graph_schema,
     )
+    from sibyl_core.services.graph_visibility import ReaderByOneRule, ReaderScope
     import sibyl_core.retrieval._search_database as retrieval_database
     import sibyl_core.services.memory_reflection as memory_module
     import sibyl_core.services.graph_runtime as core_graph_runtime
@@ -263,8 +264,9 @@ async def main():
             runtime.client,
             group_id,
             project_id=project_id,
-            principal_id=principal_id,
-            accessible_projects={project_id},
+            reader=ReaderScope(
+                user_id=principal_id, accessible_projects={project_id}, memory_grants=None
+            ),
         )
         assert sorted(suggested_order.unordered_tasks) == sorted([task_a.id, task_b.id])
         assert suggested_order.warnings
@@ -304,11 +306,11 @@ async def main():
 
         graph_adapter = await graph_runtime_module.get_graph_query_adapter(group_id)
         connection_counts = await graph_adapter.get_connection_counts(
-            [task_a.id, task_b.id], entity_visible=lambda _entity: True
+            [task_a.id, task_b.id], reader=ReaderByOneRule(lambda _row: True)
         )
         assert connection_counts[task_a.id] >= 1
         hidden_counts = await graph_adapter.get_connection_counts(
-            [task_a.id, task_b.id], entity_visible=lambda _entity: False
+            [task_a.id, task_b.id], reader=ReaderByOneRule(lambda _row: False)
         )
         assert hidden_counts == {task_a.id: 0, task_b.id: 0}
 

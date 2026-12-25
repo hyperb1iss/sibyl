@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import datetime
-from functools import partial
 from typing import Any
 
 import structlog
@@ -13,8 +11,8 @@ from sibyl_core.auth.memory_policy import memory_row_names_audience
 from sibyl_core.models.entities import Entity, Relationship, RelationshipType
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.tasks import AuthorType, Note, Task
-from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
-from sibyl_core.services.graph_visibility import graph_row_read_allowed
+from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_visibility import GraphRowReader, ReaderScope
 
 log = structlog.get_logger()
 
@@ -94,20 +92,17 @@ async def readable_task_notes(
     *,
     entity_manager: Any,
     group_id: str,
-    visible: Callable[[Any], bool],
+    reader: GraphRowReader,
     limit: int,
 ) -> list[Entity]:
-    """The newest notes on a task among those its reader may see.
+    """The newest notes on a task among those its reader could open.
 
     A note says itself who may read it, which can be fewer people than may read
     the task. ``limit`` counts only what the reader may see, so a hidden note
     neither shows nor takes another's place.
     """
-    notes = [note for note in await entity_manager.get_notes_for_task(task_id) if visible(note)]
-    current = await available_capture_projection_rows(
-        group_id, {note.id: note for note in notes}, source_visible=visible
-    )
-    return [note for note in notes if note.id in current][: max(limit, 1)]
+    notes = await entity_manager.get_notes_for_task(task_id)
+    return (await rows_for_reader(group_id, notes, reader))[: max(limit, 1)]
 
 
 async def shared_task_note_contents(task: Task, *, entity_manager: Any, group_id: str) -> list[str]:
@@ -120,18 +115,17 @@ async def shared_task_note_contents(task: Task, *, entity_manager: Any, group_id
     """
     audience = task_note_audience(task)
     private = audience.get("memory_scope") == MemoryScope.PRIVATE
-    visible = partial(
-        graph_row_read_allowed,
-        principal_id=audience.get("principal_id") if private else _ANY_PROJECT_READER,
+    reader = ReaderScope(
+        user_id=audience.get("principal_id") if private else _ANY_PROJECT_READER,
         accessible_projects={task.project_id} if task.project_id else set(),
-        allowed_memory_scope_keys=None,
+        memory_grants=None,
     )
     try:
         notes = await readable_task_notes(
             task.id,
             entity_manager=entity_manager,
             group_id=group_id,
-            visible=visible,
+            reader=reader,
             limit=_SHARED_NOTE_LIMIT,
         )
     except Exception as exc:

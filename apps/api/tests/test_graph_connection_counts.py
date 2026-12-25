@@ -8,6 +8,7 @@ import pytest
 
 from sibyl.persistence import graph_runtime
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.services.graph_visibility import ReaderByOneRule
 
 pytestmark = pytest.mark.asyncio
 
@@ -49,7 +50,7 @@ async def test_connection_counts_seek_each_endpoint_column_in_batches(monkeypatc
     async def current_edges(org, edge_ids, *, runtime):
         return {uuid: stored[uuid] for uuid in edge_ids}
 
-    async def current_entities(org, entity_ids, *, runtime, source_visible=None, **_):
+    async def current_entities(org, entity_ids, *, runtime, reader=None, **_):
         return {
             identifier: Entity(id=identifier, name=identifier, entity_type=EntityType.TOPIC)
             for identifier in entity_ids
@@ -62,7 +63,7 @@ async def test_connection_counts_seek_each_endpoint_column_in_batches(monkeypatc
         "sibyl_core.services.graph_read_availability.available_graph_entities", current_entities
     )
 
-    counts = await adapter.get_connection_counts(ids, entity_visible=lambda row: True)
+    counts = await adapter.get_connection_counts(ids, reader=ReaderByOneRule(lambda row: True))
 
     assert counts == dict.fromkeys(ids, 2)
     assert all(" OR " not in query for query, _ in client.statements)

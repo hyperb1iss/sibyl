@@ -40,7 +40,7 @@ from sibyl_core.retrieval.operational_sources import PASSAGE_WINDOW_UNITS
 from sibyl_core.services.eval_publication_guards import available_graph_entity_rows
 from sibyl_core.services.graph_read_availability import available_graph_relationships
 from sibyl_core.services.graph_read_validation import GraphReadValidation
-from sibyl_core.tools.helpers import ScopeGuard, memory_scope_guard
+from sibyl_core.tools.helpers import row_reader
 from sibyl_core.tools.responses import (
     ExpandNeighborsResponse,
     FetchSliceResponse,
@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from sibyl_core.models.entities import Entity
+    from sibyl_core.services.graph_visibility import GraphRowReader
 
 log = structlog.get_logger()
 
@@ -248,7 +249,7 @@ async def expand_neighbors(
             filters=filters,
         )
 
-    scope_guard = memory_scope_guard(
+    reader = row_reader(
         principal_id=principal_id,
         accessible_projects=accessible_projects,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
@@ -266,11 +267,9 @@ async def expand_neighbors(
         {seed.id: seed for seed in seeds},
         graph_client=runtime.client,
         read=read,
-        source_visible=scope_guard,
+        reader=reader,
     )
-    seeds = list(current.values())
-    authorized_seeds = [seed for seed in seeds if _seed_visible(seed, scope_guard)]
-    origins = [seed.id for seed in authorized_seeds]
+    origins = list(current)
     # A seed the reader may not see and a seed that does not exist are reported
     # the same way on purpose: telling them apart confirms the existence of a row
     # the reader has no right to know about.
@@ -299,7 +298,7 @@ async def expand_neighbors(
             entities,
             graph_client=runtime.client,
             read=GraphReadValidation(organization_id),
-            source_visible=scope_guard,
+            reader=reader,
         )
         admitted = []
         for row in rows:
@@ -314,7 +313,7 @@ async def expand_neighbors(
 
     def row_allowed(row: Mapping[str, object]) -> bool:
         entity = parsed.get(id(row)) or entity_from_surreal_row(row)
-        if not scope_guard(entity):
+        if not reader.may_open(entity):
             return False
         parsed[id(row)] = entity
         return True
@@ -371,10 +370,6 @@ async def expand_neighbors(
         truncated=truncated,
         filters=filters,
     )
-
-
-def _seed_visible(seed: Any, scope_guard: ScopeGuard) -> bool:
-    return seed is not None and scope_guard(seed)
 
 
 def _neighbor_from_row(
@@ -472,7 +467,7 @@ async def fetch_slice(
     window = _clamp(window, 1, MAX_SLICE_WINDOW)
     content_max_chars = _clamp(content_max_chars, 0, MAX_TRAVERSAL_CONTENT_MAX_CHARS)
 
-    scope_guard = memory_scope_guard(
+    reader = row_reader(
         principal_id=principal_id,
         accessible_projects=accessible_projects,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
@@ -484,7 +479,7 @@ async def fetch_slice(
 
     runtime = await get_graph_runtime(organization_id)
     read = GraphReadValidation(organization_id)
-    requested = await _load_authorized(runtime, entity_id, scope_guard, organization_id, read)
+    requested = await _load_authorized(runtime, entity_id, reader, organization_id, read)
     if requested is None:
         # Same answer for absent and unauthorized, for the same reason the
         # expansion verb conflates them.
@@ -496,7 +491,7 @@ async def fetch_slice(
         anchor_index = _int_metadata(requested.metadata, "passage_index")
         parent_id = str(requested.metadata.get("parent_entity_id") or "")
         resolved_parent = (
-            await _load_authorized(runtime, parent_id, scope_guard, organization_id, read)
+            await _load_authorized(runtime, parent_id, reader, organization_id, read)
             if parent_id
             else None
         )
@@ -518,7 +513,7 @@ async def fetch_slice(
     spans = await _authorized_spans(
         runtime,
         parent_id=parent.id,
-        scope_guard=scope_guard,
+        reader=reader,
         organization_id=organization_id,
         read=read,
     )
@@ -531,21 +526,17 @@ async def fetch_slice(
         {row.id: row for row in refreshed},
         graph_client=runtime.client,
         read=GraphReadValidation(organization_id),
-        source_visible=scope_guard,
+        reader=reader,
     )
     if parent.id not in current or requested.id not in current:
         raise KeyError(entity_id)
     parent = current[parent.id]
     requested = current[requested.id]
-    if not scope_guard(parent) or not scope_guard(requested):
-        raise KeyError(entity_id)
     if requested.entity_type.value == PASSAGE_ENTITY_TYPE:
         if requested.metadata.get("parent_entity_id") != parent.id:
             raise KeyError(entity_id)
         anchor_index = _int_metadata(requested.metadata, "passage_index")
-    spans = [
-        current[span.id] for span in spans if span.id in current and scope_guard(current[span.id])
-    ]
+    spans = [current[span.id] for span in spans if span.id in current]
     if not spans:
         return _unsliced_response(
             parent,
@@ -634,7 +625,7 @@ async def fetch_slice(
 async def _load_authorized(
     runtime: Any,
     entity_id: str,
-    scope_guard: ScopeGuard,
+    reader: GraphRowReader,
     organization_id: str,
     read: GraphReadValidation,
 ) -> Entity | None:
@@ -644,14 +635,14 @@ async def _load_authorized(
         entity = await runtime.entity_manager.get(entity_id)
     except Exception:
         return None
-    if entity is None or not scope_guard(entity):
+    if entity is None:
         return None
     current = await available_graph_entity_rows(
         organization_id,
         {entity.id: entity},
         graph_client=runtime.client,
         read=read,
-        source_visible=scope_guard,
+        reader=reader,
     )
     return current.get(entity_id)
 
@@ -660,7 +651,7 @@ async def _authorized_spans(
     runtime: Any,
     *,
     parent_id: str,
-    scope_guard: ScopeGuard,
+    reader: GraphRowReader,
     organization_id: str,
     read: GraphReadValidation,
 ) -> list[Entity]:
@@ -699,11 +690,11 @@ async def _authorized_spans(
         {span.id: span for span in spans},
         graph_client=runtime.client,
         read=read,
-        source_visible=scope_guard,
+        reader=reader,
     )
-    authorized = [span for span in current.values() if scope_guard(span)]
-    authorized.sort(key=lambda span: _int_metadata(span.metadata, "passage_index") or 0)
-    return authorized
+    return sorted(
+        current.values(), key=lambda span: _int_metadata(span.metadata, "passage_index") or 0
+    )
 
 
 def _window_start(spans: Sequence[Entity], *, anchor_index: int | None, window: int) -> int | None:

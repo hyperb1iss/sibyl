@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Coroutine
 from contextlib import suppress
-from functools import partial
 from typing import Any
 
 import structlog
@@ -11,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.routes.activity_rollup import members_from_rows
+from sibyl.api.routes.entity_policy import reader_scope
 from sibyl.api.routes.graph_map import etag_matches, map_body, map_etag
 from sibyl.api.routes.memory_auth import REQUEST_AUTO_INJECT_SENTINEL
 from sibyl.api.schemas import GraphData, GraphEdge, GraphMap, GraphNode, SubgraphRequest
@@ -22,9 +22,9 @@ from sibyl.auth.dependencies import (
     require_org_role,
 )
 from sibyl.persistence import organization_runtime
-from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.services.graph_community_models import GraphSnapshot
 from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_read_availability import (
     available_graph_entities,
@@ -32,7 +32,7 @@ from sibyl_core.services.graph_read_availability import (
 )
 from sibyl_core.services.graph_runtime import GraphRuntime
 from sibyl_core.services.graph_view_availability import available_graph_view
-from sibyl_core.services.graph_visibility import graph_row_read_allowed as _graph_entity_visible
+from sibyl_core.services.graph_visibility import ReaderScope
 
 log = structlog.get_logger()
 _READ_ROLES = (
@@ -114,22 +114,9 @@ async def _current_view(
     organization_id,
     entity_ids,
     relationships,
-    *,
-    principal_id,
-    accessible_projects,
-    allowed_memory_scope_keys,
-    accessible_teams,
-    accessible_delegations,
+    reader: ReaderScope,
 ):
     """Finalize renderable nodes and edges against their source dependencies."""
-    visible = partial(
-        _graph_entity_visible,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-    )
     current, edges = await available_graph_view(
         organization_id,
         entity_ids,
@@ -139,10 +126,10 @@ async def _current_view(
             entity_manager=runtime.entity_manager,
             relationship_manager=runtime.relationship_manager,
         ),
-        source_visible=visible,
+        reader=reader,
     )
     return (
-        {identifier: entity for identifier, entity in current.items() if visible(entity)},
+        current,
         [edges[relationship.id] for relationship in relationships if relationship.id in edges],
     )
 
@@ -160,22 +147,12 @@ async def debug_graph(
     """Debug endpoint to trace graph data issue."""
     group_id = str(org.id)
     runtime = await get_entity_graph_runtime(group_id)
-    (
-        principal_id,
-        accessible_projects,
-        memory_grants,
-        accessible_teams,
-        accessible_delegations,
-    ) = await _graph_scope_reader(ctx)
+    reader = await reader_scope(ctx)
 
     nodes = await _list_graph_entities(
         runtime.entity_manager,
         organization_id=group_id,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+        reader=reader,
         limit=500,
         include_archived=True,
     )
@@ -187,11 +164,7 @@ async def debug_graph(
         group_id,
         [entity.id for entity in nodes],
         relationships,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+        reader=reader,
     )
     nodes = [current[entity.id] for entity in nodes if entity.id in current]
     node_ids = {entity.id for entity in nodes}
@@ -201,14 +174,7 @@ async def debug_graph(
         for relationship in relationships
         if relationship.source_id in node_ids
         and relationship.target_id in node_ids
-        and _graph_entity_visible(
-            relationship,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        )
+        and reader.may_open(relationship)
     ]
     sample_edges = relationships[:3]
     sample_nodes = list(node_ids)[:5]
@@ -270,31 +236,11 @@ def get_entity_color(entity_type: EntityType) -> str:
     return ENTITY_COLORS.get(entity_type, DEFAULT_COLOR)
 
 
-async def _graph_scope_reader(
-    ctx: AuthContext,
-) -> tuple[str | None, set[str], set[str] | None, set[str], set[str]]:
-    """Resolve persisted reader grants and the credential ceiling together."""
-    accessible_projects = await list_accessible_project_graph_ids(ctx)
-    principal_id = str(getattr(getattr(ctx, "user", None), "id", None) or "") or None
-    grants = ctx.api_key_memory_scope_keys
-    return (
-        principal_id,
-        {str(project_id) for project_id in accessible_projects or set()},
-        set(grants) if grants is not None else None,
-        set(ctx.accessible_teams),
-        set(ctx.accessible_delegations),
-    )
-
-
 async def _list_graph_entities(
     entity_manager: object,
     *,
     organization_id: str,
-    principal_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
+    reader: ReaderScope,
     entity_types: list[EntityType] | None = None,
     limit: int = 100,
     offset: int = 0,
@@ -319,14 +265,7 @@ async def _list_graph_entities(
         current = await available_graph_entities(
             organization_id,
             [entity.id for entity in batch],
-            source_visible=partial(
-                _graph_entity_visible,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
-            ),
+            reader=reader,
             include_embeddings=False,
         )
         for listed in batch:
@@ -334,15 +273,6 @@ async def _list_graph_entities(
             if entity is None:
                 continue
             if allowed_types and entity.entity_type not in allowed_types:
-                continue
-            if not _graph_entity_visible(
-                entity,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
-            ):
                 continue
             if remaining_offset:
                 remaining_offset -= 1
@@ -360,36 +290,15 @@ async def _get_graph_entity(
     organization_id: str,
     entity_id: str,
     *,
-    principal_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
+    reader: ReaderScope,
 ) -> Entity | None:
     current = await available_graph_entities(
         organization_id,
         [entity_id],
-        source_visible=partial(
-            _graph_entity_visible,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        ),
+        reader=reader,
         include_embeddings=False,
     )
-    entity = current.get(entity_id)
-    if entity is None or not _graph_entity_visible(
-        entity,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-    ):
-        return None
-    return entity
+    return current.get(entity_id)
 
 
 @router.get("/nodes", response_model=list[GraphNode])
@@ -407,21 +316,11 @@ async def get_all_nodes(
     """
     group_id = str(org.id)
     runtime = await get_entity_graph_runtime(group_id)
-    (
-        principal_id,
-        accessible_projects,
-        memory_grants,
-        accessible_teams,
-        accessible_delegations,
-    ) = await _graph_scope_reader(ctx)
+    reader = await reader_scope(ctx)
     entities = await _list_graph_entities(
         runtime.entity_manager,
         organization_id=group_id,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+        reader=reader,
         entity_types=types,
         limit=limit,
         offset=offset,
@@ -431,25 +330,14 @@ async def get_all_nodes(
     adapter = await get_graph_query_adapter(group_id)
     connection_counts = await adapter.get_connection_counts(
         [entity.id for entity in entities],
-        entity_visible=partial(
-            _graph_entity_visible,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        ),
+        reader=reader,
     )
 
     current = await _current_entities(
         runtime,
         group_id,
         [entity.id for entity in entities],
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+        reader=reader,
     )
     entities = [current[entity.id] for entity in entities if entity.id in current]
     if isinstance(types, list) and types:
@@ -498,13 +386,7 @@ async def get_all_edges(
     """Get all edges for graph visualization."""
     group_id = str(org.id)
     runtime = await get_entity_graph_runtime(group_id)
-    (
-        principal_id,
-        accessible_projects,
-        memory_grants,
-        accessible_teams,
-        accessible_delegations,
-    ) = await _graph_scope_reader(ctx)
+    reader = await reader_scope(ctx)
 
     all_relationships = await runtime.relationship_manager.list_all(
         relationship_types=relationship_types,
@@ -525,24 +407,10 @@ async def get_all_edges(
         group_id,
         sorted(endpoint_ids),
         all_relationships,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+        reader=reader,
     )
     visible_ids = {
-        entity.id
-        for entity in endpoints.values()
-        if entity.id
-        and _graph_entity_visible(
-            entity,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        )
+        entity.id for entity in endpoints.values() if entity.id and reader.may_open(entity)
     }
 
     return [
@@ -555,16 +423,7 @@ async def get_all_edges(
             weight=1.0,  # Could be based on strength/confidence
         )
         for rel in all_relationships
-        if rel.source_id in visible_ids
-        and rel.target_id in visible_ids
-        and _graph_entity_visible(
-            rel,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        )
+        if rel.source_id in visible_ids and rel.target_id in visible_ids and reader.may_open(rel)
     ]
 
 
@@ -581,22 +440,12 @@ async def get_full_graph(
     group_id = str(org.id)
     runtime = await get_entity_graph_runtime(group_id)
     adapter = await get_graph_query_adapter(group_id)
-    (
-        principal_id,
-        accessible_projects,
-        memory_grants,
-        accessible_teams,
-        accessible_delegations,
-    ) = await _graph_scope_reader(ctx)
+    reader = await reader_scope(ctx)
 
     entities = await _list_graph_entities(
         runtime.entity_manager,
         organization_id=group_id,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+        reader=reader,
         entity_types=types,
         limit=max_nodes,
         include_archived=True,
@@ -616,41 +465,21 @@ async def get_full_graph(
             for relationship in current
             if relationship.source_id in node_ids
             and relationship.target_id in node_ids
-            and _graph_entity_visible(
-                relationship,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=memory_grants,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
-            )
+            and reader.may_open(relationship)
         )
         offset += len(stored)
         if len(stored) < max_edges:
             break
     relationships = await _current_relationships(runtime, group_id, relationships[:max_edges])
     relationships = [
-        relationship
-        for relationship in relationships
-        if _graph_entity_visible(
-            relationship,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        )
+        relationship for relationship in relationships if reader.may_open(relationship)
     ]
     current, relationships = await _current_view(
         runtime,
         group_id,
         [entity.id for entity in entities],
         relationships,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+        reader=reader,
     )
     entities = [current[entity.id] for entity in entities if entity.id in current]
     if isinstance(types, list) and types:
@@ -720,35 +549,17 @@ async def get_subgraph(
     """Get a subgraph centered on a specific entity."""
     group_id = str(org.id)
     runtime = await get_entity_graph_runtime(group_id)
-    (
-        principal_id,
-        accessible_projects,
-        memory_grants,
-        accessible_teams,
-        accessible_delegations,
-    ) = await _graph_scope_reader(ctx)
+    reader = await reader_scope(ctx)
 
     # Get center entity
     center = await _get_graph_entity(
         group_id,
         payload.entity_id,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+        reader=reader,
     )
     if not center:
         raise HTTPException(status_code=404, detail=f"Entity not found: {payload.entity_id}")
 
-    visible = partial(
-        _graph_entity_visible,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-    )
     # Build the subgraph breadth first. One frontier costs one neighbour
     # read, one endpoint proof and one edge proof; the depth-first walk paid
     # all three for every visited node, in sequence.
@@ -771,7 +582,7 @@ async def get_subgraph(
         current_neighbors = await available_graph_entities(
             group_id,
             [neighbour.id for neighbour, _relationship in listed],
-            source_visible=visible,
+            reader=reader,
             include_embeddings=False,
         )
         current_edges = {
@@ -789,7 +600,7 @@ async def get_subgraph(
             # An edge naming a hidden neighbour still discloses that the row
             # exists and its id, so the endpoint drops it before it is built
             # rather than relying on the node check further down.
-            if not visible(relationship) or not visible(neighbour):
+            if not reader.may_open(relationship):
                 continue
             relationships.append(relationship)
             if neighbour.id in visited_nodes or neighbour.id in next_frontier:
@@ -810,11 +621,7 @@ async def get_subgraph(
         group_id,
         list(visited_nodes),
         relationships,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=memory_grants,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
+        reader=reader,
     )
     if payload.entity_id not in current:
         raise HTTPException(status_code=404, detail=f"Entity not found: {payload.entity_id}")
@@ -828,14 +635,7 @@ async def get_subgraph(
             weight=1.0,
         )
         for relationship in relationships
-        if _graph_entity_visible(
-            relationship,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        )
+        if reader.may_open(relationship)
     ]
     edges = [edge for edge in edges if edge.source in current and edge.target in current]
     reachable = {payload.entity_id}
@@ -881,6 +681,23 @@ async def get_subgraph(
     )
 
 
+async def _reader_snapshot(runtime: Any, group_id: str, reader: ReaderScope) -> GraphSnapshot:
+    """The whole graph, as far as the caller could open it."""
+    from sibyl_core.services.graph_community_snapshot import _get_visible_graph_snapshot
+
+    return await _get_visible_graph_snapshot(
+        runtime.client,
+        group_id,
+        principal_id=reader.user_id,
+        accessible_projects=set(reader.accessible_projects or ()),
+        allowed_memory_scope_keys=(
+            None if reader.memory_grants is None else set(reader.memory_grants)
+        ),
+        accessible_teams=set(reader.accessible_teams or ()),
+        accessible_delegations=set(reader.accessible_delegations or ()),
+    )
+
+
 @router.get(
     "/map",
     response_model=GraphMap,
@@ -899,29 +716,18 @@ async def get_graph_map(
     is there, with no cap. Send the ETag back as If-None-Match to get a 304
     while nothing in the map has changed.
     """
-    from sibyl_core.services.graph_community_snapshot import _get_visible_graph_snapshot
-
     group_id = str(org.id)
-    runtime, scope, member_rows = await asyncio.gather(
+    runtime, reader, member_rows = await asyncio.gather(
         get_entity_graph_runtime(group_id),
-        _graph_scope_reader(ctx),
+        reader_scope(ctx),
         organization_runtime.list_org_members(slug=org.slug, actor_id=user.id),
     )
-    principal_id, accessible_projects, memory_grants, accessible_teams, delegations = scope
     view = await _unless_disconnected(
         request,
-        _get_visible_graph_snapshot(
-            runtime.client,
-            group_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
-            accessible_teams=accessible_teams,
-            accessible_delegations=delegations,
-        ),
+        _reader_snapshot(runtime, group_id, reader),
     )
     members = members_from_rows(member_rows)
-    etag = map_etag(view, members, principal_id)
+    etag = map_etag(view, members, reader.user_id)
     # The answer depends on who asks, so only the caller's own cache may keep
     # it, and asks before each use.
     headers = {
@@ -948,29 +754,13 @@ async def get_graph_stats(
     """Count current reader-visible graph rows and their visible connections."""
     from collections import Counter
 
-    from sibyl_core.services.graph_community_snapshot import _get_visible_graph_snapshot
-
     group_id = str(org.id)
     runtime = await get_entity_graph_runtime(group_id)
-    (
-        principal_id,
-        accessible_projects,
-        memory_grants,
-        accessible_teams,
-        accessible_delegations,
-    ) = await _graph_scope_reader(ctx)
+    reader = await reader_scope(ctx)
     # The same cached view the map draws, so asking for both draws it once.
     snapshot = await _unless_disconnected(
         request,
-        _get_visible_graph_snapshot(
-            runtime.client,
-            group_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-        ),
+        _reader_snapshot(runtime, group_id, reader),
     )
     return {
         "total_nodes": len(snapshot.entities),

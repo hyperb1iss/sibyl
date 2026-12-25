@@ -20,8 +20,6 @@ from sibyl_core.retrieval._search_candidates import (
 from sibyl_core.retrieval._search_database import _execute_query_records
 from sibyl_core.retrieval._search_plan import RetrievalPlan, RetrievalSignal
 from sibyl_core.retrieval.candidates import CandidateKind, RetrievalCandidate
-from sibyl_core.services.eval_publication_guards import unavailable_publication_ids
-from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_read_availability import (
     GraphReadMemo,
@@ -30,6 +28,7 @@ from sibyl_core.services.graph_read_availability import (
 )
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.graph_runtime import GraphRuntime
+from sibyl_core.services.graph_visibility import ReaderByOneRule
 
 _SUPERSEDES_PREDICATE = "SUPERSEDES"
 # One `IN` clump per lookup: past it neither planner serves `target_id IN` from
@@ -288,9 +287,7 @@ async def _available_edge_endpoints(
     )
     if not edge_ids:
         return {}, {}
-    source_visible = (
-        (lambda row: _source_candidate_allowed(row, plan)) if plan is not None else None
-    )
+    reader = _plan_reader(plan)
     runtime = GraphRuntime(
         client,
         EntityManager(client, group_id=group_id),
@@ -309,7 +306,7 @@ async def _available_edge_endpoints(
         group_id,
         edge_ids,
         runtime=runtime,
-        source_visible=source_visible,
+        reader=reader,
         memo=memo,
     )
     # The same storage-only fields relationship_body_digest leaves out: the
@@ -344,7 +341,7 @@ async def _available_edge_endpoints(
         group_id,
         list({endpoint for pair in endpoints.values() for endpoint in pair}),
         runtime=runtime,
-        source_visible=source_visible,
+        reader=reader,
         memo=memo,
     )
     allowed = set()
@@ -378,7 +375,6 @@ async def _available_edge_endpoints(
     unavailable = await memo.unavailable_publication_ids(
         group_id,
         {key: candidate.metadata for key, candidate in available_edges.items()},
-        load=unavailable_publication_ids,
     )
     return endpoints, {
         key: candidate for key, candidate in available_edges.items() if key not in unavailable
@@ -418,24 +414,12 @@ async def _apply_supersession_gate(
         for candidate in candidates
         if candidate.kind != CandidateKind.EDGE and candidate.type not in {"claim", "relationship"}
     }
-    (
-        available_sources,
-        unavailable_publications,
-        (edge_endpoints, available_edges),
-    ) = await asyncio.gather(
-        memo.available_capture_projection_rows(
+    available_sources, (edge_endpoints, available_edges) = await asyncio.gather(
+        memo.current_rows(
             group_id,
             source_rows,
-            load=available_capture_projection_rows,
             graph_client=client,
-            source_visible=(lambda row: _source_candidate_allowed(row, plan))
-            if plan is not None
-            else None,
-        ),
-        memo.unavailable_publication_ids(
-            group_id,
-            {candidate.id: candidate.metadata for candidate in source_rows.values()},
-            load=unavailable_publication_ids,
+            reader=_plan_reader(plan),
         ),
         _available_edge_endpoints(
             client,
@@ -464,10 +448,8 @@ async def _apply_supersession_gate(
                         "retrieval_signals": list(candidate.retrieval_signals or (signal.value,)),
                     },
                 )
-            if (
-                graph_metadata_recallable(candidate.metadata)
-                and candidate.id not in unavailable_publications
-                and (candidate.id not in source_rows or candidate.id in available_sources)
+            if graph_metadata_recallable(candidate.metadata) and (
+                candidate.id not in source_rows or candidate.id in available_sources
             ):
                 kept.append(candidate)
             else:
@@ -565,6 +547,13 @@ def _merged_supersession_metadata(
         uuids.update(str(value) for value in gate.get("superseded_uuids") or ())
     merged["superseded_uuids"] = sorted(uuids)
     return {"supersession_gate": merged}
+
+
+def _plan_reader(plan: RetrievalPlan | None) -> ReaderByOneRule | None:
+    """Who a plan reads for. Its rule covers what was asked for as well."""
+    if plan is None:
+        return None
+    return ReaderByOneRule(lambda row: _source_candidate_allowed(row, plan))
 
 
 def _source_candidate_allowed(row, plan: RetrievalPlan) -> bool:

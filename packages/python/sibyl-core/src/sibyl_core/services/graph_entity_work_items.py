@@ -182,9 +182,19 @@ class _EntityWorkItemManager(_EntitySearchManager):
             shared_audiences=shared_audiences,
         )
 
-    async def get_epic_progress(self, epic_id: str) -> dict[str, Any]:
-        progress = await self._epic_progress_map({epic_id})
-        return progress[epic_id]
+    async def get_epic_progress(self, epic_id: str, *, readable: RowsReadable) -> dict[str, Any]:
+        """How far an epic's tasks are, counting the ones that ``readable`` returns."""
+        rows = await self._client.execute_query(
+            f"SELECT {_SUMMARY_TASK_FIELDS} FROM entity WHERE group_id = $group_id"
+            " AND entity_type = 'task' AND parent_task_id = $epic_id;",
+            group_id=self._group_id,
+            epic_id=epic_id,
+        )
+        tasks = _summary_tasks(normalize_records(rows))
+        counters = _new_task_progress()
+        for task in (await readable({task.id: task for task in tasks})).values():
+            _count_task_status(counters, _metadata_scalar(task, "status"))
+        return _finalize_task_progress(counters)
 
     async def list_subtasks(
         self,

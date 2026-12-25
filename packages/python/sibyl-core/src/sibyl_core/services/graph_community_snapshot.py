@@ -8,7 +8,6 @@ from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterator, MutableMapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from typing import Any
 
 import structlog
@@ -17,7 +16,7 @@ from sibyl_core.services.graph_cache_invalidation import graph_generation
 from sibyl_core.services.graph_community_models import GraphSnapshot
 from sibyl_core.services.graph_compute import graph_build, off_loop
 from sibyl_core.services.graph_proof import ProvenGraph, refresh_proven_graph
-from sibyl_core.services.graph_visibility import graph_row_read_allowed
+from sibyl_core.services.graph_visibility import ReaderScope
 
 log = structlog.get_logger()
 
@@ -266,18 +265,17 @@ async def _get_visible_graph_snapshot(
         log.debug("graph_visible_snapshot_cache_hit", org_id=organization_id)
         return cached[1]
 
-    visible = partial(
-        graph_row_read_allowed,
-        principal_id=principal_id,
+    reader = ReaderScope(
+        user_id=principal_id,
         accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
+        memory_grants=allowed_memory_scope_keys,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
     )
 
     @graph_build
     async def draw() -> GraphSnapshot:
-        snapshot = await off_loop(graph.reader_view, visible)
+        snapshot = await off_loop(graph.reader_view, reader)
         held = GRAPH_PROOF_CACHE.get(organization_id)
         if held is not None and held.graph is graph:
             GRAPH_VISIBLE_SNAPSHOT_CACHE[cache_key] = (graph, snapshot)

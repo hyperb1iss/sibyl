@@ -10,6 +10,7 @@ from sibyl_core.models.entities import Entity, EntityType, Relationship, Relatio
 from sibyl_core.services.graph_read_availability import (
     available_graph_entities,
     available_graph_relationships,
+    rows_for_reader,
 )
 from sibyl_core.services.graph_search import (
     entity_matches_list_filters,
@@ -17,14 +18,14 @@ from sibyl_core.services.graph_search import (
     lower_sequence_values,
 )
 from sibyl_core.services.graph_view_availability import available_graph_view
+from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.tools.helpers import (
     VALID_ENTITY_TYPES,
-    ScopeGuard,
     _build_entity_metadata,
     _get_field,
     _project_id_for_policy,
     _serialize_enum,
-    memory_scope_guard,
+    row_reader,
 )
 from sibyl_core.tools.responses import (
     DependencyNode,
@@ -206,7 +207,7 @@ async def explore(
     if not organization_id:
         raise ValueError("organization_id is required - cannot access graph without org context")
 
-    scope_guard = memory_scope_guard(
+    reader = row_reader(
         principal_id=principal_id,
         accessible_projects=accessible_projects,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
@@ -224,7 +225,7 @@ async def explore(
                 filters=filters,
                 group_id=organization_id,
                 accessible_projects=accessible_projects,
-                scope_guard=scope_guard,
+                reader=reader,
             )
         if mode in ("related", "traverse"):
             return await _explore_related(
@@ -235,7 +236,7 @@ async def explore(
                 mode=mode,
                 group_id=organization_id,
                 accessible_projects=accessible_projects,
-                scope_guard=scope_guard,
+                reader=reader,
             )
         return await _explore_list(
             types=types,
@@ -256,12 +257,18 @@ async def explore(
             offset=offset,
             filters=filters,
             group_id=organization_id,
-            scope_guard=scope_guard,
+            reader=reader,
         )
 
     except Exception as e:
         log.warning("explore_failed", error=str(e), mode=mode)
         return ExploreResponse(mode=mode, entities=[], total=0, filters=filters)
+
+
+def _in_projects(row: Any, projects: set[str] | None) -> bool:
+    """Whether a row is in one of the projects asked for, or in none at all."""
+    project_id = _project_id_for_policy(row)
+    return projects is None or project_id is None or project_id in projects
 
 
 def _passes_entity_filters(
@@ -278,20 +285,14 @@ def _passes_entity_filters(
     tags: str | None,
     include_archived: bool,
     project_ids: set[str] | None = None,
-    scope_guard: ScopeGuard | None = None,
 ) -> bool:
-    """Check if an entity passes all specified filters."""
-    if scope_guard is not None and not scope_guard(entity):
-        return False
+    """Check if an entity passes all specified filters.
 
+    Whether the reader could open it is asked about the whole page at once.
+    """
     # RBAC: Filter by accessible projects
     # Include entities that: have no project_id OR project_id is in accessible set
-    entity_project = _project_id_for_policy(entity)
-    if (
-        accessible_projects is not None
-        and entity_project is not None
-        and entity_project not in accessible_projects
-    ):
+    if not _in_projects(entity, accessible_projects):
         return False
 
     # Language filter
@@ -307,6 +308,7 @@ def _passes_entity_filters(
             return False
 
     # Project filters apply to project-scoped entities and project entities themselves.
+    entity_project = _project_id_for_policy(entity)
     if project and entity_project != project:
         return False
     if project_ids and entity_project not in project_ids:
@@ -392,7 +394,7 @@ async def _explore_list(
     offset: int,
     filters: dict[str, Any],
     group_id: str,
-    scope_guard: ScopeGuard | None = None,
+    reader: GraphRowReader,
 ) -> ExploreResponse:
     """List entities by type with filters."""
     runtime = await get_graph_runtime(group_id)
@@ -437,7 +439,6 @@ async def _explore_list(
             tags=None,
             # The database has already kept only the statuses asked for.
             include_archived=include_archived or bool(status),
-            scope_guard=scope_guard,
         )
 
     if len(target_types) == 1:
@@ -457,7 +458,7 @@ async def _explore_list(
             offset=offset,
             filters=filters,
             group_id=group_id,
-            scope_guard=scope_guard,
+            reader=reader,
             passes_python_filters=passes_python_filters,
         )
 
@@ -491,17 +492,12 @@ async def _explore_list(
             window_full = True
         all_entities.extend(entities)
 
-    filtered_entities = [entity for entity in all_entities if passes_python_filters(entity)]
-
-    from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
-
-    current = await available_capture_projection_rows(
+    filtered_entities = await rows_for_reader(
         group_id,
-        {entity.id: entity for entity in filtered_entities},
+        [entity for entity in all_entities if passes_python_filters(entity)],
+        reader,
         graph_client=runtime.client,
-        source_visible=scope_guard,
     )
-    filtered_entities = [entity for entity in filtered_entities if entity.id in current]
 
     # Apply pagination
     actual_total = len(filtered_entities)
@@ -538,7 +534,7 @@ async def _explore_list_window(
     offset: int,
     filters: dict[str, Any],
     group_id: str,
-    scope_guard: ScopeGuard | None,
+    reader: GraphRowReader,
     passes_python_filters: Callable[[Entity], bool],
 ) -> ExploreResponse:
     """Page one type over exactly one database window.
@@ -594,15 +590,7 @@ async def _explore_list_window(
         and passes_python_filters(entity)
     ]
 
-    from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
-
-    current = await available_capture_projection_rows(
-        group_id,
-        {entity.id: entity for entity in candidates},
-        graph_client=runtime.client,
-        source_visible=scope_guard,
-    )
-    page = [entity for entity in candidates if entity.id in current]
+    page = await rows_for_reader(group_id, candidates, reader, graph_client=runtime.client)
     results = _entity_summaries(page)
     return ExploreResponse(
         mode="list",
@@ -638,8 +626,8 @@ async def _explore_dependencies(
     limit: int,
     filters: dict[str, Any],
     group_id: str,
+    reader: GraphRowReader,
     accessible_projects: set[str] | None = None,
-    scope_guard: ScopeGuard | None = None,
 ) -> ExploreResponse:
     """Traverse task dependency chains with topological sorting.
 
@@ -657,36 +645,23 @@ async def _explore_dependencies(
     runtime = await get_graph_runtime(group_id)
     relationship_manager = runtime.relationship_manager
 
-    def source_is_visible(entity: Any) -> bool:
-        if scope_guard is not None and not scope_guard(entity):
-            return False
-        entity_project = _project_id_for_policy(entity)
-        return not (
-            accessible_projects is not None
-            and entity_project is not None
-            and entity_project not in accessible_projects
-        )
-
     def entity_is_visible(entity: Any) -> bool:
-        return source_is_visible(entity) and (
+        return _in_projects(entity, accessible_projects) and (
             not project or _project_id_for_policy(entity) == project
         )
 
-    seeds = await available_graph_entities(
-        group_id, [entity_id], runtime=runtime, source_visible=source_is_visible
-    )
+    seeds = await available_graph_entities(group_id, [entity_id], runtime=runtime, reader=reader)
     if entity_id not in seeds or not entity_is_visible(seeds[entity_id]):
         return ExploreResponse(mode="dependencies", entities=[], total=0, filters=filters)
 
     def relationship_is_visible(relationship: Any) -> bool:
         if not graph_metadata_recallable(getattr(relationship, "metadata", None)):
             return False
-        if scope_guard is not None and not scope_guard(relationship):
-            return False
         edge_project = _project_id_for_policy(relationship)
-        return edge_project is None or (
-            (not project or edge_project == project)
-            and (accessible_projects is None or edge_project in accessible_projects)
+        return (
+            reader.may_open(relationship)
+            and _in_projects(relationship, accessible_projects)
+            and (edge_project is None or not project or edge_project == project)
         )
 
     # Retain the discovered paths so a later retirement can remove descendants
@@ -700,7 +675,7 @@ async def _explore_dependencies(
             return
         if task_id != entity_id:
             frontier = await available_graph_entities(
-                group_id, [task_id], runtime=runtime, source_visible=source_is_visible
+                group_id, [task_id], runtime=runtime, reader=reader
             )
             if task_id not in frontier or not entity_is_visible(frontier[task_id]):
                 return
@@ -717,7 +692,7 @@ async def _explore_dependencies(
         for edge in edges.values():
             endpoints.update((edge.source_id, edge.target_id))
         current = await available_graph_entities(
-            group_id, sorted(endpoints), runtime=runtime, source_visible=source_is_visible
+            group_id, sorted(endpoints), runtime=runtime, reader=reader
         )
         current = {key: row for key, row in current.items() if entity_is_visible(row)}
         if task_id not in current:
@@ -745,7 +720,7 @@ async def _explore_dependencies(
         sorted(discovered),
         discovered_edges,
         runtime=runtime,
-        source_visible=source_is_visible,
+        reader=reader,
     )
     current = {key: row for key, row in current.items() if entity_is_visible(row)}
     if entity_id not in current:
@@ -828,8 +803,8 @@ async def _explore_related(
     filters: dict[str, Any],
     mode: str,
     group_id: str,
+    reader: GraphRowReader,
     accessible_projects: set[str] | None = None,
-    scope_guard: ScopeGuard | None = None,
 ) -> ExploreResponse:
     """Find related entities via graph traversal."""
     if not entity_id:
@@ -843,16 +818,8 @@ async def _explore_related(
     runtime = await get_graph_runtime(group_id)
     relationship_manager = runtime.relationship_manager
 
-    def allowed(entity):
-        project = _project_id_for_policy(entity)
-        return (scope_guard is None or scope_guard(entity)) and (
-            accessible_projects is None or project is None or project in accessible_projects
-        )
-
-    seeds = await available_graph_entities(
-        group_id, [entity_id], runtime=runtime, source_visible=allowed
-    )
-    if entity_id not in seeds or not allowed(seeds[entity_id]):
+    seeds = await available_graph_entities(group_id, [entity_id], runtime=runtime, reader=reader)
+    if entity_id not in seeds or not _in_projects(seeds[entity_id], accessible_projects):
         return ExploreResponse(mode=mode, entities=[], total=0, filters=filters)
 
     # Convert relationship type strings to enum
@@ -883,9 +850,11 @@ async def _explore_related(
         sorted(endpoint_ids),
         discovered_relationships,
         runtime=runtime,
-        source_visible=allowed,
+        reader=reader,
     )
-    current = {key: entity for key, entity in current.items() if allowed(entity)}
+    current = {
+        key: entity for key, entity in current.items() if _in_projects(entity, accessible_projects)
+    }
     if entity_id not in current:
         return ExploreResponse(mode=mode, entities=[], total=0, filters=filters)
     results = []
@@ -893,8 +862,10 @@ async def _explore_related(
         if relationship.id not in current_relationships:
             continue
         relationship = current_relationships[relationship.id]
-        if not graph_metadata_recallable(getattr(relationship, "metadata", None)) or not allowed(
-            relationship
+        if (
+            not graph_metadata_recallable(getattr(relationship, "metadata", None))
+            or not reader.may_open(relationship)
+            or not _in_projects(relationship, accessible_projects)
         ):
             continue
         endpoints = {relationship.source_id, relationship.target_id}

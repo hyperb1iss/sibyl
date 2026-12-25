@@ -28,11 +28,6 @@ from uuid import NAMESPACE_OID, uuid4, uuid5
 import structlog
 
 from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
 from sibyl_core.errors import (
     EntityNotFoundError,
     InvalidTransitionError,
@@ -40,7 +35,6 @@ from sibyl_core.errors import (
     ValidationError,
     WriteRefusedError,
 )
-from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.models.entities import EntityType
 from sibyl_core.runtime_ports import (
     get_audit_port,
@@ -56,6 +50,8 @@ from sibyl_core.services.crawl_sources import (
     _list_crawl_source_ids,
     list_unlinked_document_chunks,
 )
+from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.link_graph_status import get_link_graph_status_data
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import status_edit_completion_updates
@@ -632,9 +628,13 @@ async def _dispatch(
         entity_id,
         data,
         organization_id=organization_id,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
+        reader=ReaderScope(
+            user_id=principal_id,
+            accessible_projects=accessible_projects,
+            memory_grants=allowed_memory_scope_keys,
+            accessible_teams=accessible_teams,
+            accessible_delegations=accessible_delegations,
+        ),
     )
 
 
@@ -1700,9 +1700,7 @@ async def _handle_analysis_action(
     _data: dict[str, Any],
     *,
     organization_id: str | None,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    reader: ReaderScope,
 ) -> ManageResponse:
     """Handle analysis actions."""
     if not entity_id:
@@ -1729,19 +1727,16 @@ async def _handle_analysis_action(
             entity_manager,
             relationship_manager,
             entity_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
 
     if action == "prioritize":
         return await _prioritize_tasks(
+            client,
+            organization_id,
             entity_manager,
-            relationship_manager,
             entity_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
 
     if action == "detect_cycles":
@@ -1751,9 +1746,7 @@ async def _handle_analysis_action(
             entity_id,
             entity_manager=entity_manager,
             relationship_manager=relationship_manager,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
 
     if action == "suggest":
@@ -1761,59 +1754,25 @@ async def _handle_analysis_action(
             entity_manager,
             relationship_manager,
             entity_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
 
     return ManageResponse(success=False, action=action, message="Unknown analysis action")
 
 
-def _reader_visible_entities(
-    entities: list[Any],
-    *,
-    principal_id: str | None,
-    accessible_projects: set[str] | None,
-    allowed_memory_scope_keys: set[str] | None = None,
-) -> list[Any]:
-    """Drop rows the caller may not read from an analysis result.
+async def _task_to_search_with(
+    entity_manager: Any, task_manager: Any, task_id: str, reader: ReaderScope
+) -> Any | None:
+    """The task whose text becomes a search query, or None when the reader couldn't open it.
 
-    Membership in the project authorizes the question, not every row inside
-    it: a privately scoped row sitting in an accessible project still answers
-    to its own owner.
-    """
-    return [
-        entity
-        for entity in entities
-        if memory_metadata_read_allowed(
-            getattr(entity, "metadata", None),
-            principal_id=principal_id,
-            row_author_id=getattr(entity, "created_by", None),
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            private_scope_granted=private_scope_granted_for(
-                allowed_memory_scope_keys, principal_id=principal_id
-            ),
-            row_project_id=memory_row_project_id(
-                getattr(entity, "metadata", None),
-                entity_type=getattr(getattr(entity, "entity_type", None), "value", None),
-                entity_id=getattr(entity, "id", None),
-            ),
-        )
-    ]
-
-
-async def _task_to_search_with(entity_manager: Any, task_manager: Any, task_id: str) -> Any | None:
-    """The task whose text becomes a search query, or None when there is none to show.
-
-    The query goes to the embedding provider, so a row readers are no longer
-    served is not found here either.
+    The query goes to the embedding provider, so a row that nobody is served
+    any more is not found here either.
     """
     try:
         entity = await entity_manager.get(task_id)
     except (KeyError, EntityNotFoundError):
         return None
-    if not graph_metadata_recallable(entity.metadata):
+    if not await task_manager.readable([(entity, 0.0)], reader):
         return None
     return task_manager._entity_to_task(entity)
 
@@ -1823,16 +1782,14 @@ async def _estimate_effort(
     relationship_manager: Any,
     task_id: str,
     *,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    reader: ReaderScope,
 ) -> ManageResponse:
     """Estimate task effort based on similar completed tasks."""
     from sibyl_core.tasks.manager import TaskManager
 
     task_manager = TaskManager(entity_manager, relationship_manager)
 
-    task = await _task_to_search_with(entity_manager, task_manager, task_id)
+    task = await _task_to_search_with(entity_manager, task_manager, task_id, reader)
     if task is None:
         return ManageResponse(
             success=False,
@@ -1844,9 +1801,7 @@ async def _estimate_effort(
     # Get estimate
     estimate = await task_manager.estimate_task_effort(
         task,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
+        reader=reader,
     )
 
     return ManageResponse(
@@ -1865,13 +1820,12 @@ async def _estimate_effort(
 
 
 async def _prioritize_tasks(
+    client: Any,
+    organization_id: str,
     entity_manager: Any,
-    _relationship_manager: Any,
     project_id: str,
     *,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    reader: ReaderScope,
 ) -> ManageResponse:
     """Get smart task ordering for a project."""
     batch_size = 500
@@ -1888,13 +1842,10 @@ async def _prioritize_tasks(
         if not batch:
             break
 
+        # Membership in the project authorizes the question, not every row
+        # inside it: each still answers to its own audience.
         project_tasks.extend(
-            _reader_visible_entities(
-                batch,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-            )
+            await rows_for_reader(organization_id, batch, reader, graph_client=client)
         )
         if len(batch) < batch_size:
             break
@@ -1952,11 +1903,9 @@ async def _detect_cycles(
     organization_id: str,
     project_id: str,
     *,
+    reader: ReaderScope,
     entity_manager: Any | None = None,
     relationship_manager: Any | None = None,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
 ) -> ManageResponse:
     """Detect circular dependencies in a project's task graph."""
     cycle_result = await detect_dependency_cycles(
@@ -1965,9 +1914,7 @@ async def _detect_cycles(
         project_id=project_id,
         entity_manager=entity_manager,
         relationship_manager=relationship_manager,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
+        reader=reader,
     )
     return ManageResponse(
         success=True,
@@ -1987,16 +1934,14 @@ async def _suggest_knowledge(
     relationship_manager: Any,
     task_id: str,
     *,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    reader: ReaderScope,
 ) -> ManageResponse:
     """Suggest relevant knowledge for a task."""
     from sibyl_core.tasks.manager import TaskManager
 
     task_manager = TaskManager(entity_manager, relationship_manager)
 
-    task = await _task_to_search_with(entity_manager, task_manager, task_id)
+    task = await _task_to_search_with(entity_manager, task_manager, task_id, reader)
     if task is None:
         return ManageResponse(
             success=False,
@@ -2011,9 +1956,7 @@ async def _suggest_knowledge(
         task_description=task.description,
         technologies=task.technologies,
         limit=5,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
+        reader=reader,
     )
 
     return ManageResponse(

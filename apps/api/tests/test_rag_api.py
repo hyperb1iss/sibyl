@@ -11,6 +11,8 @@ from uuid import uuid4
 
 import pytest
 
+from sibyl_core.models.entities import Entity, EntityType
+
 # Test organization ID for multi-tenancy
 TEST_ORG_ID = "test-org-rag-api"
 
@@ -507,18 +509,16 @@ class TestDocumentRelatedEntities:
         sample_source.organization_id = mock_auth_context.organization_id
         mock_session.get = AsyncMock(side_effect=[sample_document, sample_source])
 
-        entity = MagicMock()
-        entity.id = "task-1"
-        entity.name = "Ship auth docs"
-        entity.entity_type.value = "task"
-        entity.description = "Tighten the docs pipeline"
-        entity.metadata = {"project_id": "proj-1"}
-        blocked = MagicMock()
-        blocked.id = "task-2"
-        blocked.name = "Blocked task"
-        blocked.entity_type.value = "task"
-        blocked.description = "Should be filtered"
-        blocked.metadata = {"project_id": "proj-2"}
+        entity, blocked = (
+            Entity(
+                id=f"task-{project}",
+                name="Ship auth docs",
+                entity_type=EntityType.TASK,
+                description="Tighten the docs pipeline",
+                metadata={"project_id": project},
+            )
+            for project in ("proj-1", "proj-2")
+        )
         runtime = MagicMock()
         runtime.entity_manager.search = AsyncMock(return_value=[(entity, 0.7), (blocked, 0.8)])
 
@@ -529,7 +529,7 @@ class TestDocumentRelatedEntities:
                 AsyncMock(return_value=sample_document),
             ),
             patch(
-                "sibyl.api.routes.rag.list_accessible_project_graph_ids",
+                "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
                 AsyncMock(return_value={"proj-1"}),
             ),
             patch(
@@ -546,7 +546,7 @@ class TestDocumentRelatedEntities:
 
         assert response.document_id == str(sample_document.id)
         assert response.total == 1
-        assert response.entities[0].id == "task-1"
+        assert response.entities[0].id == entity.id
         runtime.entity_manager.search.assert_awaited_once_with(
             query=sample_document.title,
             limit=15,

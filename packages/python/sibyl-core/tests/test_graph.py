@@ -4630,11 +4630,22 @@ async def test_graph_writes_entities_and_relationships() -> None:
             "task_native_archived",
         }
 
-        progress = await entity_manager.get_epic_progress("epic_native")
+        progress = await entity_manager.get_epic_progress(
+            "epic_native", readable=AsyncMock(side_effect=lambda rows: rows)
+        )
         assert progress["total_tasks"] == 3
         assert progress["completed_tasks"] == 1
         assert progress["in_progress_tasks"] == 1
         assert progress["completion_pct"] == 33.3
+
+        async def all_but_the_done_one(rows):
+            return {key: row for key, row in rows.items() if key != "task_native_done"}
+
+        progress = await entity_manager.get_epic_progress(
+            "epic_native", readable=all_but_the_done_one
+        )
+        assert progress["total_tasks"] == 2
+        assert progress["completed_tasks"] == 0
 
         epics = await entity_manager.list_by_type(
             EntityType.EPIC,

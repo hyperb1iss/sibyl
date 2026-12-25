@@ -29,7 +29,7 @@ READER = str(_ctx().user.id)
 
 def _accessible_projects(*project_ids: str):
     return patch(
-        "sibyl.api.routes.graph.list_accessible_project_graph_ids",
+        "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
         AsyncMock(return_value=set(project_ids)),
     )
 
@@ -42,7 +42,7 @@ def stored_graph_rows(monkeypatch):
     in the graph availability and community source-retirement controls.
     """
 
-    async def available(org, ids, *, source_visible=None, **_read_options):
+    async def available(org, ids, *, reader, **_read_options):
         runtime = await graph_routes.get_entity_graph_runtime(org)
         manager = runtime.entity_manager
         if hasattr(manager, "get_many"):
@@ -51,16 +51,16 @@ def stored_graph_rows(monkeypatch):
             rows = [await manager.get(identity) for identity in ids]
         else:
             rows = manager.list_all.return_value
-        return {row.id: row for row in rows if row is not None and row.id in ids}
+        return {
+            row.id: row
+            for row in rows
+            if row is not None and row.id in ids and reader.may_open(row)
+        }
 
     monkeypatch.setattr(graph_routes, "available_graph_entities", available)
 
-    async def current_entities(runtime, org, ids, **reader):
-        from functools import partial
-
-        visible = partial(graph_routes._graph_entity_visible, **reader)
-        current = await available(org, ids, source_visible=visible)
-        return {identifier: row for identifier, row in current.items() if visible(row)}
+    async def current_entities(runtime, org, ids, *, reader):
+        return await available(org, ids, reader=reader)
 
     monkeypatch.setattr(graph_routes, "_current_entities", current_entities)
 
@@ -70,8 +70,8 @@ def stored_graph_rows(monkeypatch):
     original_current_relationships = graph_routes._current_relationships
     monkeypatch.setattr(graph_routes, "_current_relationships", current_relationships)
 
-    async def current_view(runtime, org, ids, relationships, **reader):
-        current = await current_entities(runtime, org, ids, **reader)
+    async def current_view(runtime, org, ids, relationships, *, reader):
+        current = await current_entities(runtime, org, ids, reader=reader)
         return current, relationships
 
     monkeypatch.setattr(graph_routes, "_current_view", current_view)
@@ -214,7 +214,7 @@ class TestGraphRoutes:
             offset=0,
             include_archived=True,
         )
-        adapter.get_connection_counts.assert_awaited_once_with(["task-1"], entity_visible=ANY)
+        adapter.get_connection_counts.assert_awaited_once_with(["task-1"], reader=ANY)
 
     @pytest.mark.asyncio
     async def test_get_all_edges_uses_entity_graph_runtime(self) -> None:

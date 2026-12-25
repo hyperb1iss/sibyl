@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from sibyl.api.routes import memory_auth, resolve as resolve_route
+from sibyl.api.routes import entity_policy, memory_auth, resolve as resolve_route
 from sibyl.auth.context import AuthContext
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
@@ -63,7 +63,7 @@ async def test_resolve_id_prefix_filters_inaccessible_project_matches(
         return {"project-visible"}
 
     monkeypatch.setattr(resolve_route, "execute_surreal_graph_query", fake_execute)
-    monkeypatch.setattr(resolve_route, "list_accessible_project_graph_ids", fake_accessible)
+    monkeypatch.setattr(entity_policy, "list_accessible_project_graph_ids", fake_accessible)
 
     response = await resolve_route.resolve_id_prefix(
         "task_",
@@ -133,7 +133,7 @@ async def test_resolve_id_prefix_hides_a_co_members_private_memory(
         return {"project-visible"}
 
     monkeypatch.setattr(resolve_route, "execute_surreal_graph_query", fake_execute)
-    monkeypatch.setattr(resolve_route, "list_accessible_project_graph_ids", fake_accessible)
+    monkeypatch.setattr(entity_policy, "list_accessible_project_graph_ids", fake_accessible)
 
     response = await resolve_route.resolve_id_prefix(
         "de",
@@ -174,7 +174,7 @@ async def test_resolve_id_prefix_serves_the_owner_their_private_memory(
         return set()
 
     monkeypatch.setattr(resolve_route, "execute_surreal_graph_query", fake_execute)
-    monkeypatch.setattr(resolve_route, "list_accessible_project_graph_ids", fake_accessible)
+    monkeypatch.setattr(entity_policy, "list_accessible_project_graph_ids", fake_accessible)
 
     response = await resolve_route.resolve_id_prefix(
         "de",

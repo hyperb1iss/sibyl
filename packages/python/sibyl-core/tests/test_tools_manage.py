@@ -20,6 +20,7 @@ import pytest
 from sibyl_core.errors import EntityNotFoundError, InvalidTransitionError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.tasks import TaskStatus
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_contract import MemoryCorrectionResult
 from sibyl_core.tasks.dependencies import CycleResult
 from sibyl_core.tools.link_graph_status import (
@@ -1894,9 +1895,11 @@ class TestAnalysisActions:
                 project_id="project_123",
                 entity_manager=mock_entity_manager,
                 relationship_manager=mock_rel_manager,
-                principal_id="reader-1",
-                accessible_projects={"project_123"},
-                allowed_memory_scope_keys=None,
+                reader=ReaderScope(
+                    user_id="reader-1",
+                    accessible_projects={"project_123"},
+                    memory_grants=None,
+                ),
             )
 
 

@@ -42,13 +42,11 @@ from sibyl_core.retrieval.temporal import (
     temporal_boost,
     temporal_proximity_boost,
 )
-from sibyl_core.services.eval_publication_guards import (
-    unavailable_publication_ids,
-)
 from sibyl_core.utils.log_safety import query_log_fields
 
 if TYPE_CHECKING:
     from sibyl_core.services.graph_read_availability import GraphReadMemo
+    from sibyl_core.services.graph_visibility import GraphRowReader
 
 log = structlog.get_logger()
 
@@ -333,12 +331,15 @@ async def _apply_current_entity_gate(
     *,
     client: Any,
     group_id: str,
+    reader: GraphRowReader | None = None,
     read_memo: GraphReadMemo | None = None,
 ) -> tuple[list[tuple[Any, float]], dict[str, Any]]:
-    """Filter authorized entities by metadata and incoming supersession edges.
+    """Filter entities by their lifecycle, their sources and incoming supersession edges.
 
     The gate runs on the seeds, on what the walk brought back and once more on
     the final rows; a memo shared across those passes proves each id once.
+    A ``reader`` gets only what they could open. Without one, what a row was
+    made from only has to be there.
     """
 
     if read_memo is None:
@@ -347,22 +348,15 @@ async def _apply_current_entity_gate(
         from sibyl_core.services.graph_read_availability import GraphReadMemo
 
         read_memo = GraphReadMemo(group_id)
-    unavailable = await read_memo.unavailable_publication_ids(
+    recallable = _filter_recallable_entity_results(results)
+    current_rows = await read_memo.current_rows(
         group_id,
-        {
-            _entity_id(entity): (
-                entity.get("metadata")
-                if isinstance(entity, dict)
-                else getattr(entity, "metadata", None)
-            )
-            for entity, _score in results
-        },
-        load=unavailable_publication_ids,
+        {_entity_id(entity): entity for entity, _score in recallable},
+        graph_client=client,
+        reader=reader,
     )
     metadata_filtered = [
-        (entity, score)
-        for entity, score in _filter_recallable_entity_results(results)
-        if _entity_id(entity) not in unavailable
+        (entity, score) for entity, score in recallable if _entity_id(entity) in current_rows
     ]
     lifecycle_dropped = len(results) - len(metadata_filtered)
     superseded: set[str] = set()
@@ -754,6 +748,7 @@ async def hybrid_search(
     include_metadata: bool = False,
     group_id: str | None = None,
     result_filter: Callable[[Any], bool] | None = None,
+    reader: GraphRowReader | None = None,
     knn_type_overfetch: int = 0,
     read_memo: GraphReadMemo | None = None,
 ) -> HybridResult:
@@ -773,6 +768,8 @@ async def hybrid_search(
         limit: Maximum results.
         config: Hybrid configuration.
         include_metadata: Include detailed source metadata.
+        result_filter: Everything that was asked for, the reader's rule included.
+        reader: Who asks. They get only entries that they could open.
 
     Returns:
         HybridResult with merged, scored results.
@@ -841,6 +838,7 @@ async def hybrid_search(
         direct_results,
         client=client,
         group_id=resolved_group_id,
+        reader=reader,
         read_memo=read_memo,
     )
     direct_by_id = {_entity_id(entity): (entity, score) for entity, score in direct_results}
@@ -885,6 +883,7 @@ async def hybrid_search(
                 graph_results,
                 client=client,
                 group_id=resolved_group_id,
+                reader=reader,
                 read_memo=read_memo,
             )
         else:

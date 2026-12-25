@@ -201,8 +201,8 @@ async def test_supersession_gate_proves_each_id_once_across_its_passes(
         loads["supersession"].append(sorted(uuids))
         return []
 
-    monkeypatch.setattr(lifecycle_module, "available_capture_projection_rows", capture_rows)
-    monkeypatch.setattr(lifecycle_module, "unavailable_publication_ids", publications)
+    monkeypatch.setattr(availability, "available_capture_projection_rows", capture_rows)
+    monkeypatch.setattr(availability, "unavailable_publication_ids", publications)
     monkeypatch.setattr(availability, "_load_available_graph_relationships", relationships)
     monkeypatch.setattr(availability, "_load_available_graph_entities", entities)
     monkeypatch.setattr(lifecycle_module, "_supersession_edge_rows", supersession_rows)
@@ -289,8 +289,8 @@ async def test_supersession_gate_runs_its_independent_proofs_together(
     async def supersession_rows(*_args: object, **_kwargs: object) -> list[dict[str, object]]:
         return []
 
-    monkeypatch.setattr(lifecycle_module, "available_capture_projection_rows", capture_rows)
-    monkeypatch.setattr(lifecycle_module, "unavailable_publication_ids", publications)
+    monkeypatch.setattr(availability, "available_capture_projection_rows", capture_rows)
+    monkeypatch.setattr(availability, "unavailable_publication_ids", publications)
     monkeypatch.setattr(availability, "_load_available_graph_relationships", relationships)
     monkeypatch.setattr(lifecycle_module, "_supersession_edge_rows", supersession_rows)
 
@@ -372,7 +372,7 @@ async def test_pack_does_not_reprove_an_admitted_item_that_returns_as_a_neighbou
         ),
     )
     monkeypatch.setattr(context_module, "context_search", fake_context_search)
-    monkeypatch.setattr(context_module, "unavailable_publication_ids", publications)
+    monkeypatch.setattr(availability, "unavailable_publication_ids", publications)
     monkeypatch.setattr(context_module, "_superseded_candidate_uuids", no_supersession)
     monkeypatch.setattr(context_module, "get_graph_runtime", AsyncMock(return_value=runtime))
 

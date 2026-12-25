@@ -204,6 +204,8 @@ async def get_session_bundle(
             offset=0,
             organization_id=organization_id,
             principal_id=getattr(ctx, "user_id", None),
+            accessible_teams=set(ctx.accessible_teams),
+            accessible_delegations=set(ctx.accessible_delegations),
             allowed_memory_scope_keys=graph_memory_grants,
         )
         tasks = [summarize_task(_as_mapping(task)) for task in task_result.entities][:task_limit]
@@ -237,6 +239,9 @@ async def get_session_bundle(
                     status=None,
                     project=single_project_id,
                     accessible_projects=search_scope,
+                    readable_projects=accessible_projects,
+                    accessible_teams=set(ctx.accessible_teams),
+                    accessible_delegations=set(ctx.accessible_delegations),
                     source=None,
                     source_id=None,
                     source_name=None,

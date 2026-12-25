@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Self
 
@@ -25,6 +25,7 @@ from sibyl_core.services.graph_records import (
     readable_relationship_from_surreal_row,
     relationship_weight_predicate,
 )
+from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.storage import (
     EntityBundle,
     EntityPatch,
@@ -749,7 +750,7 @@ class GraphQueryAdapter:
         self,
         entity_ids: Sequence[str],
         *,
-        entity_visible: Callable[[Entity | Relationship], bool],
+        reader: GraphRowReader,
         relationship_types: list[RelationshipType] | None = None,
     ) -> dict[str, int]:
         scoped_entity_ids = {entity_id for entity_id in entity_ids if entity_id}
@@ -818,17 +819,16 @@ class GraphQueryAdapter:
             self._group_id,
             sorted(endpoints),
             runtime=self._runtime,
-            source_visible=entity_visible,
+            reader=reader,
             include_embeddings=False,
         )
-        visible = {identity for identity, entity in current.items() if entity_visible(entity)}
         for relationship in relationships.values():
             source_id = relationship.source_id
             target_id = relationship.target_id
             if (
-                source_id not in visible
-                or target_id not in visible
-                or not entity_visible(relationship)
+                source_id not in current
+                or target_id not in current
+                or not reader.may_open(relationship)
             ):
                 continue
             if source_id in counts:

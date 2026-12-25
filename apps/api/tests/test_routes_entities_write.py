@@ -2698,15 +2698,19 @@ def test_project_screen_gates_a_note_carrying_only_a_project() -> None:
     """
     from types import SimpleNamespace
 
-    from sibyl.api.routes.entity_policy import entity_visible_to_projects
+    from sibyl_core.services.graph_visibility import ReaderScope
 
     note = SimpleNamespace(
         entity_type=SimpleNamespace(value="note"),
         metadata={"project_id": "proj-secret"},
     )
 
-    assert not entity_visible_to_projects(note, set())
-    assert entity_visible_to_projects(note, {"proj-secret"})
+    def may_open(projects: set[str]) -> bool:
+        reader = ReaderScope(user_id="reader", accessible_projects=projects, memory_grants=None)
+        return reader.may_open(note)
+
+    assert not may_open(set())
+    assert may_open({"proj-secret"})
 
 
 # =============================================================================

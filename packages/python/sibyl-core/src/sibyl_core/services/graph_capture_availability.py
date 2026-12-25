@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Set
+from collections.abc import Mapping, Set
 from contextlib import AsyncExitStack
 from dataclasses import replace
 from typing import Any
@@ -26,6 +26,7 @@ from sibyl_core.models.entities import Entity
 from sibyl_core.services import content_client, content_models
 from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_read_validation import entity_evidence_values
+from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.services.memory_source_validation import _stored_source_ids
 
 log = structlog.get_logger()
@@ -85,7 +86,7 @@ async def available_capture_projection_rows[T](
     rows: Mapping[str, T],
     *,
     graph_client=None,
-    source_visible: Callable[[Any], bool] | None = None,
+    reader: GraphRowReader | None = None,
     read=None,
     strict: bool = False,
 ) -> dict[str, T]:
@@ -96,6 +97,8 @@ async def available_capture_projection_rows[T](
     Lookup failures exclude dependent rows while unrelated rows remain readable.
     With ``strict`` they raise SourceLookupError instead, for a caller that
     takes a row's absence as a fact about the row.
+    A ``reader`` gets the rows that they could open: what a row was made from
+    has to be theirs to read, and its own project has to be open to them too.
     Source bindings describe observed content, never audience authority.
     Audience expansion requires a verified protected publication association.
     """
@@ -119,7 +122,7 @@ async def available_capture_projection_rows[T](
         for identifier, row in candidates.items()
         if verdicts.get(identifier) is True
         and graph_metadata_recallable(getattr(row, "metadata", None))
-        and (source_visible is None or source_visible(row))
+        and (reader is None or reader.may_open(row))
     }
     # Protected publications use their typed durable observations. Legacy
     # metadata supplies ancestry only when no protected association exists.
@@ -144,7 +147,7 @@ async def available_capture_projection_rows[T](
         parents,
         graph_rows,
         dependent_ids,
-        source_visible,
+        reader,
     )
     if read is not None:
         for identifier, roots in references.items():
@@ -243,7 +246,7 @@ async def available_capture_projection_rows[T](
             legacy_rows,
             dependencies,
             captures,
-            source_visible,
+            reader,
         )
     )
     return available
@@ -279,7 +282,7 @@ def _legacy_references(
     parents: Mapping[str, set[str] | None],
     graph_rows: Mapping[str, Any],
     dependent_ids: Set[str],
-    source_visible: Callable[[Any], bool] | None,
+    reader: GraphRowReader | None,
 ) -> dict[str, set[str]]:
     """The capture roots each legacy row's graph ancestry stands on.
 
@@ -293,9 +296,15 @@ def _legacy_references(
         if ancestor not in usable:
             row = graph_rows[ancestor]
             usable[ancestor] = graph_metadata_recallable(getattr(row, "metadata", None)) and (
-                source_visible is None or source_visible(row)
+                reader is None or reader.can_read(row)
             )
         return usable[ancestor]
+
+    def openable(identifier: str) -> bool:
+        row = graph_rows[identifier]
+        return graph_metadata_recallable(getattr(row, "metadata", None)) and (
+            reader is None or reader.may_open(row)
+        )
 
     references: dict[str, set[str]] = {}
     for identifier in legacy_rows:
@@ -303,10 +312,12 @@ def _legacy_references(
             roots: set[str] = set()
             for ancestor in _ancestry(identifier, parents, graph_rows):
                 row = graph_rows[ancestor]
-                if (
-                    ancestor != identifier
-                    and getattr(row, "organization_id", None) != organization_id
-                ) or not readable(ancestor):
+                if not (
+                    openable(identifier)
+                    if ancestor == identifier
+                    else getattr(row, "organization_id", None) == organization_id
+                    and readable(ancestor)
+                ):
                     raise ValueError("graph source is unavailable")
                 roots.update(_capture_ids(getattr(row, "metadata", None) or {}))
             if identifier in dependent_ids and not roots and not parents.get(identifier):
@@ -322,7 +333,7 @@ def _capture_available_rows(
     legacy_rows: Mapping[str, Any],
     dependencies: Mapping[str, set[str]],
     captures: Mapping[str, content_models.RawMemory | None],
-    source_visible: Callable[[Any], bool] | None,
+    reader: GraphRowReader | None,
 ) -> dict[str, Any]:
     """The legacy rows whose every capture root is current and readable."""
     available: dict[str, Any] = {}
@@ -334,7 +345,10 @@ def _capture_available_rows(
                 memory = captures.get(root)
                 if memory is None or memory.deleted_at is not None:
                     raise ValueError("capture ancestry is unavailable")
-                if source_visible is not None and not source_visible(_capture_policy_row(memory)):
+                source = _capture_policy_row(memory)
+                if reader is not None and not (
+                    graph_metadata_recallable(source.metadata) and reader.can_read(source)
+                ):
                     raise ValueError("capture source is unreadable")
                 event = correction_event(
                     memory,

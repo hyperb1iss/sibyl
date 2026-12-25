@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from sibyl_core.models.entities import Entity
     from sibyl_core.services.graph_client import SurrealGraphClient
     from sibyl_core.services.graph_read_validation import GraphReadValidation
+    from sibyl_core.services.graph_visibility import GraphRowReader
     from sibyl_core.services.memory_source_validation import SourceReadAuthority
 
 # These hash-only observations live in the server-only consolidation ledger.
@@ -128,7 +129,7 @@ async def available_graph_entity_rows(
     *,
     graph_client: SurrealGraphClient,
     read: GraphReadValidation | None = None,
-    source_visible: Callable[[Any], bool] | None = None,
+    reader: GraphRowReader | None = None,
 ) -> dict[str, Entity]:
     """Validate current stored rows through their existing scoped graph client."""
     current = {
@@ -144,7 +145,7 @@ async def available_graph_entity_rows(
         organization_id,
         current,
         graph_client=graph_client,
-        source_visible=source_visible,
+        reader=reader,
         read=read,
     )
     unavailable = await unavailable_publication_ids(

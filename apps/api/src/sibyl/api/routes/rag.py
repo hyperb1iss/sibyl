@@ -16,6 +16,7 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
 
+from sibyl.api.routes.entity_policy import reader_scope
 from sibyl.api.schemas import (
     CodeExampleRequest,
     CodeExampleResponse,
@@ -40,7 +41,6 @@ from sibyl.auth.dependencies import (
 )
 from sibyl.auth.errors import NoOrgContextError
 from sibyl.crawler.embedder import embed_query_with_metadata, get_embedding_service
-from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.persistence.content_runtime import (
     get_content_read_session,
     get_crawled_document_for_org,
@@ -53,12 +53,8 @@ from sibyl.persistence.content_runtime import (
     search_rag_chunks,
 )
 from sibyl_core.auth import OrganizationRole
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
 from sibyl_core.embeddings.provenance import provider_error_fields
+from sibyl_core.services.graph_read_availability import rows_for_reader
 
 log = structlog.get_logger()
 
@@ -711,8 +707,6 @@ async def get_document_related_entities(
             status_code=400, detail=f"Invalid document ID format: {document_id}"
         ) from None
 
-    accessible_projects: set[str] | None = None
-
     organization_uuid = UUID(auth.organization_id)
 
     async with get_content_read_session() as session:
@@ -726,8 +720,6 @@ async def get_document_related_entities(
 
         doc_title = doc.title
 
-    accessible_projects = await list_accessible_project_graph_ids(auth)
-
     # Search the knowledge graph using document title as query
     entities: list[DocumentRelatedEntity] = []
     try:
@@ -739,51 +731,24 @@ async def get_document_related_entities(
             limit=15,
         )
 
-        reader_user_id = str(getattr(getattr(auth, "user", None), "id", None) or "") or None
-        memory_grants = auth.api_key_memory_scope_keys
-        for entity, score in search_results:
-            # Skip very low relevance matches
-            if score < 0.1:
-                continue
-
-            # Enforce project RBAC for graph entities.
-            project_id = (entity.metadata or {}).get("project_id")
-            if (
-                accessible_projects is not None
-                and project_id is not None
-                and project_id not in accessible_projects
-            ):
-                continue
-
-            # The project screen above passes any row without a project, and a
-            # private memory has none. This block returns the entity's name and
-            # description, so the scope rule has to hold as well.
-            if not memory_metadata_read_allowed(
-                entity.metadata,
-                principal_id=reader_user_id,
-                row_author_id=entity.created_by,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=memory_grants,
-                private_scope_granted=private_scope_granted_for(
-                    memory_grants, principal_id=reader_user_id
-                ),
-                row_project_id=memory_row_project_id(
-                    entity.metadata,
-                    entity_type=getattr(entity.entity_type, "value", None),
-                    entity_id=entity.id,
-                ),
-            ):
-                continue
-
-            entities.append(
-                DocumentRelatedEntity(
-                    id=entity.id,
-                    name=entity.name,
-                    entity_type=entity.entity_type.value,
-                    description=entity.description or "",
-                    chunk_count=int(score * 100),  # Use score as relevance indicator
-                )
+        # Skip very low relevance matches. This block returns the entity's name
+        # and description, so it takes only what the caller could open.
+        scores = {entity.id: score for entity, score in search_results if score >= 0.1}
+        readable = await rows_for_reader(
+            str(organization_uuid),
+            [entity for entity, _score in search_results if entity.id in scores],
+            await reader_scope(auth),
+        )
+        entities = [
+            DocumentRelatedEntity(
+                id=entity.id,
+                name=entity.name,
+                entity_type=entity.entity_type.value,
+                description=entity.description or "",
+                chunk_count=int(scores[entity.id] * 100),  # Use score as relevance indicator
             )
+            for entity in readable
+        ]
 
     except Exception as e:
         log.warning("graph_search_failed", error=str(e), document_id=document_id)

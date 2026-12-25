@@ -5,13 +5,10 @@ from typing import Any
 
 import structlog
 
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
 from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.models.tasks import TaskStatus
+from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_visibility import GraphRowReader
 
 log = structlog.get_logger()
 
@@ -91,12 +88,12 @@ def _task_order_value(task: Any) -> int:
 
 
 async def _list_task_entities(
+    client: Any,
+    organization_id: str,
     entity_manager: Any,
     *,
+    reader: GraphRowReader,
     project_id: str | None = None,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
 ) -> list[Any]:
     tasks: list[Any] = []
     offset = 0
@@ -113,25 +110,7 @@ async def _list_task_entities(
             break
 
         # Cycle members are reported by id, and an id identifies a row.
-        tasks.extend(
-            entity
-            for entity in batch
-            if memory_metadata_read_allowed(
-                getattr(entity, "metadata", None),
-                principal_id=principal_id,
-                row_author_id=getattr(entity, "created_by", None),
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                private_scope_granted=private_scope_granted_for(
-                    allowed_memory_scope_keys, principal_id=principal_id
-                ),
-                row_project_id=memory_row_project_id(
-                    getattr(entity, "metadata", None),
-                    entity_type=getattr(getattr(entity, "entity_type", None), "value", None),
-                    entity_id=getattr(entity, "id", None),
-                ),
-            )
-        )
+        tasks.extend(await rows_for_reader(organization_id, batch, reader, graph_client=client))
         offset += len(batch)
         if len(batch) < _PAGINATION_BATCH_SIZE:
             break
@@ -340,11 +319,9 @@ async def detect_dependency_cycles(
     project_id: str | None = None,
     max_depth: int = 10,
     *,
+    reader: GraphRowReader,
     entity_manager: Any | None = None,
     relationship_manager: Any | None = None,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
 ) -> CycleResult:
     """Detect circular dependencies in the task graph.
 
@@ -353,6 +330,7 @@ async def detect_dependency_cycles(
     Args:
         client: Native graph client for queries.
         project_id: Optional project to scope the search.
+        reader: Who asks. A cycle names only tasks that they could open.
         max_depth: Maximum cycle length to detect (default 10).
 
     Returns:
@@ -366,11 +344,11 @@ async def detect_dependency_cycles(
                 raise ValueError("client required when graph managers are not provided")
             entity_manager, relationship_manager = _get_graph_managers(client, organization_id)
         tasks = await _list_task_entities(
+            client,
+            organization_id,
             entity_manager,
+            reader=reader,
             project_id=project_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
         task_ids = {task.id for task in tasks if getattr(task, "id", None)}
         rows = await _list_dependency_relationships(
@@ -452,9 +430,7 @@ async def suggest_task_order(
     project_id: str | None = None,
     status_filter: list[TaskStatus] | None = None,
     *,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    reader: GraphRowReader,
 ) -> TaskOrderResult:
     """Suggest task execution order using topological sort.
 
@@ -474,11 +450,11 @@ async def suggest_task_order(
     try:
         entity_manager, relationship_manager = _get_graph_managers(client, organization_id)
         task_entities = await _list_task_entities(
+            client,
+            organization_id,
             entity_manager,
+            reader=reader,
             project_id=project_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
         task_rows = [
             {

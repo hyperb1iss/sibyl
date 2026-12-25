@@ -5,7 +5,7 @@ import pytest
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.retrieval.candidates import CandidateScope, RetrievalCandidate
 from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
-from sibyl_core.tools.helpers import memory_scope_guard
+from sibyl_core.tools.helpers import row_reader
 from tests.test_capture_corrections import captured_note
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
@@ -56,7 +56,7 @@ async def test_candidates_use_current_source_rows_after_policy_change(
         ids.append(child.id)
     stored = await runtime.entity_manager.get_many(ids)
     rows = {row.id: as_candidate(row) if row_kind == "candidate" else row for row in stored}
-    visible = memory_scope_guard(
+    reader = row_reader(
         principal_id="user_a",
         accessible_projects=set(),
         accessible_teams=set(),
@@ -69,7 +69,7 @@ async def test_candidates_use_current_source_rows_after_policy_change(
             runtime.client.group_id,
             rows,
             graph_client=runtime.client,
-            source_visible=visible,
+            reader=reader,
         )
 
     assert set(await read()) == set(rows)

@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 import structlog
 
-from sibyl_core.tools.helpers import memory_scope_guard
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.tools.responses import TemporalEdge, TemporalResponse
 
 log = structlog.get_logger()
@@ -41,6 +41,8 @@ async def temporal_query(
     principal_id: str | None = None,
     accessible_projects: set[str] | None = None,
     allowed_memory_scope_keys: set[str] | None = None,
+    accessible_teams: set[str] | None = None,
+    accessible_delegations: set[str] | None = None,
 ) -> TemporalResponse:
     """Query knowledge graph with temporal awareness.
 
@@ -62,6 +64,8 @@ async def temporal_query(
         organization_id: Organization context (required).
         principal_id: Reader the history is authorized as.
         accessible_projects: Graph project IDs the reader is a member of.
+        accessible_teams: Teams the reader is in.
+        accessible_delegations: What was delegated to the reader.
 
     Returns:
         TemporalResponse with edges and their temporal metadata.
@@ -103,6 +107,13 @@ async def temporal_query(
                 message=f"Invalid as_of date format: {e}. Use ISO format like 2025-03-15",
             )
 
+    reader = ReaderScope(
+        user_id=principal_id,
+        accessible_projects=accessible_projects,
+        memory_grants=allowed_memory_scope_keys,
+        accessible_teams=accessible_teams,
+        accessible_delegations=accessible_delegations,
+    )
     if mode == "history":
         runtime = await get_graph_runtime(organization_id)
         return await get_entity_history(
@@ -112,9 +123,7 @@ async def temporal_query(
             as_of=as_of_dt,
             include_expired=include_expired,
             limit=limit,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
     elif mode == "timeline":
         runtime = await get_graph_runtime(organization_id)
@@ -123,9 +132,7 @@ async def temporal_query(
             organization_id,
             entity_id,
             limit=limit,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
     elif mode == "conflicts":
         runtime = await get_graph_runtime(organization_id)
@@ -134,9 +141,7 @@ async def temporal_query(
             organization_id,
             entity_id=entity_id,
             limit=limit,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
     else:
         return TemporalResponse(
@@ -155,9 +160,8 @@ async def get_entity_history(
     as_of: datetime | None = None,
     include_expired: bool = False,
     limit: int = 50,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    *,
+    reader: ReaderScope,
 ) -> TemporalResponse:
     """Get edges for an entity, optionally filtered to a point in time.
 
@@ -189,9 +193,7 @@ async def get_entity_history(
             entity_id=entity_id,
             limit=min(max(limit * 4, 100), 1000),
             conflicts_only=False,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
         filtered = _filter_history_edges(edges, as_of=as_of, include_expired=include_expired)
         filtered.sort(key=_created_at_sort_key, reverse=True)
@@ -221,9 +223,8 @@ async def get_entity_timeline(
     organization_id: str,
     entity_id: str | None,
     limit: int = 100,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    *,
+    reader: ReaderScope,
 ) -> TemporalResponse:
     """Get all edges for an entity over time, including expired ones.
 
@@ -251,9 +252,7 @@ async def get_entity_timeline(
             entity_id=entity_id,
             limit=min(max(limit, 100), 1000),
             conflicts_only=False,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
         edges.sort(key=_created_at_sort_key)
         temporal_edges = edges[:limit]
@@ -285,9 +284,8 @@ async def find_conflicts(
     organization_id: str,
     entity_id: str | None = None,
     limit: int = 50,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    *,
+    reader: ReaderScope,
 ) -> TemporalResponse:
     """Find edges that have been invalidated (superseded facts).
 
@@ -311,9 +309,7 @@ async def find_conflicts(
             entity_id=entity_id,
             limit=min(max(limit * 4, 100), 1000),
             conflicts_only=True,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
         temporal_edges.sort(
             key=lambda edge: (
@@ -425,9 +421,7 @@ async def _load_native_temporal_edges(
     entity_id: str | None,
     limit: int,
     conflicts_only: bool,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    reader: ReaderScope,
 ) -> list[TemporalEdge]:
     from sibyl_core.services.graph_common import normalize_graph_records
 
@@ -470,54 +464,52 @@ async def _load_native_temporal_edges(
         )
     )
     return _parse_edge_results(
-        _reader_visible_edge_rows(
+        await _reader_visible_edge_rows(
+            client,
+            organization_id,
             rows,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            reader=reader,
         )
     )
 
 
-def _reader_visible_edge_rows(
+async def _reader_visible_edge_rows(
+    client: Any,
+    organization_id: str,
     rows: list[dict[str, Any]],
     *,
-    principal_id: str | None,
-    accessible_projects: set[str] | None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    reader: ReaderScope,
 ) -> list[dict[str, Any]]:
-    """Drop edge rows naming an endpoint this reader may not see.
+    """Drop edge rows naming an endpoint that this reader couldn't open.
 
     A temporal edge carries both endpoint names and the fact text, so an
     unfiltered history is a whole-organization content dump. The endpoint
     fields are projected only to answer this question and are stripped before
     an edge is built, so they never reach a response.
     """
+    from sibyl_core.services.graph_read_availability import rows_for_reader
     from sibyl_core.services.graph_records import entity_from_surreal_row
 
-    allowed = memory_scope_guard(
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        surface="temporal",
+    ends = {
+        str(row.get(f"{prefix}_id")): entity_from_surreal_row(
+            {
+                "uuid": row.get(f"{prefix}_id"),
+                **{
+                    field: row.pop(f"{prefix}_{field}", None) for field in _ENDPOINT_AUDIENCE_FIELDS
+                },
+            }
+        )
+        for row in rows
+        for prefix in ("source", "target")
+    }
+    readable = await rows_for_reader(
+        organization_id,
+        ends.values(),
+        reader,
+        graph_client=client,
     )
-    visible: list[dict[str, Any]] = []
-    for row in rows:
-        endpoints = [
-            entity_from_surreal_row(
-                {
-                    "uuid": row.get(f"{prefix}_id"),
-                    **{
-                        field: row.pop(f"{prefix}_{field}", None)
-                        for field in _ENDPOINT_AUDIENCE_FIELDS
-                    },
-                }
-            )
-            for prefix in ("source", "target")
-        ]
-        if all(allowed(endpoint) for endpoint in endpoints):
-            visible.append(row)
-    return visible
+    ids = {entity.id for entity in readable}
+    return [row for row in rows if {row.get("source_id"), row.get("target_id")} <= ids]
 
 
 def _parse_edge_results(

@@ -7,20 +7,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from sibyl.api.routes import memory_auth
-from sibyl.api.routes.entity_policy import entity_read_project_id
+from sibyl.api.routes.entity_policy import entity_read_project_id, reader_scope
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     get_auth_context,
     get_current_organization,
     require_org_role,
 )
-from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl.persistence.graph_runtime import execute_surreal_graph_query, get_entity_graph_runtime
 from sibyl_core.auth import AuthOrganization, OrganizationRole
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.graph_read_availability import rows_for_reader
 from sibyl_core.services.graph_records import entities_from_rows
 from sibyl_core.services.surreal_content import RawMemory, resolve_raw_memory_prefix
-from sibyl_core.tools.helpers import memory_scope_guard
 
 log = structlog.get_logger()
 _RAW_MEMORY_TYPE = "raw_memory"
@@ -77,28 +76,6 @@ def _candidate_from_raw_memory(memory: RawMemory) -> ResolveCandidate:
     )
 
 
-async def _resolve_reader(ctx: AuthContext) -> tuple[str | None, set[str], set[str] | None]:
-    accessible_projects = {
-        str(project_id) for project_id in await list_accessible_project_graph_ids(ctx) or set()
-    }
-    principal_id = str(getattr(getattr(ctx, "user", None), "id", None) or "") or None
-    grants = ctx.api_key_memory_scope_keys
-    return principal_id, accessible_projects, set(grants) if grants is not None else None
-
-
-def _filter_visible_candidates(
-    candidates: list[ResolveCandidate],
-    *,
-    accessible_projects: set[str],
-) -> list[ResolveCandidate]:
-    visible: list[ResolveCandidate] = []
-    for candidate in candidates:
-        project_id = candidate.project_id
-        if project_id is None or project_id in accessible_projects:
-            visible.append(candidate)
-    return visible
-
-
 async def _filter_visible_raw_memories(
     memories: list[RawMemory],
     *,
@@ -128,10 +105,7 @@ async def _resolve_via_surreal(
     prefixes: list[str],
     entity_type: str | None,
     limit: int,
-    principal_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-) -> list[ResolveCandidate] | None:
+) -> list[Entity] | None:
     clauses = []
     params: dict[str, object] = {"limit": limit}
     for index, prefix in enumerate(prefixes):
@@ -155,18 +129,7 @@ async def _resolve_via_surreal(
     rows = await execute_surreal_graph_query(group_id, query, **params)
     if rows is None:
         return None
-    # A candidate carries the entity's name, so the scope rule runs before one
-    # is built. Matching on project alone let every row without a project
-    # through, private ones included.
-    allowed = memory_scope_guard(
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        surface="resolve",
-    )
-    return [
-        _candidate_from_entity(entity) for entity in entities_from_rows(rows) if allowed(entity)
-    ]
+    return entities_from_rows(rows)
 
 
 async def _resolve_via_entity_manager(
@@ -175,10 +138,7 @@ async def _resolve_via_entity_manager(
     prefixes: list[str],
     entity_type: str | None,
     limit: int,
-    principal_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-) -> list[ResolveCandidate]:
+) -> list[Entity]:
     runtime = await get_entity_graph_runtime(group_id)
     manager = runtime.entity_manager
     entities: list[Entity]
@@ -191,20 +151,7 @@ async def _resolve_via_entity_manager(
     else:
         entities = await manager.list_all(limit=limit * 20, include_archived=True)
 
-    allowed = memory_scope_guard(
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        surface="resolve",
-    )
-    matches: list[ResolveCandidate] = []
-    for entity in entities:
-        if not _matches_candidate_prefix(entity.id, prefixes) or not allowed(entity):
-            continue
-        matches.append(_candidate_from_entity(entity))
-        if len(matches) >= limit:
-            break
-    return matches
+    return [entity for entity in entities if _matches_candidate_prefix(entity.id, prefixes)]
 
 
 async def _resolve_raw_memory_candidates(
@@ -257,32 +204,17 @@ async def resolve_id_prefix(
     prefixes = _prefix_candidates(normalized, type_value)
     group_id = str(org.id)
 
-    principal_id, accessible_projects, memory_grants = await _resolve_reader(ctx)
-
     try:
-        candidates = await _resolve_via_surreal(
-            group_id,
-            prefixes=prefixes,
-            entity_type=type_value,
-            limit=limit,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            allowed_memory_scope_keys=memory_grants,
+        entities = await _resolve_via_surreal(
+            group_id, prefixes=prefixes, entity_type=type_value, limit=limit
         )
-        if candidates is None:
-            candidates = await _resolve_via_entity_manager(
-                group_id,
-                prefixes=prefixes,
-                entity_type=type_value,
-                limit=limit,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=memory_grants,
+        if entities is None:
+            entities = await _resolve_via_entity_manager(
+                group_id, prefixes=prefixes, entity_type=type_value, limit=limit
             )
-        visible = _filter_visible_candidates(
-            candidates,
-            accessible_projects=accessible_projects,
-        )
+        # A candidate carries the entity's name.
+        readable = await rows_for_reader(group_id, entities, await reader_scope(ctx))
+        visible = [_candidate_from_entity(entity) for entity in readable[:limit]]
         return ResolveResponse(prefix=normalized, matches=visible, count=len(visible))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid entity type: {type_value}") from exc
