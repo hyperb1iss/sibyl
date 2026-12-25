@@ -149,6 +149,7 @@ async def _similar(runtime: GraphRuntime, reader: str) -> set[str]:
         principal_id=reader,
         accessible_projects={PROJECT},
         min_score=0.0,
+        allowed_memory_scope_keys=None,
     )
     return {row[0] for row in rows}
 

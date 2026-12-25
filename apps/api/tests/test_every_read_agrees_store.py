@@ -576,6 +576,7 @@ async def warned_about(app: SimpleNamespace, user: str) -> str:
             min_score=0.0,
             principal_id=user,
             accessible_projects=projects | ({app.secret} if user == app.grace else set()),
+            allowed_memory_scope_keys=None,
         )
     )
 

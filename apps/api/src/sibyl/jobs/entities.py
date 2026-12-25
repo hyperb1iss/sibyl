@@ -452,6 +452,7 @@ async def create_entity(  # noqa: PLR0915
                     content=entity_data.get("content", entity_data.get("description", "")),
                     organization_id=group_id,
                     entity_types=[entity_type],
+                    allowed_memory_scope_keys=None,
                     limit=1,
                     min_score=0.95,
                 )

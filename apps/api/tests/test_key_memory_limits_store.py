@@ -17,6 +17,7 @@ from sibyl.mcp_tools import context as mcp_context
 from sibyl.mcp_tools.boundary import SibylMCPServer
 from sibyl.mcp_tools.registration import register_tools
 from sibyl_core.models.entities import EntityType
+from sibyl_core.services.graph import EntityManager
 from tests.test_every_named_entry_store import told
 from tests.test_every_read_agrees_store import add, read as read, source  # noqa: PLC0414
 from tests.test_routes_net import (
@@ -116,3 +117,29 @@ async def test_a_synthesis_cites_what_its_key_can_open(
         else:
             assert opened.startswith("200"), name
             assert {asked for asked, answer in answers.items() if WORD in answer} == set(answers)
+
+
+async def test_a_duplicate_is_named_to_a_key_that_can_open_it(
+    read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, ada: dict[str, str]
+) -> None:
+    search = EntityManager.search
+
+    async def close_matches(self: EntityManager, *args: Any, **asked: Any) -> list[Any]:
+        # The ranks of a search never add up to the score of a duplicate.
+        return [(entity, 0.95) for entity, _score in await search(self, *args, **asked)]
+
+    monkeypatch.setattr(EntityManager, "search", close_matches)
+    row = await from_a_private_capture(read)
+    named = {}
+    for name, token in ada.items():
+        new = {"title": f"{WORD} of {name}", "content": WORD}
+        answer = await use(
+            monkeypatch, token, "add", {**new, "entity_type": "rule", "project": read.shared}
+        )
+        assert '"success": true' in answer, answer
+        named[name] = row in answer
+    assert named == {
+        "her key for the project": False,
+        "her key without limits": True,
+        "herself": True,
+    }

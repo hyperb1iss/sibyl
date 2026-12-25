@@ -45,12 +45,12 @@ async def find_similar_entities(
     content: str,
     organization_id: str,
     *,
+    allowed_memory_scope_keys: set[str] | None,
     entity_types: list[str] | None = None,
     limit: int = 5,
     min_score: float = CONFLICT_THRESHOLD,
     principal_id: str | None = None,
     accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
 ) -> list[tuple[str, str, str, float]]:
     """Find existing entities semantically similar to the new content.
 
@@ -239,13 +239,13 @@ async def detect_conflicts(
     content: str,
     organization_id: str,
     *,
+    allowed_memory_scope_keys: set[str] | None,
     entity_types: list[str] | None = None,
     exclude_id: str | None = None,
     max_conflicts: int = 3,
     min_similarity: float = CONFLICT_THRESHOLD,
     principal_id: str | None = None,
     accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
 ) -> list[ConflictWarning]:
     """Detect potential conflicts before adding new knowledge.
 
@@ -356,6 +356,7 @@ async def detect_conflicts_with_llm(
             title=title,
             content=content,
             organization_id=organization_id,
+            allowed_memory_scope_keys=None,
             limit=5,
         )
 
@@ -396,6 +397,7 @@ Respond in JSON format:
             title=title,
             content=content,
             organization_id=organization_id,
+            allowed_memory_scope_keys=None,
             max_conflicts=3,
         )
     except Exception as e:

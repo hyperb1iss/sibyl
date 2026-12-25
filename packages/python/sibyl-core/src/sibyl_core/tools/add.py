@@ -1189,6 +1189,7 @@ async def add(
                     # project; nothing here widens beyond that.
                     principal_id=principal_id,
                     accessible_projects={scope_key} if scope_key else set(),
+                    allowed_memory_scope_keys=grants,
                 )
                 if conflicts:
                     log.info(
