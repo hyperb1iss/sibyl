@@ -133,7 +133,8 @@ interface FetchSliceOutput {
   passage goes stale.
 - `covers_parent` can be `false` even when you have everything, for memories recorded as
   [operational experience](./rest-memory.md#operational-experience-capture). It is never `true` when
-  something is missing.
+  something is missing, such as the end of a passage that `content_max_chars` cut. `truncated` marks
+  that passage.
 
 ## What You Can Read
 

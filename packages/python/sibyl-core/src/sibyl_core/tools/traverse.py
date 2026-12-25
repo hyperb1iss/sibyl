@@ -562,8 +562,9 @@ async def fetch_slice(
     passage_total = _passage_total(spans[0].metadata) or len(spans)
     # A window is a subset by design, so the per-span flag alone would report a
     # 3-of-4 window as covering the parent and invite the reader to drop a quarter
-    # of the body. Coverage is a property of the exact set returned.
-    covers_parent = spans_cover_parent(
+    # of the body. Coverage is a property of the exact set returned, and of its
+    # text: a span that `content_max_chars` cut is missing its end.
+    whole_set = spans_cover_parent(
         [
             (
                 _int_metadata(span.metadata, "passage_index"),
@@ -615,7 +616,7 @@ async def fetch_slice(
         total=len(passages),
         window_start=window_start,
         passage_total=passage_total,
-        covers_parent=covers_parent,
+        covers_parent=whole_set and not any(passage.truncated for passage in passages),
         project_id=_entity_project_id(parent),
         content_chars=sum(len(passage.content) for passage in passages),
         filters={"window": window, "round_budget": _TRAVERSAL_ROUND_BUDGET},
@@ -786,7 +787,7 @@ def _unsliced_response(
         sliced=False,
         total=1,
         passage_total=None,
-        covers_parent=True,
+        covers_parent=not truncated,
         project_id=_entity_project_id(parent),
         content_chars=len(content),
         filters={"window": window, "round_budget": _TRAVERSAL_ROUND_BUDGET},
