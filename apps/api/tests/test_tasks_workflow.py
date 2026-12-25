@@ -544,7 +544,11 @@ async def test_task_transitions_touch_the_project_without_updating_it() -> None:
 
 @pytest.mark.asyncio
 async def test_maybe_complete_epic_counts_with_an_aggregate() -> None:
-    """Epic completion derives its totals from status counts, not task rows."""
+    """Epic completion counts statuses, not task rows, and stores no totals.
+
+    A stored total would tell every reader of the epic about tasks that they
+    can't open.
+    """
     from sibyl_core.tasks.workflow import TaskWorkflowEngine
 
     class TrackingEntityManager(_ProgressTrackingEntityManager):
@@ -580,8 +584,7 @@ async def test_maybe_complete_epic_counts_with_an_aggregate() -> None:
     assert entity_manager.list_calls == []
     assert entity_manager.updates[0][0] == "epic-001"
     assert entity_manager.updates[0][1]["status"] == EpicStatus.COMPLETED
-    assert entity_manager.updates[0][1]["total_tasks"] == 2
-    assert entity_manager.updates[0][1]["completed_tasks"] == 2
+    assert not {"total_tasks", "completed_tasks"} & entity_manager.updates[0][1].keys()
 
 
 @pytest.mark.asyncio
