@@ -576,6 +576,25 @@ def test_nightly_regression_uploads_candidate_sha_receipts() -> None:
     assert "moon run backup-restore-gate" in workflow
 
 
+def test_nightly_live_parts_together_run_every_live_test() -> None:
+    job = _load_workflow("nightly-regression.yml")["jobs"]["live-graph"]
+    parts = job["strategy"]["matrix"]["include"]
+    shards: dict[str, list[str]] = {}
+    for entry in parts:
+        shards.setdefault(entry["project"], []).append(entry["shard"])
+
+    assert set(shards) == {"api", "core"}
+    for slices in shards.values():
+        assert slices == [f"{index}/{len(slices)}" for index in range(1, len(slices) + 1)]
+    # Each part uploads a receipt under its own name.
+    assert len({entry["part"] for entry in parts}) == len(parts)
+    step = _steps_by_name(job)["Run live graph regression suite"]
+    assert step["run"] == "moon run ${{ matrix.project }}:test-live"
+    assert step["env"]["PYTEST_ADDOPTS"] == (
+        "-p sibyl_core.pytest_shard --shard ${{ matrix.shard }}"
+    )
+
+
 def _publish_workflow() -> str:
     return (REPO_ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
 

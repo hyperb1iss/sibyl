@@ -400,10 +400,12 @@ jobs:
     name: Release
     needs: [image-cve-gate, e2e-gate, nightly-evidence, ci-evidence]
     runs-on: ubuntu-latest
-    # The forced RC bundle took 17 to 23 minutes across the 1.4.x cuts and the
-    # release-only gates add about two. Sixty minutes leaves room for the suite
-    # to grow without letting a hung test hold the release group for long.
-    timeout-minutes: 60
+    # The forced RC bundle took 29 to 52 minutes across the last dozen runs,
+    # and two runs on one commit can be 14 minutes apart. A real cut also
+    # writes the release notes in this job, before the gates, which took 1 to
+    # 12 minutes and which no dry run shows. The limit covers the slowest of
+    # both with room for the suite to grow, and still ends a hung test.
+    timeout-minutes: 100
     permissions:
       # Triggers publish.yml and reads the cited Nightly Regression run.
       actions: write
