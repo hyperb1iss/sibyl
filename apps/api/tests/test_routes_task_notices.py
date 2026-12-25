@@ -359,10 +359,12 @@ async def test_a_notice_about_a_task_made_from_a_memory_opens_with_its_page(
         made = await task(net, raw_memory_id=raw_memory_id, **own)
         await post_notice(net, made, "event", f"Started: {TITLE} (task {made})")
         pages = await page_readers(net, made)
-        assigned = await call(net, "POST", f"/tasks/{made}/assign", to="@ada", note=NOTE)
+        async with client_for(net, net.ada) as client:
+            assigned = await client.post(f"/api/tasks/{made}/assign", json={"to": "@ada"})
 
         assert readers(await feeds(net, thread=f"task:{made}")) == pages
-        assert (assigned["message"] is not None) is ("ada" in pages)
+        assert assigned.status_code == (200 if "ada" in pages else 404)
+        assert "ada" not in pages or assigned.json()["message"] is not None
         opened.append("ada" in pages)
     # The last one was made from a memory that is gone.
     assert opened == [True, True, False]

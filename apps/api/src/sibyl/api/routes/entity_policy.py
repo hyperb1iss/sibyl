@@ -16,7 +16,6 @@ from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.memory_targets import (
     RelatedTargetNotFoundError,
-    RelationshipReaderScope,
     validate_relationship_targets,
 )
 from sibyl.persistence.auth_runtime import (
@@ -34,16 +33,11 @@ from sibyl_core.auth.memory_policy import (
     private_scope_granted_for,
     stated_project_id,
 )
-from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
-from sibyl_core.models.entities import EntityType, Relationship, RelationshipType
-from sibyl_core.models.relations import (
-    SUPPRESSING_RELATIONSHIP_TYPES,
-    parse_relation_declarations,
-)
-from sibyl_core.services.graph_read_availability import rows_for_reader
-from sibyl_core.services.graph_visibility import ReaderScope
-from sibyl_core.services.memory import declared_suppression_allowed
+from sibyl_core.models.entities import EntityType, Relationship
+from sibyl_core.models.relations import parse_relation_declarations
+from sibyl_core.services.graph_read_availability import named_entries, rows_for_reader
+from sibyl_core.services.graph_visibility import ReaderScope, graph_row_only_reader
 
 log = structlog.get_logger()
 
@@ -300,53 +294,45 @@ def reader_filter(ctx: AuthContext, accessible_projects: set[str]) -> Callable[[
     )
 
 
-def work_item_visible(ctx: AuthContext, entity: Any) -> bool:
-    """Whether the caller is among a work item's readers, its project apart.
-
-    The role check decides about the project, and answers a caller who may not
-    open it. This one comes first, because a row that only its writer can read
-    has to look missing to everyone else, an administrator included.
-    """
-    project_id = entity_read_project_id(entity)
-    return reader_of(ctx, {project_id} if project_id else set()).can_read(entity)
-
-
 async def verify_epic(
     ctx: AuthContext, entity_manager: Any, epic_id: str, project_id: str | None
 ) -> None:
     """Confirm that a row of ``project_id`` may be filed under an epic.
 
-    An epic the caller may not read gets the 404 of a missing one: naming the
+    An epic the caller couldn't open gets the 404 of a missing one: naming the
     project it lives in would say that it exists. A 400 is for a row the
-    caller can read, but that such a row cannot belong to.
+    caller can open, but that such a row cannot belong to.
     """
-    missing = HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
-    try:
-        epic = await entity_manager.get(epic_id)
-    except (EntityNotFoundError, KeyError) as exc:
-        raise missing from exc
-    if epic is None or not (await reader_scope(ctx)).may_open(epic):
-        raise missing
-    if refusal := epic_refusal(epic, epic_id, project_id):
+    found = await named_entries(
+        str(ctx.organization_id), [epic_id], await reader_scope(ctx), entity_manager=entity_manager
+    )
+    if epic_id not in found:
+        raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
+    if refusal := epic_refusal(found[epic_id], epic_id, project_id):
         raise HTTPException(status_code=400, detail=refusal)
 
 
-async def require_entity_scope_visible(
-    ctx: AuthContext,
-    entity: Any,
-    *,
-    project_id: str | None,
+async def _require_scope_visible(
+    ctx: AuthContext, entity: Any, *, project_id: str | None, missing: HTTPException
 ) -> set[str]:
+    """The projects open to a caller who could open the entry, its own one among them."""
     accessible_projects = await accessible_project_ids_for_read(ctx)
     if project_id is not None:
         accessible_projects.add(project_id)
     reader = reader_of(ctx, accessible_projects)
     if not await rows_for_reader(str(ctx.organization_id), [entity], reader):
-        raise HTTPException(status_code=404, detail="Entity not found")
+        raise missing
     return accessible_projects
 
 
-async def require_entity_read_access(ctx: AuthContext, entity: Any) -> set[str]:
+async def require_entity_read_access(
+    ctx: AuthContext, entity: Any, *, missing: HTTPException | None = None
+) -> set[str]:
+    """Let only those through who may open a stored entry, and return their projects.
+
+    A project that is closed to the caller refuses with 403. Whatever else
+    keeps them from the entry answers ``missing``, as an ID that names nothing.
+    """
     project_id = entity_read_project_id(entity)
     if project_id is not None:
         await verify_entity_project_access(
@@ -355,54 +341,74 @@ async def require_entity_read_access(ctx: AuthContext, entity: Any) -> set[str]:
             project_id,
             required_role=ProjectRole.VIEWER,
         )
-    return await require_entity_scope_visible(ctx, entity, project_id=project_id)
+    return await _require_scope_visible(
+        ctx,
+        entity,
+        project_id=project_id,
+        missing=missing or HTTPException(status_code=404, detail=f"Entity not found: {entity.id}"),
+    )
 
 
-async def declared_bulk_relationships(
-    source_id: str,
-    related_to: list[str] | None,
+async def require_entity_access[T](
+    ctx: AuthContext,
+    entity: T | None,
     *,
-    entity_manager: Any,
-    principal_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    now: datetime,
-) -> list[Relationship]:
-    """Build a bulk entry's edges, honoring and authorizing declared predicates.
+    required_role: ProjectRole,
+    missing: HTTPException,
+    project_id: str | None = None,
+) -> T:
+    """The entry that the ID in a request found, once the caller may act on it.
 
-    Bulk mints its own edges rather than routing through `add()`, so it repeats
-    the same authorization: an edge retrieval demotes on cannot be aimed at a
-    memory this caller cannot read. A refusal downgrades that edge to
-    RELATED_TO rather than failing the batch.
+    Every route that changes an entry, puts something on it or makes another
+    one wait for it asks this about the ID. An entry that the caller couldn't
+    open is ``missing``, like an ID that names nothing. This is asked before
+    the role in its project, because a refusal for want of a role would say
+    that the entry is there. An entry they could open, but for its project,
+    is refused with 403.
+
+    ``project_id`` is for an entry that names no project of its own but
+    belongs to one that does, as a note to its task.
     """
-    relationships: list[Relationship] = []
-    for declaration in parse_relation_declarations(related_to):
-        relationship_type = declaration.relationship_type
-        declared = declaration.declared
-        if declared and relationship_type in SUPPRESSING_RELATIONSHIP_TYPES:
-            allowed = await declared_suppression_allowed(
-                entity_manager=entity_manager,
-                target_id=declaration.target_id,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-            )
-            if not allowed:
-                relationship_type = RelationshipType.RELATED_TO
-                declared = False
-        metadata: dict[str, Any] = {"created_at": now.isoformat()}
-        if declared:
-            metadata["agent_declared"] = True
-        relationships.append(
-            Relationship(
-                id=f"rel_{source_id}_{relationship_type.value.lower()}_{declaration.target_id}",
-                source_id=source_id,
-                target_id=declaration.target_id,
-                relationship_type=relationship_type,
-                metadata=metadata,
-            )
+    if entity is None:
+        raise missing
+    project_id = entity_read_project_id(entity) or project_id
+    await _require_scope_visible(ctx, entity, project_id=project_id, missing=missing)
+    await verify_entity_project_access(
+        None,
+        ctx,
+        project_id,
+        required_role=required_role,
+        # An entry whose project has no record can be opened, but not changed.
+        require_existing_project=required_role is not ProjectRole.VIEWER,
+        only_reader=graph_row_only_reader(entity),
+    )
+    return entity
+
+
+def declared_bulk_relationships(
+    source_id: str, related_to: list[str] | None, *, now: datetime
+) -> list[Relationship]:
+    """Build an entry's edges with the predicates it declared.
+
+    For routes that mint their own edges rather than going through `add()`,
+    once `validate_related_to_targets_for_write` has let every target through.
+    """
+    return [
+        Relationship(
+            id=(
+                f"rel_{source_id}_{declaration.relationship_type.value.lower()}"
+                f"_{declaration.target_id}"
+            ),
+            source_id=source_id,
+            target_id=declaration.target_id,
+            relationship_type=declaration.relationship_type,
+            metadata={
+                "created_at": now.isoformat(),
+                **({"agent_declared": True} if declaration.declared else {}),
+            },
         )
-    return relationships
+        for declaration in parse_relation_declarations(related_to)
+    ]
 
 
 # Declared scopes a graph write keys to the project the request verified. A
@@ -459,33 +465,29 @@ async def authorized_graph_scope_key(
 
 async def validate_related_to_targets_for_write(
     *,
+    organization_id: str,
     entity_manager: Any,
     related_to: list[str] | None,
     scope: ReaderScope,
 ) -> None:
-    """Resolve every link target and refuse the ones this caller cannot read.
+    """Resolve every link target and refuse the ones this caller couldn't open.
 
-    A target the caller cannot see answers exactly like a target that does not
-    exist: same status, same message. Distinguishing them turns the link
+    A target the caller couldn't open answers exactly like a target that does
+    not exist: same status, same message. Distinguishing them turns the link
     parameter into an existence oracle over other principals' private
     memories, since ids are guessable and a 404 would confirm absence.
 
-    Reading a row is the whole requirement. Naming an entity as an edge target
+    Opening a row is the whole requirement. Naming an entity as an edge target
     does not mutate it, so demanding write authority over it refused a member
     who can retrieve a project's decisions from ever saying one was superseded,
     which is exactly the person best placed to say it.
     """
     try:
         await validate_relationship_targets(
+            organization_id=organization_id,
             entity_manager=entity_manager,
             related_to=related_to,
-            scope=RelationshipReaderScope.from_values(
-                user_id=scope.user_id,
-                accessible_projects=scope.accessible_projects,
-                memory_grants=scope.memory_grants,
-                accessible_teams=scope.accessible_teams,
-                accessible_delegations=scope.accessible_delegations,
-            ),
+            reader=scope,
         )
     except RelatedTargetNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

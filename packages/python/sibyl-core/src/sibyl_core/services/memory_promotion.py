@@ -17,6 +17,8 @@ from sibyl_core.memory_pipeline.quality import normalize_memory_quality_metadata
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.models.relations import declared_relation_targets
+from sibyl_core.services.graph_read_availability import named_entries, rows_for_reader
+from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.services.memory_contract import ReflectionPromotionResult
 from sibyl_core.services.memory_identity import (
     IDENTITY_KEY,
@@ -30,9 +32,11 @@ from sibyl_core.services.memory_policy import (
     _candidate_source_ids,
     _metadata_float,
     _metadata_str,
+    _promoted_entity_owner_id,
+    _promoted_entity_retirement_allowed,
     _promotion_denied,
+    _superseded_entity_ids,
     raw_memory_source_fingerprint,
-    suppression_target_visible,
 )
 from sibyl_core.services.surreal_content import (
     MemoryScope,
@@ -419,10 +423,10 @@ def _entity_from_candidate(
 
 async def _linkable_related_targets(
     *,
+    organization_id: str,
     runtime: Any,
     related_to: Sequence[str] | None,
-    principal_id: str | None,
-    accessible_projects: Iterable[str] | None,
+    reader: GraphRowReader,
 ) -> list[str]:
     """The declared link targets this principal is allowed to name.
 
@@ -431,31 +435,60 @@ async def _linkable_related_targets(
     resolve. Those two facts together turn the link list into an existence
     oracle: a guessed id that names a real row lands as a created edge, and one
     that names nothing lands as a shortfall. Dropping targets this caller
-    cannot see collapses both answers into the same one, so the counts carry no
-    information about rows the caller was never allowed to know about.
+    couldn't open collapses both answers into the same one, so the counts carry
+    no information about rows the caller was never allowed to know about.
 
     Predicates are resolved to their target here as everywhere else, but
     promotion still links untyped; `supersedes` on this path is minted only
     from the authorized channel.
     """
-    linkable: list[str] = []
-    for target_id in declared_relation_targets(list(related_to or ())):
-        # Absence only. A store that is merely unreachable must not read as a
-        # target that is not there, because dropping the edge silently is
-        # indistinguishable in the receipt from never having been asked for it.
+    targets = declared_relation_targets(list(related_to or ()))
+    linkable = await named_entries(
+        organization_id, targets, reader, entity_manager=runtime.entity_manager
+    )
+    return [target_id for target_id in targets if target_id in linkable]
+
+
+async def _authorized_superseded_entity_ids(
+    *,
+    organization_id: str,
+    runtime: Any,
+    reader: GraphRowReader,
+    principal_id: str | None,
+    writable_projects: Iterable[str] | None,
+    maintained_projects: Iterable[str] | None,
+    candidate: ReflectionCandidate,
+    candidate_author_id: str | None = None,
+) -> list[str]:
+    """The entries that a promotion may replace, of those its candidate names.
+
+    The promoter has to be able to open them, except those that the author of
+    the candidate named and wrote.
+    """
+    authorized_ids: list[str] = []
+    for entity_id in _superseded_entity_ids(candidate.metadata):
+        # Absence only, for the same reason as the link targets: swallowing a
+        # transient failure here promotes a memory that reports success while
+        # the supersession it was written to record never happened.
         try:
-            target = await runtime.entity_manager.get(target_id)
+            target_entity = await runtime.entity_manager.get(entity_id)
         except (EntityNotFoundError, KeyError):
             continue
-        if target is None:
+        if target_entity is None:
             continue
-        if suppression_target_visible(
-            target,
+        if not _promoted_entity_retirement_allowed(
+            entity=target_entity,
             principal_id=principal_id,
-            accessible_projects=accessible_projects,
+            writable_projects=writable_projects,
+            maintained_projects=maintained_projects,
+            candidate_author_id=candidate_author_id,
         ):
-            linkable.append(target_id)
-    return linkable
+            continue
+        owner_id = _promoted_entity_owner_id(target_entity, target_entity.metadata)
+        named_by_its_owner = owner_id == candidate_author_id != principal_id
+        if named_by_its_owner or await rows_for_reader(organization_id, [target_entity], reader):
+            authorized_ids.append(entity_id)
+    return authorized_ids
 
 
 def _relationships_for_promotion(

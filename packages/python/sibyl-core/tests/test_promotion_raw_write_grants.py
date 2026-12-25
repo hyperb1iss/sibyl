@@ -365,8 +365,9 @@ async def test_a_row_with_unreadable_sources_is_judged_alone(
 
     assert result.applied
     retired = entity_author == "source-author"
+    # Nobody can open the broken row, so a refusal to touch it isn't about it by name.
     assert result.propagation_complete is retired
-    assert result.refused_entity_ids == ([] if retired else [broken.id])
+    assert result.refused_entity_ids == []
     stored = {row: await runtime.entity_manager.get(row) for row in (broken.id, sound.id)}
     assert "correction_blockers" in stored[sound.id].metadata
     assert ("correction_blockers" in stored[broken.id].metadata) is retired

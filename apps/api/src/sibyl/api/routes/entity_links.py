@@ -7,10 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from sibyl.api.routes import entity_contracts as contracts, entity_policy as policy
 from sibyl.api.schemas.entities import EntityLinksRequest, EntityLinksResponse
-from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
-from sibyl.persistence.content_runtime import get_content_read_session_dependency
 from sibyl_core.auth import AuthOrganization, ProjectRole
 from sibyl_core.models.entities import EntityType, Relationship, RelationshipType
 from sibyl_core.models.relations import parse_relation_declarations
@@ -19,7 +17,6 @@ from sibyl_core.services.graph_link_writes import (
     add_entity_links_if_revision,
     load_entity_link_snapshot,
 )
-from sibyl_core.services.graph_visibility import graph_row_only_reader
 
 router = APIRouter(
     prefix="/entities",
@@ -34,23 +31,16 @@ async def add_entity_links(
     links: EntityLinksRequest,
     org: AuthOrganization = Depends(get_current_organization),
     ctx: AuthContext = Depends(get_auth_context),
-    content_session: object = Depends(get_content_read_session_dependency),
 ) -> EntityLinksResponse:
     """Fill missing links without replacing stored content or existing topology."""
     group_id = str(org.id)
     runtime = await policy.get_entity_graph_runtime(group_id)
     source = await load_entity_link_snapshot(runtime.client, entity_id, group_id=group_id)
+    missing = HTTPException(status_code=404, detail="Entity not found")
     if source is None:
-        raise HTTPException(status_code=404, detail="Entity not found")
-    project_id = policy.entity_read_project_id(source.entity)
-    await policy.require_entity_scope_visible(ctx, source.entity, project_id=project_id)
-    await verify_entity_project_access(
-        content_session,
-        ctx,
-        project_id,
-        required_role=ProjectRole.CONTRIBUTOR,
-        require_existing_project=True,
-        only_reader=graph_row_only_reader(source.entity),
+        raise missing
+    await policy.require_entity_access(
+        ctx, source.entity, required_role=ProjectRole.CONTRIBUTOR, missing=missing
     )
     if (
         links.epic_id or links.parent_task_id or links.depends_on
@@ -69,9 +59,12 @@ async def add_entity_links(
             if target_id == entity_id
             else await load_entity_link_snapshot(runtime.client, target_id, group_id=group_id)
         )
+        missing = HTTPException(status_code=404, detail="Related entity not found")
         if target is None:
-            raise HTTPException(status_code=404, detail="Related entity not found")
-        await policy.require_entity_read_access(ctx, target.entity)
+            raise missing
+        await policy.require_entity_access(
+            ctx, target.entity, required_role=ProjectRole.VIEWER, missing=missing
+        )
         targets[target_id] = target
     for target_id, required_type in (
         (links.epic_id, EntityType.EPIC),
@@ -87,15 +80,8 @@ async def add_entity_links(
     ):
         raise HTTPException(status_code=422, detail="A dependency must target another task")
 
-    scope = await policy.reader_scope(ctx)
-    relationships = await policy.declared_bulk_relationships(
-        entity_id,
-        links.related_to,
-        entity_manager=runtime.entity_manager,
-        principal_id=scope.user_id,
-        accessible_projects=scope.accessible_projects,
-        allowed_memory_scope_keys=scope.memory_grants,
-        now=datetime.now(UTC),
+    relationships = policy.declared_bulk_relationships(
+        entity_id, links.related_to, now=datetime.now(UTC)
     )
     topology_edges = [(RelationshipType.DEPENDS_ON, target_id) for target_id in links.depends_on]
     if links.epic_id:

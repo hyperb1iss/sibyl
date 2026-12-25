@@ -634,7 +634,7 @@ async def test_remember_sidecar_is_filed_under_the_verified_project(
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)),
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", verify_project),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", verify_project),
         patch("sibyl.api.routes.entity_captures.save_raw_capture_record", save_capture),
         patch(
             "sibyl.api.routes.memory_auth.list_accessible_team_scope_keys",

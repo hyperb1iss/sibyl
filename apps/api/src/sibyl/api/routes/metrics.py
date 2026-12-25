@@ -644,16 +644,16 @@ async def get_project_metrics(
     group_id = str(org.id)
     service = await get_knowledge_read_adapter(group_id)
     project = await service.get_entity(project_id)
+    missing = HTTPException(
+        status_code=404,
+        detail=(
+            f"Project not found: {project_id}. Run 'sibyl project link' or leave the project out."
+        ),
+    )
     if project is None or project.entity_type != EntityType.PROJECT:
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"Project not found: {project_id}. Run 'sibyl project link' or "
-                "leave the project out."
-            ),
-        )
+        raise missing
     # The answer names the project, so it is for those who can open its page.
-    await require_entity_read_access(ctx, project)
+    await require_entity_read_access(ctx, project, missing=missing)
 
     rollups = (await _load_task_rollups(group_id, service)).scoped({project_id})
     now = datetime.now(UTC)

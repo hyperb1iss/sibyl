@@ -65,7 +65,8 @@ from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_wi
 from sibyl_core.runtime_ports import get_queue_port
 from sibyl_core.services.bookkeeping import requested_metadata
 from sibyl_core.services.graph import get_surreal_graph_runtime
-from sibyl_core.services.graph_visibility import graph_row_only_reader
+from sibyl_core.services.graph_read_availability import named_entries
+from sibyl_core.services.graph_visibility import ReaderScope, graph_row_only_reader
 from sibyl_core.services.graph_write_authority import (
     creates_project as _creates_project,
 )
@@ -194,10 +195,9 @@ async def _declared_relationship_payloads(
     entity_id: str,
     related_to: Sequence[str] | None,
     *,
-    entity_manager: Any = None,
-    principal_id: str | None = None,
-    accessible_projects: Iterable[str] | None = None,
-    allowed_memory_scope_keys: Iterable[str] | None = None,
+    organization_id: str,
+    entity_manager: Any,
+    reader: ReaderScope,
 ) -> list[dict[str, Any]]:
     """Turn a `related_to` list into edge payloads, honoring declared predicates.
 
@@ -208,35 +208,41 @@ async def _declared_relationship_payloads(
 
     A suppressing predicate is checked against its target first, because
     retrieval demotes what one points at and a writer would otherwise be able
-    to bury a memory it cannot even read. A refusal downgrades that one edge to
+    to bury a memory it couldn't even open. A refusal downgrades that one edge to
     RELATED_TO rather than failing the write: the link the agent asked for
     still exists, and the claim it is not entitled to make does not. A target
     that is absent and a target that is invisible are refused identically, so
     the downgrade cannot be read as evidence a row exists.
     """
+    declarations = parse_relation_declarations(related_to)
+    suppressed = await named_entries(
+        organization_id,
+        [
+            declaration.target_id
+            for declaration in declarations
+            if declaration.declared
+            and declaration.relationship_type in SUPPRESSING_RELATIONSHIP_TYPES
+        ],
+        reader,
+        entity_manager=entity_manager,
+    )
     payloads: list[dict[str, Any]] = []
-    for declaration in parse_relation_declarations(related_to):
+    for declaration in declarations:
         relationship_type = declaration.relationship_type
         declared = declaration.declared
-        if declared and relationship_type in SUPPRESSING_RELATIONSHIP_TYPES:
-            from sibyl_core.services.memory import declared_suppression_allowed
-
-            allowed = entity_manager is not None and await declared_suppression_allowed(
-                entity_manager=entity_manager,
+        if (
+            declared
+            and relationship_type in SUPPRESSING_RELATIONSHIP_TYPES
+            and declaration.target_id not in suppressed
+        ):
+            log.info(
+                "declared_suppression_downgraded",
+                source_id=entity_id,
                 target_id=declaration.target_id,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
+                predicate=relationship_type.value,
             )
-            if not allowed:
-                log.info(
-                    "declared_suppression_downgraded",
-                    source_id=entity_id,
-                    target_id=declaration.target_id,
-                    predicate=relationship_type.value,
-                )
-                relationship_type = RelationshipType.RELATED_TO
-                declared = False
+            relationship_type = RelationshipType.RELATED_TO
+            declared = False
 
         metadata: dict[str, Any] = {"created_at": datetime.now(UTC).isoformat()}
         if declared:
@@ -1462,10 +1468,15 @@ async def add(
             await _declared_relationship_payloads(
                 entity_id,
                 related_to,
+                organization_id=org_id,
                 entity_manager=entity_manager,
-                principal_id=principal_id,
-                accessible_projects=readable_projects,
-                allowed_memory_scope_keys=grants,
+                reader=ReaderScope(
+                    user_id=principal_id,
+                    accessible_projects=readable_projects,
+                    memory_grants=grants,
+                    accessible_teams=set(accessible_teams or ()),
+                    accessible_delegations=set(accessible_delegations or ()),
+                ),
             )
         )
         synchronous_write = _SynchronousWrite(

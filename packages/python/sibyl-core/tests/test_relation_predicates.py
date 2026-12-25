@@ -34,6 +34,7 @@ from sibyl_core.services.graph import (
     SurrealGraphClient,
     prepare_graph_schema,
 )
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tools.add import add
 
@@ -280,10 +281,24 @@ class _WritableTargets:
         )
 
 
+async def _payloads(related_to: list[str], entity_manager: Any) -> list[dict[str, Any]]:
+    return await add_module._declared_relationship_payloads(
+        "ep_new",
+        related_to,
+        organization_id="org-a",
+        entity_manager=entity_manager,
+        reader=_reader(),
+    )
+
+
+def _reader(*projects: str) -> ReaderScope:
+    return ReaderScope(user_id="principal-a", accessible_projects=set(projects), memory_grants=None)
+
+
 class TestEdgePayloads:
     @pytest.mark.asyncio
     async def test_untyped_payload_is_unchanged(self) -> None:
-        [payload] = await add_module._declared_relationship_payloads("ep_new", ["ep_old"])
+        [payload] = await _payloads(["ep_old"], _WritableTargets())
         assert payload["id"] == "rel_ep_new_related_to_ep_old"
         assert payload["source_id"] == "ep_new"
         assert payload["target_id"] == "ep_old"
@@ -292,12 +307,7 @@ class TestEdgePayloads:
 
     @pytest.mark.asyncio
     async def test_declared_payload_carries_predicate_and_receipt(self) -> None:
-        [payload] = await add_module._declared_relationship_payloads(
-            "ep_new",
-            ["supersedes:ep_old"],
-            entity_manager=_WritableTargets(),
-            principal_id="principal-a",
-        )
+        [payload] = await _payloads(["supersedes:ep_old"], _WritableTargets())
         assert payload["id"] == "rel_ep_new_supersedes_ep_old"
         assert payload["source_id"] == "ep_new"
         assert payload["target_id"] == "ep_old"
@@ -306,11 +316,8 @@ class TestEdgePayloads:
 
     @pytest.mark.asyncio
     async def test_two_predicates_at_one_target_do_not_collide(self) -> None:
-        payloads = await add_module._declared_relationship_payloads(
-            "ep_new",
-            ["supersedes:ep_old", "contradicts:ep_old", "ep_old"],
-            entity_manager=_WritableTargets(),
-            principal_id="principal-a",
+        payloads = await _payloads(
+            ["supersedes:ep_old", "contradicts:ep_old", "ep_old"], _WritableTargets()
         )
         assert len({payload["id"] for payload in payloads}) == 3
 
@@ -318,13 +325,11 @@ class TestEdgePayloads:
     async def test_non_suppressing_predicates_need_no_target_lookup(self) -> None:
         """requires/supports/decides only raise a weight, so they stay ungated.
 
-        Passing no entity manager proves the authorization path is not even
-        consulted for them, which is what keeps the common case free of an
-        extra read per declared link.
+        A store that would fail any read proves that none is made for them,
+        which is what keeps the common case free of an extra read per declared
+        link.
         """
-        payloads = await add_module._declared_relationship_payloads(
-            "ep_new", ["requires:ep_a", "supports:ep_b", "decides:ep_c"]
-        )
+        payloads = await _payloads(["requires:ep_a", "supports:ep_b", "decides:ep_c"], None)
         assert [payload["type"] for payload in payloads] == [
             "REQUIRES",
             "SUPPORTS",
@@ -339,11 +344,8 @@ class TestSuppressionAuthorization:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("predicate", ["supersedes", "contradicts"])
     async def test_unwritable_target_downgrades_to_related_to(self, predicate: str) -> None:
-        [payload] = await add_module._declared_relationship_payloads(
-            "ep_new",
-            [f"{predicate}:ep_someone_elses"],
-            entity_manager=_WritableTargets(owner="principal-b"),
-            principal_id="principal-a",
+        [payload] = await _payloads(
+            [f"{predicate}:ep_someone_elses"], _WritableTargets(owner="principal-b")
         )
         assert payload["type"] == "RELATED_TO"
         assert payload["id"] == "rel_ep_new_related_to_ep_someone_elses"
@@ -357,19 +359,7 @@ class TestSuppressionAuthorization:
             async def get(self, entity_id: str) -> None:
                 return None
 
-        [payload] = await add_module._declared_relationship_payloads(
-            "ep_new",
-            ["supersedes:ep_gone"],
-            entity_manager=Missing(),
-            principal_id="principal-a",
-        )
-        assert payload["type"] == "RELATED_TO"
-
-    @pytest.mark.asyncio
-    async def test_absent_entity_manager_fails_closed(self) -> None:
-        [payload] = await add_module._declared_relationship_payloads(
-            "ep_new", ["supersedes:ep_old"]
-        )
+        [payload] = await _payloads(["supersedes:ep_gone"], Missing())
         assert payload["type"] == "RELATED_TO"
 
 
@@ -586,16 +576,16 @@ class TestPromotionLinkTargets:
         runtime = self._runtime({"ep_hidden": hidden})
 
         invisible = await memory_module._linkable_related_targets(
+            organization_id="org-a",
             runtime=runtime,
             related_to=["supersedes:ep_hidden"],
-            principal_id="principal-a",
-            accessible_projects=set(),
+            reader=_reader(),
         )
         absent = await memory_module._linkable_related_targets(
+            organization_id="org-a",
             runtime=runtime,
             related_to=["supersedes:ep_absent"],
-            principal_id="principal-a",
-            accessible_projects=set(),
+            reader=_reader(),
         )
         assert invisible == absent == []
 
@@ -604,9 +594,9 @@ class TestPromotionLinkTargets:
         runtime = self._runtime({"ep_visible": self._row("ep_visible", project_id="project_a")})
         linkable = await memory_module._linkable_related_targets(
             runtime=runtime,
+            organization_id="org-a",
             related_to=["supersedes:ep_visible", "ep_visible"],
-            principal_id="principal-a",
-            accessible_projects={"project_a"},
+            reader=_reader("project_a"),
         )
         assert linkable == ["ep_visible", "ep_visible"]
 
@@ -643,10 +633,10 @@ class TestPromotionLinkTargets:
 
         with pytest.raises(TimeoutError):
             await memory_module._linkable_related_targets(
+                organization_id="org-a",
                 runtime=SimpleNamespace(entity_manager=Unreachable()),
                 related_to=["supersedes:ep_target"],
-                principal_id="principal-a",
-                accessible_projects=set(),
+                reader=_reader(),
             )
 
     @pytest.mark.asyncio
@@ -661,10 +651,10 @@ class TestPromotionLinkTargets:
         for error in (KeyError("ep_gone"), EntityNotFoundError("episode", "ep_gone")):
             assert (
                 await memory_module._linkable_related_targets(
+                    organization_id="org-a",
                     runtime=SimpleNamespace(entity_manager=Absent(error)),
                     related_to=["supersedes:ep_gone"],
-                    principal_id="principal-a",
-                    accessible_projects=set(),
+                    reader=_reader(),
                 )
                 == []
             )

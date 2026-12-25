@@ -54,7 +54,11 @@ from sibyl.api.idempotency import (
 from sibyl.api.net_events import announce_net_message, net_wakeups
 from sibyl.api.net_reads import FeedQuestion, SharedFeedReads
 from sibyl.api.raw_capture_events import publish_raw_capture_changed
-from sibyl.api.routes import entity_contracts as contracts, memory_auth
+from sibyl.api.routes import (
+    entity_contracts as contracts,
+    entity_policy as policy,
+    memory_auth,
+)
 from sibyl.api.routes.task_notices import (
     TASK_THREAD_PREFIX,
     thread_task_id,
@@ -95,6 +99,7 @@ from sibyl_core.auth.handles import SELF_HANDLE, closest_handles
 from sibyl_core.auth.memory_policy import MemoryPolicyAction
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
+from sibyl_core.services.graph_read_availability import rows_for_reader
 from sibyl_core.services.net import (
     DEFAULT_FEED_LIMIT,
     MAX_AGENT_CHARS,
@@ -470,16 +475,22 @@ async def thread_task(organization_id: str, thread: str) -> Any | None:
     return entity
 
 
-async def task_thread_pin(organization_id: str, thread: str) -> str | None:
-    """The project a ``task:<id>`` thread belongs to: its task's, when that task exists here.
+async def task_thread_pin(ctx: AuthContext, thread: str) -> str | None:
+    """The project a ``task:<id>`` thread belongs to: its task's, for a poster who could open it.
 
     Such a thread is the conversation about one task, so it is pinned to that
-    task's project whoever posts first, and nobody can claim it for another
-    project ahead of a handoff. Any other thread, or one naming a task this
-    organization does not hold, follows the first-post rule.
+    task's project whoever posts first. Any other thread, or one naming a task
+    this organization does not hold, follows the first-post rule. So does one
+    about a task that the poster couldn't open, because its pin would say that
+    the task is there. A handoff pins the thread again, whatever it was.
     """
+    organization_id = str(ctx.organization_id)
     task = await thread_task(organization_id, thread)
-    return _project_id_for_policy(task) if task is not None else None
+    if task is None or not await rows_for_reader(
+        organization_id, [task], await policy.reader_scope(ctx)
+    ):
+        return None
+    return _project_id_for_policy(task)
 
 
 async def refuse_pinned_elsewhere(
@@ -602,7 +613,7 @@ async def post_message(
     channel = await resolve_inbox(str(org.id), ctx, request.channel)
     await refuse_unknown_inbox(str(org.id), channel)
     request = request.model_copy(update={"channel": channel})
-    pin = await task_thread_pin(str(org.id), thread)
+    pin = await task_thread_pin(ctx, thread)
     if not decision:
         await refuse_pinned_elsewhere(
             organization_id=str(org.id),

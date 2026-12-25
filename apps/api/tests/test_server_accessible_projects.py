@@ -823,6 +823,7 @@ async def test_add_mcp_entity_scopes_project_metadata(monkeypatch) -> None:
         ),
         patch("sibyl_core.tools.core.add", add),
         patch("sibyl.mcp_tools.policy.validate_relationship_targets_for_caller", AsyncMock()),
+        patch("sibyl.mcp_tools.policy.validate_named_work", AsyncMock()) as named_work,
     ):
         result = await _add_mcp_entity(
             title="Wire MCP add policy",
@@ -842,6 +843,7 @@ async def test_add_mcp_entity_scopes_project_metadata(monkeypatch) -> None:
             repository_url=None,
         )
 
+    assert named_work.await_args.kwargs["depends_on"] == ["task_1"]
     assert metadata == {"source": "test"}
     assert result == {
         "success": True,
@@ -1165,7 +1167,7 @@ async def test_manage_mcp_complete_task_routes_through_workflow_service(monkeypa
     entity_manager = SimpleNamespace(
         get=AsyncMock(
             return_value=SimpleNamespace(
-                entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
+                id="task-1", entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
             )
         )
     )
@@ -1401,7 +1403,7 @@ async def test_manage_mcp_complete_task_records_cited_memories(monkeypatch) -> N
     entity_manager = SimpleNamespace(
         get=AsyncMock(
             return_value=SimpleNamespace(
-                entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
+                id="task-1", entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
             )
         )
     )
@@ -1544,7 +1546,9 @@ async def test_manage_mcp_action_denies_inaccessible_task_project(monkeypatch) -
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
     manage = AsyncMock()
     entity_manager = SimpleNamespace(
-        get=AsyncMock(return_value=SimpleNamespace(metadata={"project_id": "project-b"}))
+        get=AsyncMock(
+            return_value=SimpleNamespace(id="task-1", metadata={"project_id": "project-b"})
+        )
     )
     runtime = SimpleNamespace(entity_manager=entity_manager)
 
@@ -1581,7 +1585,7 @@ async def test_manage_mcp_action_denies_missing_actor_with_policy_reason() -> No
     entity_manager = SimpleNamespace(
         get=AsyncMock(
             return_value=SimpleNamespace(
-                entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
+                id="task-1", entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
             )
         )
     )

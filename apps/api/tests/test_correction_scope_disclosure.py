@@ -39,11 +39,8 @@ def correction_disclosure_rows(monkeypatch):
         side_effect=lambda **kwargs: {"root": root, "private": private}.get(kwargs["memory_id"])
     )
     graph = AsyncMock(
-        return_value=SimpleNamespace(
-            metadata={
-                "memory_scope": "private",
-                "principal_id": "owner",
-            }
+        side_effect=lambda entity_id: SimpleNamespace(
+            id=entity_id, metadata={"memory_scope": "private", "principal_id": "owner"}
         )
     )
     monkeypatch.setattr(disclosure, "get_raw_memory", raw)

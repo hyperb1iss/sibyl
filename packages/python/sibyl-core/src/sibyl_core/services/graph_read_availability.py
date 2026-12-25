@@ -13,10 +13,12 @@ from collections.abc import (
     Sequence,
     Set,
 )
+from contextlib import suppress
 from typing import Any
 
 from pydantic import ValidationError
 
+from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import Entity, Relationship
 from sibyl_core.services.eval_publication_guards import (
     available_graph_entity_rows,
@@ -202,6 +204,32 @@ async def rows_for_reader[T](
         organization_id, by_id, graph_client=graph_client, reader=reader
     )
     return [row for identifier, row in by_id.items() if identifier in current]
+
+
+async def named_entries(
+    organization_id: str,
+    entity_ids: Iterable[str],
+    reader: GraphRowReader | None,
+    *,
+    entity_manager: Any,
+) -> dict[str, Any]:
+    """The entries that a request names by ID, as far as its caller could open them.
+
+    Whoever changes an entry, links to one or puts something under it asks this
+    first, because an ID can be guessed. An entry that the caller couldn't open
+    is left out just like an ID that names nothing, so that no answer tells the
+    two apart. A store that can't be asked raises, since that is neither.
+    """
+    found: dict[str, Any] = {}
+    for entity_id in dict.fromkeys(entity_ids):
+        with suppress(EntityNotFoundError, KeyError):
+            if (entity := await entity_manager.get(entity_id)) is not None:
+                found[entity_id] = entity
+    opened = await rows_for_reader(organization_id, found.values(), reader)
+    opened_ids = {str(row.id) for row in opened}
+    return {
+        entity_id: entity for entity_id, entity in found.items() if str(entity.id) in opened_ids
+    }
 
 
 async def _each_batch[T, R](

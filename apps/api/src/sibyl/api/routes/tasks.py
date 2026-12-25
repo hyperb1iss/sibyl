@@ -5,7 +5,7 @@ Dedicated endpoints for task lifecycle operations with proper event broadcasting
 
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from typing import Any, cast
 
@@ -71,7 +71,6 @@ from sibyl_core.errors import EntityNotFoundError, RevisionConflictError, WriteR
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.tasks import AuthorType, TaskComplexity, TaskPriority, TaskStatus
-from sibyl_core.services.graph_visibility import graph_row_only_reader
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
@@ -124,8 +123,8 @@ async def _write_task_relationships(relationship_manager: Any, relationships: li
         raise EntityNotFoundError("relationship target", ", ".join(missing))
 
 
-# Notes go on epics too.
-_NOTED_KINDS = frozenset({EntityType.TASK, EntityType.EPIC})
+# An epic has notes and can be the parent of a task, as a task can.
+_TASK_OR_EPIC = frozenset({EntityType.TASK, EntityType.EPIC})
 
 
 async def _verify_task_access(
@@ -136,7 +135,7 @@ async def _verify_task_access(
     *,
     kinds: frozenset[EntityType] = frozenset({EntityType.TASK}),
 ) -> Any:
-    """Fetch a task and verify project access.
+    """Fetch a task that the caller could open, and hold them to a role in its project.
 
     Any contributor may change a task, but not a memory that somebody else
     wrote, so a row of another kind isn't found here.
@@ -145,17 +144,12 @@ async def _verify_task_access(
     """
     service = await get_knowledge_read_adapter(str(org.id))
     entity = await service.get_entity(task_id)
-    if not entity or entity.entity_type not in kinds or not policy.work_item_visible(ctx, entity):
-        raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
-    await verify_entity_project_access(
-        None,
+    return await policy.require_entity_access(
         ctx,
-        _project_id_for_policy(entity),
+        entity if entity and entity.entity_type in kinds else None,
         required_role=required_role,
-        require_existing_project=True,
-        only_reader=graph_row_only_reader(entity),
+        missing=HTTPException(status_code=404, detail=f"Task not found: {task_id}"),
     )
-    return entity
 
 
 async def address_task_note(
@@ -170,7 +164,7 @@ async def address_task_note(
     task_id = str(entity.metadata.get("task_id") or "").strip()
     if entity.entity_type != EntityType.NOTE or not task_id:
         return entity
-    task = await _verify_task_access(task_id, org, ctx, kinds=_NOTED_KINDS)
+    task = await _verify_task_access(task_id, org, ctx, kinds=_TASK_OR_EPIC)
     if entity.metadata.get("memory_scope") == MemoryScope.PROJECT and entity.metadata.get(
         "scope_key"
     ) not in (None, "", _project_id_for_policy(task)):
@@ -184,16 +178,20 @@ async def address_task_note(
     return entity.model_copy(update={"metadata": {**metadata, "task_id": task_id}})
 
 
-async def _verify_dependencies(
-    depends_on: list[str], org: AuthOrganization, auth: AuthContext
+async def verify_named_tasks(
+    waits_for: Iterable[str], parent_id: str | None, org: AuthOrganization, ctx: AuthContext
 ) -> None:
-    """Refuse a task that would wait for one the caller cannot read.
+    """Refuse a write that names a task which the caller couldn't open.
 
+    A task names the ones it waits for and its parent, which can be an epic.
     Runs before the write, because the edges are written after the task and a
     refusal at that point would leave the task behind.
     """
-    for dep_id in dict.fromkeys(depends_on):
-        await _verify_task_access(dep_id, org, auth, required_role=ProjectRole.VIEWER)
+    viewer = ProjectRole.VIEWER
+    for task_id in dict.fromkeys(filter(None, waits_for)):
+        await _verify_task_access(task_id, org, ctx, required_role=viewer)
+    if parent_id:
+        await _verify_task_access(parent_id, org, ctx, required_role=viewer, kinds=_TASK_OR_EPIC)
 
 
 router = APIRouter(
@@ -348,7 +346,7 @@ async def create_task(
     if replayed is not None:
         return replayed
 
-    await _verify_dependencies(request.depends_on, org, auth)
+    await verify_named_tasks(request.depends_on, request.parent_task_id, org, auth)
     runtime = await get_task_graph_runtime(str(org.id))
     plan, interrupted = await _planned_write(http_request, {"task_id": str(uuid.uuid4())})
     task_id = plan["task_id"]
@@ -1050,7 +1048,9 @@ async def update_task(
     if len(update_data) <= 1 and not has_dep_changes:  # only modified_by
         raise HTTPException(status_code=400, detail="No fields to update")
 
-    await _verify_dependencies(request.add_depends_on, org, auth)
+    # What the task no longer waits for can be gone, or closed to the caller. It
+    # isn't looked at, so the answer is the same for any ID.
+    await verify_named_tasks(request.add_depends_on, request.parent_task_id, org, auth)
     if request.epic_id:
         runtime = await get_task_graph_runtime(group_id)
         await policy.verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
@@ -1656,7 +1656,7 @@ async def create_note(
 
     from sibyl.jobs.pending import is_pending, queue_pending_operation
 
-    await _verify_task_access(task_id, org, auth, kinds=_NOTED_KINDS)
+    await _verify_task_access(task_id, org, auth, kinds=_TASK_OR_EPIC)
 
     group_id = str(org.id)
     idempotency_path = f"/tasks/{task_id}/notes"
@@ -1812,7 +1812,7 @@ async def list_notes(
     """List the notes on a task that the caller may read, newest first."""
     # Read access is sufficient for listing notes
     task = await _verify_task_access(
-        task_id, org, auth, required_role=ProjectRole.VIEWER, kinds=_NOTED_KINDS
+        task_id, org, auth, required_role=ProjectRole.VIEWER, kinds=_TASK_OR_EPIC
     )
     projects = await policy.accessible_project_ids_for_read(auth)
     if project_id := _project_id_for_policy(task):

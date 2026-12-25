@@ -58,24 +58,8 @@ def link_route(monkeypatch):
     runtime = SimpleNamespace(client=object(), entity_manager=object())
     monkeypatch.setattr(entity_policy, "get_entity_graph_runtime", AsyncMock(return_value=runtime))
     monkeypatch.setattr(entity_links, "load_entity_link_snapshot", load)
-    verify = AsyncMock()
-    visible = AsyncMock(return_value=set())
-    readable = AsyncMock(return_value=set())
-    monkeypatch.setattr(entity_links, "verify_entity_project_access", verify)
-    monkeypatch.setattr(entity_policy, "require_entity_scope_visible", visible)
-    monkeypatch.setattr(entity_policy, "require_entity_read_access", readable)
-    monkeypatch.setattr(
-        entity_policy,
-        "reader_scope",
-        AsyncMock(
-            return_value=entity_policy.ReaderScope(
-                user_id="owner",
-                accessible_projects={"project-one"},
-                memory_grants=None,
-            )
-        ),
-    )
-    monkeypatch.setattr(entity_policy, "declared_bulk_relationships", AsyncMock(return_value=[]))
+    access = AsyncMock()
+    monkeypatch.setattr(entity_policy, "require_entity_access", access)
     result = EntityLinksResult(
         source.entity.id,
         8,
@@ -94,9 +78,7 @@ def link_route(monkeypatch):
         source=source,
         target=target,
         snapshots=snapshots,
-        verify=verify,
-        visible=visible,
-        readable=readable,
+        access=access,
         writer=writer,
         result=result,
     )
@@ -110,14 +92,15 @@ async def test_link_endpoint_uses_source_contribution_and_target_read_policy(lin
         EntityLinksRequest(expected_revision=7, depends_on=[fixture.target.entity.id]),
         org=fixture.org,
         ctx=fixture.ctx,
-        content_session=None,
     )
     assert isinstance(response, EntityLinksResponse)
     assert response.revision == 8
-    assert fixture.verify.await_args.kwargs["required_role"] == ProjectRole.CONTRIBUTOR
-    assert fixture.verify.await_args.kwargs["require_existing_project"] is True
-    fixture.visible.assert_awaited_once()
-    fixture.readable.assert_awaited_once_with(fixture.ctx, fixture.target.entity)
+    assert [
+        (call.args[1], call.kwargs["required_role"]) for call in fixture.access.await_args_list
+    ] == [
+        (fixture.source.entity, ProjectRole.CONTRIBUTOR),
+        (fixture.target.entity, ProjectRole.VIEWER),
+    ]
     assert fixture.writer.await_args.kwargs["source"] is fixture.source
     assert fixture.writer.await_args.kwargs["targets"] == [fixture.target]
     edge = fixture.writer.await_args.kwargs["relationships"][0]
@@ -129,17 +112,21 @@ async def test_link_endpoint_uses_source_contribution_and_target_read_policy(lin
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("gate", ["verify", "visible", "readable"])
-async def test_link_endpoint_denial_never_calls_native_writer(link_route, gate):
+@pytest.mark.parametrize("refused", ["source", "target"])
+async def test_link_endpoint_denial_never_calls_native_writer(link_route, refused):
     fixture = link_route
-    getattr(fixture, gate).side_effect = HTTPException(status_code=404, detail="Entity not found")
+
+    async def refuse_one(_ctx, entity, **_):
+        if entity is getattr(fixture, refused).entity:
+            raise HTTPException(status_code=404, detail="Entity not found")
+
+    fixture.access.side_effect = refuse_one
     with pytest.raises(HTTPException):
         await entity_links.add_entity_links(
             fixture.source.entity.id,
             EntityLinksRequest(expected_revision=7, depends_on=[fixture.target.entity.id]),
             org=fixture.org,
             ctx=fixture.ctx,
-            content_session=None,
         )
     fixture.writer.assert_not_awaited()
 
@@ -153,7 +140,6 @@ async def test_link_endpoint_missing_target_never_calls_native_writer(link_route
             EntityLinksRequest(expected_revision=7, depends_on=["missing"]),
             org=fixture.org,
             ctx=fixture.ctx,
-            content_session=None,
         )
     assert caught.value.status_code == 404
     fixture.writer.assert_not_awaited()
@@ -169,7 +155,6 @@ async def test_link_endpoint_revision_conflict_returns_409(link_route):
             EntityLinksRequest(expected_revision=7, depends_on=[fixture.target.entity.id]),
             org=fixture.org,
             ctx=fixture.ctx,
-            content_session=None,
         )
     assert caught.value.status_code == 409
     assert caught.value.detail["reason"] == "revision"
@@ -190,7 +175,6 @@ async def test_link_endpoint_exact_readonly_replay_is_reported(link_route):
         EntityLinksRequest(expected_revision=7, depends_on=[fixture.target.entity.id]),
         org=fixture.org,
         ctx=fixture.ctx,
-        content_session=None,
     )
     assert response.replayed
     assert response.revision == 12

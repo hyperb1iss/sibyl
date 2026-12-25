@@ -36,6 +36,7 @@ from sibyl_core.auth import (
 from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import Note, Task, TaskPriority, TaskStatus
+from tests.harness.auth import stub_auth_context
 
 
 def _request(*, idempotency_key: str | None = None) -> MagicMock:
@@ -229,7 +230,7 @@ async def test_update_task_sync_writes_new_dependencies_in_one_bulk_call() -> No
 async def test_create_task_returns_404_when_native_epic_lookup_misses() -> None:
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
     user = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222"))
-    auth = SimpleNamespace()
+    auth = stub_auth_context()
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(side_effect=KeyError("epic-missing")),

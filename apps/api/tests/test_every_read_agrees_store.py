@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -29,6 +30,7 @@ from sibyl.api.routes import (
 )
 from sibyl.jobs import entities as entity_jobs, queue
 from sibyl.mcp_tools.registration import register_tools
+from sibyl.server import create_mcp_server
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.tools import conflicts
 from sibyl_core.tools.manage import ANALYSIS_ACTIONS
@@ -142,6 +144,8 @@ OTHER_AREAS = {
     "telemetry",
     "users",
 }
+# These answer about an entry that `test_every_named_entry_store.py` asks for.
+NAMED_OR_WRITTEN = "the entries that the caller named or wrote"
 # What the other areas answer without naming an entry that the caller didn't.
 NO_ENTRIES = {
     "server state": {"GET /", "GET /health", "GET /health/ready"},
@@ -187,7 +191,7 @@ NO_ENTRIES = {
         "POST /rag/search",
     },
     "names and counts of projects": {"GET /metrics/projects-summary"},
-    "the entries that the caller named or wrote": {
+    NAMED_OR_WRITTEN: {
         "DELETE /entities/{entity_id}",
         "GET /entities/{entity_id}/deletable",
         "PATCH /entities/{entity_id}",
@@ -213,6 +217,19 @@ NO_ENTRIES = {
         "POST /tasks/{task_id}/unblock",
     },
 }
+# What answers of the other areas say about an entry: the ID of a team's own, and
+# the word that a message was posted with.
+ELSEWHERE = {
+    "graph_entity_id": "teams",
+    "thread": "net",
+}
+# Routes that the schema leaves out: its own pages, the server's log, and the
+# live updates, which `test_a_live_update_names_no_entry` is about.
+HIDDEN_ROUTES = {"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc", "/ws", "/logs/stream"}
+# What the server has over MCP besides tools: two answers with counts by kind,
+# and the pages that sign somebody in.
+RESOURCES = {"sibyl://health", "sibyl://stats"}
+SIGN_IN = {"/_oauth/login", "/_oauth/org"}
 # Tools that answer with what the caller wrote, and the server's log.
 OTHER_TOOLS = {"add", "remember", "reflect", "logs"}
 
@@ -641,6 +658,40 @@ async def test_every_read_agrees_with_opening_the_entry(
         assert named_nothing - named_something == NAMELESS | other_kind | of_a_task
 
 
+def fields_of(schema: Any, models: dict[str, Any], seen: tuple[str, ...] = ()) -> Iterator[str]:
+    """The names of a model's fields, the ones of the models in it included."""
+    if isinstance(schema, list):
+        for part in schema:
+            yield from fields_of(part, models, seen)
+    if not isinstance(schema, dict):
+        return
+    if (name := str(schema.get("$ref", "")).rpartition("/")[2]) and name not in seen:
+        yield from fields_of(models[name], models, (*seen, name))
+    for key in ("anyOf", "allOf", "oneOf", "items"):
+        yield from fields_of(schema.get(key), models, seen)
+    for name, part in schema.get("properties", {}).items():
+        yield name
+        yield from fields_of(part, models, seen)
+
+
+def every_path(routes: Iterable[Any]) -> Iterator[str]:
+    """The paths of all routes, also of those that the schema leaves out."""
+    for route in routes:
+        if inner := getattr(route, "effective_route_contexts", None):
+            yield from every_path(inner())
+        else:
+            yield route.path or route.starlette_route.path
+
+
+def template(paths: Iterable[str], path: str) -> str:
+    """The route of a request, a fixed one before one with an ID in its place."""
+    return next(
+        known
+        for known in sorted(paths, key=lambda known: known.count("{"))
+        if re.fullmatch(re.sub(r"\{\w+\}", "[^/]+", known), path) is not None
+    )
+
+
 async def test_every_route_and_tool_is_asked_or_names_no_entry() -> None:
     """A read that is new belongs in `requests` or `tool_calls`, or in the lists above."""
     asked = SimpleNamespace(
@@ -653,17 +704,9 @@ async def test_every_route_and_tool_is_asked_or_names_no_entry() -> None:
         for path, operations in paths.items()
         for method, operation in operations.items()
     }
-    templates = sorted(paths, key=lambda path: path.count("{"))
-
-    def template(path: str) -> str:
-        return next(
-            known
-            for known in templates
-            if re.fullmatch(re.sub(r"\{\w+\}", "[^/]+", known), path) is not None
-        )
-
     covered = {
-        f"{method} {template(path)}" for method, path, _ in requests(asked, EntityType.TASK, rows)
+        f"{method} {template(paths, path)}"
+        for method, path, _ in requests(asked, EntityType.TASK, rows)
     }
     elsewhere = {operation for operation, area in areas.items() if area in OTHER_AREAS}
     without = set().union(*NO_ENTRIES.values())
@@ -678,6 +721,39 @@ async def test_every_route_and_tool_is_asked_or_names_no_entry() -> None:
         name for name, _ in calls
     }
     assert {call_["action"] for _, call_ in calls if "action" in call_} == ANALYSIS_ACTIONS
+
+
+async def test_nothing_else_answers_about_an_entry() -> None:
+    """What the lists of routes, areas and tools can't see."""
+    app = create_api_app()
+    schema = app.openapi()
+    models = schema["components"]["schemas"]
+    about_an_entry = re.compile(r"(.*_)?(entity|task|epic)_ids?|related.*|thread|parent|depends_on")
+    found: set[tuple[str, str]] = set()
+    for operations in schema["paths"].values():
+        for operation in operations.values():
+            area = operation.get("tags", [""])[0]
+            if area not in OTHER_AREAS:
+                continue
+            for answer in operation["responses"].values():
+                for body in answer.get("content", {}).values():
+                    names = fields_of(body.get("schema"), models)
+                    found |= {(name, area) for name in names if about_an_entry.fullmatch(name)}
+    assert found == set(ELSEWHERE.items())
+
+    shown = set(schema["paths"])
+    routes = {path.replace(":path}", "}") for path in every_path(app.routes)}
+    assert routes - shown == HIDDEN_ROUTES
+
+    server = create_mcp_server()
+    assert {str(resource.uri) for resource in await server.list_resources()} == RESOURCES
+    assert not await server.list_resource_templates()
+    assert not await server.list_prompts()
+    assert {route.path for route in server._custom_starlette_routes} == SIGN_IN
+    tools = MCPServer("test")
+    register_tools(tools)
+    offered = {tool.name for tool in await server.list_tools()}
+    assert offered == {tool.name for tool in await tools.list_tools()}
 
 
 def counted(answer: Any, epic: str) -> set[int]:

@@ -581,9 +581,10 @@ async def _add_mcp_entity(
         related_to=related_to,
         accessible_projects=accessible_projects,
     )
-    epic_id = (metadata or {}).get("epic_id")
-    if normalized_entity_type == "task" and epic_id:
-        await mcp_policy.validate_task_epic(ctx=ctx, epic_id=str(epic_id), project=project)
+    if normalized_entity_type == "task":
+        await mcp_policy.validate_named_work(
+            ctx=ctx, metadata=metadata or {}, depends_on=depends_on, project=project
+        )
 
     full_metadata = stamp_memory_scope_metadata(
         metadata,

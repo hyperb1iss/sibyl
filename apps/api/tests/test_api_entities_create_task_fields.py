@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -18,6 +19,21 @@ from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.tools.add import WriteTarget
 from tests.harness.auth import stub_auth_context
+
+
+def _opened_by(ctx: MagicMock):
+    """Look every ID up as a decision that the caller wrote."""
+
+    def get(entity_id: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=entity_id,
+            entity_type=EntityType.DECISION,
+            project_id=None,
+            metadata={},
+            created_by=str(ctx.user.id),
+        )
+
+    return get
 
 
 @pytest.mark.asyncio
@@ -54,14 +70,9 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
     add_result.id = "task_new"
     add_result.message = "ok"
 
-    related_target = MagicMock()
-    related_target.entity_type = EntityType.DECISION
-    related_target.project_id = None
-    related_target.metadata = {}
-    related_target.created_by = str(ctx.user.id)
     runtime = MagicMock()
     runtime.entity_manager = MagicMock()
-    runtime.entity_manager.get = AsyncMock(return_value=related_target)
+    runtime.entity_manager.get = AsyncMock(side_effect=_opened_by(ctx))
 
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,
@@ -70,8 +81,10 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
+        patch("sibyl.api.routes.entity_mutations.verify_named_tasks", AsyncMock()) as named_tasks,
+        patch("sibyl.api.routes.entity_policy.verify_epic", AsyncMock()) as named_epic,
         patch(
-            "sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()
+            "sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()
         ) as verify_access,
     ):
         resp = await create_entity(
@@ -91,6 +104,8 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
         required_role=ProjectRole.CONTRIBUTOR,
         require_existing_project=True,
     )
+    named_tasks.assert_awaited_once_with(["task_a", "task_b"], None, org, ctx)
+    named_epic.assert_awaited_once_with(ctx, runtime.entity_manager, "epic_456", "project_123")
     add.assert_awaited_once()
     _, kwargs = add.call_args
     assert kwargs["project"] == "project_123"
@@ -141,7 +156,7 @@ async def test_entities_create_answers_422_for_an_unknown_status() -> None:
     with (
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()) as broadcast,
         patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch("sibyl_core.tools.add.get_graph_runtime", AsyncMock()),
         patch("sibyl_core.tools.add.get_project_tags", AsyncMock(return_value=[])),
         patch(
@@ -250,14 +265,9 @@ async def test_entities_create_validates_the_target_behind_a_predicate() -> None
     add_result.id = "decision_new"
     add_result.message = "ok"
 
-    related_target = MagicMock()
-    related_target.entity_type = EntityType.DECISION
-    related_target.project_id = None
-    related_target.metadata = {}
-    related_target.created_by = str(ctx.user.id)
     runtime = MagicMock()
     runtime.entity_manager = MagicMock()
-    runtime.entity_manager.get = AsyncMock(return_value=related_target)
+    runtime.entity_manager.get = AsyncMock(side_effect=_opened_by(ctx))
 
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,
@@ -290,64 +300,24 @@ class TestBulkDeclaredRelationships:
     """The bulk route builds its own edges, so it needs its own receipts.
 
     `create_entities_bulk` does not route through `add()`, which means the id
-    format, the metadata keys, and the suppression gate are all duplicated
-    there and could drift from the writer they were copied from.
+    format and the metadata keys are duplicated there and could drift from the
+    writer they were copied from.
     """
 
-    @staticmethod
-    def _entity_manager(owner: str) -> MagicMock:
-        target = MagicMock()
-        target.metadata = {"memory_scope": "private", "principal_id": owner}
-        target.created_by = owner
-        manager = MagicMock()
-        manager.get = AsyncMock(return_value=target)
-        return manager
-
-    @pytest.mark.asyncio
-    async def test_untyped_entry_keeps_its_edge_shape(self) -> None:
+    def test_untyped_entry_keeps_its_edge_shape(self) -> None:
         now = datetime(2026, 8, 13, tzinfo=UTC)
-        [rel] = await declared_bulk_relationships(
-            "ep_new",
-            ["ep_old"],
-            entity_manager=self._entity_manager("principal-a"),
-            principal_id="principal-a",
-            accessible_projects=set(),
-            allowed_memory_scope_keys=None,
-            now=now,
-        )
+        [rel] = declared_bulk_relationships("ep_new", ["ep_old"], now=now)
         assert rel.id == "rel_ep_new_related_to_ep_old"
         assert rel.relationship_type is RelationshipType.RELATED_TO
         assert rel.metadata == {"created_at": now.isoformat()}
 
-    @pytest.mark.asyncio
-    async def test_writable_target_keeps_the_declared_predicate(self) -> None:
-        [rel] = await declared_bulk_relationships(
-            "ep_new",
-            ["supersedes:ep_old"],
-            entity_manager=self._entity_manager("principal-a"),
-            principal_id="principal-a",
-            accessible_projects=set(),
-            allowed_memory_scope_keys=None,
-            now=datetime(2026, 8, 13, tzinfo=UTC),
+    def test_a_target_keeps_the_declared_predicate(self) -> None:
+        [rel] = declared_bulk_relationships(
+            "ep_new", ["supersedes:ep_old"], now=datetime(2026, 8, 13, tzinfo=UTC)
         )
         assert rel.id == "rel_ep_new_supersedes_ep_old"
         assert rel.relationship_type is RelationshipType.SUPERSEDES
         assert rel.metadata["agent_declared"] is True
-
-    @pytest.mark.asyncio
-    async def test_another_principals_target_is_downgraded(self) -> None:
-        [rel] = await declared_bulk_relationships(
-            "ep_new",
-            ["supersedes:ep_old"],
-            entity_manager=self._entity_manager("principal-b"),
-            principal_id="principal-a",
-            accessible_projects=set(),
-            allowed_memory_scope_keys=None,
-            now=datetime(2026, 8, 13, tzinfo=UTC),
-        )
-        assert rel.id == "rel_ep_new_related_to_ep_old"
-        assert rel.relationship_type is RelationshipType.RELATED_TO
-        assert "agent_declared" not in rel.metadata
 
 
 class TestRelatedToExistenceOracle:
@@ -388,6 +358,7 @@ class TestRelatedToExistenceOracle:
         manager.get = AsyncMock(return_value=target)
         try:
             await validate_related_to_targets_for_write(
+                organization_id="org",
                 entity_manager=manager,
                 related_to=["supersedes:decision_hidden"],
                 scope=self._scope(),
@@ -404,15 +375,17 @@ class TestRelatedToExistenceOracle:
 
     @pytest.mark.asyncio
     async def test_a_visible_row_still_passes(self) -> None:
-        visible = MagicMock()
-        visible.entity_type = EntityType.DECISION
-        visible.id = "decision_hidden"
-        visible.project_id = None
-        visible.metadata = {}
-        visible.created_by = "reader-a"
+        visible = SimpleNamespace(
+            id="decision_hidden",
+            entity_type=EntityType.DECISION,
+            project_id=None,
+            metadata={},
+            created_by="reader-a",
+        )
         manager = MagicMock()
         manager.get = AsyncMock(return_value=visible)
         await validate_related_to_targets_for_write(
+            organization_id="org",
             entity_manager=manager,
             related_to=["supersedes:decision_hidden"],
             scope=self._scope(),
@@ -426,14 +399,16 @@ class TestRelatedToExistenceOracle:
         member who can retrieve a project's decisions could not say one was
         superseded. Naming an entity as an edge endpoint does not mutate it.
         """
-        target = MagicMock()
-        target.entity_type = EntityType.DECISION
-        target.id = "decision_scoped"
-        target.project_id = "project_b"
-        target.metadata = {"project_id": "project_b"}
+        target = SimpleNamespace(
+            id="decision_scoped",
+            entity_type=EntityType.DECISION,
+            project_id="project_b",
+            metadata={"project_id": "project_b"},
+        )
         manager = MagicMock()
         manager.get = AsyncMock(return_value=target)
         await validate_related_to_targets_for_write(
+            organization_id="org",
             entity_manager=manager,
             related_to=["supersedes:decision_scoped"],
             scope=self._scope({"project_b"}),
@@ -446,6 +421,7 @@ class TestRelatedToExistenceOracle:
         manager.get = AsyncMock(side_effect=TimeoutError("surreal unreachable"))
         with pytest.raises(TimeoutError):
             await validate_related_to_targets_for_write(
+                organization_id="org",
                 entity_manager=manager,
                 related_to=["supersedes:decision_hidden"],
                 scope=self._scope(),
@@ -463,69 +439,12 @@ class TestRelatedToExistenceOracle:
         manager.get = AsyncMock(side_effect=EntityNotFoundError("decision", "gone"))
         with pytest.raises(HTTPException) as exc:
             await validate_related_to_targets_for_write(
+                organization_id="org",
                 entity_manager=manager,
                 related_to=["supersedes:decision_hidden"],
                 scope=self._scope(),
             )
         assert exc.value.status_code == 404
-
-
-class TestBulkBatchComposition:
-    """An edge's type must not depend on which siblings rode along."""
-
-    @staticmethod
-    def _manager(project_id: str) -> MagicMock:
-        target = MagicMock()
-        target.entity_type = EntityType.DECISION
-        target.id = "decision_scoped"
-        target.project_id = project_id
-        target.metadata = {"project_id": project_id}
-        manager = MagicMock()
-        manager.get = AsyncMock(return_value=target)
-        return manager
-
-    @pytest.mark.asyncio
-    async def test_reader_projects_decide_not_the_batch(self) -> None:
-        """Read authority belongs to the caller, so both runs must agree.
-
-        The union of verified source projects used to be threaded here, which
-        made an A-to-B suppression type itself only when an unrelated B-scoped
-        sibling happened to be in the same request.
-        """
-        manager = self._manager("project_b")
-        alone = await declared_bulk_relationships(
-            "ep_new",
-            ["supersedes:decision_scoped"],
-            entity_manager=manager,
-            principal_id="principal-a",
-            accessible_projects=set(),
-            allowed_memory_scope_keys=None,
-            now=datetime(2026, 8, 13, tzinfo=UTC),
-        )
-        with_sibling = await declared_bulk_relationships(
-            "ep_new",
-            ["supersedes:decision_scoped"],
-            entity_manager=manager,
-            principal_id="principal-a",
-            accessible_projects=set(),
-            allowed_memory_scope_keys=None,
-            now=datetime(2026, 8, 13, tzinfo=UTC),
-        )
-        assert alone[0].relationship_type is with_sibling[0].relationship_type
-        assert alone[0].relationship_type is RelationshipType.RELATED_TO
-
-    @pytest.mark.asyncio
-    async def test_a_project_the_caller_reads_is_declarable(self) -> None:
-        rels = await declared_bulk_relationships(
-            "ep_new",
-            ["supersedes:decision_scoped"],
-            entity_manager=self._manager("project_b"),
-            principal_id="principal-a",
-            accessible_projects={"project_b"},
-            allowed_memory_scope_keys=None,
-            now=datetime(2026, 8, 13, tzinfo=UTC),
-        )
-        assert rels[0].relationship_type is RelationshipType.SUPERSEDES
 
 
 class TestIdempotentRetryAfterTargetLoss:

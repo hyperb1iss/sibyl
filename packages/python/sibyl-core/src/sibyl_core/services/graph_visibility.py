@@ -1,8 +1,8 @@
 """Shared scope and lifecycle predicate for public graph rows."""
 
-from collections.abc import Callable, Set
+from collections.abc import Callable, Iterable, Set
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, Self
 
 from sibyl_core.auth.memory_policy import (
     UNREADABLE_PROJECT_ID,
@@ -136,6 +136,29 @@ class ReaderScope:
     memory_grants: Set[str] | None
     accessible_teams: Set[str] | None = None
     accessible_delegations: Set[str] | None = None
+
+    @classmethod
+    def granted(
+        cls,
+        principal_id: str | None,
+        *,
+        accessible_projects: Iterable[str] | None,
+        accessible_teams: Iterable[str] | None,
+        accessible_delegations: Iterable[str] | None,
+        allowed_memory_scope_keys: Iterable[str] | None,
+    ) -> Self:
+        """The reader that the grants given to a memory service describe."""
+        return cls(
+            user_id=principal_id,
+            accessible_projects=None
+            if accessible_projects is None
+            else frozenset(accessible_projects),
+            memory_grants=None
+            if allowed_memory_scope_keys is None
+            else frozenset(allowed_memory_scope_keys),
+            accessible_teams=frozenset(accessible_teams or ()),
+            accessible_delegations=frozenset(accessible_delegations or ()),
+        )
 
     def may_open(self, row: Any) -> bool:
         return graph_row_read_allowed(

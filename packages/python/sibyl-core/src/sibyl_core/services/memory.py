@@ -17,9 +17,6 @@ from sibyl_core.services.memory_correction import (
 from sibyl_core.services.memory_lifecycle import (
     projected_row_lifecycle_stamp as projected_row_lifecycle_stamp,
 )
-from sibyl_core.services.memory_policy import (
-    declared_suppression_allowed as declared_suppression_allowed,
-)
 from sibyl_core.services.memory_reflection import (
     persist_reflection_candidate,
     persist_reflection_source,

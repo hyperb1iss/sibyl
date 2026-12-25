@@ -197,6 +197,7 @@ async def reflect_memory(
                 related_to=related_to,
                 accessible_projects=accessible_projects,
                 writable_projects=writable_projects,
+                allowed_memory_scope_keys=allowed_memory_scope_keys,
                 memory_scope=memory_scope,
                 scope_key=scope_key,
             )
@@ -372,6 +373,7 @@ async def reflect_memory(
             accessible_projects=accessible_projects,
             writable_projects=writable_projects,
             maintained_projects=maintained_projects,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             memory_scope=memory_scope,
             scope_key=scope_key,
         )

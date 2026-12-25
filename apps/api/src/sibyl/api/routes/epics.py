@@ -17,11 +17,9 @@ from sibyl.api.stored_text import readable_body
 from sibyl.api.websocket import broadcast_event
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
-from sibyl.persistence.auth_runtime import verify_entity_project_access
 from sibyl.services.work_item_workflow import WorkItemAction, transition_work_item
 from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
 from sibyl_core.models.entities import EntityType
-from sibyl_core.services.graph_visibility import graph_row_only_reader
 
 log = structlog.get_logger()
 _WRITE_ROLES = (
@@ -113,19 +111,11 @@ async def _verify_epic_access(
     Raises ProjectAuthorizationError if user lacks required access.
     """
     service = await get_knowledge_read_adapter(str(org.id))
-    epic = await service.get_entity(epic_id)
-    project_id = policy.entity_read_project_id(epic) if epic else None
-    # A role in the project doesn't open a row that is somebody's own, and the
-    # kind of a row is only for those who can read it.
-    visible = policy.reader_filter(ctx, {project_id} if project_id else set())
-    if not epic or not visible(epic):
-        raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
-    await verify_entity_project_access(
-        ctx=ctx,
-        entity_project_id=project_id,
+    epic = await policy.require_entity_access(
+        ctx,
+        await service.get_entity(epic_id),
         required_role=required_role,
-        require_existing_project=True,
-        only_reader=graph_row_only_reader(epic),
+        missing=HTTPException(status_code=404, detail=f"Epic not found: {epic_id}"),
     )
     if epic.entity_type != EntityType.EPIC:
         raise HTTPException(status_code=400, detail=f"Entity is not an epic: {epic_id}")

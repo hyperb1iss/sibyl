@@ -22,7 +22,7 @@ from sibyl.auth.memory_targets import RelatedTargetNotFoundError
 from sibyl.mcp_tools import context as mcp_context
 from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.mcp_tools.management import _manage_mcp_action
-from sibyl.mcp_tools.policy import validate_relationship_targets_for_caller, validate_task_epic
+from sibyl.mcp_tools.policy import validate_named_work, validate_relationship_targets_for_caller
 from sibyl_core.auth import OrganizationRole, ProjectRole
 from sibyl_core.models.entities import Entity, EntityType
 from tests.harness.auth import (
@@ -443,7 +443,9 @@ async def test_a_team_links_to_its_epic(
             }
             over_rest = await client.post("/api/entities?sync=true", json=sent)
         try:
-            await validate_task_epic(ctx=ctx, epic_id=epic, project=world.shared)
+            await validate_named_work(
+                ctx=ctx, metadata={"epic_id": epic}, depends_on=None, project=world.shared
+            )
             await validate_relationship_targets_for_caller(
                 ctx=ctx,
                 related_to=[epic],

@@ -37,6 +37,7 @@ async def publish(runtime, plan):
         writable_projects={"project_a"},
         accessible_teams=set(),
         accessible_delegations=set(),
+        allowed_memory_scope_keys=None,
     )
 
 

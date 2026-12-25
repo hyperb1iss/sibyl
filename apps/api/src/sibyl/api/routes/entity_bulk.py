@@ -170,6 +170,7 @@ async def _authorize_bulk_entries(
             )
         scope_keys.append(scope_key_by_audience[audience])
         await policy.validate_related_to_targets_for_write(
+            organization_id=str(ctx.organization_id),
             entity_manager=entity_manager,
             related_to=entity.related_to,
             scope=reader_scope,
@@ -289,21 +290,10 @@ async def create_entities_bulk(
         for entity, created_id in zip(entities, created_ids, strict=True)
     ]
 
-    # Read authority belongs to the caller, not to the batch. Passing the
-    # accumulated `verified_project_ids` here made an edge's type depend on
-    # which unrelated siblings rode along in the same request.
     relationships: list[Relationship] = []
     for created_id, entity in zip(created_ids, batch.entities, strict=True):
         relationships.extend(
-            await policy.declared_bulk_relationships(
-                created_id,
-                entity.related_to,
-                entity_manager=runtime.entity_manager,
-                principal_id=principal_id,
-                accessible_projects=reader_scope.accessible_projects,
-                allowed_memory_scope_keys=reader_scope.memory_grants,
-                now=now,
-            )
+            policy.declared_bulk_relationships(created_id, entity.related_to, now=now)
         )
     if relationships:
         create_direct_bulk = getattr(runtime.relationship_manager, "create_direct_bulk", None)
@@ -441,35 +431,24 @@ async def _resolve_background_job_recovery_entities(
     runtime: Any,
     request: EntityBackgroundJobsRequeueRequest,
     ctx: AuthContext,
-    content_session: Any,
 ) -> tuple[list[Entity], bool]:
-    verified_project_ids: set[str] = set()
-
-    async def require_access(entity: Entity) -> None:
-        await policy.require_entity_read_access(ctx, entity)
-        project_id = (
-            entity.id
-            if entity.entity_type is EntityType.PROJECT
-            else policy.entity_read_project_id(entity)
+    async def named_entry(entity_id: str, entity: Entity | None) -> Entity:
+        in_project = entity is not None and policy.entity_read_project_id(entity) is not None
+        return await policy.require_entity_access(
+            ctx,
+            entity,
+            required_role=ProjectRole.CONTRIBUTOR if in_project else ProjectRole.VIEWER,
+            missing=HTTPException(status_code=404, detail=f"Entity not found: {entity_id}"),
         )
-        if project_id and project_id not in verified_project_ids:
-            await verify_entity_project_access(
-                content_session,
-                ctx,
-                project_id,
-                required_role=ProjectRole.CONTRIBUTOR,
-                require_existing_project=True,
-            )
-            verified_project_ids.add(project_id)
+
+    async def stored(entity_id: str) -> Entity | None:
+        try:
+            return await runtime.entity_manager.get(entity_id)
+        except KeyError:
+            return None
 
     if request.manifest_id:
-        try:
-            manifest = await runtime.entity_manager.get(request.manifest_id)
-        except KeyError:
-            manifest = None
-        if manifest is None:
-            raise HTTPException(status_code=404, detail="Entity not found")
-        await require_access(manifest)
+        manifest = await named_entry(request.manifest_id, await stored(request.manifest_id))
         expected_ids = manifest.metadata.get("expected_entity_ids")
         manifest_state = manifest.metadata.get("operational_projection_state")
         if (
@@ -498,19 +477,13 @@ async def _resolve_background_job_recovery_entities(
         entities = await runtime.entity_manager.get_many(expected_ids)
         for entity in entities:
             if entity.id != manifest.id:
-                await require_access(entity)
+                await named_entry(entity.id, entity)
         return entities, False
 
-    entities: list[Entity] = []
-    for entity_id in dict.fromkeys(request.entity_ids):
-        try:
-            entity = await runtime.entity_manager.get(entity_id)
-        except KeyError:
-            entity = None
-        if entity is None:
-            raise HTTPException(status_code=404, detail=f"Entity not found: {entity_id}")
-        await require_access(entity)
-        entities.append(entity)
+    entities = [
+        await named_entry(entity_id, await stored(entity_id))
+        for entity_id in dict.fromkeys(request.entity_ids)
+    ]
     return entities, False
 
 
@@ -523,7 +496,6 @@ async def requeue_entity_background_jobs(
     request: EntityBackgroundJobsRequeueRequest,
     org: AuthOrganization = Depends(get_current_organization),
     ctx: AuthContext = Depends(get_auth_context),
-    content_session: Any = Depends(get_content_read_session_dependency),
 ) -> EntityBackgroundJobsRequeueResponse:
     group_id = str(org.id)
     runtime = await policy.get_entity_graph_runtime(group_id)
@@ -532,7 +504,6 @@ async def requeue_entity_background_jobs(
         runtime,
         request,
         ctx,
-        content_session,
     )
     if manifest_already_complete:
         return EntityBackgroundJobsRequeueResponse(

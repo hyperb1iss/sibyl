@@ -39,6 +39,7 @@ from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.projection.pending import pending_patch
 from sibyl_core.projection.reconcile import reconcile_with_capture
 from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_autonomy import reflection_autonomy_candidate_metadata
 from sibyl_core.services.memory_contract import (
     ReflectionPromotionPreview,
@@ -61,7 +62,6 @@ from sibyl_core.services.memory_lifecycle import (
 )
 from sibyl_core.services.memory_policy import (
     _authorize_reflection_write,
-    _authorized_superseded_entity_ids,
     _candidate_source_ids,
     _metadata_str,
     _policy_denial_reason,
@@ -81,6 +81,7 @@ from sibyl_core.services.memory_policy import (
 )
 from sibyl_core.services.memory_promotion import (
     _api_key_target_denial,
+    _authorized_superseded_entity_ids,
     _broadest_scope,
     _candidate_from_raw_memory,
     _candidate_from_review_memory,
@@ -193,6 +194,7 @@ async def persist_reflection_source(
     writable_projects: Iterable[str] | None = None,
     accessible_teams: Iterable[str] | None = None,
     accessible_delegations: Iterable[str] | None = None,
+    allowed_memory_scope_keys: Iterable[str] | None = None,
     memory_scope: MemoryScope | str | None = None,
     scope_key: str | None = None,
 ) -> ReflectionWriteResult:
@@ -221,6 +223,7 @@ async def persist_reflection_source(
         writable_projects=writable_projects,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
         memory_scope=memory_scope,
         scope_key=scope_key,
     )
@@ -241,6 +244,7 @@ async def persist_reflection_candidate(
     candidate_author_id: str | None = None,
     accessible_teams: Iterable[str] | None = None,
     accessible_delegations: Iterable[str] | None = None,
+    allowed_memory_scope_keys: Iterable[str] | None = None,
     memory_scope: MemoryScope | str | None = None,
     scope_key: str | None = None,
     link_source_entity: bool = True,
@@ -307,8 +311,17 @@ async def persist_reflection_candidate(
             return _retired_reflection_result(reserved_entity_id or "")
     runtime = await get_surreal_graph_runtime(organization_id)
     source_ids = _candidate_source_ids(candidate, source_id)
+    reader = ReaderScope.granted(
+        principal_id,
+        accessible_projects=accessible_projects,
+        accessible_teams=accessible_teams,
+        accessible_delegations=accessible_delegations,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
+    )
     superseded_ids = await _authorized_superseded_entity_ids(
+        organization_id=organization_id,
         runtime=runtime,
+        reader=reader,
         principal_id=principal_id,
         writable_projects=writable_projects,
         maintained_projects=maintained_projects,
@@ -368,10 +381,10 @@ async def persist_reflection_candidate(
                 )
         entity.metadata[SOURCE_BINDINGS_KEY] = bindings
     linkable_related_to = await _linkable_related_targets(
+        organization_id=organization_id,
         runtime=runtime,
         related_to=related_to,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
+        reader=reader,
     )
     created_id = entity.id
     native_write_path = _metadata_str(candidate.metadata, "native_write_path")
@@ -722,6 +735,7 @@ async def promote_reflection_candidate_review(
         maintained_projects=maintained_projects,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
         native_source_id=plan.raw_source_ids[0] if plan.raw_source_ids else None,
         lifecycle_source_id=plan.candidate_memory.id,
         lifecycle_reason="accepted_reflection_candidate",
@@ -817,6 +831,7 @@ async def promote_raw_memory(
         maintained_projects=maintained_projects,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
         native_source_id=plan.candidate_memory.id,
         lifecycle_source_id=plan.candidate_memory.id,
         lifecycle_reason="accepted_raw_memory",
@@ -967,6 +982,7 @@ async def _apply_promotion_plan(
     maintained_projects: Iterable[str] | None = None,
     accessible_teams: Iterable[str] | None,
     accessible_delegations: Iterable[str] | None,
+    allowed_memory_scope_keys: Iterable[str] | None,
     native_source_id: str | None,
     lifecycle_source_id: str,
     lifecycle_reason: str,
@@ -1034,6 +1050,7 @@ async def _apply_promotion_plan(
         candidate_author_id=plan.candidate_memory.principal_id,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
         memory_scope=plan.target_scope,
         scope_key=plan.target_scope_key,
         link_source_entity=False,
