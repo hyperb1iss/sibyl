@@ -12,6 +12,7 @@ from typing import Any
 
 import structlog
 
+from sibyl_core.embeddings.providers import configured_embedding_provider
 from sibyl_core.errors import RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import (
     graph_metadata_recallable,
@@ -27,12 +28,19 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
 )
 from sibyl_core.memory_pipeline.structure import MemoryStructureError, edited_structure
 from sibyl_core.models.entities import Entity, RelationshipType
-from sibyl_core.projection.passages import reproject_entity_passages
+from sibyl_core.projection.passages import (
+    plan_entity_passages,
+    possible_passage_ids,
+    reproject_entity_passages,
+    retire_entity_passages,
+)
 from sibyl_core.services.content_models import MemoryScope, RawMemory
 from sibyl_core.services.content_raw_persistence import get_raw_memory
 from sibyl_core.services.graph_capture_availability import _capture_ids, _projection_row
 from sibyl_core.services.graph_common import normalize_graph_records
+from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_entity_store import _enforce_entity_content_limit
+from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.graph_runtime import GraphRuntime, get_surreal_graph_runtime
 from sibyl_core.services.graph_write_authority import (
     description_is_filled_in,
@@ -230,13 +238,42 @@ async def follow_revised_text(
     return followed
 
 
+async def lacks_passages(
+    runtime: GraphRuntime, row: Entity, memory: RawMemory, *, reviser: str | None
+) -> bool:
+    """Whether an entry has its revised memory's text, but not every passage of it."""
+    event = correction_of(memory)
+    if (
+        not event.content_revision
+        or made_from_older_text(row.metadata, event)
+        or not follows_memory(row, memory, reviser=reviser)
+    ):
+        return False
+    planned, _ = plan_entity_passages(row, source_id=row.id, group_id=runtime.client.group_id)
+    stored = await runtime.entity_manager.get_many(
+        possible_passage_ids(row.id), include_embeddings=False
+    )
+    return {passage.id for passage in planned} != {passage.id for passage in stored} or any(
+        made_from_older_text(passage.metadata, event) for passage in stored
+    )
+
+
 async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
     """Make an entry's vector and passages from its new text, as after an edit."""
     organization_id = runtime.client.group_id
     await enqueue_owed_embedding(entity, organization_id)
+    # A correction's own managers have no provider, and what they write without
+    # a vector doesn't say that it is owed one.
+    provider = configured_embedding_provider()
+    entities = EntityManager(runtime.client, group_id=organization_id, embedding_provider=provider)
+    # Nobody is shown the passages of the old text, so they can go first. The
+    # embedded database aborts when a stored row without a vector is given one.
+    await retire_entity_passages(entity_manager=entities, source_id=entity.id)
     cut = await reproject_entity_passages(
-        entity_manager=runtime.entity_manager,
-        relationship_manager=runtime.relationship_manager,
+        entity_manager=entities,
+        relationship_manager=RelationshipManager(
+            runtime.client, group_id=organization_id, embedding_provider=provider
+        ),
         source=entity,
         group_id=organization_id,
         created_source_id=entity.id,

@@ -19,6 +19,7 @@ from sibyl_core.models.entities import Entity, EntityType, Relationship, Relatio
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
 from sibyl_core.projection import project_memory_entity
 from sibyl_core.projection.memory import project_extracted_memory_entities
+from sibyl_core.projection.passages import possible_passage_ids
 from sibyl_core.services import memory_lineage, revised_entries
 from sibyl_core.services.surreal_content import get_raw_memory
 from tests.test_every_read_agrees_store import link
@@ -258,6 +259,48 @@ async def test_no_passage_link_or_vector_keeps_the_old_text(ways: SimpleNamespac
     assert RelationshipType.MENTIONS not in kinds
 
 
+@pytest.mark.parametrize("surface", ["REST", "MCP"])
+async def test_a_text_that_is_cut_into_fewer_passages_is_applied(
+    ways: SimpleNamespace, surface: str
+) -> None:
+    """The passages that it doesn't need any more are gone, and that is no failure."""
+    ada = ways.member("ada")
+    old, new = (f"{word}{uuid4().hex[:8]}" for word in ("heliotrope", "vermilion"))
+    long = "\n\n".join(f"Part {n}. " + "We deploy on Fridays. " * 23 for n in range(4))
+    entry, capture, _ = await saved(ways, "ada", content=f"{long}\n\nThe code is {old}.")
+    assert "passage" in await rows_with(ways, "We deploy on Fridays.")
+    shorter = "We deploy on Fridays. " * 30 + f"The code is {new}."
+
+    if surface == "REST":
+        answer = await correct(ada, capture, "revise", revised_content=shorter)
+        assert "partially_applied" not in answer["recall_impact"], answer
+    else:
+        body = {"action": "revise", "reason": "Too long.", "revised_content": shorter}
+        asked = {"action": "correct_memory", "entity_id": capture, "data": body}
+        _, told = await ada.use("manage", asked)
+        assert "Memory correction applied: revise" in told
+
+    assert await rows_with(ways, "We deploy on Fridays.") == {"decision"}
+    await assert_found(ways, entry, new=new, old=old)
+
+
+async def test_the_passages_of_a_new_text_have_their_vectors(
+    ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As after an edit, so that a search by meaning finds them too."""
+    long = "\n\n".join(f"Paragraph {n}. " + "We deploy on Fridays. " * 40 for n in range(12))
+    entry, capture, _ = await saved(ways, "ada", content=long)
+    monkeypatch.setenv("SIBYL_MOCK_LLM", "1")
+
+    new = await revised(ways.member("ada"), capture, f"{long}\n\nThe code is {{word}} now.")
+
+    passages = await ways.graph.entity_manager.get_many(possible_passage_ids(entry))
+    assert any(new in passage.content for passage in passages)
+    for passage in passages:
+        assert passage.embedding, passage.name
+        assert passage.metadata["embedding_metadata"]["model"] == "mock-llm-v1"
+
+
 async def test_a_new_text_stays_with_the_readers_of_the_memory(ways: SimpleNamespace) -> None:
     """An entry of the same author that more people can open than the memory."""
     ada = ways.member("ada")
@@ -438,6 +481,31 @@ async def test_a_late_revise_does_not_bring_back_what_was_hidden_since(
 
     assert late == []
     await assert_found(ways, entry, new=new, old=old, by=())
+
+
+async def test_the_next_correction_makes_the_passages_that_failed(
+    ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada = ways.member("ada")
+    long = "\n\n".join(f"Paragraph {n}. " + "We deploy on Fridays. " * 40 for n in range(12))
+    entry, capture, _ = await saved(ways, "ada", content=f"{long}\n\nThe code is tamarind.")
+    new = f"vermilion{uuid4().hex[:8]}"
+    with monkeypatch.context() as failing:
+        failing.setattr(revised_entries, "reproject_entity_passages", unavailable)
+        text = f"{long}\n\nThe code is {new} now."
+        answer = await correct(ada, capture, "revise", revised_content=text)
+    assert answer["recall_impact"]["partially_applied"]
+    assert await rows_with(ways, new) == {"decision"}
+
+    await correct(ada, capture, "hide")
+    await correct(ada, capture, "restore")
+
+    assert await rows_with(ways, new) == {"decision", "passage"}
+    await assert_found(ways, entry, new=new, old="tamarind")
+
+
+async def unavailable(**_: Any) -> None:
+    raise RuntimeError("the database is away")
 
 
 @pytest.mark.parametrize("way", ["promoted", "shared"])
