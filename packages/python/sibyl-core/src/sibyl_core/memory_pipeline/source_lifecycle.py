@@ -361,7 +361,9 @@ def merge_source_correction(
 
     _validate_event(event)
     stored_blockers = _parse_blockers(metadata)
-    effective = event.blocking or made_from_older_text(metadata, event)
+    # Read even when the source itself is blocked, so malformed state always raises.
+    outdated = made_from_older_text(metadata, event)
+    effective = event.blocking or outdated
 
     # Rewritten in canonical form: exactly one revision/blocking pair per root,
     # so the bag stays auditable and no reader has to guess at extra fields.
