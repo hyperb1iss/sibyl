@@ -1122,6 +1122,9 @@ async def remember_synthesis_artifact(
         else json.dumps(artifact.json_payload, indent=2, sort_keys=True)
     )
     source_id = remembered_artifact_source_id(artifact.artifact_id)
+    # The document is read back once it is stored. The caller was allowed to write
+    # in its scope, which can be another one than those that the run read.
+    own_scope = {scope_key} if scope_key else set()
     memory = await remember_fn(
         organization_id=organization_id,
         principal_id=principal_id,
@@ -1155,8 +1158,9 @@ async def remember_synthesis_artifact(
         capture_surface="synthesis_artifact",
         entity_type="artifact",
         source_observations=observations,
-        accessible_projects=authority.projects,
-        accessible_teams=authority.teams,
+        accessible_projects=authority.projects
+        | (own_scope if memory_scope == "project" else set()),
+        accessible_teams=authority.teams | (own_scope if memory_scope == "team" else set()),
         accessible_delegations=authority.delegations,
         allowed_memory_scope_keys=authority.scope_keys,
     )

@@ -25,6 +25,7 @@ from sibyl_core.models.synthesis import (
     SynthesisVerificationStatus,
 )
 from sibyl_core.services.memory_correction import apply_memory_correction
+from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.observed_sources import load_authorized_source_snapshot
 from sibyl_core.services.surreal_content import recall_raw_memory, remember_raw_memory
 from sibyl_core.services.synthesis import (
@@ -270,8 +271,6 @@ async def test_synthesis_target_bookkeeping_preserves_association_but_recreate_r
 
 
 async def test_private_synthesis_requires_current_source_project_membership(runtime, content_store):
-    from sibyl_core.services.memory_source_validation import SourceReadAuthority
-
     source = Entity(
         id="project-deployment-rule",
         entity_type=EntityType.DECISION,
@@ -316,6 +315,58 @@ async def test_private_synthesis_requires_current_source_project_membership(runt
     assert artifact.remembered_memory_id not in await recall(restricted)
     with pytest.raises(ValueError, match="principal"):
         await recall(SourceReadAuthority("user_b", projects=frozenset({"project_a"})))
+
+
+@pytest.mark.parametrize(
+    ("memory_scope", "scope_key"), [("project", "project_b"), ("team", "team")]
+)
+async def test_synthesis_is_saved_in_a_scope_that_its_run_did_not_read(
+    runtime, content_store, memory_scope, scope_key
+):
+    source = Entity(
+        id="project-deployment-rule",
+        entity_type=EntityType.DECISION,
+        name="Deployment rule",
+        content="Deployment requires the project approval.",
+        metadata={"memory_scope": "project", "scope_key": "project_a", "project_id": "project_a"},
+    )
+    await runtime.entity_manager.create_direct(source)
+    current = await runtime.entity_manager.get(source.id)
+    run = await materialized_synthesis(
+        runtime,
+        source.id,
+        "decision",
+        current.revision,
+        current.content,
+        accessible_projects={"project_a"},
+    )
+    artifact = await remember_synthesis_artifact(
+        draft_synthesis_artifact(run),
+        run,
+        organization_id=runtime.client.group_id,
+        principal_id="user_a",
+        memory_scope=memory_scope,
+        scope_key=scope_key,
+    )
+
+    async def found(*projects, teams=()):
+        authority = SourceReadAuthority(
+            "user_a", projects=frozenset(projects), teams=frozenset(teams)
+        )
+        rows = await recall_raw_memory(
+            organization_id=runtime.client.group_id,
+            principal_id="user_a",
+            query="deployment",
+            memory_scope=memory_scope,
+            scope_key=scope_key,
+            source_authority=authority,
+        )
+        return artifact.remembered_memory_id in {row.id for row in rows}
+
+    projects, teams = ({"project_b"}, ()) if memory_scope == "project" else (set(), {"team"})
+    assert await found("project_a", *projects, teams=teams)
+    # Its readers still need the project of what it cites.
+    assert not await found(*projects, teams=teams)
 
 
 async def test_materialization_keeps_raw_and_graph_with_same_source_alias(runtime, content_store):
