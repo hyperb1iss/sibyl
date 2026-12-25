@@ -265,7 +265,7 @@ async def _manage_workflow_transition(
 
     The lock, broadcast, and project-activity bump come from the service by
     construction. The response is shaped like core manage()'s ManageResponse so
-    MCP clients see no change, including the deprecation pointer.
+    MCP clients see no change.
     """
     from sibyl.locks import LockAcquisitionError
     from sibyl.services.work_item_workflow import (
@@ -274,7 +274,6 @@ async def _manage_workflow_transition(
         transition_work_item,
     )
     from sibyl_core.errors import InvalidTransitionError, RevisionConflictError
-    from sibyl_core.tools.manage import _deprecation_notice
 
     def _response(
         *,
@@ -289,9 +288,6 @@ async def _manage_workflow_transition(
             "message": message,
             "data": action_data or {},
         }
-        deprecation = _deprecation_notice(action)
-        if deprecation is not None:
-            payload["data"].setdefault("deprecation", deprecation)
         if policy_decision is not None:
             payload["policy_reason"] = policy_decision.reason
         return payload

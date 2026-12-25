@@ -61,10 +61,7 @@ interface ManageResponse {
 }
 ```
 
-Changes also return `data.mutation_receipt`, which records what was written. Task and epic actions
-return `data.deprecation`, which names the REST route that does the same thing. The actions work,
-and the note does not affect the result. New integrations that can call REST should use
-[the REST routes](./rest-tasks.md).
+Changes also return `data.mutation_receipt`, which records what was written.
 
 ## Task Workflow Actions
 

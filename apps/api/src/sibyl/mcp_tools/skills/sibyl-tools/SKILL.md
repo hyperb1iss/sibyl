@@ -14,8 +14,7 @@ description: >-
 # Sibyl through its tools
 
 Sibyl keeps what a person and their team have learned: decisions, fixes, plans, tasks. Everything
-here is a call to one of this server's tools. Where an answer mentions a shell command or a REST
-route, stay with the tools.
+here is a call to one of this server's tools.
 
 ## Find the project
 
