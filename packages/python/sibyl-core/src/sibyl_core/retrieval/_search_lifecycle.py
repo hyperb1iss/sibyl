@@ -82,7 +82,6 @@ async def _superseded_candidate_uuids(
 
     edges_by_target = await memo.once("supersession_edges", list(uuids), load, missing=())
     rows = [row for edges in edges_by_target.values() for row in edges]
-    edge_count = len(rows)
     sources = [source for row in rows if (source := _string_value(row.get("source_id")))]
     if reader is not None and sources:
 
@@ -95,7 +94,8 @@ async def _superseded_candidate_uuids(
 
         stands = await memo.once("replacements", sources, stand, missing=False)
         rows = [row for row in rows if stands.get(_string_value(row.get("source_id")) or "", True)]
-    return _resolve_superseded(rows), edge_count
+    # The count reaches the reader, so it is of the edges that counted for them.
+    return _resolve_superseded(rows), len(rows)
 
 
 async def _supersession_edge_rows(

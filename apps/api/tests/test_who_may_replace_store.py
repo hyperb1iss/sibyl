@@ -279,6 +279,40 @@ async def test_an_entry_stays_with_those_who_cannot_open_the_new_one(
         assert await found_by(ways, name, old, new, project=ways.shared) == {in_project}
 
 
+def gates(answer: Any) -> list[dict[str, Any]]:
+    """Every account in an answer of what it checked and left out."""
+    inner = answer.values() if isinstance(answer, dict) else answer
+    found = [gate for value in inner if isinstance(value, dict | list) for gate in gates(value)]
+    return [answer, *found] if isinstance(answer, dict) and "edge_rows_read" in answer else found
+
+
+@pytest.mark.parametrize("path", ["/search", "/context/pack"])
+@pytest.mark.parametrize("enhanced", [True, False])
+async def test_an_answer_does_not_count_a_replacement_that_its_reader_cannot_open(
+    ways: SimpleNamespace, path: str, enhanced: bool
+) -> None:
+    old = await decision(ways, "grace", "ledger")
+    if path == "/search":
+        body = {"query": "Quasarwombat", "limit": 50, "use_enhanced": enhanced}
+    else:
+        mode = {} if enhanced else {"evidence": {"retrieval_mode": "naive"}}
+        body = {"goal": "Quasarwombat", "limit": 50, **mode}
+
+    async def told(name: str) -> list[dict[str, Any]]:
+        answer = await call(ways, "POST", path, user=getattr(ways, name), json=body)
+        assert answer.status_code == 200, answer.text
+        return gates(answer.json())
+
+    before = {name: await told(name) for name in ("ada", "grace")}
+    private = {"memory_scope": "private", "principal_id": ways.grace}
+    new = await decision(ways, "grace", "canary", **private)
+    await link(ways, new, old, RelationshipType.SUPERSEDES)
+
+    assert await told("ada") == before["ada"]
+    if path == "/search":
+        assert await told("grace") != before["grace"]
+
+
 async def test_an_entry_comes_back_when_the_new_one_moves_away_or_is_deleted(
     ways: SimpleNamespace,
 ) -> None:
