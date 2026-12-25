@@ -147,8 +147,8 @@ progress, and to up to five close matches among your patterns, rules, templates,
 - **Finish a task** with `sibyl task complete <id> --learnings "..."`. See
   [Finish With a Lesson](./projects-and-tasks.md#finish-with-a-lesson).
 - **Split a page of notes** with [`sibyl reflect`](./memory-loop.md#reflect-sort-the-loose-notes).
-- **From an MCP client**, call [`remember`](../api/mcp-remember.md). The project decides who can
-  read it, because the tool takes no scope.
+- **From an MCP client**, call [`remember`](../api/mcp-remember.md). Its `memory_scope` says who can
+  read the memory, and without it the project's default decides.
 - **Import** what you have: [agent memories](../cli/ingest.md), or
   [documents and websites](./sources.md).
 

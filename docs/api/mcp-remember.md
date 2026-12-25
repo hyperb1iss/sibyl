@@ -31,6 +31,7 @@ interface RememberInput {
   content: string; // Up to 50,000 characters
   project: string; // Project ID. The schema marks it optional, but calls without it are refused
 
+  memory_scope?: "private" | "project"; // Who can read it. Default: the project's setting
   kind?: MemoryKind; // Default "episode"
   domain?: string; // Subject area, e.g. "authentication"
   tags?: string[]; // For browsing. Tags do not affect search ranking
@@ -73,21 +74,24 @@ interface RememberInput {
 
 ## Memory Scope
 
-The project decides who can read the memory, through its default memory scope:
+`memory_scope` says who can read the memory:
 
-- `private`: only you. New projects start this way.
-- `project`: everyone with access to the project. You need at least `project_contributor` there.
-  Without it, the memory stays private to you.
+- `private`: only you.
+- `project`: every member of the organization. You need at least `project_contributor` in the
+  project, or the call is refused.
 
-`memory_scope` in the result says which one applied, and `scope_resolution` says why. A project
-maintainer changes the default in [Project Settings](./auth-authorization.md#project-settings).
-`remember` has no scope argument. To choose the scope for one memory, use
+Without `memory_scope`, the project's default decides. New projects start with `private`, and a
+project maintainer changes that in [Project Settings](./auth-authorization.md#project-settings).
+When the default is `project` and you are not a contributor there, the memory stays private to you.
+
+`memory_scope` in the result says which one applied. `scope_resolution` says why, when you did not
+name one. For a team, a memory space, or the whole organization, use
 [`POST /api/memory/raw`](./rest-memory.md#remember-raw-memory).
 
-A second memory with the title and kind of one you saved before changes that one, and keeps its
-readers. `scope_resolution` is `stored_entry_keeps_scope` then. When the new text would be private
-and others read that entry, the call is refused and nothing is saved. Use another title, or run
-`sibyl remember` with the scope that the message names.
+A second memory with the title and kind of one you saved before changes that one. Without
+`memory_scope` it keeps its readers, and `scope_resolution` is `stored_entry_keeps_scope`. When the
+new text would be private and others read that entry, the call is refused and nothing is saved. Use
+another title, or save with the scope that the message names.
 
 ## Options
 
@@ -143,7 +147,7 @@ interface RememberResponse {
   raw_memory_id: string; // The raw memory. Use this ID to correct it
   raw_source_id: string; // Where it came from, e.g. "mcp:remember:decision"
   memory_scope: string; // "private" or "project", or what the entry you changed has
-  scope_resolution: string;
+  scope_resolution: string | null; // null when you named memory_scope
   policy_reason: string; // The rule that allowed the write
   probe_rehearsal: object | null;
   mutation_receipt: object;
@@ -165,5 +169,6 @@ an `idempotency_key`, call again with the same one, and the server finishes that
 | `Project is required when MCP credentials are project-scoped.` | The call has no `project`. You see this with any credential  |
 | `Related entity not found: <id>`                               | An ID in `related_to` does not exist, or you may not read it |
 | `Replacing <id> takes the right to correct it, ...`            | `supersedes:` names an entry that you may not correct        |
+| `unverified_membership`                                        | `memory_scope` is `project`, and you cannot write there      |
 | `organization_write_forbidden`                                 | You are a viewer in this organization                        |
 | `api_key_memory_space_denied`                                  | The API key is not allowed to write in this memory's scope   |

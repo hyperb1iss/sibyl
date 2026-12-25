@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from sibyl.api.idempotency import idempotency_request_hash
 from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.mcp_tools import context as mcp_context_module, management as management_module
 from sibyl.mcp_tools.context import (
@@ -640,6 +641,20 @@ async def test_remember_mcp_memory_replays_idempotent_receipt(monkeypatch) -> No
     }
     assert save_idempotency.await_count == 1
     saved_record = save_idempotency.await_args.kwargs["record"]
+    # What a server without `memory_scope` recorded for this call, so that a
+    # retry after an upgrade still finds its answer.
+    assert saved_record.request_hash == idempotency_request_hash(
+        {
+            **{name: value for name, value in kwargs.items() if name != "idempotency_key"},
+            "retrieval_keys": None,
+            "task_ids": None,
+            "active_task": True,
+            "spans": None,
+            "atomic": False,
+            "probes": None,
+            "expires": None,
+        }
+    )
     add.reset_mock()
     remember_raw.reset_mock()
 

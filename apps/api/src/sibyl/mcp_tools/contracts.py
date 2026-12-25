@@ -30,6 +30,15 @@ MemoryKind = Literal[
     "pattern",
     "rule",
 ]
+SaveScope = Annotated[
+    Literal["private", "project"] | None,
+    Field(
+        description=(
+            "Who can read the memory: `private` for this account alone, `project` "
+            "for every member of the organization. Without it, the project's setting decides."
+        )
+    ),
+]
 SynthesisOutputKind = Literal[
     "documentation",
     "report",
