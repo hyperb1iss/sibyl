@@ -636,6 +636,28 @@ async def test_a_line_that_ran_out_piece_by_piece_leaves_the_last_that_holds(
     assert await searched_by(ways, "ada", *line) == {(line[0],)}
 
 
+async def test_a_line_with_forks_counts_each_link_once(ways: SimpleNamespace) -> None:
+    """However many ways lead to an entry, the link into it is one."""
+    ada, short = ways.member("ada"), []
+    first, _ = await remember(ada, "ledger", project=ways.shared)
+    line, before = [first], [first]
+    for _ in range(5):
+        related = {"related_to": [f"supersedes:{old}" for old in before], "expires": "1m"}
+        pair = [await remember(ada, "canary", project=ways.shared, **related) for _ in range(2)]
+        before = [entry for entry, _ in pair]
+        line += before
+        short += [capture for _, capture in pair]
+    links = [f"supersedes:{old}" for old in before]
+    last, _ = await remember(ada, "beacon", project=ways.shared, related_to=links)
+    await run_out(ways, *short)
+
+    assert await searched_by(ways, "ada", *line, last) == {(last,)}
+    body = {"query": "Quasarwombat", "limit": 50, "use_enhanced": False}
+    answer = await call(ways, "POST", "/search", user=ways.ada, json=body)
+    counts = [gate["edge_rows_read"] for gate in gates(answer.json())]
+    assert counts == [2], "both links of the last entry, for the first one"
+
+
 async def test_an_entry_that_its_reader_never_had_hands_nothing_on(ways: SimpleNamespace) -> None:
     """It didn't take the old one from them, so what replaced it doesn't either."""
     grace = ways.member("grace")

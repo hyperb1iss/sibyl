@@ -98,16 +98,21 @@ async def _superseded_candidate_uuids(
         sources = {source for row in rows if (source := _string_value(row.get("source_id")))}
         verdicts = await memo.once("replacements", sorted(sources), judge, missing="")
         counted += [row for row in rows if verdicts.get(_edge_source(row), "stands") == "stands"]
-        ended = [row for row in rows if verdicts.get(_edge_source(row)) == "ran out"]
-        seen |= {(_edge_source(row), row["target_id"]) for row in ended}
+        # Several ways can lead to one that ended. Its links are followed once for each target.
+        ended = dict.fromkeys(
+            (_edge_source(row), row["target_id"])
+            for row in rows
+            if verdicts.get(_edge_source(row)) == "ran out"
+        )
+        seen |= ended.keys()
         later = await memo.once(
-            "supersession_edges", [_edge_source(row) for row in ended], load, missing=()
+            "supersession_edges", [source for source, _ in ended], load, missing=()
         )
         rows = [
-            {**edge, "target_id": row["target_id"]}
-            for row in ended
-            for edge in later[_edge_source(row)]
-            if (_edge_source(edge), row["target_id"]) not in seen
+            {**edge, "target_id": target}
+            for source, target in ended
+            for edge in later[source]
+            if (_edge_source(edge), target) not in seen
         ]
     # The count reaches the reader, so it is of the edges that counted for them.
     return _resolve_superseded(counted), len(counted)
