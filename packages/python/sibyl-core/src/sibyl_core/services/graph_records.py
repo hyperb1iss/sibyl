@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 import structlog
 from pydantic import ValidationError
 
-from sibyl_core.auth.memory_policy import memory_row_scope_metadata
+from sibyl_core.auth.memory_policy import UNREADABLE_PROJECT_ID, memory_row_scope_metadata
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.memory_pipeline.audit import decode_audit_metadata, encode_audit_metadata
 from sibyl_core.memory_pipeline.quality import (
@@ -135,6 +135,9 @@ _SNAPSHOT_SHADOWED_METADATA_KEYS = frozenset(
 )
 
 
+_AUDIENCE_KEYS = ("memory_scope", "project_id")
+
+
 def _snapshot_without_owned_keys(snapshot: Mapping[Any, Any]) -> dict[str, object]:
     return {
         str(key): value
@@ -148,11 +151,14 @@ def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, obj
     normalized_row = {str(key): value for key, value in row.items()}
     metadata = dict(_row_attributes(normalized_row))
     raw_metadata = metadata.get("metadata", normalized_row.get("metadata"))
+    unreadable = ""
     if isinstance(raw_metadata, str):
         parsed = parsed_json(raw_metadata)
         if isinstance(parsed, dict):
             metadata.pop("metadata", None)
             metadata = _snapshot_without_owned_keys(parsed) | metadata
+        elif parsed is None:
+            unreadable = raw_metadata
     elif isinstance(raw_metadata, dict):
         metadata.pop("metadata", None)
         metadata = _snapshot_without_owned_keys(raw_metadata) | metadata
@@ -188,6 +194,10 @@ def entity_metadata_from_surreal_row(row: Mapping[str, object]) -> dict[str, obj
         value = normalized_row.get(key)
         if value is not None and metadata.get(key) is None:
             metadata[key] = value
+    # A snapshot that can't be read may be the only place that says who can
+    # read the row. Without it the row would look open, so nobody gets it.
+    if any(f'"{key}"' in unreadable and metadata.get(key) is None for key in _AUDIENCE_KEYS):
+        metadata["project_id"] = UNREADABLE_PROJECT_ID
     row_tags = normalized_row.get("tags")
     if row_tags is not None and metadata.get("tags") is None:
         metadata["tags"] = row_tags

@@ -741,8 +741,10 @@ def _optional_str(value: object) -> str | None:
 
 #: Stands for the project of a row that names one with a value that isn't
 #: text. Reading it as no project would show the row to the whole
-#: organization, so it is a project that nobody can be in.
-UNREADABLE_PROJECT_ID = "unreadable-project-id"
+#: organization, so it is a project that nobody can be in. No ID that Sibyl
+#: gives has a space, and `memory_metadata_read_allowed` turns this one down
+#: even for somebody who has it.
+UNREADABLE_PROJECT_ID = "project_id is not text"
 
 
 def stated_project_id(metadata: Mapping[str, Any] | None) -> str | None:

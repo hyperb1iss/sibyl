@@ -267,6 +267,45 @@ async def test_a_row_whose_project_is_no_text_is_shown_to_nobody(app: SimpleName
         assert (await call(app, "GET", f"/entities/{fine}")).status_code == 200
 
 
+async def test_a_row_whose_old_metadata_cannot_be_read_does_not_look_open(
+    app: SimpleNamespace,
+) -> None:
+    """The text in the row still names who could read it, and nothing else does."""
+    odd = r'"odd": "\ud83d"}'
+    private = f'{{"memory_scope": "private", "principal_id": "{app.ada}", {odd}'
+    for kind in ("decision", "task"):
+        rows = [
+            await store_with(app, kind, metadata=private),
+            await store_with(app, kind, metadata=private, project_id=None),
+            await store_with(
+                app, kind, metadata=f'{{"project_id": "{app.other}", {odd}', project_id=None
+            ),
+        ]
+        for row in rows:
+            assert (await call(app, "GET", f"/entities/{row}", user=app.owen)).status_code == 404
+        for method, path, request in lists(app, kind):
+            answer = await call(app, method, path, user=app.owen, **request)
+            assert answer.status_code == 200, (path, request, answer.text)
+            assert [row for row in rows if row in answer.text] == [], (path, request)
+
+
+@pytest.mark.parametrize("size", [50_000, 50_001])
+async def test_content_has_its_limit_when_it_is_added_and_when_it_is_edited(
+    app: SimpleNamespace, size: int
+) -> None:
+    row = await work_item(app, EntityType.DECISION)
+    body = {"content": "x" * size}
+    new = {"name": "Full", "entity_type": "decision", **body}
+    project = {"metadata": {"project_id": app.shared}}
+    answers = [
+        await call(app, "PATCH", f"/entities/{row}", json=body),
+        await call(app, "POST", "/entities", json={**new, **project}),
+    ]
+    assert [answer.status_code < 300 for answer in answers] == [size == 50_000] * 2, [
+        answer.text[:300] for answer in answers
+    ]
+
+
 @pytest.mark.parametrize("project", [[], {}, 0, 5, ["project"]])
 async def test_no_write_takes_a_project_that_is_no_text(
     app: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, project: object

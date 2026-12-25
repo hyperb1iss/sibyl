@@ -170,3 +170,38 @@ def test_a_private_row_stays_its_owners_whatever_its_project_is() -> None:
         for reader in ("ada", "grace")
     }
     assert readers == {"ada": True, "grace": False}
+
+
+@pytest.mark.parametrize(
+    "odd",
+    [r'"\ud83d"', "[" * 300 + "]" * 300, "9" * 5000],
+    ids=["half an emoji", "too deep", "too long a number"],
+)
+@pytest.mark.parametrize(
+    ("said", "outside", "readers"),
+    [
+        ({"memory_scope": "private", "principal_id": "ada"}, {}, set()),
+        ({"memory_scope": "private", "principal_id": "ada"}, {"project_id": "team"}, set()),
+        ({"project_id": "team"}, {}, set()),
+        ({"project_id": "team"}, {"project_id": "team"}, {"ada", "grace"}),
+        ({}, {}, {"ada", "grace", "stranger"}),
+    ],
+)
+def test_a_snapshot_that_cannot_be_read_opens_nothing(
+    odd: str, said: dict[str, str], outside: dict[str, str], readers: set[str]
+) -> None:
+    snapshot = json.dumps(said)[:-1] + (", " if said else "") + f'"odd": {odd}}}'
+    row = {
+        "uuid": "row",
+        "entity_type": "note",
+        "attributes": {**outside, "metadata": snapshot},
+    }
+    metadata = entity_from_surreal_row(row).metadata
+    projects = {"ada": {"team"}, "grace": {"team"}, "stranger": set()}
+    assert {
+        reader
+        for reader, theirs in projects.items()
+        if memory_metadata_read_allowed(
+            metadata, principal_id=reader, private_scope_granted=True, accessible_projects=theirs
+        )
+    } == readers
