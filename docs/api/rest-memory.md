@@ -336,7 +336,7 @@ Splits session notes into proposed memories. [The MCP page](./mcp-reflect.md) ex
 | `related_to`     | string[] | -                    | IDs to link to the saved memories                       |
 | `task_ids`       | string[] | -                    | Tasks to link                                           |
 | `active_task`    | boolean  | true                 | When saving, link the project's one task in `doing`     |
-| `cited_ids`      | string[] | `[]`                 | Up to 100 memories that helped                          |
+| `cited_ids`      | string[] | `[]`                 | Up to 100 memories that helped. Not for viewers         |
 
 What you save gets the scope of a [new memory](#remember-raw-memory) that names none, and takes the
 same access. If you can't write in that scope, you get `403` and nothing is saved.

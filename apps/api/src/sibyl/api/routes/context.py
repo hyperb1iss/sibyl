@@ -686,6 +686,8 @@ async def reflect_context(
         )
         from sibyl_core.tools.usage_citation import record_cited_item_usages
 
+        if request.cited_ids:
+            memory_auth.verify_role_writes_memory(ctx)
         accessible_projects = await _resolve_accessible_context_projects(
             ctx=ctx,
             project=request.project,

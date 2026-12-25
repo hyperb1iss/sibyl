@@ -289,11 +289,14 @@ async def test_a_viewer_stores_no_memory_of_their_own(writer: SimpleNamespace) -
     app = writer
     token = token_for(app, app.vic)
     thought = {"content": f"Decision: {WORD} must always page by cursor."}
+    cited = f"raw_memory:{await capture(app, app.vic, 'private')}"
     for request in (
         remember(),
         ("POST", "/synthesis/draft", DRAFT),
         ("POST", "/context/reflect", {**thought, "persist": True}),
         ("POST", "/context/reflect", {**thought, "persist": True, "persist_review": True}),
+        ("POST", "/context/reflect", {**thought, "cited_ids": [cited]}),
+        ("POST", "/memory/cite", {"cited_ids": [cited]}),
     ):
         answer, written = await stores(app, token, request)
         assert (answer[:4], written) == ("403 ", set()), (request, answer)
