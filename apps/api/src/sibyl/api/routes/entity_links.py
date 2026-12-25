@@ -9,6 +9,7 @@ from sibyl.api.routes import entity_contracts as contracts, entity_policy as pol
 from sibyl.api.schemas.entities import EntityLinksRequest, EntityLinksResponse
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
+from sibyl.auth.memory_targets import ReplacementRefusedError, validate_replacements
 from sibyl_core.auth import AuthOrganization, ProjectRole
 from sibyl_core.models.entities import EntityType, Relationship, RelationshipType
 from sibyl_core.models.relations import parse_relation_declarations
@@ -66,6 +67,15 @@ async def add_entity_links(
             ctx, target.entity, required_role=ProjectRole.VIEWER, missing=missing
         )
         targets[target_id] = target
+    try:
+        await validate_replacements(
+            {target_id: target.entity for target_id, target in targets.items()},
+            links.related_to,
+            reader=await policy.reader_scope(ctx),
+            projects=policy.correction_grants(ctx),
+        )
+    except ReplacementRefusedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     for target_id, required_type in (
         (links.epic_id, EntityType.EPIC),
         (links.parent_task_id, EntityType.TASK),

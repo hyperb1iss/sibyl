@@ -28,6 +28,7 @@ from sibyl_core.models.reflection import (
     with_memory_lifecycle_metadata,
     with_reflection_finding_metadata,
 )
+from sibyl_core.services.graph_visibility import graph_row_only_reader
 from sibyl_core.services.memory_contract import (
     ReflectionPromotionPreview,
     ReflectionPromotionResult,
@@ -437,6 +438,8 @@ def _retirement_allowed(
     writable_projects: Iterable[str] | None,
     maintained_projects: Iterable[str] | None,
     candidate_author_id: str | None,
+    accessible_teams: Iterable[str] | None = None,
+    accessible_delegations: Iterable[str] | None = None,
 ) -> bool:
     if authorize_memory_correction(
         principal_id=principal_id,
@@ -445,6 +448,8 @@ def _retirement_allowed(
         scope_key=scope_key,
         accessible_projects=writable_projects,
         maintained_projects=maintained_projects,
+        accessible_teams=accessible_teams,
+        accessible_delegations=accessible_delegations,
     ).allowed:
         return True
     # A promoted candidate keeps its author's authority over their own
@@ -520,19 +525,24 @@ def _promoted_entity_retirement_allowed(
     writable_projects: Iterable[str] | None,
     maintained_projects: Iterable[str] | None,
     candidate_author_id: str | None = None,
+    accessible_teams: Iterable[str] | None = None,
+    accessible_delegations: Iterable[str] | None = None,
 ) -> bool:
-    """Whether a promotion or a correction may retire this graph memory.
+    """Whether a promotion, a correction or a replacement may retire this graph memory.
 
     The graph row answers to whoever promoted it, under the same correction
-    rule as the capture it came from.
+    rule as the capture it came from. A private one answers to its one reader,
+    whoever wrote it down for them.
     """
     metadata, target_scope, target_scope_key = _promoted_entity_scope(entity)
     return _retirement_allowed(
-        author_id=_promoted_entity_owner_id(entity, metadata),
+        author_id=graph_row_only_reader(entity) or _promoted_entity_owner_id(entity, metadata),
         memory_scope=target_scope,
         scope_key=target_scope_key,
         principal_id=principal_id,
         writable_projects=writable_projects,
         maintained_projects=maintained_projects,
         candidate_author_id=candidate_author_id,
+        accessible_teams=accessible_teams,
+        accessible_delegations=accessible_delegations,
     )

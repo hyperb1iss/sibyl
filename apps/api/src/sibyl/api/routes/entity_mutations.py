@@ -456,6 +456,7 @@ async def create_entity(
     # return the response that first call stored, not a fresh 404.
     reader_scope = await policy.reader_scope(ctx)
     await policy.validate_related_to_targets_for_write(
+        ctx=ctx,
         organization_id=group_id,
         entity_manager=runtime.entity_manager,
         related_to=entity.related_to,

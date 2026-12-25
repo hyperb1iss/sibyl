@@ -7,7 +7,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
 from sibyl.api.stored_text import refuse_unreadable_text
-from sibyl.auth.memory_targets import RelatedTargetNotFoundError
+from sibyl.auth.memory_targets import RelatedTargetNotFoundError, ReplacementRefusedError
 from sibyl.locks import LockAcquisitionError
 from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl_core.errors import (
@@ -26,6 +26,7 @@ _READABLE_REFUSALS = (
     EntityNotFoundError,
     InvalidTransitionError,
     RelatedTargetNotFoundError,
+    ReplacementRefusedError,
     RevisionConflictError,
     SourceObservationConflictError,
     SourceUnavailableError,

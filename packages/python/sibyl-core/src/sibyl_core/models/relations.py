@@ -261,7 +261,8 @@ DECLARABLE_PREDICATE_HELP = (
     "Entity IDs to link. A bare ID creates an untyped RELATED_TO edge. "
     "Prefix an ID with a predicate to declare what this memory does to that "
     "one, which is what retrieval weights when it walks the graph: "
-    '"supersedes:<id>" (this replaces that), "contradicts:<id>", '
+    '"supersedes:<id>" (this replaces that, which you must be allowed to '
+    'correct), "contradicts:<id>", '
     '"requires:<id>", "supports:<id>" (this is evidence for that), '
     '"decides:<id>" (this settles that). The memory being written is always '
     "the subject. Any other prefix is treated as part of the ID and links "

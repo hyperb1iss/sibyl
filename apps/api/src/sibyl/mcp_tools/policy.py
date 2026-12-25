@@ -403,10 +403,17 @@ async def validate_relationship_targets_for_caller(
         return
     from sibyl_core.services.graph import get_surreal_graph_runtime
 
+    async def correction_grants() -> tuple[set[str], set[str]]:
+        return (
+            await mcp_context.get_writable_projects(ctx),
+            await mcp_context.get_maintained_projects(ctx),
+        )
+
     runtime = await get_surreal_graph_runtime(ctx.org_id)
     await validate_relationship_targets(
         organization_id=ctx.org_id,
         entity_manager=runtime.entity_manager,
         related_to=related_to,
         reader=reader_of(ctx, accessible_projects),
+        projects=correction_grants,
     )

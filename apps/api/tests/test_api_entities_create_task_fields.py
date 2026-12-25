@@ -358,6 +358,7 @@ class TestRelatedToExistenceOracle:
         manager.get = AsyncMock(return_value=target)
         try:
             await validate_related_to_targets_for_write(
+                ctx=self._ctx(),
                 organization_id="org",
                 entity_manager=manager,
                 related_to=["supersedes:decision_hidden"],
@@ -374,7 +375,11 @@ class TestRelatedToExistenceOracle:
         assert hidden == absent == 404
 
     @pytest.mark.asyncio
-    async def test_a_visible_row_still_passes(self) -> None:
+    async def test_a_visible_row_still_passes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            "sibyl.api.routes.memory_auth.list_accessible_project_graph_ids",
+            AsyncMock(return_value=set()),
+        )
         visible = SimpleNamespace(
             id="decision_hidden",
             entity_type=EntityType.DECISION,
@@ -385,6 +390,7 @@ class TestRelatedToExistenceOracle:
         manager = MagicMock()
         manager.get = AsyncMock(return_value=visible)
         await validate_related_to_targets_for_write(
+            ctx=self._ctx(),
             organization_id="org",
             entity_manager=manager,
             related_to=["supersedes:decision_hidden"],
@@ -392,12 +398,12 @@ class TestRelatedToExistenceOracle:
         )
 
     @pytest.mark.asyncio
-    async def test_a_viewer_may_name_a_project_target(self) -> None:
-        """Reading the target is the whole requirement.
+    async def test_a_viewer_may_link_to_a_project_target(self) -> None:
+        """Reading the target is the whole requirement for a link.
 
-        The route used to demand CONTRIBUTOR on a project-bound target, so a
-        member who can retrieve a project's decisions could not say one was
-        superseded. Naming an entity as an edge endpoint does not mutate it.
+        Naming an entity as an edge endpoint does not change it. Replacing one
+        does, so `supersedes:` also takes the right to correct it, which
+        test_who_may_replace_store.py asks of every way in.
         """
         target = SimpleNamespace(
             id="decision_scoped",
@@ -408,9 +414,10 @@ class TestRelatedToExistenceOracle:
         manager = MagicMock()
         manager.get = AsyncMock(return_value=target)
         await validate_related_to_targets_for_write(
+            ctx=self._ctx(),
             organization_id="org",
             entity_manager=manager,
-            related_to=["supersedes:decision_scoped"],
+            related_to=["decision_scoped", "supports:decision_scoped"],
             scope=self._scope({"project_b"}),
         )
 
@@ -421,6 +428,7 @@ class TestRelatedToExistenceOracle:
         manager.get = AsyncMock(side_effect=TimeoutError("surreal unreachable"))
         with pytest.raises(TimeoutError):
             await validate_related_to_targets_for_write(
+                ctx=self._ctx(),
                 organization_id="org",
                 entity_manager=manager,
                 related_to=["supersedes:decision_hidden"],
@@ -439,6 +447,7 @@ class TestRelatedToExistenceOracle:
         manager.get = AsyncMock(side_effect=EntityNotFoundError("decision", "gone"))
         with pytest.raises(HTTPException) as exc:
             await validate_related_to_targets_for_write(
+                ctx=self._ctx(),
                 organization_id="org",
                 entity_manager=manager,
                 related_to=["supersedes:decision_hidden"],

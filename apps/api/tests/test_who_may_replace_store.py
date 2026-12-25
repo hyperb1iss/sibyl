@@ -1,8 +1,9 @@
-"""From whom a replacement takes an entry away.
+"""Who may replace an entry, and from whom a replacement takes it away.
 
-Those who can't open the new entry keep the old one, and so does everybody once
-the new one is gone. Runs on the embedded engine and, with
-SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
+Replacing an entry takes it out of recall, as a correction does, so it asks for
+the same right, by whatever way the request comes in. Those who can't open the
+new entry keep the old one, and so does everybody once the new one is gone. Runs
+on the embedded engine and, with SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 """
 
 from __future__ import annotations
@@ -16,9 +17,10 @@ from uuid import uuid4
 import pytest
 
 from sibyl.api.routes import memory as memory_routes
+from sibyl.jobs import queue
 from sibyl.mcp_tools import context as mcp_context
 from sibyl_core.models.entities import EntityType, RelationshipType
-from tests.test_every_named_entry_store import Caller
+from tests.test_every_named_entry_store import Caller, Jobs, stored
 from tests.test_every_read_agrees_store import add, link, read as read  # noqa: PLC0414
 from tests.test_routes_net import (
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -52,6 +54,132 @@ async def decision(app: SimpleNamespace, author: str, word: str, **metadata: Any
     fields = {"created_by": getattr(app, author), "description": word}
     placed = {"project_id": app.shared, **metadata}
     return await add(app, EntityType.DECISION, f"Quasarwombat {word}", **fields, metadata=placed)
+
+
+async def replace_over(
+    way: str, app: SimpleNamespace, caller: Caller, old: str, **metadata: Any
+) -> tuple[int, str]:
+    """Ask for an entry that replaces another, and get the status and the answer."""
+    words = f"Decision {uuid4().hex} stays."
+    placed = {"project_id": app.shared, **metadata}
+    related = {"related_to": [f"supersedes:{old}"]}
+    entry = {"name": words, "content": words, "entity_type": "decision", "metadata": placed}
+    said = {"title": words, "content": words, "project": app.shared, **related}
+    if way in {"add", "remember", "reflect"}:
+        kind = {"add": {"entity_type": "decision"}, "remember": {"kind": "decision"}}
+        noted = {"content": words, "project": app.shared, "persist": True, **related}
+        return await caller.use(way, {**said, **kind[way]} if way in kind else noted)
+    if way == "links":
+        own = await add(app, EntityType.DECISION, words, created_by=caller.user, metadata=placed)
+        revision = (await app.graph.entity_manager.get(own)).revision
+        path, body = f"/entities/{own}/links", {"expected_revision": revision, **related}
+    elif way == "bulk":
+        path, body = "/entities/bulk", {"entities": [{**entry, **related, "skip_conflicts": True}]}
+    elif way == "the text before an entry":
+        path = "/memory/raw"
+        body = {
+            "title": words,
+            "raw_content": words,
+            "memory_scope": "project",
+            "scope_key": app.shared,
+            "metadata": {"remember_kind": "decision", **placed},
+            "provenance": related,
+        }
+    else:
+        path, body = f"/entities?sync={way == 'saved at once'}", {**entry, **related}
+    answer = await caller.ask("POST", path, json=body)
+    return answer.status_code, answer.text
+
+
+WAYS = (
+    "saved at once",
+    "saved later",
+    "bulk",
+    "links",
+    "the text before an entry",
+    "add",
+    "remember",
+    "reflect",
+)
+
+
+async def replaced(app: SimpleNamespace, old: str) -> bool:
+    rows = await stored(app)
+    return any(
+        row.get("name") == RelationshipType.SUPERSEDES.value and row.get("target") == old
+        for row in rows.values()
+    )
+
+
+@pytest.mark.parametrize("way", WAYS)
+async def test_whoever_replaces_an_entry_may_correct_it(
+    ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    jobs = Jobs()
+    monkeypatch.setattr(queue, "get_queue", lambda: jobs)
+    theirs = await decision(ways, "grace", "ledger")
+    ada = ways.member("ada")
+    before = await stored(ways)
+
+    status, answer = await replace_over(way, ways, ada, theirs)
+
+    assert status in {403, 404}, answer
+    assert "right to correct" in answer, answer
+    assert theirs in answer
+    kept = {row for row in await stored(ways) if row not in before}
+    # The entry that asks for a link is the caller's own, and was there first.
+    assert len(kept) == (1 if way == "links" else 0), kept
+    assert not jobs.given
+
+    # The author may replace it, and so may who maintains the project.
+    for name, old in (("ada", await decision(ways, "ada", "canary")), ("grace", theirs)):
+        status, answer = await replace_over(way, ways, ways.member(name), old)
+        assert status in {200, 201}, (name, answer)
+
+
+async def test_a_refused_text_can_be_sent_again(ways: SimpleNamespace) -> None:
+    """A refusal keeps no claim on the request, so the answer stays the same."""
+    theirs = await decision(ways, "grace", "ledger")
+    body = {
+        "title": "Quasarwombat again",
+        "raw_content": "Quasarwombat again",
+        "memory_scope": "project",
+        "scope_key": ways.shared,
+        "metadata": {"remember_kind": "decision", **ways.in_project},
+        "provenance": {"related_to": [f"supersedes:{theirs}"]},
+    }
+    path = "/memory/raw?replay_interrupted=false"
+    sent = {"json": body, "headers": {"Idempotency-Key": f"text-{uuid4()}"}}
+    refused = [await call(ways, "POST", path, user=ways.ada, **sent) for _ in range(2)]
+    assert [answer.status_code for answer in refused] == [403, 403], refused[1].text
+
+
+async def test_a_plain_link_takes_no_right(ways: SimpleNamespace) -> None:
+    theirs = await decision(ways, "grace", "ledger")
+    ada = ways.member("ada")
+    for related in (theirs, f"contradicts:{theirs}", f"supports:{theirs}"):
+        answer = await ada.ask(
+            "POST",
+            "/entities?sync=true",
+            json={
+                "name": f"Decision {uuid4().hex}",
+                "content": "Another view.",
+                "entity_type": "decision",
+                "metadata": ways.in_project,
+                "related_to": [related],
+            },
+        )
+        assert answer.status_code == 201, answer.text
+    assert not await replaced(ways, theirs)
+
+
+async def test_a_private_entry_is_its_readers_to_replace(ways: SimpleNamespace) -> None:
+    """Whoever wrote it down, as a program does for somebody."""
+    private = {"memory_scope": "private", "principal_id": ways.grace}
+    hers = await decision(ways, "ada", "ledger", **private)
+    grace = ways.member("grace")
+    status, answer = await replace_over("saved at once", ways, grace, hers, memory_scope="private")
+    assert status == 201, answer
 
 
 def found_in(answer: dict[str, Any]) -> str:
