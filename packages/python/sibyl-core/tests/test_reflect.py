@@ -13,6 +13,7 @@ import pytest
 
 from sibyl_core.models import reflection as reflection_models
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.graph_derivations import _VERDICT_SNAPSHOT_QUERY
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
 from sibyl_core.tools.reflect import (
     reflect_memory,
@@ -43,6 +44,10 @@ def native_reflection_runtime(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespac
         relationships.extend(items)
         return len(items), 0
 
+    async def execute_query(query, **kwargs):
+        # A link's target is asked what it was published from, and none was.
+        return [{"targets": [], "associations": []}] if query == _VERDICT_SNAPSHOT_QUERY else []
+
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             create_direct_if_absent=AsyncMock(side_effect=create_direct_if_absent),
@@ -50,7 +55,9 @@ def native_reflection_runtime(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespac
             get=AsyncMock(side_effect=lambda entity_id: stored.get(entity_id)),
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(side_effect=create_bulk)),
-        client=SimpleNamespace(group_id="org_123", execute_query=AsyncMock(return_value=[])),
+        client=SimpleNamespace(
+            group_id="org_123", execute_query=AsyncMock(side_effect=execute_query)
+        ),
         entities=entities,
         stored=stored,
         relationships=relationships,
