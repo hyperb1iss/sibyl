@@ -27,6 +27,7 @@ from sibyl.api.routes import (
     rag as rag_routes,
     synthesis as synthesis_routes,
 )
+from sibyl.jobs import entities as entity_jobs, queue
 from sibyl.mcp_tools.registration import register_tools
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.tools import conflicts
@@ -746,6 +747,61 @@ async def test_an_epic_has_as_many_tasks_as_its_reader_can_open(
         f"GET /entities/{read.shared}",
     }
     assert {where: wrong for where, wrong in said.items() if any(wrong.values())} == {}
+
+
+class LearningQueue:
+    """A queue that writes down at once what a task taught, and drops other jobs."""
+
+    def __getattr__(self, name: str) -> Any:
+        job = getattr(entity_jobs, name.removeprefix("enqueue_")) if "learning" in name else None
+
+        async def enqueue(*arguments: Any, **named: Any) -> str:
+            if job is not None:
+                await job({}, *arguments, **named)
+            return "a job"
+
+        return enqueue
+
+
+@pytest.mark.parametrize("made_from", [name for name, readers in SOURCES.items() if readers])
+@pytest.mark.parametrize("audience", ["in the project", "for everybody in the project"])
+async def test_what_a_task_taught_has_the_readers_of_the_task(
+    read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, made_from: str, audience: str
+) -> None:
+    monkeypatch.setattr(queue, "get_queue", LearningQueue)
+    memory = await source(read, made_from)
+    made = {"raw_memory_id": memory} if memory else {}
+    task = await add(
+        read,
+        EntityType.TASK,
+        "Quasarwombat",
+        description="Quasarwombat",
+        content="Quasarwombat",
+        metadata={"status": "doing", **audiences(read)[audience], **made},
+    )
+    readers = AUDIENCES[audience] & SOURCES[made_from]
+    worker = getattr(read, min(readers))
+    done = {"learnings": "Quasarwombat: 1. Drain it.\n2. Feed it."}
+    completed = await call(read, "POST", f"/tasks/{task}/complete", user=worker, json=done)
+    assert completed.status_code == 200, completed.text
+
+    async def opened(entry: str) -> set[str]:
+        return {
+            reader
+            for reader in READERS
+            if (
+                await call(read, "GET", f"/entities/{entry}", user=getattr(read, reader))
+            ).is_success
+        }
+
+    taught = [f"episode_{task}", f"procedure_{task}"]
+    assert [await opened(entry) for entry in (task, *taught)] == [readers] * 3
+
+    if memory:
+        await read.content.execute_query(
+            "UPDATE raw_captures SET deleted_at = time::now() WHERE uuid = $uuid;", uuid=memory
+        )
+        assert [await opened(entry) for entry in (task, *taught)] == [set()] * 3
 
 
 async def test_a_pack_has_what_its_reader_wrote_in_no_project(read: SimpleNamespace) -> None:

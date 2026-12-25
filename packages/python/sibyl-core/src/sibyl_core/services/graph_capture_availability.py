@@ -81,6 +81,21 @@ def _capture_ids(metadata: Mapping[str, object]) -> set[str]:
     return ids
 
 
+def origin_of(row: Any) -> dict[str, Any]:
+    """The metadata that gives a row made from ``row``'s text the same origin.
+
+    Without it that text would be open to people who can't open the row it was
+    taken from, and would stay when the captures behind it are taken back.
+    """
+    metadata = getattr(row, "metadata", None) or {}
+    origin = {
+        "raw_source_ids": sorted(_capture_ids(metadata)),
+        SOURCE_BINDINGS_KEY: dict(metadata.get(SOURCE_BINDINGS_KEY) or {}),
+        "parent_entity_id": next(iter(_parent_ids(row)), None),
+    }
+    return {key: value for key, value in origin.items() if value}
+
+
 async def available_capture_projection_rows[T](
     organization_id: str,
     rows: Mapping[str, T],

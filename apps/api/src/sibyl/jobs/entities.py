@@ -16,6 +16,7 @@ from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyAction,
     MemoryPolicyDecision,
+    server_provenance_metadata,
     stamp_memory_scope_metadata,
 )
 from sibyl_core.embeddings.providers import (
@@ -354,7 +355,7 @@ def _attach_learning_policy_metadata(
             memory_scope=decision.memory_scope,
             scope_key=decision.scope_key,
             principal_id=author,
-        )
+        ) | server_provenance_metadata(metadata)
     metadata |= {
         "policy_allowed": decision.allowed,
         "policy_reason": decision.reason,
