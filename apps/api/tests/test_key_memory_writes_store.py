@@ -1,8 +1,9 @@
 """Where a key that is held to some memory may store, whatever stores it.
 
 Ada contributes to two projects. Her keys reach both, and each is held to one
-memory space: her own, or that of the shared project. Runs on the embedded
-engine and, with SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
+memory space: her own, or that of the shared project. Vic is a viewer of the
+organization and stores nothing. Runs on the embedded engine and, with
+SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 """
 
 from __future__ import annotations
@@ -239,6 +240,22 @@ async def test_a_reflection_that_stores_nothing_asks_for_no_memory_space(
     token = await held_to(writer, ("project", writer.shared))
     asked = ("POST", "/context/reflect", {"content": f"Decision: {WORD} pages by cursor."})
     assert await stores(writer, token, asked) == ("stored", set())
+
+
+async def test_a_viewer_stores_no_memory_of_their_own(writer: SimpleNamespace) -> None:
+    app = writer
+    token = token_for(app, app.vic)
+    thought = {"content": f"Decision: {WORD} must always page by cursor."}
+    for request in (
+        remember(),
+        ("POST", "/synthesis/draft", DRAFT),
+        ("POST", "/context/reflect", {**thought, "persist": True}),
+        ("POST", "/context/reflect", {**thought, "persist": True, "persist_review": True}),
+    ):
+        answer, written = await stores(app, token, request)
+        assert (answer[:4], written) == ("403 ", set()), (request, answer)
+    # What stores nothing is theirs to ask.
+    assert await stores(app, token, ("POST", "/context/reflect", thought)) == ("stored", set())
 
 
 async def ways_to_store(app: SimpleNamespace, scope: Scope, held: Scope) -> dict[str, Ask]:

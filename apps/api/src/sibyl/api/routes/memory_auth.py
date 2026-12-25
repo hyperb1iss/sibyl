@@ -338,6 +338,8 @@ async def authorize_memory_capture(
     ``POST /memory/raw`` asks this, and so does every other route that stores a
     memory for its caller, whatever else the route does.
     """
+    if ctx.org_role not in _WRITE_ROLES:
+        raise HTTPException(status_code=403, detail="insufficient_org_role")
     await authorize_project_scope_write(ctx=ctx, memory_scope=memory_scope, scope_key=scope_key)
     return await authorize_memory_policy(
         ctx=ctx,

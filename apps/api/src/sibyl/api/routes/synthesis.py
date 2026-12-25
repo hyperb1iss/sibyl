@@ -35,11 +35,6 @@ _READ_ROLES = (
     OrganizationRole.MEMBER,
     OrganizationRole.VIEWER,
 )
-_WRITE_ROLES = (
-    OrganizationRole.OWNER,
-    OrganizationRole.ADMIN,
-    OrganizationRole.MEMBER,
-)
 
 router = APIRouter(
     prefix="/synthesis",
@@ -130,8 +125,6 @@ async def _authorize_synthesis_artifact_write(
     http_request: Request,
     ctx: AuthContext,
 ) -> str | None:
-    if getattr(ctx, "org_role", None) not in _WRITE_ROLES:
-        raise HTTPException(status_code=403, detail="insufficient_org_role")
     scope_key = request.scope_key
     if request.memory_scope == "project":
         scope_key = scope_key or request.project
