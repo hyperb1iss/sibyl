@@ -68,10 +68,12 @@ def stored_correction():
         "audit_action": "memory.correction.hide",
         "affected_source_ids": ["root"],
         "affected_derived_ids": ["private-graph"],
+        "outdated_entity_ids": ["private-graph"],
         "lifecycle": {"derived_ids": ["private-graph"]},
         "recall_impact": {
             "graph_entity_ids": ["private-graph"],
             "refused_entity_ids": ["private-graph"],
+            "outdated_entity_ids": ["private-graph"],
             "derived_raw_memory_ids": ["private"],
             "propagation_complete": True,
         },
@@ -118,6 +120,8 @@ async def test_correction_scope_replay_filters_only_inaccessible_details(
     )
     assert bool(result["recall_impact"]["graph_entity_ids"]) is private
     assert bool(result["recall_impact"]["refused_entity_ids"]) is private
+    assert bool(result["recall_impact"]["outdated_entity_ids"]) is private
+    assert bool(result["outdated_entity_ids"]) is private
     assert bool(result["affected_derived_ids"]) is private
     assert bool(result["lifecycle"]["derived_ids"]) is private
     assert bool(result["recall_impact"]["derived_raw_memory_ids"]) is private

@@ -87,6 +87,7 @@ async def filter_correction_disclosure(
     if isinstance(impact, dict):
         for field, kind in (
             ("graph_entity_ids", "entity"),
+            ("outdated_entity_ids", "entity"),
             ("refused_entity_ids", "refused"),
             ("derived_raw_memory_ids", "raw_captures"),
         ):
@@ -98,6 +99,7 @@ async def filter_correction_disclosure(
                 ]
     for container, field in (
         (result, "affected_derived_ids"),
+        (result, "outdated_entity_ids"),
         (result.get("lifecycle"), "derived_ids"),
     ):
         if isinstance(container, dict) and isinstance(container.get(field), list):
