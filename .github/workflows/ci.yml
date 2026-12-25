@@ -766,7 +766,7 @@ jobs:
         run: moon run ${{ matrix.task }}
 
       - name: Run local embedding dimension backfill
-        if: matrix.part == 'runtime 1/3'
+        if: matrix.part == 'runtime 1/5'
         env:
           PYTEST_ADDOPTS: >-
             -k live_surreal_server_batches_fenced_entity_embedding_backfill -x
