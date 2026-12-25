@@ -150,11 +150,11 @@ Each credential works in one organization, and no request reaches two.
 
 ## IDs
 
-| Entry                           | What its ID looks like                                                      |
-| ------------------------------- | --------------------------------------------------------------------------- |
-| Project, epic, decision, others | The type and 12 characters: `project_ff36e7926972`                          |
-| Task                            | A UUID from `POST /api/tasks`, `task_` and 12 characters from the MCP tools |
-| Raw memory                      | A UUID. Search and context write it as `raw_memory:<uuid>`                  |
+| Entry                           | What its ID looks like                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------------- |
+| Project, epic, decision, others | The type and 12 characters: `project_ff36e7926972`                                       |
+| Task                            | A UUID from `POST /api/tasks`, `task_` and 12 characters from the MCP tools              |
+| Raw memory                      | A UUID. Search and context write it as `raw_memory:<uuid>`, which the MCP tools take too |
 
 `GET /api/resolve/{prefix}` turns the first characters of an entity's ID into the full one.
 

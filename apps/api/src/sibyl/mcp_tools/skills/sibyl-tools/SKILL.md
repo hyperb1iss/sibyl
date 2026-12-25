@@ -37,10 +37,8 @@ Use `search(query="...", project="project_...")` for one particular thing: an er
 a document. Both tools take `all_projects=true` instead of `project`.
 
 **Read a memory in full before you rely on it.** `search` returns previews. Open a result with
-`fetch_slice(entity_id="<id>", window=64, content_max_chars=50000)`. An ID that starts with
-`raw_memory:` cannot be opened this way: call `context` with its title as the goal, and read
-`content` there. One memory can come back twice, as `decision_...` and as `raw_memory:...`. That is
-not a duplicate.
+`fetch_slice(entity_id="<id>", window=64, content_max_chars=50000)`. One memory can come back twice,
+as `decision_...` and as `raw_memory:...`. That is not a duplicate.
 
 The closest match can still be the wrong one, and `search` can miss what `context` finds. If nothing
 fits, say so, and do not fill the gap with a guess.
@@ -112,10 +110,9 @@ Before you correct:
   memory never replaces a shared one: `revise` the shared one, or save the new one for the same
   readers. `related_to=["supersedes:..."]` hides the old one only from readers of the new one, so
   save it with the old one's `memory_scope`.
-- The `raw_memory_id` is in the answer of `remember`, in `metadata` of a search result, and in every
-  ID of the form `raw_memory:<raw_memory_id>`, to be passed without that prefix. `context` leaves it
-  out for IDs such as `decision_...`: `search` for the title.
-- An entry that has none in `search` either cannot be corrected here. If it is what a finished task
+- The `raw_memory_id` is in the answer of `remember`, and in `metadata` of what `context` and
+  `search` return. An ID that starts with `raw_memory:` works in its place.
+- An entry that has none cannot be corrected here. If it is what a finished task
   taught (`episode_task_...`, `procedure_task_...`), run `complete_task` again with the right
   `learnings`, wait a few seconds and look again. If the old text is still there, `add_note` the
   right one to the task, and tell the person.

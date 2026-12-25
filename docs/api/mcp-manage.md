@@ -121,7 +121,8 @@ move a task to another epic, use [`PATCH /api/tasks/{task_id}`](./rest-tasks.md#
 ## Memory Corrections
 
 `correct_memory` marks a memory wrong or out of date, replaces it, hides it, or brings it back.
-`entity_id` is the **raw memory** ID, which `remember` returns as `raw_memory_id`.
+`entity_id` is the **raw memory** ID, which `remember` returns as `raw_memory_id`, and `context` and
+`search` as `metadata.raw_memory_id`. Here and in `data`, `raw_memory:<uuid>` works as well.
 
 ```json
 {

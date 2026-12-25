@@ -548,6 +548,8 @@ _ITEM_METADATA_KEYS = (
     "lifecycle_flags",
     "lifecycle_action",
     "review_state",
+    # The ID that a correction takes, which is not the item's own.
+    "raw_memory_id",
     "tags",
     "category",
     "operational_schema_version",

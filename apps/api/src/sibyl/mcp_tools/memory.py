@@ -586,6 +586,7 @@ async def _add_mcp_entity(
         )
         authorized_scope = resolved_scope.memory_scope.value
         scope_key = resolved_scope.scope_key
+    related_to = await mcp_policy.entry_ids(ctx, related_to or []) or None
     await mcp_policy.validate_relationship_targets_for_caller(
         ctx=ctx,
         related_to=related_to,

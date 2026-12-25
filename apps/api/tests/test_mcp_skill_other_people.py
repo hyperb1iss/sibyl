@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx2 as httpx
 import pytest
@@ -221,7 +222,7 @@ async def test_a_memory_with_the_wrong_readers_is_deleted_and_saved_again(
 
 
 @pytest.mark.asyncio
-async def test_search_has_the_id_for_a_correction_and_context_does_not(shop: Shop) -> None:
+async def test_context_and_search_have_the_id_for_a_correction(shop: Shop) -> None:
     async with shop.people() as (ada, _ben):
         saved = await ada.remember("Key to the cellar", "Ada has it.", memory_scope="project")
         await ada.finds("Key to the cellar", "Ada has it.")
@@ -229,12 +230,131 @@ async def test_search_has_the_id_for_a_correction_and_context_does_not(shop: Sho
         pack = await ada.call("context", goal="Key to the cellar", project=ada.project)
         found = await ada.call("search", query="Key to the cellar", project=ada.project)
 
-    entries = [item for part in pack["sections"] for item in part["items"]]
-    (entry,) = [item for item in entries if item["id"] == saved["id"]]
-    (result,) = [result for result in found["results"] if result["id"] == saved["id"]]
-    assert "raw_memory_id" not in entry["metadata"]
-    assert result["metadata"]["raw_memory_id"] == saved["raw_memory_id"]
-    assert "`context` leaves it out for IDs such as `decision_...`" in SKILL
+        entries = [item for part in pack["sections"] for item in part["items"]]
+        (entry,) = [item for item in entries if item["id"] == saved["id"]]
+        (result,) = [result for result in found["results"] if result["id"] == saved["id"]]
+        assert entry["metadata"]["raw_memory_id"] == saved["raw_memory_id"]
+        assert result["metadata"]["raw_memory_id"] == saved["raw_memory_id"]
+
+        await ada.correct(
+            {"raw_memory_id": f"raw_memory:{saved['raw_memory_id']}"},
+            "revise",
+            revised_content="Ben has it.",
+        )
+        await ada.finds("Key to the cellar", "Ben has it.")
+    assert "An ID that starts with `raw_memory:` works in its place." in SKILL
+
+
+@pytest.mark.asyncio
+async def test_a_memory_goes_by_the_id_of_its_text_wherever_a_tool_takes_an_id(shop: Shop) -> None:
+    long = "\n\n".join(f"Shelf {n}. " + "Jars, jars and more jars. " * 60 for n in range(1, 13))
+    async with shop.people() as (ada, _ben):
+        saved = await ada.remember("Where the jars are", long, memory_scope="private")
+        await ada.finds("Where the jars are", "Shelf 1.")
+        named = f"raw_memory:{saved['raw_memory_id']}"
+
+        for text_id in (named, saved["raw_memory_id"]):
+            whole = await ada.call(
+                "fetch_slice", entity_id=text_id, window=64, content_max_chars=50_000
+            )
+            assert whole["parent_id"] == saved["id"]
+            assert len(whole["passages"]) > 1
+            assert "Shelf 12." in whole["passages"][-1]["content"]
+
+        about = {"project": ada.project, "memory_scope": "private"}
+        lids = await ada.call(
+            "remember",
+            title="Lids for the jars",
+            content="They are in the drawer.",
+            related_to=[f"supports:{named}"],
+            **about,
+        )
+        await ada.finds("Lids for the jars", "They are in the drawer.")
+        for named in (f"raw_memory:{lids['raw_memory_id']}", lids["raw_memory_id"]):
+            near = await ada.call("expand_neighbors", entity_ids=[named])
+            listed = await ada.call("explore", mode="related", entity_id=named)
+            for linked in (near["neighbors"], listed["entities"]):
+                assert ("SUPPORTS", saved["id"]) in {
+                    (entry["relationship"], entry["id"]) for entry in linked
+                }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "form"), [("full", "raw_memory:{}"), ("bare", "{}")])
+async def test_a_task_links_to_a_memory_by_the_id_of_its_text(
+    shop: Shop, name: str, form: str
+) -> None:
+    async with shop.people() as (ada, _ben):
+        title = f"The till sticks {name}"
+        saved = await ada.remember(title, "Oil it.", memory_scope="private")
+        await ada.finds(title, "Oil it.")
+        task = await ada.call(
+            "add",
+            entity_type="task",
+            title=f"Buy oil {name}",
+            content="For the till.",
+            project=ada.project,
+            related_to=[form.format(saved["raw_memory_id"])],
+        )
+        deadline = time.monotonic() + 30
+        while True:
+            near = await ada.call("explore", mode="related", entity_id=task["id"])
+            if saved["id"] in {entry["id"] for entry in near["entities"]}:
+                break
+            assert time.monotonic() < deadline, near
+            await asyncio.sleep(0.25)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "form"), [("full", "raw_memory:{}"), ("bare", "{}")])
+async def test_the_id_of_a_hidden_text_answers_like_one_that_names_nothing(
+    shop: Shop, name: str, form: str
+) -> None:
+    async with shop.people() as (ada, ben):
+        title = f"Birthday of Ben {name}"
+        saved = await ada.remember(title, "A scarf would do.", memory_scope="private")
+        await ada.finds(title, "A scarf would do.")
+        hidden, nothing = saved["raw_memory_id"], str(uuid4())
+
+        async def told(text_id: str, tool: str, **arguments: Any) -> str:
+            try:
+                answer = json.dumps(await ben.call(tool, **arguments))
+            except RefusedError as refused:
+                answer = str(refused)
+            assert saved["id"] not in answer
+            return answer.replace(text_id, "<id>")
+
+        for tool, arguments in (
+            ("fetch_slice", {"entity_id": form}),
+            ("explore", {"mode": "related", "entity_id": form}),
+            ("expand_neighbors", {"entity_ids": [form]}),
+            (
+                "manage",
+                {
+                    "action": "correct_memory",
+                    "entity_id": form,
+                    "data": {"action": "delete", "reason": "It changed."},
+                },
+            ),
+            (
+                "add",
+                {
+                    "entity_type": "task",
+                    "title": "Wrap it",
+                    "content": "In paper.",
+                    "project": ben.project,
+                    "related_to": [form],
+                },
+            ),
+        ):
+            asked = [
+                await told(
+                    text_id, tool, **json.loads(json.dumps(arguments).replace("{}", text_id))
+                )
+                for text_id in (hidden, nothing)
+            ]
+            assert asked[0] == asked[1], tool
+        assert "A scarf would do." in await ada.context(title)
 
 
 @pytest.mark.asyncio

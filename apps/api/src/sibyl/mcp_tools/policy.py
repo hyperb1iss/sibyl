@@ -1,5 +1,6 @@
 """Memory authorization and relationship validation for MCP tools."""
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from functools import partial
@@ -28,6 +29,9 @@ from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.surreal_content import MemoryScope
 
 log = structlog.get_logger()
+
+RAW_MEMORY_PREFIX = "raw_memory:"
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
 def log_policy_decision(
@@ -312,7 +316,7 @@ async def resolve_capture_links(
     active_task: bool,
     accessible_projects: set[str] | None,
 ) -> list[str] | None:
-    links = append_unique_ids(related_to, task_ids)
+    links = append_unique_ids(await entry_ids(ctx, related_to or []), task_ids)
     if not active_task or not project:
         return links
 
@@ -377,6 +381,51 @@ async def entries_for_caller(
         reader_of(ctx, await mcp_context.get_accessible_projects(ctx)),
         entity_manager=runtime.entity_manager,
     )
+
+
+def may_name_a_memory(named: str) -> bool:
+    """Whether an ID has a form that memories have, which says nothing about one existing."""
+    return named.startswith(RAW_MEMORY_PREFIX) or _UUID.fullmatch(named.strip()) is not None
+
+
+def raw_memory_id(named: str) -> str:
+    """A memory's own ID, from the form that `context` and `search` give it."""
+    return named.strip().removeprefix(RAW_MEMORY_PREFIX)
+
+
+async def entry_ids(ctx: mcp_context.McpContext, named: Iterable[str]) -> list[str]:
+    """The IDs in `named`, with the entry's own ID in place of a memory's.
+
+    `context` and `search` name a memory `raw_memory:<id>` when its saved text
+    is what they found, `remember` returns the ID without the prefix, and the
+    graph knows it by the ID of its entry. What stands in front, such as
+    `supports:`, stays. An ID stays as it is when the caller could open no entry
+    for it, so that it is refused under the name that the caller gave it, like
+    one that names nothing.
+    """
+    from sibyl_core.services.graph import get_surreal_graph_runtime
+    from sibyl_core.services.memory_lineage import entry_ids_of_memory
+
+    resolved = []
+    for value in named:
+        head, prefix, memory_id = str(value).partition(RAW_MEMORY_PREFIX)
+        if not prefix:
+            relation, colon, memory_id = str(value).rpartition(":")
+            head = relation + colon
+        memory_id = memory_id.strip()
+        # A task made over REST has a bare UUID too. No memory goes by that one,
+        # so it stays as it is.
+        if not memory_id or not (prefix or _UUID.fullmatch(memory_id)):
+            resolved.append(value)
+            continue
+        candidates = await entry_ids_of_memory(
+            await get_surreal_graph_runtime(ctx.org_id),
+            organization_id=ctx.org_id,
+            raw_memory_id=memory_id,
+        )
+        entries = list(await entries_for_caller(ctx, candidates))
+        resolved.append(f"{head}{entries[0]}" if len(entries) == 1 else value)
+    return resolved
 
 
 async def validate_named_work(

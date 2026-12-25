@@ -506,10 +506,14 @@ async def _manage_memory_correction(
         writable_projects=await mcp_context.get_writable_projects(ctx),
         maintained_projects=await mcp_context.get_maintained_projects(ctx),
         replacement_source_id=(
-            str(data["replacement_source_id"]) if data.get("replacement_source_id") else None
+            mcp_policy.raw_memory_id(str(data["replacement_source_id"]))
+            if data.get("replacement_source_id")
+            else None
         ),
         duplicate_of_source_id=(
-            str(data["duplicate_of_source_id"]) if data.get("duplicate_of_source_id") else None
+            mcp_policy.raw_memory_id(str(data["duplicate_of_source_id"]))
+            if data.get("duplicate_of_source_id")
+            else None
         ),
         revised_content=(
             str(data["revised_content"]) if data.get("revised_content") is not None else None
@@ -817,6 +821,8 @@ def register_management_tools(mcp: MCPServer) -> None:
             manage("estimate", entity_id="task-456")
             manage("add_note", entity_id="task-123", data={"content": "Root cause found"})
         """
+        if entity_id and action.lower().strip() == "correct_memory":
+            entity_id = mcp_policy.raw_memory_id(entity_id)
         return await _manage_mcp_action(
             action=action,
             entity_id=entity_id,

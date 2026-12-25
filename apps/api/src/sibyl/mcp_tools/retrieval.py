@@ -363,6 +363,8 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
         # Get full context from authenticated MCP session
         ctx = await mcp_context.require_context()
         accessible_projects = await mcp_context.get_accessible_projects(ctx)
+        if entity_id:
+            (entity_id,) = await mcp_policy.entry_ids(ctx, [entity_id])
 
         api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
         result = await _explore(
@@ -454,7 +456,7 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
         accessible_projects = await mcp_context.resolve_project_scope(ctx, project)
         api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
         result = await _expand_neighbors(
-            entity_ids,
+            await mcp_policy.entry_ids(ctx, entity_ids),
             organization_id=ctx.org_id,
             relationship_types=relationship_types,
             types=types,
@@ -529,9 +531,10 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
         ctx = await mcp_context.require_context()
         accessible_projects = await mcp_context.resolve_project_scope(ctx, project)
         api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
+        (entry_id,) = await mcp_policy.entry_ids(ctx, [entity_id])
         try:
             result = await _fetch_slice(
-                entity_id,
+                entry_id,
                 organization_id=ctx.org_id,
                 window=window,
                 content_max_chars=content_max_chars,
@@ -547,5 +550,9 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
             )
         except KeyError as exc:
             # Missing and unreadable memories raise the same error on purpose.
-            raise ToolRefusedError(f"Entity not found: {entity_id}") from exc
+            refusal = f"Entity not found: {entity_id}"
+            if mcp_policy.may_name_a_memory(entity_id):
+                # A memory can be there without an entry of its own to open.
+                refusal += ". If that is the ID of a memory, look for its title with `context`."
+            raise ToolRefusedError(refusal) from exc
         return serialization.to_dict(result)
