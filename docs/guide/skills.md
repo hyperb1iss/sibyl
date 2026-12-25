@@ -15,6 +15,9 @@ it.
 | [SessionStart hook](#the-sessionstart-hook) | Shows the agent your current work when a session starts     | Claude Code                                                 | `sibyl setup`         |
 | [Instruction block](#the-instruction-block) | Tells the agent, in every session, that it should use Sibyl | Any agent that reads `CLAUDE.md` or `AGENTS.md`             | You, with one command |
 
+These are for agents that can run commands. An agent that only has the MCP tools gets
+[a skill of its own](./mcp.md#skill) from the server.
+
 To check all three:
 
 ```bash

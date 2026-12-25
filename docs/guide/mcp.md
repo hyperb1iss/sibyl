@@ -147,6 +147,38 @@ Before non-trivial work, call Sibyl's `context` tool with your goal and the proj
 When something took effort to find out, save it with `remember`.
 ```
 
+## The skill {#skill}
+
+The server also offers one skill, `sibyl-tools`: a page of instructions that teaches the agent to
+use the tools well. It covers finding the project, reading a memory in full, saving one so that it
+is found again, correcting it, and taking a task from start to finish. The agent first sees only the
+name and a short description. It loads the rest when a request fits, such as "what did we decide
+about" or "remember this". The text is the same for everybody and contains none of your memories.
+
+You install nothing, but the client has to support skills from MCP servers:
+
+| Client                                | Loads the skill                                                                                       |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Claude Code                           | From version 2.1.332, or 2.1.347 if you added Sibyl as a connector on claude.ai                       |
+| Claude on the web, desktop and mobile | In chats, through a [connector](#claude-desktop) on a paid plan. A new skill can take a day to appear |
+| Any other client                      | If its documentation mentions the Skills extension for MCP. If not, the tools work as before          |
+
+On Team and Enterprise plans, the organization may have to allow skills from MCP servers first.
+Claude's documentation lists the
+[plans, models and settings](https://code.claude.com/docs/en/mcp#requirements-for-skills-from-mcp-servers)
+that support them.
+
+To see that it works in Claude Code, type `/mcp`, choose `sibyl` and look for **View skills**. Then
+type `/sibyl:sibyl-tools`, where the first part is the name you gave the server. In a Claude chat,
+start a new conversation and ask Claude to use the `sibyl-tools` skill. Claude can ask for your
+approval before it loads the skill, and again when an update of the server has changed it.
+
+If the client does not load skills but lets you attach a resource, attach
+`skill://sibyl-tools/SKILL.md`. It is the same text.
+
+An agent that can run commands should use the [`sibyl` skill](./skills.md#the-skill) that
+`sibyl setup` installs. It is a different one, and an agent can have both.
+
 ## The tools
 
 | Tool                                          | What it does                                                        | Project                          |
@@ -170,7 +202,7 @@ ask the agent, or use `sibyl project create` or the web app. What an agent saves
 to you, unless the [project shares new memories](./sharing-memory.md).
 
 Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and the size of the
-graph.
+graph. The third in the list is the text of [the skill](#skill).
 
 ## If the client reports an error
 
