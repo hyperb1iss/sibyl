@@ -108,9 +108,15 @@ can read what an agent saves with them.
 ### When You Save a Title Again
 
 Saving a memory under a title you used before edits the entry that has it, and an edit never changes
-who can read an entry. So the server refuses a private text under the title of an entry that others
-read. Without `--scope` that happens too, when the project keeps new memories private. Use another
-title, or name the scope of that entry to change it. The text you sent is kept as a private memory.
+who can read an entry. Without `--scope`, the new text gets the readers of that entry, also in a
+project that shares new memories. The receipt says so.
+
+The server refuses a private text under the title of an entry that others read. Without `--scope`
+that happens too, when the project keeps new memories private. Nothing is stored then, and the
+message says how to go on: use another title, or name the scope of that entry to change it.
+
+If you piped the text in, `sibyl remember` prints it whenever the server refuses it, so that you
+don't lose it.
 
 ## Check Where a Memory Went
 
@@ -124,14 +130,15 @@ title, or name the scope of that entry to change it. The text you sent is kept a
 
 The words in brackets say why:
 
-| The receipt says                         | What it means                                                                               |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `the project shares new memories`        | The project's default is `project`                                                          |
-| `the project keeps new memories private` | The project's default is `private`                                                          |
-| `sharing here needs contributor access`  | The project shares, but you only have the viewer role, so the memory stayed private         |
-| `this key is not granted project memory` | The project shares, but your API key may not write project memory, so it stayed private     |
-| `this key can only write project memory` | Your API key has no access to private memory, so the memory was **shared** with the project |
-| Nothing in brackets                      | You named the scope yourself, or the memory has no project                                  |
+| The receipt says                              | What it means                                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `the project shares new memories`             | The project's default is `project`                                                          |
+| `the project keeps new memories private`      | The project's default is `private`                                                          |
+| `sharing here needs contributor access`       | The project shares, but you only have the viewer role, so the memory stayed private         |
+| `this key is not granted project memory`      | The project shares, but your API key may not write project memory, so it stayed private     |
+| `this key can only write project memory`      | Your API key has no access to private memory, so the memory was **shared** with the project |
+| `the entry with this title keeps its readers` | You saved a title again, and the entry that has it decides                                  |
+| Nothing in brackets                           | You named the scope yourself, or the memory has no project                                  |
 
 `sibyl show <id>` prints the scope of any stored memory, and `sibyl show <project-id>` prints the
 project's default as `New memories`.
@@ -146,8 +153,9 @@ sibyl correct <id> --action delete --reason "Saved with the wrong scope"
 sibyl remember "<title>" "<body>" --scope private
 ```
 
-The one you took back no longer holds its title, so the second command makes a new entry. If you
-restore the old one later, you get it back as it was, beside the new one.
+The one you took back no longer holds its title, so the second command makes a new entry. Every
+correction that takes a memory out of recall frees its title, `hide`, `redact` and `mark_sensitive`
+too. If you restore the old one later, you get it back as it was, beside the new one.
 
 If the text held a secret, change the secret. [`sibyl correct`](../cli/memory.md#correct) explains
 what stays on the server.
@@ -235,23 +243,121 @@ sibyld migrate scope-backfill --apply
 ```
 
 Counting changes nothing in the database, so you can count at any time, with the new version against
-the database of the old one.
+the database of the old one. Only an [embedded](../deployment/storage.md#embedded) database needs
+the old server stopped for that.
 
-So that nothing is hidden from its readers while you upgrade, stop the old server, apply the
-migration with the new version, and then start the new server. A server on version 1.7.0 or 1.7.1
-can also keep running while you apply it, unless its database is embedded. It then hides what was
-taken out of crawled pages until you upgrade, and you apply the migration once more afterwards, for
-what was saved in between. On 1.7.0, leave memories in their projects during that time. If somebody
-moves one to another project there after it was stamped, only those who can open both projects can
-read it, until it is moved away and back on the new version.
+### Upgrade With the Server Stopped {#old-memories-upgrade}
+
+To upgrade, stop the old server, apply the migration with the new version, and then start the new
+server. Nothing is hidden from its readers that way, and nobody can change a memory while the
+migration decides about it. [Back up](../admin/backup-restore.md) first.
+
+::: warning The first line of the output names the version that runs
+
+It has to be the new one. A command that you run inside the old server is the old one, and the usual
+upgrade starts the new server before you can apply anything. Every version before this one has
+another command under this name, or none. It prints no version, and can say `would stamp 0` although
+memories are waiting.
+
+:::
+
+These commands run the new version while the server is stopped. Each block counts first and then
+applies. Go on when the count looks right to you:
+
+::: code-group
+
+```bash [Your own machine]
+cd ~/.sibyl/docker
+NEW="<new version>"
+cat > new-version.yml <<EOF
+services:
+  api:
+    image: ghcr.io/hyperb1iss/sibyl-api:$NEW
+EOF
+export COMPOSE_FILE=docker-compose.yml:new-version.yml
+
+docker compose pull api
+docker compose stop api    # and "worker", if you started one
+docker compose run --rm --no-deps api sibyld migrate scope-backfill
+docker compose run --rm --no-deps api sibyld migrate scope-backfill --apply
+
+unset COMPOSE_FILE
+rm new-version.yml
+sibyl docker upgrade --tag "$NEW"
+```
+
+```bash [One host (Ansible)]
+# On the server
+cd /opt/sibyl
+NEW="<new version>"
+sudo docker pull "ghcr.io/hyperb1iss/sibyl-api:$NEW"
+sudo docker compose stop backend
+sudo env SIBYL_VERSION="$NEW" docker compose run --rm --no-deps backend \
+  sibyld migrate scope-backfill
+sudo env SIBYL_VERSION="$NEW" docker compose run --rm --no-deps backend \
+  sibyld migrate scope-backfill --apply
+
+# On your machine: set the new version in requirements.yml, then
+ansible-galaxy collection install -r requirements.yml --force
+ansible-playbook site.yml --limit my-host --ask-vault-pass
+```
+
+```bash [Kubernetes]
+NEW="<new version>"
+# A pod with the backend's settings and the new image, but without the server
+kubectl get deployment sibyl-backend -n sibyl -o json | jq --arg new "$NEW" '
+  {apiVersion: "v1", kind: "Pod", metadata: {name: "sibyl-scope-backfill"},
+   spec: (.spec.template.spec | .restartPolicy = "Never"
+     | .containers[0] |= (del(.args, .ports, .startupProbe, .livenessProbe, .readinessProbe)
+       | .image |= sub("(:[^:/@]+)?(@.+)?$"; ":" + $new)
+       | .command = ["sleep", "infinity"]))}' > sibyl-scope-backfill.json
+
+kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=0
+kubectl apply -n sibyl -f sibyl-scope-backfill.json
+kubectl wait -n sibyl --for=condition=Ready pod/sibyl-scope-backfill --timeout=10m
+kubectl exec -n sibyl sibyl-scope-backfill -- sibyld migrate scope-backfill
+kubectl exec -n sibyl sibyl-scope-backfill -- sibyld migrate scope-backfill --apply
+kubectl delete pod -n sibyl sibyl-scope-backfill
+
+helm repo update
+helm upgrade sibyl sibyl/sibyl -n sibyl -f values-sibyl.yaml --version "$NEW"
+# Only with autoscaling, which never starts from zero
+kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=1
+```
+
+```bash [Without Docker]
+sibyl down    # or stop the service that you installed
+uv tool install --upgrade sibyld
+SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld migrate scope-backfill
+SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld migrate scope-backfill --apply
+sibyl serve --background
+```
+
+:::
+
+With a Compose file of your own, do as on your own machine, but use the name that your file gives
+the API service, and start the new version the way you usually do.
+
+### Upgrade With the Server Running
+
+If you can't stop it, a server on version 1.7.0 or later can keep running while you apply, unless
+its database is embedded. Apply once more after the upgrade, for what was saved in between. Until
+then the old server hides what was taken out of crawled pages. Ask people not to move anything to
+another project during that time. A memory that somebody moves can keep the scope of its old
+project: on 1.7.0 always, and on later versions if the migration writes it at that very moment. Then
+only those who can open both projects read it. Another run doesn't repair that, but moving the
+memory away and back on the new version does.
+
+### Who Can Read Them Afterwards
 
 Each memory gets the first of these that applies:
 
 1. The scope it was captured with, when the original capture still exists, or an old copy of the
    memory's own data names it.
 2. The readers of the task it is a note on, or of the memory it was taken out of, if they have any.
-   So on a task that only one person can read, that person gets the notes of others as well. A note
-   in another project than its task keeps the readers of that project.
+   So on a task that only one person can read, that person gets the notes of others as well, and
+   whoever wrote one can't read it any more. A note in another project than its task keeps the
+   readers of that project.
 3. The whole organization, for a crawled page.
 4. The members of its project.
 5. The member who wrote it. A bot keeps what it wrote.
@@ -269,9 +375,12 @@ for the last step. `sibyl org members list <org> --json` shows the user IDs:
 sibyld migrate scope-backfill --org-id <org-uuid> --owner <user-id> --apply
 ```
 
-When the command says `would stamp 0 row(s)`, it has nothing left to write. It does not mean that
-every memory has a reader. The line after it counts the ones that nobody can read, and names the
-reason:
+When the command says `would stamp 0 row(s)`, it has nothing left to write. A server in use rarely
+gets there again, because new tasks and notes in a project are stored without a scope: their project
+says who reads them. Applying it to them changes nobody's access.
+
+A count of 0 does not mean that every memory has a reader. The line after it counts the ones that
+nobody can read, and names the reason:
 
 - No member wrote it, and you have not chosen the owner who takes it.
 - It is marked private, and nothing says whose it is.
@@ -285,9 +394,17 @@ reason:
   one.
 
 Only the first of these changes when you run the command again, with `--owner`. Memories that were
-corrected or replaced are hidden on purpose, and have a line of their own. To take the migration
-back, run it with `--reverse --apply`. A memory that somebody moved since then keeps the readers it
-has.
+corrected or replaced are hidden on purpose, and have a line of their own.
+
+A memory that already named the whole organization is left as it is. That does not mean that
+everybody can read it, because its project, or what it was taken from, can still keep people out. So
+the command says how many of these every member reads, how many only some do, and how many nobody
+does.
+
+To take the migration back, run it with `--reverse --apply`. Each memory gets back the scope, the
+project and the owner that it had. A memory that somebody moved since then keeps the readers it has.
+Some of the oldest memories held a second copy of their data. The migration merges it into the
+memory, and the way back doesn't take it apart again.
 
 ## Old Captures in the `shared` Scope
 
