@@ -6,6 +6,7 @@ server.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from random import Random
 from types import SimpleNamespace
 from typing import Any
@@ -29,6 +30,7 @@ from sibyl_core.migrate.unopened_rows import (
     count_unopened_rows,
 )
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.graph import EntityManager
 from sibyl_core.services.graph_capture_availability import SourceLookupError
 from sibyl_core.services.surreal_content import remember_raw_memory
 from tests.test_routes_net import (
@@ -368,3 +370,83 @@ async def test_the_count_holds_for_any_mix_of_rows(world: SimpleNamespace) -> No
     unopened = sum(not who for who in readers.values())
     assert 0 < unopened < len(readers)
     assert done.total + sum(done.retired.values()) == unopened
+
+
+def before_each_write(
+    monkeypatch: pytest.MonkeyPatch, work: Callable[[], Awaitable[object]], *, times: int
+) -> None:
+    """Let work land after a route decided on a row, and before it writes that row."""
+    update = EntityManager.update
+    left = times
+
+    async def after_work(manager: EntityManager, *args: Any, **kwargs: Any) -> Any:
+        nonlocal left
+        if left:
+            left -= 1
+            await work()
+        return await update(manager, *args, **kwargs)
+
+    monkeypatch.setattr(EntityManager, "update", after_work)
+
+
+async def move(world: SimpleNamespace, person: str, row: str, project: str) -> Any:
+    async with client_for(world, person) as client:
+        return await client.patch(
+            f"/api/entities/{row}", json={"metadata": {"project_id": project}}
+        )
+
+
+async def test_a_move_that_meets_the_stamp_ends_with_the_readers_of_its_project(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stamp names the project that Grace takes the memory out of. Ada isn't in that one."""
+    row = await seed(world, "memory", by=world.grace, project_id=world.secret)
+    before_each_write(monkeypatch, lambda: backfill(world, dry_run=False), times=1)
+
+    moved = await move(world, world.grace, row, world.shared)
+
+    assert moved.status_code == 200, moved.text
+    assert (await opened_by(world, [world.ada, world.grace]))[row] == {world.ada, world.grace}
+    stored = (await world.graph.entity_manager.get(row)).metadata
+    assert (stored["memory_scope"], stored["scope_key"]) == ("project", world.shared)
+
+
+async def test_a_move_does_not_take_a_memory_that_was_saved_again(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The memory that Grace moves is gone, and Ada kept the new one to herself."""
+    row = await seed(world, "memory", by=world.ada, project_id=world.shared)
+
+    async def saved_as_private() -> None:
+        await world.graph.entity_manager.delete(row)
+        private = {"memory_scope": "private", "principal_id": world.ada}
+        await seed(world, "memory", by=world.ada, project_id=world.shared, **private)
+
+    before_each_write(monkeypatch, saved_as_private, times=1)
+
+    moved = await move(world, world.grace, row, world.secret)
+
+    assert moved.status_code == 404, moved.text
+    assert (await opened_by(world, [world.ada, world.grace]))[row] == {world.ada}
+
+
+async def test_a_move_gives_up_on_a_row_that_never_rests(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = await seed(world, "memory", by=world.grace, project_id=world.shared)
+
+    async def edited() -> None:
+        await world.graph.client.execute_query(
+            "UPDATE entity SET revision += 1 WHERE uuid = $row;", row=row
+        )
+
+    before_each_write(monkeypatch, edited, times=100)
+
+    moved = await move(world, world.grace, row, world.secret)
+    async with client_for(world, world.grace) as client:
+        saved = await client.patch(f"/api/entities/{row}", json={"content": "Another body."})
+
+    assert (moved.status_code, moved.json()["detail"]["error"]) == (409, "entity_locked")
+    assert saved.status_code == 200, saved.text
+    stored = await world.graph.entity_manager.get(row)
+    assert (stored.metadata["project_id"], stored.content) == (world.shared, "Another body.")

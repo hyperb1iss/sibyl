@@ -3269,7 +3269,7 @@ async def _move(
                 project_id=str(project_id), required_role=ProjectRole.CONTRIBUTOR, actual_role=None
             )
 
-    async def update(_entity_id, patch_data):
+    async def update(_entity_id, patch_data, **_expected):
         return SimpleNamespace(**{**vars(existing), **patch_data})
 
     runtime = SimpleNamespace(

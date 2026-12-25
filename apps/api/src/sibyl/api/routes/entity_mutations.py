@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -822,6 +823,110 @@ async def _changed_metadata(
     return changed
 
 
+# How often a move is decided again before the caller hears that the row won't rest.
+_LOOKS = 5
+
+
+async def _write_edit(
+    entity_id: str,
+    update: EntityUpdate,
+    *,
+    runtime: Any,
+    ctx: AuthContext,
+    content_session: Any,
+) -> tuple[Any, Any, dict[str, Any]]:
+    """Authorize an edit against the row as it is now, and write it.
+
+    Returns the row before and after, and what was written.
+
+    Raises:
+        RevisionConflictError: If the edit moves the row, and somebody changed
+            it since it was read. The move has to be decided again then.
+    """
+    existing = await _existing_entity_or_404(runtime.entity_manager, entity_id)
+
+    # Project contribution says nothing about a private memory, and the
+    # response echoes the stored content back, so an update has to clear
+    # the same gate a read does. It comes first, so that a row the
+    # caller cannot see is answered as a missing one.
+    project_id = policy.entity_read_project_id(existing)
+    await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
+    await verify_entity_project_access(
+        content_session,
+        ctx,
+        project_id,
+        required_role=ProjectRole.CONTRIBUTOR,
+        require_existing_project=True,
+        only_reader=graph_row_only_reader(existing),
+    )
+
+    # Build update dict with only provided fields
+    moved: dict[str, Any] = {}
+    update_data: dict[str, Any] = {"updated_at": datetime.now(UTC)}
+    if update.name is not None:
+        update_data["name"] = update.name
+    if update.description is not None:
+        update_data["description"] = update.description
+    if update.content is not None:
+        # Stripped, because the graph writer strips on create and the
+        # declared span offsets are validated against the stripped body.
+        # Storing the padded string would put the plan one place at
+        # validation and another at projection, so an accepted plan would
+        # be quietly abandoned for the mechanical cutter.
+        update_data["content"] = update.content.strip()
+    if update.category is not None:
+        update_data["category"] = update.category
+    if update.languages is not None:
+        update_data["languages"] = update.languages
+    if update.tags is not None:
+        update_data["tags"] = update.tags
+    if update.metadata is not None:
+        patch = _patchable_metadata(existing, update.metadata)
+        moved = await _authorize_move(content_session, ctx, existing, patch)
+        update_data["metadata"] = _patched_metadata(
+            existing,
+            patch,
+            moved=moved,
+            actor_id=str(ctx.user.id) if ctx.user is not None else None,
+        )
+
+    structure_metadata_changed = (
+        update.spans is not None or update.atomic is not None or update.content is not None
+    )
+    if structure_metadata_changed:
+        update_data["metadata"] = _resolved_update_structure(
+            existing=existing,
+            update=update,
+            new_content=update.content,
+            base_metadata=update_data.get(
+                "metadata", dict(getattr(existing, "metadata", {}) or {})
+            ),
+        )
+
+    if "metadata" in update_data:
+        update_data["metadata"] = await _changed_metadata(
+            existing,
+            update_data["metadata"],
+            entity_manager=runtime.entity_manager,
+            ctx=ctx,
+            content_session=content_session,
+            project_id=project_id,
+        )
+
+    if ctx.user is not None:
+        update_data["modified_by"] = str(ctx.user.id)
+
+    # Who reads a row that moves was decided from the row as it was read.
+    updated = (
+        await runtime.entity_manager.update(entity_id, update_data, expected_row=existing)
+        if moved
+        else await runtime.entity_manager.update(entity_id, update_data)
+    )
+    if not updated:
+        raise HTTPException(status_code=500, detail="Update failed")
+    return existing, updated, update_data
+
+
 @router.patch(
     "/{entity_id}",
     response_model=EntityResponse,
@@ -849,81 +954,18 @@ async def update_entity(
 
             runtime = await policy.get_entity_graph_runtime(group_id)
 
-            existing = await _existing_entity_or_404(runtime.entity_manager, entity_id)
-
-            # Project contribution says nothing about a private memory, and the
-            # response echoes the stored content back, so an update has to clear
-            # the same gate a read does. It comes first, so that a row the
-            # caller cannot see is answered as a missing one.
-            project_id = policy.entity_read_project_id(existing)
-            await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
-            await verify_entity_project_access(
-                content_session,
-                ctx,
-                project_id,
-                required_role=ProjectRole.CONTRIBUTOR,
-                require_existing_project=True,
-                only_reader=graph_row_only_reader(existing),
-            )
-
-            # Build update dict with only provided fields
-            update_data: dict[str, Any] = {"updated_at": datetime.now(UTC)}
-            if update.name is not None:
-                update_data["name"] = update.name
-            if update.description is not None:
-                update_data["description"] = update.description
-            if update.content is not None:
-                # Stripped, because the graph writer strips on create and the
-                # declared span offsets are validated against the stripped body.
-                # Storing the padded string would put the plan one place at
-                # validation and another at projection, so an accepted plan would
-                # be quietly abandoned for the mechanical cutter.
-                update_data["content"] = update.content.strip()
-            if update.category is not None:
-                update_data["category"] = update.category
-            if update.languages is not None:
-                update_data["languages"] = update.languages
-            if update.tags is not None:
-                update_data["tags"] = update.tags
-            if update.metadata is not None:
-                patch = _patchable_metadata(existing, update.metadata)
-                update_data["metadata"] = _patched_metadata(
-                    existing,
-                    patch,
-                    moved=await _authorize_move(content_session, ctx, existing, patch),
-                    actor_id=str(ctx.user.id) if ctx.user is not None else None,
-                )
-
-            structure_metadata_changed = (
-                update.spans is not None or update.atomic is not None or update.content is not None
-            )
-            if structure_metadata_changed:
-                update_data["metadata"] = _resolved_update_structure(
-                    existing=existing,
-                    update=update,
-                    new_content=update.content,
-                    base_metadata=update_data.get(
-                        "metadata", dict(getattr(existing, "metadata", {}) or {})
-                    ),
-                )
-
-            if "metadata" in update_data:
-                update_data["metadata"] = await _changed_metadata(
-                    existing,
-                    update_data["metadata"],
-                    entity_manager=runtime.entity_manager,
-                    ctx=ctx,
-                    content_session=content_session,
-                    project_id=project_id,
-                )
-
-            if ctx.user is not None:
-                update_data["modified_by"] = str(ctx.user.id)
-
-            # Perform update
-            updated = await runtime.entity_manager.update(entity_id, update_data)
-            if not updated:
-                raise HTTPException(status_code=500, detail="Update failed")
+            for _ in range(_LOOKS):
+                with suppress(RevisionConflictError):
+                    existing, updated, update_data = await _write_edit(
+                        entity_id,
+                        update,
+                        runtime=runtime,
+                        ctx=ctx,
+                        content_session=content_session,
+                    )
+                    break
+            else:
+                raise entity_locked()
             await enqueue_owed_embedding(updated, group_id)
 
             if update.content is not None or update.spans is not None or update.atomic is not None:

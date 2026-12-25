@@ -860,7 +860,11 @@ async def _invalidate_promoted_entity_targets(
             replacement_entity_id=replacement_entity_id,
             replacement_source_ids=replacement_source_ids,
         )
-        await runtime.entity_manager.update(entity_id, {"metadata": metadata})
+        # A value sent back as it was read would undo a move made since.
+        changed = {
+            key: value for key, value in metadata.items() if target.metadata.get(key) != value
+        }
+        await runtime.entity_manager.update(entity_id, {"metadata": changed})
         updated.append(entity_id)
     return updated
 

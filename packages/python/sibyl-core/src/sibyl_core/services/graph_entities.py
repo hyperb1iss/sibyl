@@ -38,7 +38,12 @@ from sibyl_core.services.graph_entity_store import (
     titles_over_limit,
 )
 from sibyl_core.services.graph_entity_work_items import _EntityWorkItemManager
-from sibyl_core.services.graph_records import _entity_from_row, entity_from_surreal_row
+from sibyl_core.services.graph_records import (
+    _entity_from_row,
+    entity_from_surreal_row,
+    observed_row,
+    still_as_read,
+)
 from sibyl_core.services.graph_task_notes import NOTES_GO_ALONG
 
 if TYPE_CHECKING:
@@ -474,8 +479,17 @@ class EntityManager(_EntityWorkItemManager):
         updates: dict[str, Any],
         *,
         expected_revision: int | None = None,
+        expected_row: Entity | None = None,
         replace_metadata_keys: Sequence[str] = (),
     ) -> Entity | None:
+        """Write these fields onto a stored entity, and answer it as it is then.
+
+        With ``expected_revision``, only at that revision. With ``expected_row``,
+        an entity as it was read, only onto that very row, unchanged since.
+
+        Raises:
+            RevisionConflictError: If the stored row is another one, or changed.
+        """
         if not updates:
             return await self.get(entity_id)
         if expected_revision is not None and expected_revision < 1:
@@ -500,9 +514,12 @@ class EntityManager(_EntityWorkItemManager):
         mirror_content = "description" in updates and "content" not in updates
         # An `$expected_revision = NONE OR ...` disjunct makes 3.2.4 plan this
         # write as a table scan; the guard is spelled only when it applies.
-        revision_guard = (
-            "AND revision = $expected_revision" if expected_revision is not None else ""
-        )
+        guard, expected = "", expected_revision
+        if expected_revision is not None:
+            guard = "AND revision = $expected_revision"
+        if expected_row is not None:
+            guard += f" AND {still_as_read('$expected_row')}"
+            expected = expected_row.revision
         rows = await _execute_graph_transaction(
             self._client,
             """
@@ -552,13 +569,14 @@ class EntityManager(_EntityWorkItemManager):
                 SELECT * FROM entity WHERE group_id = $group_id AND uuid = $uuid
                     AND array::len($updated) > 0 LIMIT 1;
                 COMMIT TRANSACTION;
-            """.replace("__REVISION_GUARD__", revision_guard).replace(
+            """.replace("__REVISION_GUARD__", guard).replace(
                 "__NOTES_GO_ALONG__", NOTES_GO_ALONG if moves else ""
             ),
             group_id=self._group_id,
             uuid=entity_id,
             patch=patch,
             expected_revision=expected_revision,
+            expected_row=observed_row(expected_row) if expected_row is not None else None,
             readers=readers,
             mirror_content=mirror_content,
             content_mirror_types=list(_CONTENT_MIRRORS_DESCRIPTION_TYPES),
@@ -568,16 +586,12 @@ class EntityManager(_EntityWorkItemManager):
                 if isinstance(patch_attributes, Mapping) and key in patch_attributes
             },
         )
-        if not rows and expected_revision is not None:
+        if not rows and expected is not None:
             try:
                 current = await self.get(entity_id)
             except KeyError:
                 return None
-            raise RevisionConflictError(
-                entity_id,
-                expected_revision,
-                current.revision,
-            )
+            raise RevisionConflictError(entity_id, expected, current.revision)
         if not rows:
             return None
         return _entity_from_row(rows[0])
