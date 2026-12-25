@@ -37,7 +37,7 @@ describe('QuickTaskModal', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         title: 'Fix the clock',
-        priority: 'medium',
+        priority: undefined,
         projectId: 'proj-a',
         epicId: undefined,
         assignees: undefined,

@@ -150,11 +150,34 @@ class Entity(BaseModel):
         repr=False,
         description="Database record of the stored row, absent for a row that wasn't read",
     )
+    unnamed: frozenset[str] = Field(
+        default=frozenset(),
+        exclude=True,
+        repr=False,
+        description="What its writer didn't name. A new row gets it, a stored one keeps its own",
+    )
+    left_out: dict[str, Any] = Field(
+        default_factory=dict,
+        exclude=True,
+        repr=False,
+        description="What the row held for its author alone, and lost when a save shared it",
+    )
     metadata: dict[str, Any] = Field(default_factory=dict, description="Additional metadata")
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     source_file: str | None = Field(default=None, description="Source file path")
     embedding: list[float] | None = Field(default=None, description="Vector embedding")
+
+    @property
+    def stored_state(self) -> tuple[Any, int] | None:
+        """What tells one stored state of a row from every other state of it.
+
+        The revision alone doesn't: a row that was deleted and saved again counts
+        from one. None for an entity that was never read from a row.
+        """
+        if self.observed_revision is None:
+            return None
+        return self.observed_record, self.observed_revision
 
 
 class Pattern(Entity):

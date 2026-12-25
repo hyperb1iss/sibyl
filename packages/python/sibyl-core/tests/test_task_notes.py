@@ -33,6 +33,7 @@ from sibyl_core.services.graph_task_notes import NOTES_GO_ALONG
 from sibyl_core.services.memory_promotion import _entity_from_candidate
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tasks.notes import shared_task_note_contents, write_task_note
+from tests.conftest import reading
 from tests.test_embedding_sweep import CountingProvider
 from tests.test_embedding_sweep import runtime as runtime
 from tests.test_ordinary_cohort import content_store as content_store
@@ -132,6 +133,7 @@ async def test_a_note_written_again_keeps_its_readers(store: SimpleNamespace) ->
 
     assert (again.revision, again.created_at) == (first.revision, first.created_at)
     stored = await store.entity_manager.get("note_1")
+    assert stored.embedding
     assert {"project_id": "a", **_ADAS}.items() <= stored.metadata.items()
     [link] = await store.relationship_manager.get_for_entity("note_1")
     assert link.target_id == "task_1"
@@ -347,11 +349,8 @@ async def test_a_task_takes_every_note_however_many(store: SimpleNamespace) -> N
 _WRITES = {
     "once": lambda manager, row: manager.create_direct_if_absent(row),
     "over": lambda manager, row: manager.create_direct(row, generate_embedding=False),
-    "authorized": lambda manager, row: manager.create_direct_authorized(
-        row,
-        principal_id="ada",
-        project_id=row.metadata["project_id"],
-        can_read=lambda _row: True,
+    "authorized": lambda manager, row: manager.create_direct_bulk_authorized(
+        [row], own_ids=reading(row.id)
     ),
     "bulk": lambda manager, row: manager.create_direct_bulk([row]),
 }
@@ -486,11 +485,8 @@ async def _rewrite_while(
         return result
 
     monkeypatch.setattr(graph_write_authority, "execute_graph_transaction", then_it_happens)
-    return await _stored_note(store), lambda: manager.create_direct_authorized(
-        note.model_copy(update={"content": "legal has agreed"}),
-        principal_id="ada",
-        project_id="a",
-        can_read=lambda _row: True,
+    return await _stored_note(store), lambda: manager.create_direct_bulk_authorized(
+        [note.model_copy(update={"content": "legal has agreed"})], own_ids=reading(note.id)
     )
 
 

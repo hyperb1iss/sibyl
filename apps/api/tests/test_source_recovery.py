@@ -519,7 +519,7 @@ class TestSingleProcessRecovery:
         broker = _local_broker({"crawl_source": crawl_source})
         await broker.startup()
         try:
-            job_id = await broker.enqueue_crawl(running.id, force=True)
+            job_id = await broker.enqueue_crawl(running.id)
             await asyncio.wait_for(started.wait(), timeout=5)
             store = InMemorySources(running)
             with patch("sibyl.coordination.broker.get_broker", lambda: broker):
@@ -550,7 +550,7 @@ class LiveCrawlWorker:
     release: asyncio.Event
 
     async def start_crawl(self, source: SimpleNamespace) -> str:
-        job_id = await self.broker.enqueue_crawl(source.id, force=True)
+        job_id = await self.broker.enqueue_crawl(source.id)
         await asyncio.wait_for(self.started.wait(), timeout=10)
         assert (await self.broker.get_job_status(job_id)).status == JobStatus.IN_PROGRESS
         return job_id
@@ -563,6 +563,7 @@ async def live_crawl_worker(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Li
 
     from sibyl.config import settings
     from sibyl.coordination._redis.broker import _job_metadata_key
+    from sibyl.coordination._redis.queues import JOBS_QUEUE
 
     host, port = _live_redis()
     # Patch the field values directly: assigning through the model would also
@@ -590,6 +591,7 @@ async def live_crawl_worker(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Li
 
     worker = Worker(
         functions=[func(crawl_source, name="crawl_source")],
+        queue_name=JOBS_QUEUE,
         redis_settings=broker.get_redis_settings(),
         handle_signals=False,
         poll_delay=0.05,

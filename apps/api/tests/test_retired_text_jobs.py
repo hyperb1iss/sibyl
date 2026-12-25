@@ -10,7 +10,7 @@ from sibyl_core.models.entities import Entity, EntityType, Relationship, Relatio
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity, SourceMemoryExtraction
 from sibyl_core.projection.passages import project_entity_passages
 from sibyl_core.services.graph_embedding_sweep import sweep_graph_embeddings
-from tests.test_edited_entity_embeddings import graph as graph  # noqa: PLC0414
+from tests.test_edited_entity_embeddings import edit, graph as graph  # noqa: PLC0414
 
 SECRET = "Our vault code is 9911 and the backup sits in Lisbon."
 RETIRED = {"correction_blockers": {"raw": {"revision": 2, "blocking": True}}}
@@ -237,7 +237,7 @@ async def test_an_edit_to_a_retired_row_queues_nothing(graph) -> None:
     await graph.manager.create(_note())
     await _set_lifecycle(graph, RETIRED)
 
-    await jobs.update_entity({}, "note", {"name": "New name"}, "session", graph.org)
+    await edit(graph, {"name": "New name"}, "note")
 
     assert (await graph.manager.get("note")).name == "New name"
     graph.enqueue.assert_not_awaited()

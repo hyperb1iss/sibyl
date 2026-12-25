@@ -61,10 +61,6 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       invalidateByEntityType(invalidate, data.entity_type, data.id, { includeStats: true });
     });
 
-    const unsubPending = wsClient.on('entity_pending', data => {
-      invalidateByEntityType(invalidate, data.entity_type, data.id, { includeStats: true });
-    });
-
     // Entity updated - smart invalidation based on entity type
     const unsubUpdate = wsClient.on('entity_updated', data => {
       // Also invalidate related entities explorer
@@ -215,17 +211,9 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       refreshBackupQueries(data.backup_id, data.job_id);
     });
 
-    const refreshTaskNotes = (taskId: string) => {
-      invalidate(queryKeys.tasks.notes(taskId));
-      invalidate(queryKeys.tasks.detail(taskId));
-    };
-
-    const unsubNotePending = wsClient.on('note_pending', data => {
-      refreshTaskNotes(data.task_id);
-    });
-
     const unsubNoteCreated = wsClient.on('note_created', data => {
-      refreshTaskNotes(data.task_id);
+      invalidate(queryKeys.tasks.notes(data.task_id));
+      invalidate(queryKeys.tasks.detail(data.task_id));
       // A task note is a member's activity.
       invalidate(queryKeys.activity.all);
     });
@@ -259,7 +247,6 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
     // Cleanup on unmount
     return () => {
       unsubCreate();
-      unsubPending();
       unsubUpdate();
       unsubDelete();
       unsubHealth();
@@ -274,7 +261,6 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       unsubBackupStarted();
       unsubBackupComplete();
       unsubBackupFailed();
-      unsubNotePending();
       unsubNoteCreated();
       unsubSourceImportUpdated();
       unsubRawCaptureChanged();

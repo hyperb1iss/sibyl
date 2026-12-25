@@ -25,6 +25,7 @@ from sibyl_core.tools.admin import (
     create_backup,
     restore_backup,
 )
+from tests.conftest import reading
 from tests.test_entity_rewrites import connection as connection
 from tests.test_entity_rewrites import manager as manager
 
@@ -55,11 +56,8 @@ async def test_no_write_stores_a_copy(manager: EntityManager, copy: object) -> N
     """Metadata reaches these from captures, jobs and archives, which check no request."""
     await manager.create_direct(_entity("one", metadata=copy, kept=1), generate_embedding=False)
     await manager.create_direct_bulk([_entity("two", metadata=copy, kept=1)])
-    await manager.create_direct_authorized(
-        _entity("three", metadata=copy, kept=1),
-        principal_id="grace",
-        project_id=None,
-        can_read=lambda _row: True,
+    await manager.create_direct_bulk_authorized(
+        [_entity("three", metadata=copy, kept=1)], own_ids=reading("three")
     )
     await manager.create_direct(_entity("four"), generate_embedding=False)
     await manager.update("four", {"metadata": {"metadata": copy, "kept": 1}})

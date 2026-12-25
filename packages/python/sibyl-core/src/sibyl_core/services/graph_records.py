@@ -888,7 +888,8 @@ def _metadata_datetime(value: object) -> datetime | None:
     return None
 
 
-def _entity_metadata(entity: Entity) -> dict[str, object]:
+def _entity_metadata(entity: Entity, *, named_only: bool = False) -> dict[str, object]:
+    """What a row stores of an entity: all of it, or only what its writer named."""
     normalized_metadata = normalize_memory_quality_metadata(entity.metadata or {})
     metadata = {str(key): _jsonable(value) for key, value in normalized_metadata.items()}
     # A row keeps the copy it has, which a read has already merged. No write
@@ -912,10 +913,13 @@ def _entity_metadata(entity: Entity) -> dict[str, object]:
             "source_file",
             "embedding",
         },
+        exclude_unset=named_only,
     )
     for key, value in model_dump.items():
         if value not in (None, "", [], {}):
             metadata[key] = _jsonable(value)
+    if named_only:
+        metadata = {key: value for key, value in metadata.items() if key not in entity.unnamed}
     return encode_audit_metadata(expand_memory_quality_storage_metadata(metadata))
 
 

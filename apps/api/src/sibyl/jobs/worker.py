@@ -4,7 +4,7 @@ Run with: uv run arq sibyl.jobs.WorkerSettings
 
 This is the worker entrypoint. Job implementations are in:
 - crawl.py: crawl_source, sync_source, sync_all_sources
-- entities.py: create_entity, create_learning_episode, create_learning_procedure, update_entity
+- entities.py: create_entity, create_learning_episode, create_learning_procedure
 - memory_extraction.py: extract_memory_entities
 - backup.py: run_backup, cleanup_old_backups
 - source_imports.py: import_source_archive, drain_source_import
@@ -13,6 +13,7 @@ This is the worker entrypoint. Job implementations are in:
 - net.py: distill_idle_net_threads
 """
 
+import asyncio
 import pickle
 import time
 from dataclasses import dataclass
@@ -26,19 +27,20 @@ from arq.jobs import Job
 
 from sibyl.backup_archives import SHARED_ARCHIVE_STORE_REMEDIATION, backup_archives_shared
 from sibyl.config import settings
+from sibyl.coordination._redis.queues import JOBS_QUEUE
 from sibyl.cron_schedule import parse_cron
 
 # Import job functions from their modules
 from sibyl.jobs.backup import cleanup_old_backups, run_backup, run_scheduled_backups
 from sibyl.jobs.consolidation import priority_decay, priority_decay_all_orgs
 from sibyl.jobs.crawl import crawl_source, sync_all_sources, sync_source
+from sibyl.jobs.earlier_version import do_jobs_of_earlier_versions
 from sibyl.jobs.entities import (
     backfill_entity_embeddings,
     create_entity,
     create_learning_episode,
     create_learning_procedure,
     project_memory_batch,
-    update_entity,
     update_task,
 )
 from sibyl.jobs.expiry import expire_time_boxed_captures
@@ -201,9 +203,20 @@ async def startup(ctx: dict[str, Any]) -> None:
 
     gc_tuning.tune_gc_for_long_running_process()
 
+    burst = bool(ctx.get("burst"))
+    ctx["old_queue"] = asyncio.create_task(do_jobs_of_earlier_versions(WorkerSettings, burst=burst))
+    if burst:
+        # First, since these jobs ask for more, and that waits in this version's queue.
+        await ctx["old_queue"]
 
-async def shutdown(ctx: dict[str, Any]) -> None:  # noqa: ARG001
+
+async def shutdown(ctx: dict[str, Any]) -> None:
     """Worker shutdown - cleanup resources."""
+    if old_queue := ctx.get("old_queue"):
+        # First, since its jobs use what is closed below.
+        old_queue.cancel()
+        await asyncio.wait([old_queue])
+
     from sibyl.services.surreal_connectivity import stop_surreal_connectivity_monitor
     from sibyl_core.services.graph_compute import shutdown_compute_pools
 
@@ -389,6 +402,7 @@ class WorkerSettings:
     """arq worker settings."""
 
     redis_settings = get_redis_settings()
+    queue_name = JOBS_QUEUE
 
     # Job functions (imported from separate modules)
     functions = [
@@ -404,7 +418,6 @@ class WorkerSettings:
         distill_operational_experience_notes,
         create_learning_episode,
         create_learning_procedure,
-        update_entity,
         update_task,
         # Backup jobs
         run_backup,
@@ -476,6 +489,7 @@ async def run_worker_async() -> None:
             functions=WorkerSettings.functions,
             cron_jobs=WorkerSettings.cron_jobs,
             redis_settings=worker_settings,
+            queue_name=WorkerSettings.queue_name,
             on_startup=WorkerSettings.on_startup,
             on_shutdown=WorkerSettings.on_shutdown,
             on_job_start=WorkerSettings.on_job_start,

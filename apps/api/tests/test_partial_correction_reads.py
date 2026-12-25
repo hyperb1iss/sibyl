@@ -23,6 +23,7 @@ from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_read_availability import available_graph_entities
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.graph_runtime import GraphRuntime
+from sibyl_core.services.graph_write_authority import ReadRow
 from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.surreal_content import (
     get_raw_memory,
@@ -92,14 +93,18 @@ async def test_partial_correction_never_serves_canonical_source_text(
                 entity_type=EntityType.NOTE,
                 metadata=dict(metadata),
             )
-            entity_id = await _create_entity_record(
+
+            async def own_id(read: ReadRow) -> str:
+                await read(entity.id)
+                return entity.id
+
+            stored = await _create_entity_record(
                 runtime.entity_manager,
                 entity,
-                can_read=lambda _row: True,
-                generate_embeddings=False,
+                own_id=own_id,
                 organization_id=str(org.id),
             )
-            return {"id": entity_id}
+            return {"id": stored.id}
 
         capture = await MemoryCaptureService(
             remember_raw_memory=raw_writer,

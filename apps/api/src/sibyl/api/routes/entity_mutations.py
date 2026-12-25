@@ -86,13 +86,17 @@ from sibyl_core.projection import (
     possible_passage_ids,
     reproject_entity_passages,
     restamp_entity_passages,
-    retire_entity_passages,
     should_project_passages,
 )
 from sibyl_core.services.bookkeeping import UNREQUESTED_ENTITY_FIELDS, requested_metadata
 from sibyl_core.services.graph_entity_store import entity_as_updated
 from sibyl_core.services.graph_visibility import graph_row_only_reader
-from sibyl_core.services.graph_write_authority import row_author, row_project, stored_description
+from sibyl_core.services.graph_write_authority import (
+    description_is_filled_in,
+    row_author,
+    row_project,
+    stored_description,
+)
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
 from sibyl_core.tools.add import ChangeCheck, row_a_save_edits
@@ -315,10 +319,12 @@ async def create_entity(
     content_session: Any = Depends(get_content_read_session_dependency),
     sync: bool = Query(
         default=False,
-        description="Wait for entity creation to complete (slower but entity is immediately available)",
+        description="Wait for the discovered links, passages and vectors as well",
     ),
     protect_ownership: bool = Query(
-        default=False, description="Atomically preserve existing owner and project authority"
+        default=False,
+        description="Every save preserves the owner and project of a stored entity. "
+        "This also refuses a request without sync=true or a signed-in user",
     ),
     replay_interrupted: bool = Query(
         default=True, description="Allow re-execution when an earlier receipt is incomplete"
@@ -330,9 +336,11 @@ async def create_entity(
 ) -> EntityResponse:
     """Create a new entity.
 
-    By default, entities are created asynchronously via a background worker.
-    Set sync=true to wait for creation to complete (useful for tasks that need
-    immediate workflow operations like start/complete).
+    The entity and the links it names are stored when this answers. A background
+    job does what follows from them (discovered links, passages, vectors) unless
+    sync=true waits for it. Saving the same title again edits the writer's own
+    entity, and never somebody else's: the text is replaced, and what the request
+    leaves out stays as it is stored.
     """
 
     group_id = str(org.id)
@@ -452,11 +460,8 @@ async def create_entity(
     }
     stored_memory_scope = merged_metadata.get("memory_scope")
 
-    # Projects are always sync (foundational - tasks depend on them existing)
-    # Other entities can be async unless caller explicitly requests sync
-    # Probes force a synchronous write in the writer too, but the route decides
-    # which response shape it returns, so both have to agree: a pending response
-    # would drop the rehearsal receipt the caller asked for.
+    # Projects are always sync, and so is a write with probes: the answer
+    # carries the rehearsal receipt.
     is_sync = entity.entity_type.value == "project" or sync or bool(entity.probes)
 
     result = await _write_capture_backed_entity(
@@ -473,12 +478,12 @@ async def create_entity(
         write=partial(
             _add_with_structure,
             title=entity.name,
-            content=content,
-            description=description,
+            content=entity.content or None,
+            description=entity.description or None,
             entity_type=entity.entity_type.value,
             category=entity.category,
-            languages=entity.languages,
-            tags=entity.tags,
+            languages=serialization.if_sent(entity, "languages"),
+            tags=serialization.if_sent(entity, "tags"),
             related_to=entity.related_to,
             metadata=merged_metadata,
             # Task-specific fields
@@ -488,13 +493,13 @@ async def create_entity(
             assignees=assignees,
             technologies=technologies,
             depends_on=depends_on,
-            # Sync for projects, async for everything else
             sync=is_sync,
-            protect_ownership=protect_ownership is True,
             skip_conflicts=entity.skip_conflicts,
             generate_embeddings=not entity.defer_embeddings,
             memory_scope=str(stored_memory_scope) if stored_memory_scope is not None else None,
             scope_key=authorized_scope_key,
+            scope_from_default=scope_from_default is True
+            or (entity.metadata or {}).get("memory_scope") is None,
             principal_id=authorized_principal_id,
             accessible_projects=reader_scope.accessible_projects,
             allowed_memory_scope_keys=reader_scope.memory_grants,
@@ -505,7 +510,7 @@ async def create_entity(
             spans=[span.model_dump(exclude_none=True) for span in entity.spans]
             if entity.spans is not None
             else None,
-            atomic=entity.atomic,
+            atomic=serialization.if_sent(entity, "atomic"),
             probes=list(entity.probes) if entity.probes is not None else None,
         ),
     )
@@ -518,45 +523,8 @@ async def create_entity(
     jobs = getattr(result, "background_jobs", None)
     result_background_jobs = jobs if isinstance(jobs, dict) else {}
 
-    # For async creation, return immediately with pending response.
-    # Entity creation continues in the native background job path.
-    if not is_sync:
-        response = EntityResponse(
-            id=result.id,
-            entity_type=entity.entity_type,
-            name=entity.name,
-            description=description,
-            content=content,
-            category=entity.category,
-            languages=entity.languages or [],
-            tags=entity.tags or [],
-            metadata=merged_metadata,
-            source_file=None,
-            created_at=None,
-            updated_at=None,
-            background_jobs=result_background_jobs,
-            warnings=warnings or None,
-        )
-        # Broadcast pending creation event
-        await broadcast_event(
-            WSEvent.ENTITY_PENDING,
-            {"id": result.id, "entity_type": entity.entity_type.value},
-            org_id=str(org.id),
-        )
-        if ctx.user is not None:
-            await save_idempotent_response(
-                request,
-                organization_id=org.id,
-                principal_id=str(ctx.user.id),
-                method="POST",
-                path="/entities",
-                payload=idempotency_payload,
-                response=response,
-                status_code=201,
-                content_session=content_session,
-            )
-        return response
-
+    content = getattr(result, "content", None) or content
+    description = getattr(result, "description", None) or description
     response_timestamp = getattr(result, "timestamp", None) or datetime.now(UTC)
     response = EntityResponse(
         id=result.id,
@@ -571,10 +539,11 @@ async def create_entity(
         metadata=merged_metadata,
         probe_rehearsal=getattr(result, "probe_rehearsal", None),
         source_file=None,
-        created_at=response_timestamp,
+        created_at=getattr(result, "created_at", None) or response_timestamp,
         updated_at=response_timestamp,
         background_jobs=result_background_jobs,
         warnings=warnings or None,
+        left_out=getattr(result, "left_out", None) or None,
     )
 
     # Broadcast creation event (scoped to org)
@@ -944,6 +913,10 @@ async def _update_entity(
                 # validation and another at projection, so an accepted plan would
                 # be quietly abandoned for the mechanical cutter.
                 update_data["content"] = update.content.strip()
+                if update.description is None and description_is_filled_in(existing):
+                    update_data["description"] = stored_description(
+                        existing.entity_type.value, update.content
+                    )
             moved: dict[str, Any] = {}
             if update.metadata is not None:
                 patch = _patchable_metadata(existing, update.metadata)
@@ -1299,54 +1272,32 @@ async def delete_entity(
                 entity_id, await _stored_entity(runtime.entity_manager, entity_id), ctx=ctx
             )
             # A direct call (not through FastAPI) passes the Query markers themselves.
+            at_revision = expected_revision if type(expected_revision) is int else None
             await _check_delete(
                 runtime,
                 existing,
-                expected_revision=expected_revision if type(expected_revision) is int else None,
+                expected_revision=at_revision,
                 if_unshared=if_unshared is True,
             )
 
             notes = await _deletable_notes(runtime, existing, ctx=ctx)
-            # A task can have hundreds of notes, and few are long enough for passages.
-            long_notes = [note.id for note in notes if should_project_passages(note)]
-
-            # Spans first, parent second. Spans are derived, so retiring them
-            # while the memory still exists costs nothing that a reprojection
-            # cannot rebuild, and it keeps this whole route re-enterable: a
-            # failure here leaves the parent in place, so retrying the delete
-            # finds it and resumes. Deleting the parent first and failing here
-            # instead stranded the spans permanently, because the retry's own
-            # existence check would 404 on the parent that was already gone
-            # while the spans went on serving the deleted text.
-            for doomed_id in [*long_notes, entity_id]:
-                retirement = await retire_entity_passages(
-                    entity_manager=runtime.entity_manager,
-                    source_id=doomed_id,
+            # A passage without its memory would go on answering searches with the
+            # deleted text, and a memory without its passages can't be found by
+            # what they say. So all of them go in one commit, or none does. A task
+            # can have hundreds of notes, and few are long enough for passages.
+            doomed = [entity_id, *possible_passage_ids(entity_id)]
+            for note in notes:
+                doomed.append(note.id)
+                if should_project_passages(note):
+                    doomed.extend(possible_passage_ids(note.id))
+            try:
+                deleted = await runtime.entity_manager.delete_many(
+                    doomed,
+                    at_revision=None if at_revision is None else (entity_id, at_revision),
                 )
-                if retirement.retired:
-                    log.info(
-                        "entity_delete_retired_passages",
-                        entity_id=doomed_id,
-                        retired=retirement.retired,
-                    )
-                if not retirement.complete:
-                    log.error(
-                        "entity_delete_passages_stranded",
-                        entity_id=doomed_id,
-                        stranded=retirement.failed_passage_ids,
-                    )
-                    raise HTTPException(
-                        status_code=500,
-                        detail=(
-                            "Delete aborted: these passages still serve the memory's "
-                            "text and could not be retired, so the memory was kept. "
-                            f"Retry the delete: {', '.join(retirement.failed_passage_ids)}"
-                        ),
-                    )
-
-            # Delete from graph
-            doomed = [*(note.id for note in notes), entity_id]
-            if entity_id not in await runtime.entity_manager.delete_many(doomed):
+            except RevisionConflictError as exc:
+                raise revision_conflict(exc) from exc
+            if entity_id not in deleted:
                 raise HTTPException(status_code=500, detail="Delete failed")
 
             # A note can join its task until the task is gone, and a passage its note

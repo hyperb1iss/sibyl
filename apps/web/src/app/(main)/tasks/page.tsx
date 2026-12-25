@@ -140,7 +140,6 @@ function TasksPageContent() {
           description: task.description,
           entity_type: 'task',
           metadata: {
-            status: 'todo',
             priority: task.priority,
             project_id: task.projectId,
             epic_id: task.epicId,

@@ -291,7 +291,7 @@ def worker(
     asyncio.set_event_loop(loop)
 
     try:
-        run_worker(WorkerSettings, burst=burst)
+        run_worker(WorkerSettings, burst=burst, ctx={"burst": burst})
     except KeyboardInterrupt:
         info("Worker stopped")
     finally:

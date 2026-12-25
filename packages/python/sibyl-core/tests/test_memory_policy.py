@@ -789,6 +789,10 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
         "write id guard: finds the project an existing row lives in so a write "
         "never moves it; does not decide who may see the row"
     ),
+    "services/graph_visibility.py::every_reader_may_open": (
+        "write content: describes a reader who has only the audience that a newly shared row "
+        "names; the read rule decides whether that reader opens the row's epic"
+    ),
     "services/graph_records.py::_close_if_unreadable": (
         "marks a row whose old copy can't be parsed, so that the read rule closes it; "
         "never opens one"

@@ -20,7 +20,7 @@ from sibyl_core.services.bookkeeping import ENTITY_BOOKKEEPING
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_client import mark_graph_schema_dirty
 from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES, entity_vector
-from tests.conftest import StoreConnection
+from tests.conftest import StoreConnection, reading
 from tests.test_embedding_sweep import _vector
 
 GROUP = "entity-rewrites-org"
@@ -98,9 +98,7 @@ async def _by_its_author(manager: EntityManager, land: Land, patch: pytest.Monke
         return result
 
     patch.setattr(graph_write_authority, "execute_graph_transaction", land_after_the_read)
-    await manager.create_direct_authorized(
-        _note(), principal_id="ada", project_id=None, can_read=lambda _row: True
-    )
+    await manager.create_direct_bulk_authorized([_note()], own_ids=reading("note_1"))
 
 
 async def _by_the_scope_backfill(manager: EntityManager, land: Land, _: pytest.MonkeyPatch) -> None:
@@ -151,9 +149,7 @@ async def test_a_rewrite_keeps_counts_that_only_an_old_snapshot_has(
     )
     without_counts = _note()
     del without_counts.metadata["total_tasks"]
-    await manager.create_direct_authorized(
-        without_counts, principal_id="ada", project_id=None, can_read=lambda _row: True
-    )
+    await manager.create_direct_bulk_authorized([without_counts], own_ids=reading("note_1"))
     attributes = (await _row(manager))["attributes"]
     assert (attributes["total_tasks"], attributes.get("metadata")) == (4, None)
 

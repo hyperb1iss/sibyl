@@ -1,6 +1,5 @@
 """An edit re-embeds the row it changed without another edit's revision moving."""
 
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -25,11 +24,6 @@ from tests.test_routes_entities_unfinished import (
     org as org,  # noqa: PLC0414
     world as world,  # noqa: PLC0414
 )
-
-
-@asynccontextmanager
-async def unlocked(*_args, **_kwargs):
-    yield "owned-test-lock"
 
 
 def offline_provider() -> DeterministicEmbeddingProvider:
@@ -64,7 +58,6 @@ async def graph(monkeypatch):
     monkeypatch.setattr(jobs, "configured_embedding_provider", lambda: provider)
     monkeypatch.setattr(jobs, "_safe_broadcast", AsyncMock())
     monkeypatch.setattr(memory_embedding, "get_queue_port", lambda: queue)
-    monkeypatch.setattr("sibyl.locks.entity_lock", unlocked)
     try:
         await prepare_graph_schema(client)
         await bootstrap_content_schema(content)
@@ -78,11 +71,10 @@ async def graph(monkeypatch):
         await client.close()
 
 
-async def edit(graph, kind: str, updates: dict[str, object]) -> None:
-    if kind == "task":
-        await jobs.update_task({}, "row", updates, graph.org)
-    else:
-        await jobs.update_entity({}, "row", updates, kind, graph.org)
+async def edit(graph, updates: dict[str, object], entity_id: str = "row") -> None:
+    """What every route that edits a row does."""
+    edited = await graph.manager.update(entity_id, updates)
+    await memory_embedding.enqueue_owed_embedding(edited, graph.org)
 
 
 @pytest.mark.parametrize("kind", ["task", "topic"])
@@ -90,7 +82,7 @@ async def test_an_edit_queues_the_vector_of_its_new_text(graph, kind):
     await graph.manager.create(Entity(id="row", entity_type=EntityType(kind), name="Old name"))
     before = await graph.manager.get("row")
 
-    await edit(graph, kind, {"name": "the kiln fires at cone six"})
+    await edit(graph, {"name": "the kiln fires at cone six"})
 
     graph.enqueue.assert_awaited_once()
     edited = await graph.manager.get("row")
@@ -108,7 +100,7 @@ async def test_an_edit_queues_the_vector_of_its_new_text(graph, kind):
 async def test_an_edit_that_keeps_the_text_queues_nothing(graph):
     await graph.manager.create(Entity(id="row", entity_type=EntityType.TASK, name="Same name"))
 
-    await edit(graph, "task", {"priority": "high"})
+    await edit(graph, {"priority": "high"})
 
     graph.enqueue.assert_not_awaited()
     assert (await graph.manager.get("row")).embedding
@@ -118,7 +110,7 @@ async def test_a_lost_queue_does_not_fail_the_edit(graph):
     await graph.manager.create(Entity(id="row", entity_type=EntityType.TOPIC, name="Old name"))
     graph.enqueue.side_effect = RuntimeError("queue is down")
 
-    await edit(graph, "topic", {"name": "New name"})
+    await edit(graph, {"name": "New name"})
 
     edited = await graph.manager.get("row")
     assert edited.name == "New name"

@@ -2,9 +2,10 @@
 
 import inspect
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from typing import Any, NamedTuple
 
 import structlog
@@ -29,6 +30,7 @@ from sibyl_core.memory_pipeline.retrieval_keys import (
     coerce_retrieval_keys,
     normalize_retrieval_keys,
 )
+from sibyl_core.memory_pipeline.spans import AGENT_ATOMIC_METADATA_KEY
 from sibyl_core.memory_pipeline.structure import (
     PROBE_REHEARSAL_METADATA_KEY,
     MemoryStructure,
@@ -60,13 +62,14 @@ from sibyl_core.models.tasks import (
     TaskPriority,
     TaskStatus,
 )
-from sibyl_core.projection import project_entity_passages, project_memory_entity
+from sibyl_core.projection import project_memory_entity, reproject_entity_passages
 from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_with_capture
 from sibyl_core.runtime_ports import get_queue_port
 from sibyl_core.services.bookkeeping import requested_metadata
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.graph_read_availability import named_entries
 from sibyl_core.services.graph_visibility import ReaderScope, graph_row_only_reader
+from sibyl_core.services.graph_write_authority import ReadRow, stored_description
 from sibyl_core.services.graph_write_authority import (
     creates_project as _creates_project,
 )
@@ -76,7 +79,6 @@ from sibyl_core.services.graph_write_authority import (
 from sibyl_core.services.graph_write_authority import (
     row_project as _row_project,
 )
-from sibyl_core.services.graph_write_authority import stored_description
 from sibyl_core.tools.helpers import (
     MAX_CONTENT_LENGTH,
     MAX_TITLE_LENGTH,
@@ -86,6 +88,7 @@ from sibyl_core.tools.helpers import (
     auto_tag_task,
     get_project_tags,
     memory_scope_guard,
+    unnamed_fields,
 )
 from sibyl_core.tools.responses import AddFailure, AddResponse, ConflictWarning
 
@@ -260,30 +263,14 @@ async def _declared_relationship_payloads(
     return payloads
 
 
-def _accepts_keyword(function: Any, keyword: str) -> bool:
-    try:
-        signature = inspect.signature(function)
-    except (TypeError, ValueError):
-        return True
-    return keyword in signature.parameters or any(
-        parameter.kind is inspect.Parameter.VAR_KEYWORD
-        for parameter in signature.parameters.values()
-    )
-
-
 async def _create_entity_record(
     entity_manager: Any,
     entity: Entity,
     *,
-    can_read: ScopeGuard,
-    generate_embeddings: bool,
+    own_id: Callable[[ReadRow], Awaitable[str]],
     organization_id: str | None = None,
-    protect_ownership: bool = False,
-    principal_id: str | None = None,
-    project_id: str | None = None,
-) -> tuple[str, int | None]:
-    # The same reconciliation the queued path does at the worker, for the same
-    # reason: the capture is written before this runs and can be corrected in
+) -> Entity:
+    # The capture is written before this runs and can be corrected in
     # between, and the row would otherwise be created recallable carrying text
     # a writer has already retired. The window is narrow here rather than
     # absent, and an unstamped row is not self-healing. Nothing is read for an
@@ -298,34 +285,28 @@ async def _create_entity_record(
             object.__setattr__(entity, "metadata", {**(entity.metadata or {}), **stamp})
             log.info("add_entity_born_retired", entity_id=entity.id)
 
-    revision = None
-    create_direct = getattr(entity_manager, "create_direct", None)
-    if protect_ownership:
-        if not principal_id:
-            raise WriteRefusedError("Protected writes require an authenticated principal")
-        created = await entity_manager.create_direct_authorized(
-            entity,
-            principal_id=principal_id,
-            project_id=project_id,
-            can_read=can_read,
-            generate_embedding=generate_embeddings,
-        )
-        created_id, revision = created.id, created.revision
-    elif inspect.iscoroutinefunction(create_direct):
-        if _accepts_keyword(create_direct, "generate_embedding"):
-            created_id = await create_direct(entity, generate_embedding=generate_embeddings)
-        else:
-            created_id = await create_direct(entity)
-    else:
-        created_id = await entity_manager.create(entity)
+    async def own_ids(read: ReadRow) -> list[str]:
+        return [await own_id(read)]
+
+    [stored] = await entity_manager.create_direct_bulk_authorized([entity], own_ids=own_ids)
     if organization_id:
-        await reconcile_with_capture(
+        outcome = await reconcile_with_capture(
             entity_manager,
             organization_id=organization_id,
             metadata=entity.metadata,
-            row_ids=[created_id],
+            row_ids=[stored.id],
         )
-    return created_id, revision
+        if outcome.changed:
+            # The check after the commit was an edit of its own, and the caller
+            # gets the revision it left. If somebody else wrote as well, the row
+            # is theirs by now, and the caller's own save is still `stored`.
+            now = await _existing_row(entity_manager, stored.id)
+            if now is not None and now.stored_state == (
+                stored.observed_record,
+                stored.revision + 1,
+            ):
+                stored = now.model_copy(update={"left_out": stored.left_out})
+    return stored
 
 
 async def _create_relationships_bulk(
@@ -419,7 +400,7 @@ def _projection_receipt(
 
 
 @dataclass(frozen=True, slots=True)
-class _SynchronousWrite:
+class _Write:
     entity_manager: Any
     relationship_manager: Any
     entity: Entity
@@ -435,24 +416,18 @@ class _SynchronousWrite:
     memory_scope: str | None
     scope_key: str | None
     project: str | None
-    can_read: ScopeGuard
-    protect_ownership: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class _SynchronousPersistenceResult:
-    created_id: str
-    revision: int | None
+class _Derived:
     projection_result: Any
     passage_result: Any
     rehearsal_receipt: dict[str, Any] | None
     embedding_backfill: dict[str, Any]
 
 
-async def _discover_auto_relationships(
-    write: _SynchronousWrite,
-    created_id: str,
-) -> list[dict[str, Any]]:
+async def _discover_auto_relationships(write: _Write) -> list[dict[str, Any]]:
+    created_id = write.entity.id
     try:
         auto_link_results = await _auto_discover_links(
             entity_manager=write.entity_manager,
@@ -490,10 +465,8 @@ async def _discover_auto_relationships(
         return []
 
 
-async def _project_synchronous_write(
-    write: _SynchronousWrite,
-    created_id: str,
-) -> tuple[Any, Any]:
+async def _project_write(write: _Write) -> tuple[Any, Any]:
+    created_id = write.entity.id
     projection_result = await project_memory_entity(
         entity_manager=write.entity_manager,
         relationship_manager=write.relationship_manager,
@@ -524,7 +497,7 @@ async def _project_synchronous_write(
         )
 
     # Passage edges target the parent, so projection must follow its write.
-    passage_result = await project_entity_passages(
+    passage_result = await reproject_entity_passages(
         entity_manager=write.entity_manager,
         relationship_manager=write.relationship_manager,
         source=write.entity,
@@ -550,8 +523,8 @@ async def _project_synchronous_write(
     return projection_result, passage_result
 
 
-async def _backfill_synchronous_embeddings(
-    write: _SynchronousWrite,
+async def _backfill_embeddings(
+    write: _Write,
     auto_relationships: list[dict[str, Any]],
     projection_result: Any,
     passage_result: Any,
@@ -579,31 +552,58 @@ async def _backfill_synchronous_embeddings(
     )
 
 
-async def _persist_synchronously(
-    write: _SynchronousWrite,
-) -> _SynchronousPersistenceResult:
-    """Persist one add request when the caller must wait for durable storage."""
-    created_id, revision = await _create_entity_record(
+async def _store(write: _Write, *, own_id: Callable[[ReadRow], Awaitable[str]]) -> _Write:
+    """Store the row and the links it declares, and answer with the write as it was stored."""
+    stored = await _create_entity_record(
         write.entity_manager,
         write.entity,
-        can_read=write.can_read,
-        generate_embeddings=write.generate_embeddings,
+        own_id=own_id,
         organization_id=write.organization_id,
-        protect_ownership=write.protect_ownership,
-        principal_id=write.principal_id,
-        project_id=write.project,
+    )
+    write = replace(
+        write,
+        entity=stored,
+        relationships=[
+            {
+                **relationship,
+                "id": relationship["id"].replace(write.entity.id, stored.id, 1),
+                "source_id": stored.id,
+            }
+            for relationship in write.relationships
+        ],
     )
     await _create_relationships_bulk(
         write.relationship_manager,
         write.relationships,
         "relationship_creation_partial_failure",
-        generate_embeddings=write.generate_embeddings,
+        generate_embeddings=False,
     )
-    auto_relationships = await _discover_auto_relationships(write, created_id)
-    projection_result, passage_result = await _project_synchronous_write(write, created_id)
+    return write
+
+
+async def _embed(write: _Write) -> None:
+    """Give the stored row, and the links it declares, their vectors."""
+    if not write.generate_embeddings:
+        return
+    await write.entity_manager.embed_stored([write.entity])
+    try:
+        await _create_relationships_bulk(
+            write.relationship_manager,
+            write.relationships,
+            "relationship_creation_partial_failure",
+        )
+    except Exception as exc:
+        # They are stored, and the embedding sweep finds them as it finds the row.
+        log.warning("add_links_not_embedded", entity_id=write.entity.id, error=str(exc))
+
+
+async def _derive(write: _Write) -> _Derived:
+    """Everything that follows from a stored write, for a caller that waits for it."""
+    auto_relationships = await _discover_auto_relationships(write)
+    projection_result, passage_result = await _project_write(write)
 
     rehearsal_receipt = await _rehearse_write(
-        created_id=created_id,
+        created_id=write.entity.id,
         org_id=write.organization_id,
         structure=write.structure,
         passage_ids=[passage.id for passage in passage_result.created_passages],
@@ -612,16 +612,14 @@ async def _persist_synchronously(
         scope_key=write.scope_key,
         project=write.project,
     )
-    embedding_backfill = await _backfill_synchronous_embeddings(
+    embedding_backfill = await _backfill_embeddings(
         write,
         auto_relationships,
         projection_result,
         passage_result,
     )
 
-    return _SynchronousPersistenceResult(
-        created_id=created_id,
-        revision=revision,
+    return _Derived(
         projection_result=projection_result,
         passage_result=passage_result,
         rehearsal_receipt=rehearsal_receipt,
@@ -655,7 +653,7 @@ class WriteTarget(NamedTuple):
 
 
 async def resolve_write_target(
-    entity_manager: Any,
+    read: ReadRow,
     *,
     entity_type: str,
     base_parts: Sequence[str],
@@ -693,14 +691,14 @@ async def resolve_write_target(
 
     `base_parts` are what the calling write path hashes into its plain id
     (add uses title and category; the bulk route also leads with the
-    project). Two different authors writing the same title at the same
-    instant can still race: this is a check, then a write.
+    project). The answer holds for the rows that `read` returned, so the
+    write itself asks here with the `read` of its own commit.
     """
     taken = f"A {entity_type} named '{title}' already exists"
     qualifiers: list[str] = []
     candidate = _generate_id(entity_type, *base_parts)
     while True:
-        existing = await _existing_row(entity_manager, candidate)
+        existing = await read(candidate)
         if existing is None:
             return WriteTarget(candidate)
         author = _row_author(existing)
@@ -835,7 +833,7 @@ async def row_a_save_edits(
     """
     try:
         target = await resolve_write_target(
-            entity_manager,
+            partial(_existing_row, entity_manager),
             entity_type=entity_type,
             base_parts=_base_parts(title, category),
             title=title,
@@ -885,7 +883,7 @@ def _metadata_list(metadata: Mapping[str, Any], key: str) -> list[str]:
 
 async def add(
     title: str,
-    content: str,
+    content: str | None,
     entity_type: str = "episode",
     category: str | None = None,
     languages: list[str] | None = None,
@@ -902,9 +900,8 @@ async def add(
     depends_on: list[str] | None = None,
     # Project-specific parameters
     repository_url: str | None = None,
-    # Sync mode - wait for Surreal graph writes instead of returning immediately
+    # Sync mode - wait for the links and passages that follow from the row as well
     sync: bool = False,
-    protect_ownership: bool = False,
     generate_embeddings: bool = True,
     # Conflict detection - check for contradicting/duplicate knowledge
     check_conflicts: bool = True,
@@ -913,6 +910,8 @@ async def add(
     # Authorized scope of the write, resolved by the calling surface
     memory_scope: str | None = None,
     scope_key: str | None = None,
+    # Nobody chose that scope, so a stored entry keeps the readers it has.
+    scope_from_default: bool = False,
     principal_id: str | None = None,
     # Read authority the calling surface already resolved, used to decide
     # whether a declared suppression may name its target, and whether a row
@@ -926,7 +925,7 @@ async def add(
     retrieval_keys: list[str] | None = None,
     # Structure the writing agent declares for its own memory
     spans: list[dict[str, Any]] | None = None,
-    atomic: bool = False,
+    atomic: bool | None = None,
     probes: list[str] | None = None,
     # Server-stamped provenance, never caller input. See below.
     capture_provenance: Mapping[str, Any] | None = None,
@@ -957,7 +956,9 @@ async def add(
 
     Args:
         title: Short title (max 200 chars).
-        content: Full content/description (max 50k chars).
+        content: Full content/description (max 50k chars). None says that the writer
+                 gave none: a stored entity keeps its own, and a new one repeats its
+                 description, or else its title.
         entity_type: Type to create - episode (default), pattern, task, epic, project.
         category: Domain category (authentication, database, api, debugging, etc.).
         languages: Programming languages (python, typescript, rust, etc.).
@@ -981,8 +982,10 @@ async def add(
         technologies: Technologies involved (for tasks).
         depends_on: Task IDs this depends on (creates DEPENDS_ON edges).
         repository_url: Repository URL for projects.
-        sync: If True, wait for Surreal graph writes so the entity exists immediately.
-              If False (default), return immediately and process in background.
+        sync: The row and the links it declares are stored before this returns
+              either way. If True, wait for what follows from them too: discovered
+              links, passages and vectors. If False (default), a background job
+              does that.
         generate_embeddings: If True, generate native graph embeddings during the write.
               If False, persist lexical records first and queue embedding backfill.
         check_conflicts: If True (default), check for semantically similar existing entities
@@ -993,6 +996,9 @@ async def add(
         memory_scope: Authorized audience for the row, resolved by the calling surface.
         scope_key: Authorized audience key: a verified project, or a team the writer
               was authorized to write to; never an unchecked payload value.
+        scope_from_default: The scope is a default that the writer didn't choose. It is
+              for a new row. One that is stored keeps its own, and a default that
+              would leave out a present reader is refused.
         principal_id: Authenticated author of the write.
         accessible_projects: Projects this caller may read, resolved by the calling
               surface. Decides whether a declared supersedes/contradicts may name a
@@ -1013,13 +1019,15 @@ async def add(
               final character. Honored verbatim in place of the mechanical prose
               cutter; an invalid plan raises rather than falling back.
         atomic: Declare the body one retrievable unit that must not be cut.
-              Mutually exclusive with spans.
+              Mutually exclusive with spans. False takes back what an earlier save
+              declared, and None says nothing.
         probes: Questions this memory must answer later. Each is run through the
               live search path once the write lands, and the ranks come back in
               the response. Supplying probes forces a synchronous write, since a
-              rehearsal cannot observe a row that has not been written yet.
-        description: Short description, when it differs from the content. Without it
-              the row takes one from its content.
+              rehearsal cannot find a row that search does not know yet.
+        description: Short description, when it differs from the content. Without it a
+              new entity takes one from its content, and a stored one keeps its own,
+              unless that was taken from its content too.
 
     Returns:
         AddResponse with created entity ID, auto-discovered links, conflicts, and timestamp.
@@ -1033,12 +1041,10 @@ async def add(
         add("E-commerce API", "Backend services for...", entity_type="project", repository_url="github.com/...")
         add("Connection pooling pattern", "Best practice for...", entity_type="pattern")
     """
-    if protect_ownership and (not sync or not principal_id):
-        return _failed("refused", "Protected writes require authenticated synchronous execution")
-
     # Sanitize inputs
     title = title.strip()
-    content = content.strip()
+    named_content, named_description = content, (description or "").strip()
+    content = (description or title if content is None else content).strip()
     entity_type = _choice(EntityType, entity_type, "entity_type").value
 
     # Validate
@@ -1072,11 +1078,11 @@ async def add(
     # principal its row reads as.
     if metadata:
         metadata = strip_structure_metadata(metadata)
-    structure = build_memory_structure(content, spans=spans, atomic=atomic, probes=probes)
+    structure = build_memory_structure(content, spans=spans, atomic=bool(atomic), probes=probes)
     if structure.probes:
-        # A rehearsal has to observe the row it asks about, and the async path
-        # returns before the write lands. Probes are opt-in per write, so this
-        # buys the receipt only for callers that asked for one.
+        # A rehearsal has to find the row by its passages and vectors, which the
+        # async path leaves to a job. Probes are opt-in per write, so this buys
+        # the receipt only for callers that asked for one.
         sync = True
 
     if (metadata or {}).get("memory_scope") is not None and memory_scope is None:
@@ -1131,19 +1137,24 @@ async def add(
             surface="add",
         )
         written_to = project or (scope_key if memory_scope == "project" else None)
-        entity_id, edited = await resolve_write_target(
-            entity_manager,
-            entity_type=entity_type,
-            base_parts=_base_parts(title, category),
-            title=title,
-            principal_id=principal_id,
-            project=written_to,
-            can_read=can_read,
-            may_change=may_change,
-        )
-        refuse_narrower_scope(
-            edited, memory_scope=memory_scope, scope_key=scope_key, project=written_to
-        )
+
+        async def own_id(read: ReadRow) -> str:
+            target = await resolve_write_target(
+                read,
+                entity_type=entity_type,
+                base_parts=_base_parts(title, category),
+                title=title,
+                principal_id=principal_id,
+                project=written_to,
+                can_read=can_read,
+                may_change=may_change,
+            )
+            refuse_narrower_scope(
+                target.row, memory_scope=memory_scope, scope_key=scope_key, project=written_to
+            )
+            return target.id
+
+        entity_id = await own_id(partial(_existing_row, entity_manager))
 
         if skip_conflicts:
             check_conflicts = False
@@ -1205,6 +1216,17 @@ async def add(
                 principal_id=principal_id,
             ),
             **structure_metadata(structure),
+            **({} if atomic is None else {AGENT_ATOMIC_METADATA_KEY: atomic}),
+            # A model's empty list is its default, so one that clears is named here.
+            **{
+                field: []
+                for field, named in (
+                    ("assignees", assignees),
+                    ("technologies", technologies),
+                    ("tech_stack", technologies),
+                )
+                if named == []
+            },
         }
         # Re-attached after the strip, and only from the dedicated argument.
         # The capture pipeline stamps provenance from the completed raw write
@@ -1231,7 +1253,7 @@ async def add(
         else:
             coerced_keys = coerce_retrieval_keys(full_metadata.get("retrieval_keys"))
             declared_retrieval_keys = coerced_keys[0] if coerced_keys else []
-        if declared_retrieval_keys:
+        if declared_retrieval_keys or retrieval_keys == []:
             full_metadata["retrieval_keys"] = declared_retrieval_keys
         else:
             full_metadata.pop("retrieval_keys", None)
@@ -1239,7 +1261,7 @@ async def add(
         # Create appropriate entity type
         entity: Entity | Episode | Pattern | Procedure | Task | Project
         relationship_manager = runtime.relationship_manager
-        description = stored_description(entity_type, content, description)
+        description = stored_description(entity_type, content, named_description)
         # A model field that is set beats the same key in metadata when the row
         # is stored, so a default is used only when the metadata names no value.
 
@@ -1256,7 +1278,9 @@ async def add(
 
             # Auto-generate tags based on task content + project context
             task_technologies = (
-                technologies or _metadata_list(full_metadata, "technologies") or languages or []
+                technologies
+                if isinstance(technologies, list)
+                else _metadata_list(full_metadata, "technologies") or languages or []
             )
             auto_tags = auto_tag_task(
                 title=title,
@@ -1318,7 +1342,9 @@ async def add(
                 ),
                 repository_url=repository_url,
                 tech_stack=(
-                    technologies or _metadata_list(full_metadata, "tech_stack") or languages or []
+                    technologies
+                    if isinstance(technologies, list)
+                    else _metadata_list(full_metadata, "tech_stack") or languages or []
                 ),
                 tags=tags or [],
                 metadata=full_metadata,
@@ -1387,6 +1413,19 @@ async def add(
                 content=content,
                 metadata=full_metadata,
             )
+
+        entity.unnamed = unnamed_fields(
+            metadata,
+            scope_named=not scope_from_default,
+            content=named_content,
+            description=named_description,
+            category=category,
+            languages=languages,
+            tags=tags,
+            priority=priority,
+            technologies=technologies,
+            tech_stack=technologies,
+        )
 
         # Authorship is recorded on every row, scoped or not, so the id guard
         # above can tell whose row a later write would land on. It grants access
@@ -1466,7 +1505,7 @@ async def add(
                 ),
             )
         )
-        synchronous_write = _SynchronousWrite(
+        write = _Write(
             entity_manager=entity_manager,
             relationship_manager=relationship_manager,
             entity=entity,
@@ -1482,144 +1521,113 @@ async def add(
             memory_scope=memory_scope,
             scope_key=scope_key,
             project=project,
-            can_read=can_read,
-            protect_ownership=protect_ownership,
         )
 
-        # Sync mode: create entity + relationships immediately via Surreal
-        if sync:
-            persisted = await _persist_synchronously(synchronous_write)
+        # The row and the links it declares are stored before anyone is
+        # answered, whatever the queue does afterwards. What a job is for is
+        # the work that the stored row leads to, which it reads again: two
+        # saves of one row can have their jobs run in any order.
+        write = await _store(write, own_id=own_id)
+        stored = write.entity
+        # What a stored entity kept of its own text, for a caller that repeats the entity.
+        kept_content = stored.content if stored.content != content else None
+        kept_description = stored.description if stored.description != description else None
 
-            message = f"Added: {title}"
-            if relationships_to_create:
-                message += f" (linked: {len(relationships_to_create)})"
-            if conflicts:
-                message += f" (⚠️ {len(conflicts)} potential conflict(s) detected)"
-            background_jobs = {
-                "entity_create": {
-                    "status": "complete",
-                    "mode": "sync",
-                    "job_ids": [],
-                    "entity_ids": [persisted.created_id],
-                },
-                "memory_projection": _projection_receipt(
-                    persisted.projection_result,
-                    persisted.passage_result,
-                    entity_id=persisted.created_id,
-                ),
-                "memory_extraction": {
-                    "status": "skipped",
-                    "job_ids": [],
-                    "reason": "synchronous_write",
-                },
-            }
-            background_jobs.update(persisted.embedding_backfill)
-
-            return AddResponse(
-                success=True,
-                id=persisted.created_id,
-                revision=persisted.revision,
-                message=message,
-                timestamp=datetime.now(UTC),
-                conflicts=conflicts,
-                background_jobs=background_jobs,
-                probe_rehearsal=persisted.rehearsal_receipt,
-            )
-
-        # Async mode (default): queue arq job, return immediately
-        try:
-            create_job_id = await get_queue_port().enqueue_create_entity(
-                entity_id=entity_id,
-                entity_data=entity.model_dump(mode="json"),
-                entity_type=entity_type,
-                group_id=org_id,
-                relationships=relationships_to_create if relationships_to_create else None,
-                auto_link_params={
-                    "title": title,
-                    "content": content,
-                    "technologies": technologies or languages or [],
-                    "category": category,
-                },
-                generate_embeddings=generate_embeddings,
-            )
-            log.info("add_queued_for_arq", entity_id=entity_id, entity_type=entity_type)
-
-        except Exception as e:
-            # If arq queue fails, fall back to sync creation
-            log.warning("arq_queue_failed_falling_back_to_sync", error=str(e))
-            persisted = await _persist_synchronously(synchronous_write)
-
-            fallback_message = f"Added (sync fallback): {title}"
-            if conflicts:
-                fallback_message += f" (⚠️ {len(conflicts)} potential conflict(s) detected)"
-            background_jobs = {
-                "entity_create": {
-                    "status": "complete",
+        warning = f" (⚠️ {len(conflicts)} potential conflict(s) detected)" if conflicts else ""
+        written: dict[str, Any] = {"status": "complete", "mode": "sync", "job_ids": []}
+        skipped = "synchronous_write"
+        message = f"Added: {title}"
+        if sync and relationships_to_create:
+            message += f" (linked: {len(relationships_to_create)})"
+        if not sync:
+            try:
+                job_id = await get_queue_port().enqueue_create_entity(
+                    entity_id=stored.id,
+                    # The revision says that the row is stored. A worker that
+                    # finds none stores the row itself, as 1.7.1 left it to.
+                    entity_data={
+                        **entity.model_dump(mode="json"),
+                        "id": stored.id,
+                        "observed_revision": stored.revision,
+                    },
+                    entity_type=entity_type,
+                    group_id=org_id,
+                    relationships=write.relationships or None,
+                    auto_link_params={
+                        "title": title,
+                        "content": content,
+                        "technologies": technologies or languages or [],
+                        "category": category,
+                    },
+                    generate_embeddings=generate_embeddings,
+                )
+            except Exception as e:
+                log.warning("add_queue_unavailable", entity_id=stored.id, error=str(e))
+                written = {
+                    **written,
                     "mode": "sync_fallback",
-                    "job_ids": [],
-                    "entity_ids": [persisted.created_id],
                     "reason": "queue_unavailable",
                     "error_type": type(e).__name__,
-                },
-                "memory_projection": _projection_receipt(
-                    persisted.projection_result,
-                    persisted.passage_result,
-                    entity_id=persisted.created_id,
-                ),
-                "memory_extraction": {
-                    "status": "skipped",
-                    "job_ids": [],
-                    "reason": "synchronous_fallback",
-                },
-            }
-            background_jobs.update(persisted.embedding_backfill)
-            return AddResponse(
-                success=True,
-                id=persisted.created_id,
-                revision=persisted.revision,
-                message=fallback_message,
-                timestamp=datetime.now(UTC),
-                conflicts=conflicts,
-                background_jobs=background_jobs,
-                probe_rehearsal=persisted.rehearsal_receipt,
-            )
+                }
+                skipped = "synchronous_fallback"
+                message = f"Added (sync fallback): {title}"
+            else:
+                log.info("add_derived_work_queued", entity_id=stored.id, job_id=job_id)
+                deferred = {"status": "deferred", "job_ids": [], "queued_by": job_id}
+                background_jobs = {
+                    "entity_create": {
+                        "status": "complete",
+                        "mode": "async",
+                        "job_ids": [job_id],
+                        "entity_ids": [stored.id],
+                    },
+                    "memory_projection": deferred,
+                    "memory_extraction": deferred,
+                }
+                if not generate_embeddings:
+                    background_jobs["embedding_backfill"] = {
+                        **deferred,
+                        "queued_entities": 1,
+                        "queued_relationships": len(relationships_to_create),
+                    }
+                return AddResponse(
+                    success=True,
+                    id=stored.id,
+                    revision=stored.revision,
+                    created_at=stored.created_at,
+                    content=kept_content,
+                    description=kept_description,
+                    left_out=stored.left_out or None,
+                    message=f"{message} (links and search by meaning follow){warning}",
+                    timestamp=datetime.now(UTC),
+                    conflicts=conflicts,
+                    background_jobs=background_jobs,
+                )
 
-        # Return immediately with the entity ID - entity will be created in background
-        queued_message = f"Queued: {title} (processing in background)"
-        if conflicts:
-            queued_message += f" (⚠️ {len(conflicts)} potential conflict(s) detected)"
-        background_jobs = {
-            "entity_create": {
-                "status": "queued",
-                "job_ids": [create_job_id],
-                "entity_ids": [entity_id],
-            },
-            "memory_projection": {
-                "status": "deferred",
-                "job_ids": [],
-                "queued_by": create_job_id,
-            },
-            "memory_extraction": {
-                "status": "deferred",
-                "job_ids": [],
-                "queued_by": create_job_id,
-            },
-        }
-        if not generate_embeddings:
-            background_jobs["embedding_backfill"] = {
-                "status": "deferred",
-                "job_ids": [],
-                "queued_by": create_job_id,
-                "queued_entities": 1,
-                "queued_relationships": len(relationships_to_create),
-            }
+        await _embed(write)
+        derived = await _derive(write)
         return AddResponse(
             success=True,
-            id=entity_id,
-            message=queued_message,
+            id=stored.id,
+            revision=stored.revision,
+            created_at=stored.created_at,
+            content=kept_content,
+            description=kept_description,
+            left_out=stored.left_out or None,
+            message=message + warning,
             timestamp=datetime.now(UTC),
             conflicts=conflicts,
-            background_jobs=background_jobs,
+            background_jobs={
+                "entity_create": {**written, "entity_ids": [stored.id]},
+                "memory_projection": _projection_receipt(
+                    derived.projection_result,
+                    derived.passage_result,
+                    entity_id=stored.id,
+                ),
+                "memory_extraction": {"status": "skipped", "job_ids": [], "reason": skipped},
+                **derived.embedding_backfill,
+            },
+            probe_rehearsal=derived.rehearsal_receipt,
         )
 
     except ValidationError:

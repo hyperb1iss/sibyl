@@ -1,14 +1,30 @@
-"""Job broker protocols and backend resolution."""
+"""Job broker protocols, the rule for job names, and backend resolution.
+
+A job's name says what its work is about, and both backends give out names by
+one rule, so that no work is lost because older work had the same name:
+
+- While a job waits, the same work asked for again is that job's work. It reads
+  the store when it starts, which is after whoever asked wrote there.
+- A job that runs may have read already, so the work is queued once more, under
+  the next of its ``job_names``. ``_ONCE_AT_A_TIME`` lists the jobs that leave
+  it at the running one, and why nothing is lost by that.
+- A finished job says nothing about new work, whether it succeeded or failed.
+
+Work that must not be merged with any other gets a name nothing else has, from
+``own_job_id``.
+"""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from hashlib import sha256
+from itertools import count
 from typing import Any, Literal, Protocol, TypedDict, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from arq.connections import RedisSettings
 
@@ -20,7 +36,6 @@ QueueBackend = Literal["local", "redis"]
 
 _JOB_ORG_ARGUMENT_INDEX = {
     "create_entity": 2,
-    "update_entity": 3,
     "backfill_entity_embeddings": 1,
     "project_memory_batch": 1,
     "extract_memory_entities": 1,
@@ -75,6 +90,47 @@ class JobInfo:
     kwargs: dict[str, Any] | None = None
 
 
+def own_job_id(kind: str, subject: object) -> str:
+    """A name for a job whose work no other job does."""
+    return f"{kind}:{subject}:{uuid4().hex}"
+
+
+# Work that a running job of the same name still does for whoever asks again.
+_ONCE_AT_A_TIME = frozenset(
+    {
+        # Whoever asks is told which crawl has the source.
+        "crawl_source",
+        # Goes on until the import has nothing left, from where it stopped.
+        "drain_source_import",
+        # Carries its texts and is named after them, so it is the same work.
+        "extract_memory_entities",
+        # Reads on from a stored cursor, and so does the next one.
+        "poll_raw_capture_changefeed",
+        # Sweeps over whatever is there, and so does the next one.
+        "cleanup_old_backups",
+        "priority_decay",
+        "run_reflection_dream_cycle",
+    }
+)
+
+
+_SCHEDULED = "scheduled:"
+
+
+def scheduled_job_id(function: str) -> str:
+    """The name of a scheduled run. The schedule asks again in any case."""
+    return f"{_SCHEDULED}{function}"
+
+
+def job_names(function: str, job_id: str) -> Iterator[str]:
+    """The names that work called ``job_id`` can have, one after another while jobs of it run."""
+    yield job_id
+    if function in _ONCE_AT_A_TIME or job_id.startswith(_SCHEDULED):
+        return
+    for number in count(2):
+        yield f"{job_id}:{number}"
+
+
 def memory_projection_job_id(
     sources_data: list[dict[str, Any]],
     group_id: str,
@@ -94,11 +150,24 @@ def memory_extraction_job_id(
     *,
     created_source_ids: list[str] | None = None,
 ) -> str:
+    """Names the job after the texts it carries, since those are what it extracts from."""
     source_ids = list(created_source_ids or [])
-    if not source_ids:
-        source_ids = [str(source.get("id") or "") for source in sources_data]
-    digest = sha256("|".join([group_id, *source_ids]).encode()).hexdigest()[:16]
-    return f"extract_memory:{digest}"
+    payload = json.dumps(
+        {
+            "group_id": group_id,
+            "source_ids": source_ids,
+            "sources": [
+                [
+                    str(source.get(key) or "")
+                    for key in ("id", "entity_type", "name", "description", "content")
+                ]
+                for source in sources_data
+            ],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return f"extract_memory:{sha256(payload.encode()).hexdigest()[:16]}"
 
 
 class OperationalSourceKwargs(TypedDict, total=False):
@@ -236,7 +305,6 @@ class QueueBroker(Protocol):
         max_pages: int = 100,
         max_depth: int | None = None,
         generate_embeddings: bool = True,
-        force: bool = False,
     ) -> str: ...
 
     async def enqueue_sync(
@@ -255,14 +323,6 @@ class QueueBroker(Protocol):
         relationships: list[dict[str, Any]] | None = None,
         auto_link_params: dict[str, Any] | None = None,
         generate_embeddings: bool = True,
-    ) -> str: ...
-
-    async def enqueue_update_entity(
-        self,
-        entity_id: str,
-        updates: dict[str, Any],
-        entity_type: str,
-        group_id: str,
     ) -> str: ...
 
     async def enqueue_memory_projection(
@@ -320,17 +380,6 @@ class QueueBroker(Protocol):
         group_id: str,
         *,
         policy_context: dict[str, Any] | None = None,
-    ) -> str: ...
-
-    async def enqueue_update_task(
-        self,
-        task_id: str,
-        updates: dict[str, Any],
-        group_id: str,
-        epic_id: str | None = None,
-        new_status: str | None = None,
-        add_depends_on: list[str] | None = None,
-        remove_depends_on: list[str] | None = None,
     ) -> str: ...
 
     async def enqueue_source_import_drain(
@@ -444,6 +493,11 @@ LIVE_JOB_STATUSES = frozenset({JobStatus.QUEUED, JobStatus.DEFERRED, JobStatus.I
 def backup_cleanup_job_id(organization_id: str | None) -> str:
     """One cleanup job per organization, plus one for the scheduled store sweep."""
     return f"backup_cleanup:{organization_id}" if organization_id else "backup_cleanup"
+
+
+def reflection_dream_job_id(group_id: str, *, dry_run: bool) -> str:
+    """One dream per organization, and a rehearsal that never stands in for it."""
+    return f"reflection_dream:{group_id}:dry_run" if dry_run else f"reflection_dream:{group_id}"
 
 
 def crawl_job_id(source_id: str | UUID) -> str:

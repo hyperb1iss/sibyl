@@ -138,6 +138,8 @@ async def test_worker_startup_tunes_gc_after_every_other_step(
         MagicMock(side_effect=lambda: events.append("gc")),
     )
 
+    monkeypatch.setattr(worker_module, "do_jobs_of_earlier_versions", AsyncMock())
+
     await worker_module.startup({})
 
     assert events == ["settings", "llm", "core_ports", "pool_sweep", "gc"]

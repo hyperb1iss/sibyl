@@ -78,6 +78,16 @@ class SharedEntryError(EntityExistsError):
     """A write that would take the row at its id away from people who read it."""
 
 
+class SameEntryTwiceError(WriteRefusedError):
+    """Two entries of one write that would be the same row, so one text would be lost."""
+
+    def __init__(self, first: int, second: int) -> None:
+        super().__init__(
+            f"entities[{first}] and entities[{second}] are the same entry, "
+            "and one request can save an entry only once"
+        )
+
+
 class SearchError(SibylError):
     """Raised when a search operation fails."""
 

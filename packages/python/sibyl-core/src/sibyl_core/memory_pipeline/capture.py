@@ -45,7 +45,7 @@ class MemoryCaptureRequest:
     # text; ``atomic`` refuses cutting outright; probes are the questions this
     # memory has to answer, rehearsed against live retrieval at write time.
     spans: Sequence[Mapping[str, Any]] | None = None
-    atomic: bool = False
+    atomic: bool | None = None
     probes: Sequence[str] | None = None
 
     @property
@@ -64,7 +64,7 @@ class MemoryCaptureRequest:
         return build_memory_structure(
             self.stored_content,
             spans=self.spans,
-            atomic=self.atomic,
+            atomic=bool(self.atomic),
             probes=self.probes,
         )
 
@@ -81,10 +81,27 @@ class MemoryCaptureResult:
     memory_scope: str | None = None
     scope_resolution: str | None = None
 
+    @property
+    def stored(self) -> bool:
+        """Whether the entry itself is stored, which a stored source doesn't say.
+
+        A stored entry has a revision. Servers up to 1.7.1 never answered with
+        one, and said ``complete`` for an entry that they stored at once, which
+        a caller has to ask for, and ``queued`` for every other.
+        """
+        if self.payload.get("revision") is not None:
+            return True
+        jobs = self.payload.get("background_jobs")
+        create = jobs.get("entity_create") if isinstance(jobs, Mapping) else None
+        return isinstance(create, Mapping) and create.get("status") == "complete"
+
     def to_payload(self) -> dict[str, Any]:
         payload = dict(self.payload)
         if self.mutation_receipt is not None:
-            payload["mutation_receipt"] = dict(self.mutation_receipt)
+            payload["mutation_receipt"] = {
+                **self.mutation_receipt,
+                "applied": bool(self.mutation_receipt.get("applied")) and self.stored,
+            }
         if self.memory_scope is not None:
             payload["memory_scope"] = self.memory_scope
         if self.scope_resolution is not None:

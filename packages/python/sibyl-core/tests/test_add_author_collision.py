@@ -104,7 +104,7 @@ async def test_a_refusal_and_a_broken_write_say_which_they_are(
     )
     monkeypatch.setattr(
         type(runtime.entity_manager),
-        "create_direct",
+        "create_direct_bulk_authorized",
         AsyncMock(side_effect=ConnectionError("no close frame received or sent")),
     )
     broken = await _write(title, "Its reasoning", principal=ALICE)
@@ -439,7 +439,6 @@ async def test_a_legacy_private_owner_keeps_their_row(
 
 @pytest.mark.asyncio
 async def test_occupied_project_and_author_qualified_ids_are_refused() -> None:
-    from types import SimpleNamespace
 
     base = ("Shared title", "general")
     identities = [
@@ -468,7 +467,7 @@ async def test_occupied_project_and_author_qualified_ids_are_refused() -> None:
 
     with pytest.raises(ValueError, match="already exists"):
         await resolve_write_target(
-            SimpleNamespace(get=get),
+            get,
             entity_type="decision",
             base_parts=base,
             title="Shared title",

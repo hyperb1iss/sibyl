@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -14,8 +16,9 @@ def test_worker_settings_uses_resolved_max_jobs() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("burst", [False, True])
 async def test_worker_startup_installs_core_runtime_ports(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, burst: bool
 ) -> None:
     startup_events: list[str] = []
 
@@ -42,15 +45,34 @@ async def test_worker_startup_installs_core_runtime_ports(
         MagicMock(side_effect=lambda: startup_events.append("pool_sweep")),
     )
 
-    ctx: dict[str, object] = {}
+    async def read_old_queue(used: Any, *, burst: bool) -> None:
+        assert used is WorkerSettings
+        startup_events.append("old_queue")
+        await asyncio.sleep(0 if burst else 60)
+        startup_events.append("old_queue_empty")
+
+    monkeypatch.setattr(worker_module, "do_jobs_of_earlier_versions", read_old_queue)
+    ctx: dict[str, Any] = {"burst": True} if burst else {}
 
     await worker_module.startup(ctx)
+    await asyncio.sleep(0)
+    assert ctx["old_queue"].done() is burst
+    ctx["old_queue"].cancel()
 
     assert "start_time" in ctx
     # The worker runs the same pool health sweep as the API, so dead sockets
     # and retired org clients are handled there too. It also follows settings
-    # and LLM config changes made through any API replica.
-    assert startup_events == ["settings", "llm", "core_ports", "cache_invalidation", "pool_sweep"]
+    # and LLM config changes made through any API replica. It reads the old
+    # queue when it is ready to run jobs, and a burst to the end before its own.
+    assert startup_events == [
+        "settings",
+        "llm",
+        "core_ports",
+        "cache_invalidation",
+        "pool_sweep",
+        "old_queue",
+        *(["old_queue_empty"] if burst else []),
+    ]
 
 
 @pytest.mark.asyncio
@@ -65,10 +87,12 @@ async def test_worker_shutdown_stops_the_pool_sweep(monkeypatch: pytest.MonkeyPa
     left = AsyncMock()
     monkeypatch.setattr("sibyl.cache_invalidation.stop_cache_invalidation", left)
 
-    await worker_module.shutdown({})
+    old_queue = asyncio.create_task(asyncio.sleep(60))
+    await worker_module.shutdown({"old_queue": old_queue})
 
     stopped.assert_awaited_once()
     left.assert_awaited_once()
+    assert old_queue.cancelled()
     # Queued graph compute steps die with the worker instead of outliving it.
     pools.assert_called_once_with()
 

@@ -440,7 +440,7 @@ async def test_remember_mcp_memory_scopes_project_metadata(monkeypatch) -> None:
         mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-a"})
     )
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
-    add = AsyncMock(return_value={"success": True, "id": "decision_123"})
+    add = AsyncMock(return_value={"success": True, "id": "decision_123", "revision": 1})
     remember_raw = AsyncMock(
         return_value=SimpleNamespace(
             id="raw_123", source_id="mcp:remember:decision", revision=1, metadata={}
@@ -485,6 +485,7 @@ async def test_remember_mcp_memory_scopes_project_metadata(monkeypatch) -> None:
     assert result == {
         "success": True,
         "id": "decision_123",
+        "revision": 1,
         "raw_memory_id": "raw_123",
         "raw_source_id": "mcp:remember:decision",
         "policy_reason": "same_scope_write_allowed",
@@ -574,8 +575,9 @@ async def test_remember_mcp_memory_scopes_project_metadata(monkeypatch) -> None:
         # so the write preserves whatever keys the row already carries.
         retrieval_keys=None,
         spans=None,
-        atomic=False,
+        atomic=None,
         probes=None,
+        scope_from_default=True,
     )
 
 
@@ -585,7 +587,7 @@ async def test_remember_mcp_memory_replays_idempotent_receipt(monkeypatch) -> No
         mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-a"})
     )
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
-    add = AsyncMock(return_value={"success": True, "id": "decision_123"})
+    add = AsyncMock(return_value={"success": True, "id": "decision_123", "revision": 1})
     remember_raw = AsyncMock(
         return_value=SimpleNamespace(
             id="raw_123",
@@ -898,6 +900,7 @@ async def test_add_mcp_entity_scopes_project_metadata(monkeypatch) -> None:
         accessible_teams=frozenset(),
         accessible_delegations=frozenset(),
         may_change=ANY,
+        scope_from_default=True,
     )
 
 
@@ -1630,7 +1633,7 @@ async def test_remember_mcp_memory_links_single_active_project_task(monkeypatch)
         mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-a"})
     )
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
-    add = AsyncMock(return_value={"success": True, "id": "decision_123"})
+    add = AsyncMock(return_value={"success": True, "id": "decision_123", "revision": 1})
     remember_raw = AsyncMock(
         return_value=SimpleNamespace(
             id="raw_123", source_id="mcp:remember:decision", revision=1, metadata={}

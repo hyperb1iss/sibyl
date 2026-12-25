@@ -20,7 +20,7 @@ from sibyl_core.models.entities import Entity, EntityType, Relationship, Relatio
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
 from sibyl_core.projection.inheritance import (
     LIFECYCLE_METADATA_KEYS,
-    parent_lifecycle_as_stored,
+    parent_as_stored,
 )
 from sibyl_core.projection.pending import PENDING_KEYS, inherited_pending, pending_patch
 from sibyl_core.projection.reconcile import reconcile_with_parent
@@ -358,19 +358,12 @@ async def project_memory_entities(
         if source.entity_type not in PROJECTABLE_ENTITY_TYPES:
             skipped += 1
             continue
-        if not _projection_allowed(source):
-            skipped += 1
-            continue
-        # The parent's lifecycle is read back rather than taken from the
-        # caller's copy, because a correction can land between the parent
-        # write and this one: it stamps the parent, finds no derived rows
-        # because none exist yet, and returns.
-        projected_source = await parent_lifecycle_as_stored(
+        projected_source = await parent_as_stored(
             entity_manager,
             source.model_copy(update={"id": source_id}),
             source_id=source_id,
         )
-        if projected_source is None:
+        if projected_source is None or not _projection_allowed(projected_source):
             skipped += 1
             continue
         projection_source = await _load_protected_projection_source(entity_manager, source_id)
@@ -461,11 +454,7 @@ async def project_extracted_memory_entities(
         if source.entity_type not in PROJECTABLE_ENTITY_TYPES:
             skipped += 1
             continue
-        # The parent's lifecycle is read back rather than taken from the
-        # caller's copy, because a correction can land between the parent
-        # write and this one: it stamps the parent, finds no derived rows
-        # because none exist yet, and returns.
-        projected_source = await parent_lifecycle_as_stored(
+        projected_source = await parent_as_stored(
             entity_manager,
             source.model_copy(update={"id": source_id}),
             source_id=source_id,

@@ -21,7 +21,8 @@ const NONE_VALUE = '__none__';
 export interface QuickTaskData {
   title: string;
   description?: string;
-  priority: TaskPriority;
+  /** Left out when nobody picked one: a new task gets the default, and one there is keeps its own. */
+  priority?: TaskPriority;
   projectId?: string;
   epicId?: string;
   feature?: string;
@@ -100,7 +101,7 @@ function PriorityPicker({
   value,
   onPick,
 }: {
-  value: TaskPriority;
+  value?: TaskPriority;
   onPick: (value: TaskPriority) => void;
 }) {
   const name = useId();
@@ -141,7 +142,7 @@ function QuickTaskForm({
   const id = useId();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [priority, setPriority] = useState<TaskPriority>('medium');
+  const [priority, setPriority] = useState<TaskPriority>();
   const [projectId, setProjectId] = useState(defaultProjectId);
   const [pickedEpicId, setEpicId] = useState(defaultEpicId);
   const [feature, setFeature] = useState('');

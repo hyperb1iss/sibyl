@@ -40,8 +40,6 @@ __all__ = [
     "enqueue_reflection_dream_cycle",
     "enqueue_source_import_drain",
     "enqueue_sync",
-    "enqueue_update_entity",
-    "enqueue_update_task",
     "get_job_status",
     "get_pool",
     "get_queue",
@@ -78,7 +76,6 @@ async def enqueue_crawl(
     max_pages: int = 100,
     max_depth: int | None = None,
     generate_embeddings: bool = True,
-    force: bool = False,
 ) -> str:
     """Enqueue a crawl job for a source, as deep as the source says unless told otherwise."""
     return await get_queue().enqueue_crawl(
@@ -87,7 +84,6 @@ async def enqueue_crawl(
         max_pages=max_pages,
         max_depth=max_depth,
         generate_embeddings=generate_embeddings,
-        force=force,
     )
 
 
@@ -115,16 +111,6 @@ async def enqueue_create_entity(
         auto_link_params=auto_link_params,
         generate_embeddings=generate_embeddings,
     )
-
-
-async def enqueue_update_entity(
-    entity_id: str,
-    updates: dict[str, Any],
-    entity_type: str,
-    group_id: str,
-) -> str:
-    """Enqueue an entity update job."""
-    return await get_queue().enqueue_update_entity(entity_id, updates, entity_type, group_id)
 
 
 async def enqueue_memory_projection(
@@ -226,27 +212,6 @@ async def enqueue_create_learning_procedure(
         task_data,
         group_id,
         policy_context=policy_context,
-    )
-
-
-async def enqueue_update_task(
-    task_id: str,
-    updates: dict[str, Any],
-    group_id: str,
-    epic_id: str | None = None,
-    new_status: str | None = None,
-    add_depends_on: list[str] | None = None,
-    remove_depends_on: list[str] | None = None,
-) -> str:
-    """Enqueue a task update job."""
-    return await get_queue().enqueue_update_task(
-        task_id,
-        updates,
-        group_id,
-        epic_id=epic_id,
-        new_status=new_status,
-        add_depends_on=add_depends_on,
-        remove_depends_on=remove_depends_on,
     )
 
 

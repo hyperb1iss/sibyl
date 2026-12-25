@@ -176,8 +176,9 @@ def create_epic(
         str | None, typer.Option("--description", "-d", help="Epic description")
     ] = None,
     priority: Annotated[
-        str, typer.Option("--priority", help="Priority: critical, high, medium, low, someday")
-    ] = "medium",
+        str | None,
+        typer.Option("--priority", help="Priority: critical, high, medium (if new), low, someday"),
+    ] = None,
     assignee: Annotated[
         str | None, typer.Option("--assignee", "-a", help="Epic lead/owner")
     ] = None,
@@ -213,12 +214,11 @@ def create_epic(
             tag_list = [t.strip() for t in tags.split(",")] if tags else None
             assignee_list = [assignee] if assignee else None
 
-            # Build metadata
-            metadata: dict = {
-                "project_id": effective_project,
-                "priority": priority,
-                "status": "planning",
-            }
+            # Only what was asked for: the title can be an epic that exists,
+            # and the server keeps what this leaves out.
+            metadata: dict = {"project_id": effective_project}
+            if priority:
+                metadata["priority"] = priority
             if assignee_list:
                 metadata["assignees"] = assignee_list
             if tag_list:
@@ -226,7 +226,7 @@ def create_epic(
 
             response = await client.create_entity(
                 name=title,
-                content=description or title,
+                content=description or "",
                 entity_type="epic",
                 metadata=metadata,
                 sync=sync,

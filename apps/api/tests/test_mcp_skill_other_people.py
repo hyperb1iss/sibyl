@@ -50,20 +50,7 @@ class Person:
         text = "\n".join(getattr(part, "text", "") for part in answer.content)
         if answer.is_error:
             raise RefusedError(text)
-        told = json.loads(text)
-        if tool in {"remember", "add"} and told["success"]:
-            await self._opens(told["id"])
-        return told
-
-    async def _opens(self, entity_id: str) -> None:
-        """Wait until the background job has stored what was saved."""
-        deadline = time.monotonic() + 30
-        while True:
-            with suppress(RefusedError):
-                await self.call("fetch_slice", entity_id=entity_id)
-                return
-            assert time.monotonic() < deadline, f"{entity_id} was never stored"
-            await asyncio.sleep(0.25)
+        return json.loads(text)
 
     async def remember(self, title: str, content: str, **more: Any) -> dict[str, Any]:
         return await self.call(
@@ -229,6 +216,29 @@ async def test_a_memory_with_the_wrong_readers_is_deleted_and_saved_again(
         found = await ben.context(title) + await ben.search(title)
     assert ("Friday at nine" in found) == (right == "project")
     assert "If it is wrong, `delete` the memory and save it again" in SKILL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tool", "kind"), [("remember", "kind"), ("add", "entity_type")])
+async def test_a_private_memory_is_shared_by_saving_it_again_for_others(
+    shop: Shop, tool: str, kind: str
+) -> None:
+    async with shop.people() as (ada, ben):
+
+        async def save(content: str, **more: Any) -> dict[str, Any]:
+            named = {"title": f"Party, {tool}", kind: "decision", "project": ada.project}
+            return await ada.call(tool, content=content, **named, **more)
+
+        private = await save("A cake for Ben.", memory_scope="private", tags=["surprise"])
+        shared = await save("The cake comes at six.", memory_scope="project")
+        assert (shared["id"], shared["memory_scope"]) == (private["id"], "project")
+        assert shared["left_out"] == {"tags": ["surprise"]}
+
+        later = await save("The cake comes at seven.")
+        assert (later["memory_scope"], later["left_out"]) == ("project", None)
+        await ben.finds(f"Party, {tool}", "The cake comes at seven.")
+        found = await ben.context(f"Party, {tool}") + await ben.search(f"Party, {tool}")
+    assert "A cake for Ben." not in found
 
 
 @pytest.mark.asyncio

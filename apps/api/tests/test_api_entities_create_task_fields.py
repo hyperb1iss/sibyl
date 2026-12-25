@@ -69,6 +69,9 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
     add_result.success = True
     add_result.id = "task_new"
     add_result.message = "ok"
+    add_result.probe_rehearsal = None
+    add_result.left_out = None
+    add_result.content = add_result.description = None
 
     runtime = MagicMock()
     runtime.entity_manager = MagicMock()
@@ -118,7 +121,16 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
 @pytest.mark.asyncio
 async def test_entities_create_keeps_the_description_beside_the_content() -> None:
     org = MagicMock(id=uuid4())
-    add_result = MagicMock(success=True, id="decision_new", message="ok", revision=1)
+    add_result = MagicMock(
+        success=True,
+        id="decision_new",
+        message="ok",
+        revision=1,
+        probe_rehearsal=None,
+        left_out=None,
+        content=None,
+        description=None,
+    )
     entity = EntityCreate(
         name="Open the pool once",
         description="How the pool is opened",
@@ -264,6 +276,9 @@ async def test_entities_create_validates_the_target_behind_a_predicate() -> None
     add_result.success = True
     add_result.id = "decision_new"
     add_result.message = "ok"
+    add_result.probe_rehearsal = None
+    add_result.left_out = None
+    add_result.content = add_result.description = None
 
     runtime = MagicMock()
     runtime.entity_manager = MagicMock()

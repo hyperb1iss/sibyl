@@ -18,7 +18,7 @@ from sibyl.api import pubsub, websocket as websocket_module
 from sibyl.api.event_types import EVENT_FIELDS, WSEvent
 from sibyl.api.websocket import ConnectionManager, broadcast_event, local_broadcast
 from sibyl.coordination._local.events import LocalEventBus
-from sibyl.jobs import entities as entity_jobs, pending, queue as job_queue
+from sibyl.jobs import entities as entity_jobs, queue as job_queue
 from sibyl_core.models.entities import Episode
 from sibyl_core.models.tasks import Task, TaskStatus
 from tests.test_jobs_entities import _policy_payload
@@ -61,8 +61,6 @@ async def page(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[OpenPage]:
     monkeypatch.setattr(websocket_module, "get_manager", lambda: page.manager)
     monkeypatch.setattr(websocket_module, "_pubsub_enabled", True)
     monkeypatch.setattr(entity_jobs, "log_memory_audit_event", AsyncMock())
-    monkeypatch.setattr(pending, "clear_pending", AsyncMock())
-    monkeypatch.setattr(pending, "process_pending_operations", AsyncMock(return_value=[]))
     monkeypatch.setattr(job_queue, "enqueue_entity_embedding_backfill", AsyncMock(return_value="j"))
     yield page
     await page.manager.shutdown()

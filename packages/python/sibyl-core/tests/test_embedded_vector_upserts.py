@@ -25,6 +25,7 @@ from sibyl_core.services.content_models import RawMemory, raw_memory_record
 from sibyl_core.services.content_raw_persistence import replace_raw_memory_records_bulk
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient
 from sibyl_core.services.graph_runtime import prepare_graph_schema
+from tests.conftest import reading
 
 
 def _vector(dimensions: int) -> list[float]:
@@ -52,10 +53,8 @@ async def _save_in_bulk(manager: EntityManager, *entries: Entity) -> None:
 
 
 async def _save_with_authority(manager: EntityManager, *entries: Entity) -> None:
-    for entry in entries:
-        await manager.create_direct_authorized(
-            entry, principal_id="alice", project_id=None, can_read=lambda _row: True
-        )
+    ids = [entry.id for entry in entries]
+    await manager.create_direct_bulk_authorized(entries, own_ids=reading(*ids))
 
 
 _ENTRY_SAVES = {
@@ -76,11 +75,13 @@ async def _save_an_entry_again(way: str) -> None:
     save, vector = _ENTRY_SAVES[way], _vector(ENTRY_DIM)
     await save(manager, _entry("first"))
     await save(manager, _entry("second", vector), _entry("new", vector, "another"))
+    # An authorized save takes no vector along: one is made from what it leaves.
+    stored = None if way == "authority" else vector
 
-    rows = await client.execute_query("SELECT * FROM entity ORDER BY created_at;")
-    assert [(row["content"], row["name_embedding"], row["revision"]) for row in rows] == [
-        ("second", vector, 2),
-        ("new", vector, 1),
+    rows = await client.execute_query("SELECT * FROM entity ORDER BY uuid DESC;")
+    assert [(row["content"], row.get("name_embedding"), row["revision"]) for row in rows] == [
+        ("second", stored, 2),
+        ("new", stored, 1),
     ]
     await client.close()
 

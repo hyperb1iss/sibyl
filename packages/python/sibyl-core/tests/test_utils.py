@@ -22,6 +22,7 @@ from sibyl_core.tools.helpers import (
     _get_field,
     _serialize_enum,
     auto_tag_task,
+    unnamed_fields,
 )
 from sibyl_core.utils.resilience import timeout, with_timeout
 
@@ -93,6 +94,35 @@ class TestWithTimeout:
 
         with pytest.raises(TimeoutError, match=r"slow_op timed out after 0\.05s"):
             await with_timeout(slow_coro(), 0.05, "slow_op")
+
+
+# =============================================================================
+# Fields That a Save Says Nothing About
+# =============================================================================
+@pytest.mark.parametrize(
+    ("argument", "metadata", "named"),
+    [
+        (["lanes"], {}, True),
+        ([], {}, True),
+        (None, None, False),
+        (None, {"tags": ["lanes"]}, True),
+        (None, {"tags": []}, True),
+        (None, {"tags": None}, False),
+        (None, {"tags": ""}, False),
+        ("", {"other": 1}, False),
+    ],
+)
+def test_a_field_is_named_by_its_argument_or_by_the_metadata(
+    argument: object, metadata: dict[str, object] | None, named: bool
+) -> None:
+    unnamed = unnamed_fields(metadata, scope_named=True, tags=argument)
+    assert ("tags" not in unnamed) is named
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_scope_is_named_when_its_surface_says_so(named: bool) -> None:
+    unnamed = unnamed_fields({"memory_scope": "private"}, scope_named=named)
+    assert ("memory_scope" not in unnamed, "scope_key" not in unnamed) == (named, named)
 
 
 # =============================================================================

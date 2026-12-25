@@ -27,6 +27,7 @@ from sibyl_core.projection.passages import (
     PassageProjectionResult,
     PassageRetirement,
     entity_scope_stamps,
+    memories_with_passages,
     passage_entity_id,
     plan_entity_passages,
     possible_passage_ids,
@@ -34,7 +35,6 @@ from sibyl_core.projection.passages import (
     reproject_entity_passages,
     restamp_entity_passages,
     retire_entity_passages,
-    scope_bearing_entity_update,
     should_project_passages,
 )
 
@@ -54,6 +54,7 @@ __all__ = [
     "entity_scope_stamps",
     "extract_projected_memory_entities",
     "extract_projected_memory_facts",
+    "memories_with_passages",
     "operational_experience_manifest_id",
     "operational_experience_manifest_with_state",
     "passage_entity_id",
@@ -68,6 +69,5 @@ __all__ = [
     "reproject_entity_passages",
     "restamp_entity_passages",
     "retire_entity_passages",
-    "scope_bearing_entity_update",
     "should_project_passages",
 ]

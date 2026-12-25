@@ -374,6 +374,22 @@ async def test_create_entity_broadcast_carries_no_memory_content() -> None:
     assert "Acquisition target" not in str(broadcast.await_args_list)
 
 
+def _storing_as(*ids: str) -> dict[str, AsyncMock]:
+    """The bulk writes of an entity manager that stores new rows under ``ids``."""
+
+    async def store(entities: list[Entity], **_kwargs: Any) -> list[Entity]:
+        return [
+            entity.model_copy(update={"id": entity_id})
+            for entity, entity_id in zip(entities, ids, strict=True)
+        ]
+
+    return {
+        "create_direct_bulk_authorized": AsyncMock(side_effect=store),
+        "embed_stored": AsyncMock(),
+        "get_many": AsyncMock(return_value=[]),
+    }
+
+
 @pytest.mark.asyncio
 async def test_create_entities_bulk_uses_runtime_bulk_create() -> None:
     org = _org()
@@ -399,7 +415,7 @@ async def test_create_entities_bulk_uses_runtime_bulk_create() -> None:
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(side_effect=KeyError),
-            create_direct_bulk=AsyncMock(return_value=["session_one", "session_two"]),
+            **_storing_as("session_one", "session_two"),
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
@@ -417,10 +433,11 @@ async def test_create_entities_bulk_uses_runtime_bulk_create() -> None:
 
     assert response.created == 2
     assert [entity.id for entity in response.entities] == ["session_one", "session_two"]
-    runtime.entity_manager.create_direct_bulk.assert_awaited_once()
-    call = runtime.entity_manager.create_direct_bulk.await_args
+    runtime.entity_manager.create_direct_bulk_authorized.assert_awaited_once()
+    call = runtime.entity_manager.create_direct_bulk_authorized.await_args
     assert len(call.args[0]) == 2
-    assert call.kwargs == {"generate_embeddings": True}
+    [embedded] = runtime.entity_manager.embed_stored.await_args.args
+    assert [entity.id for entity in embedded] == ["session_one", "session_two"]
 
 
 @pytest.mark.asyncio
@@ -442,7 +459,7 @@ async def test_create_entities_bulk_verifies_each_project_once() -> None:
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(side_effect=KeyError),
-            create_direct_bulk=AsyncMock(return_value=["session_one", "session_two"]),
+            **_storing_as("session_one", "session_two"),
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
@@ -490,7 +507,7 @@ async def test_create_entities_bulk_can_defer_embeddings_to_backfill_job() -> No
         ],
     )
     entity_manager = SimpleNamespace(
-        create_direct_bulk=AsyncMock(return_value=["session_one"]),
+        **_storing_as("session_one"),
         get=AsyncMock(
             return_value=SimpleNamespace(
                 id="pattern_existing",
@@ -538,7 +555,7 @@ async def test_create_entities_bulk_can_defer_embeddings_to_backfill_job() -> No
             content_session=None,
         )
 
-    assert entity_manager.create_direct_bulk.await_args.kwargs == {"generate_embeddings": False}
+    entity_manager.embed_stored.assert_not_awaited()
     assert relationship_manager.create_direct_bulk.await_args.kwargs["generate_embeddings"] is False
     enqueue_embeddings.assert_awaited_once()
     entities_payload, group_id = enqueue_embeddings.await_args.args
@@ -1094,7 +1111,7 @@ async def test_create_entities_bulk_enqueues_memory_projection() -> None:
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(side_effect=KeyError),
-            create_direct_bulk=AsyncMock(return_value=["session_one"]),
+            **_storing_as("session_one"),
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
@@ -1138,7 +1155,7 @@ async def test_create_entities_bulk_returns_memory_extraction_jobs() -> None:
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(side_effect=KeyError),
-            create_direct_bulk=AsyncMock(return_value=["session_one"]),
+            **_storing_as("session_one"),
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
@@ -1193,7 +1210,7 @@ async def test_create_entities_bulk_reports_partial_memory_extraction() -> None:
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(side_effect=KeyError),
-            create_direct_bulk=AsyncMock(return_value=["session_one"]),
+            **_storing_as("session_one"),
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
@@ -1256,7 +1273,7 @@ async def test_create_entities_bulk_reports_every_failed_derived_enqueue() -> No
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(side_effect=KeyError),
-            create_direct_bulk=AsyncMock(return_value=["session_one"]),
+            **_storing_as("session_one"),
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
@@ -1369,9 +1386,7 @@ async def test_create_entities_bulk_requires_explicit_conflict_skip() -> None:
         ]
     )
     runtime = SimpleNamespace(
-        entity_manager=SimpleNamespace(
-            get=AsyncMock(side_effect=KeyError), create_direct_bulk=AsyncMock(return_value=[])
-        ),
+        entity_manager=SimpleNamespace(get=AsyncMock(side_effect=KeyError), **_storing_as()),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
 
@@ -1391,7 +1406,7 @@ async def test_create_entities_bulk_requires_explicit_conflict_skip() -> None:
 
     assert exc.value.status_code == 400
     assert "skip_conflicts=true" in str(exc.value.detail)
-    runtime.entity_manager.create_direct_bulk.assert_not_awaited()
+    runtime.entity_manager.create_direct_bulk_authorized.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1549,31 +1564,22 @@ async def test_delete_project_routes_through_runtime_project_record() -> None:
 
 
 @pytest.mark.asyncio
-async def test_delete_entity_keeps_the_parent_when_a_span_cannot_be_retired() -> None:
-    """A delete that cannot finish must stay retryable rather than half-happen.
+async def test_a_delete_that_fails_has_deleted_nothing() -> None:
+    """The entity and its passages go in one commit, so the delete can be sent again.
 
-    Spans are derived and the parent is not, so retiring first costs only work a
-    reprojection can redo, while deleting the parent first and failing on a span
-    stranded it for good: the retry's own existence check would 404 on the
-    parent while the span went on serving the deleted text.
+    With the entity gone and a passage left, the passage would go on answering
+    with the deleted text, and a second delete would get a 404.
     """
-    from sibyl_core.projection.passages import passage_entity_id
+    from sibyl_core.projection import possible_passage_ids
 
     org = _org()
     ctx = _ctx()
     existing = _project_entity(name="Delete me", description="gone")
-    stranded = passage_entity_id("project_new", 1)
-
-    async def _delete(target_id: str) -> bool:
-        if target_id == stranded:
-            raise RuntimeError("permanently broken")
-        return True
-
-    delete_mock = AsyncMock(side_effect=_delete)
+    delete_mock = AsyncMock(side_effect=RuntimeError("the store is gone"))
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(return_value=existing),
-            delete=delete_mock,
+            delete_many=delete_mock,
         )
     )
 
@@ -1603,10 +1609,9 @@ async def test_delete_entity_keeps_the_parent_when_a_span_cannot_be_retired() ->
         )
 
     assert raised.value.status_code == 500
-    assert stranded in raised.value.detail
-    # The parent, its content record, its audit, and its broadcast all wait for
-    # a delete that actually finished.
-    assert "project_new" not in [call.args[0] for call in delete_mock.await_args_list]
+    [commit] = delete_mock.await_args_list
+    assert set(commit.args[0]) == {"project_new", *possible_passage_ids("project_new")}
+    # The content record, the audit and the broadcast wait for a delete that finished.
     delete_project.assert_not_awaited()
     audit_log.assert_not_awaited()
     broadcast.assert_not_awaited()
@@ -2058,14 +2063,14 @@ async def test_create_entities_bulk_refuses_a_scope_key_for_another_project() ->
         await create_entities_bulk(batch=batch, org=_org(), ctx=_ctx(), content_session=None)
 
     assert (refused.value.status_code, refused.value.detail) == (400, "project_scope_key_mismatch")
-    runtime.entity_manager.create_direct_bulk.assert_not_awaited()
+    runtime.entity_manager.create_direct_bulk_authorized.assert_not_awaited()
 
 
 def _bulk_runtime(created: list[str]) -> SimpleNamespace:
     return SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(side_effect=KeyError),
-            create_direct_bulk=AsyncMock(return_value=created),
+            **_storing_as(*created),
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
@@ -2109,7 +2114,7 @@ async def test_create_entities_bulk_keys_each_row_to_its_authorized_audience() -
             batch=batch, org=_org(), ctx=_ctx(), content_session=None
         )
 
-    team_row, project_row = runtime.entity_manager.create_direct_bulk.await_args.args[0]
+    team_row, project_row = runtime.entity_manager.create_direct_bulk_authorized.await_args.args[0]
     assert team_row.metadata["memory_scope"] == "team"
     assert team_row.metadata["scope_key"] == _TEAM
     assert project_row.metadata["memory_scope"] == "project"
@@ -2180,7 +2185,7 @@ async def test_create_entities_bulk_writes_nothing_when_one_scope_is_refused(
         await create_entities_bulk(batch=batch, org=_org(), ctx=_ctx(), content_session=None)
 
     assert exc.value.status_code == status
-    runtime.entity_manager.create_direct_bulk.assert_not_awaited()
+    runtime.entity_manager.create_direct_bulk_authorized.assert_not_awaited()
 
 
 def test_bulk_create_binds_scoped_metadata_to_the_authenticated_principal() -> None:
@@ -2319,7 +2324,7 @@ async def test_create_entities_bulk_stamps_the_caller_onto_scoped_rows() -> None
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(side_effect=KeyError),
-            create_direct_bulk=AsyncMock(return_value=["episode_one"]),
+            **_storing_as("episode_one"),
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
@@ -2335,7 +2340,7 @@ async def test_create_entities_bulk_stamps_the_caller_onto_scoped_rows() -> None
             content_session=None,
         )
 
-    persisted = runtime.entity_manager.create_direct_bulk.await_args.args[0][0]
+    persisted = runtime.entity_manager.create_direct_bulk_authorized.await_args.args[0][0]
     assert persisted.metadata["principal_id"] == str(ctx.user.id)
     assert response.entities[0].metadata["principal_id"] == str(ctx.user.id)
 
@@ -3335,7 +3340,7 @@ async def _store_note(route: str, *, may_write: bool, **readers: object) -> Asyn
             await create_entity(
                 request=_request(), entity=_note_for_a_task(**readers), sync=False, **request
             )
-    return runtime.entity_manager.create_direct_bulk if route == "bulk" else add
+    return runtime.entity_manager.create_direct_bulk_authorized if route == "bulk" else add
 
 
 @pytest.mark.asyncio
@@ -3693,17 +3698,16 @@ async def test_create_entities_bulk_never_replaces_another_members_row() -> None
         created_by="user-someone-else",
     )
 
-    async def get(entity_id: str) -> Any:
-        if entity_id == plain_id:
-            return someone_elses
-        raise KeyError(entity_id)
+    async def store(entities: list[Entity], *, own_ids: Any, **_kwargs: Any) -> list[Entity]:
+        rows = {plain_id: someone_elses}
+        ids = await own_ids(AsyncMock(side_effect=rows.get))
+        return [
+            entity.model_copy(update={"id": own}) for entity, own in zip(entities, ids, strict=True)
+        ]
 
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
-            get=AsyncMock(side_effect=get),
-            create_direct_bulk=AsyncMock(
-                side_effect=lambda entities, **_kwargs: [entity.id for entity in entities]
-            ),
+            **{**_storing_as(), "create_direct_bulk_authorized": AsyncMock(side_effect=store)}
         ),
         relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
     )
@@ -3714,9 +3718,8 @@ async def test_create_entities_bulk_never_replaces_another_members_row() -> None
     ):
         response = await create_entities_bulk(batch=batch, org=org, ctx=ctx, content_session=None)
 
-    written = runtime.entity_manager.create_direct_bulk.await_args.args[0][0]
-    assert written.id != plain_id
-    assert response.entities[0].id == written.id
+    written = runtime.entity_manager.create_direct_bulk_authorized.await_args.args[0][0]
+    assert response.entities[0].id not in (plain_id, written.id)
     assert written.created_by == str(ctx.user.id)
 
 
@@ -3798,12 +3801,6 @@ async def _delete_with_guard(
         ),
         patch("sibyl.api.routes.entity_policy.verify_entity_project_access", access),
         patch("sibyl.api.routes.entity_policy._require_scope_visible", AsyncMock()),
-        patch(
-            "sibyl.api.routes.entity_mutations.retire_entity_passages",
-            AsyncMock(
-                return_value=SimpleNamespace(retired=0, complete=True, failed_passage_ids=[])
-            ),
-        ),
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.delete_project_record", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.log_audit_event", AsyncMock()),

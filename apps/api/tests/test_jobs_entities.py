@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -14,7 +15,6 @@ from sibyl.jobs.entities import (
     create_entity,
     create_learning_episode,
     create_learning_procedure,
-    update_entity,
 )
 from sibyl_core.auth import MemoryPolicyContext, OrganizationRole
 from sibyl_core.models.entities import (
@@ -57,6 +57,29 @@ def _embedding_manifest(
     )
 
 
+def _as_stored(entity: Entity) -> Entity:
+    return entity.model_copy(update={"observed_revision": 1})
+
+
+def _queued(entity: Entity) -> dict[str, Any]:
+    """The payload of a save: the row as the request stored it."""
+    return {**entity.model_dump(mode="json"), "observed_revision": 1}
+
+
+def _cut(*errors: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        errors=errors, passages=0, relationships=0, created_passages=(), created_relationships=()
+    )
+
+
+@contextmanager
+def _task_in_the_store(task: Task) -> Iterator[SimpleNamespace]:
+    entity_manager = SimpleNamespace(get=AsyncMock(return_value=task), create_direct=AsyncMock())
+    runtime = SimpleNamespace(entity_manager=entity_manager, relationship_manager=None)
+    with patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock(return_value=runtime)):
+        yield entity_manager
+
+
 def _policy_payload(project_id: str | None = "proj-1", org_id: str = "org-1") -> dict[str, object]:
     return MemoryPolicyContext(
         actor_user_id="user-1",
@@ -79,14 +102,10 @@ class TestCreateEntityJob:
             content="Persist text first and enrich vectors later.",
         )
         entity_manager = MagicMock()
-        entity_manager.create_direct = AsyncMock(return_value="pattern-123")
-        # Projection reads the stored parent's lifecycle before deriving rows
-        # from it, so the double has to answer `get` the way a real manager
-        # does. A bare MagicMock returns a non-awaitable and the read fails
-        # closed, which is the intended behavior on an unreadable parent.
-        entity_manager.get = AsyncMock(return_value=None)
+        entity_manager.get = AsyncMock(return_value=_as_stored(entity))
         relationship_manager = MagicMock()
-        relationship_manager.create_direct_bulk = AsyncMock(return_value=["rel-1"])
+        relationship_manager.get_for_entity = AsyncMock(return_value=[SimpleNamespace(id="rel-1")])
+        relationship_manager.create_direct_bulk = AsyncMock()
         relationship_manager.create = AsyncMock()
         runtime = SimpleNamespace(
             entity_manager=entity_manager,
@@ -129,9 +148,11 @@ class TestCreateEntityJob:
                 "sibyl.jobs.entities.project_memory_entity",
                 AsyncMock(return_value=projection),
             ) as project_memory,
+            patch(
+                "sibyl.jobs.entities.reproject_entity_passages",
+                AsyncMock(return_value=_cut()),
+            ) as cut_passages,
             patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()) as broadcast,
-            patch("sibyl.jobs.pending.clear_pending", AsyncMock()),
-            patch("sibyl.jobs.pending.process_pending_operations", AsyncMock(return_value=[])),
             patch(
                 "sibyl_core.tools.conflicts.find_similar_entities",
                 AsyncMock(return_value=[]),
@@ -147,7 +168,7 @@ class TestCreateEntityJob:
         ):
             result = await create_entity(
                 {},
-                entity.model_dump(mode="json"),
+                _queued(entity),
                 "pattern",
                 "org-1",
                 relationships=[
@@ -156,7 +177,13 @@ class TestCreateEntityJob:
                         "source_id": "pattern-123",
                         "target_id": "project-1",
                         "type": "BELONGS_TO",
-                    }
+                    },
+                    {
+                        "id": "rel-taken-back",
+                        "source_id": "pattern-123",
+                        "target_id": "project-2",
+                        "type": "BELONGS_TO",
+                    },
                 ],
                 generate_embeddings=False,
             )
@@ -165,13 +192,12 @@ class TestCreateEntityJob:
         assert broadcast.await_args.args[1] == {"id": "pattern-123", "entity_type": "pattern"}
         assert result["entity_id"] == "pattern-123"
         assert result["relationships_created"] == 1
-        assert entity_manager.create_direct.await_args.kwargs["generate_embedding"] is False
-        assert (
-            relationship_manager.create_direct_bulk.await_args.kwargs["generate_embeddings"]
-            is False
-        )
+        # The request stored the row and its links, so the job writes neither.
+        entity_manager.create_direct.assert_not_called()
+        relationship_manager.create_direct_bulk.assert_not_awaited()
         relationship_manager.create.assert_not_awaited()
-        assert project_memory.await_args.kwargs["generate_embeddings"] is False
+        for derive in (project_memory, cut_passages):
+            assert derive.await_args.kwargs["generate_embeddings"] is False
         assert result["embedding_backfill_job_id"] == "embed-pattern-123"
         enqueue_backfill.assert_awaited_once()
         entities_payload, group_id = enqueue_backfill.await_args.args
@@ -203,8 +229,7 @@ class TestCreateEntityJob:
             content="The parent persists even when every derived queue is down.",
         )
         entity_manager = MagicMock()
-        entity_manager.create_direct = AsyncMock(return_value=entity.id)
-        entity_manager.get = AsyncMock(return_value=None)
+        entity_manager.get = AsyncMock(return_value=_as_stored(entity))
         relationship_manager = MagicMock()
         runtime = SimpleNamespace(
             entity_manager=entity_manager,
@@ -219,13 +244,6 @@ class TestCreateEntityJob:
             created_projected_entities=(),
             created_projection_relationships=(),
         )
-        passages = SimpleNamespace(
-            errors=(),
-            passages=0,
-            relationships=0,
-            created_passages=(),
-            created_relationships=(),
-        )
 
         with (
             patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock(return_value=runtime)),
@@ -234,12 +252,10 @@ class TestCreateEntityJob:
                 AsyncMock(return_value=projection),
             ),
             patch(
-                "sibyl.jobs.entities.project_entity_passages",
-                AsyncMock(return_value=passages),
+                "sibyl.jobs.entities.reproject_entity_passages",
+                AsyncMock(return_value=_cut()),
             ),
             patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()),
-            patch("sibyl.jobs.pending.clear_pending", AsyncMock()),
-            patch("sibyl.jobs.pending.process_pending_operations", AsyncMock(return_value=[])),
             patch(
                 "sibyl_core.tools.conflicts.find_similar_entities",
                 AsyncMock(return_value=[]),
@@ -255,7 +271,7 @@ class TestCreateEntityJob:
         ):
             result = await create_entity(
                 {},
-                entity.model_dump(mode="json"),
+                _queued(entity),
                 "episode",
                 "org-1",
                 generate_embeddings=False,
@@ -661,7 +677,9 @@ async def test_a_learning_belongs_to_whoever_finished_the_task(
         learnings="1. Inspect the failing logs\n2. Capture the pattern",
     )
     entity_manager = MagicMock(
-        create_direct=AsyncMock(return_value="row"), get_notes_for_task=AsyncMock(return_value=[])
+        create_direct=AsyncMock(return_value="row"),
+        get=AsyncMock(return_value=task),
+        get_notes_for_task=AsyncMock(return_value=[]),
     )
     runtime = SimpleNamespace(
         entity_manager=entity_manager,
@@ -712,6 +730,7 @@ class TestCreateLearningEpisodeJob:
         task_data = task.model_dump(mode="json")
 
         entity_manager = MagicMock()
+        entity_manager.get = AsyncMock(return_value=task)
         entity_manager.create_direct = AsyncMock(return_value="episode_task-123")
         relationship_manager = MagicMock()
         created_relationships = []
@@ -774,13 +793,13 @@ class TestCreateLearningEpisodeJob:
         )
 
         with (
-            patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock()) as runtime,
+            _task_in_the_store(task) as entity_manager,
             patch("sibyl.jobs.entities.log_memory_audit_event", AsyncMock()) as audit,
             pytest.raises(ValueError, match="principal_mismatch"),
         ):
             await create_learning_episode({}, task.model_dump(mode="json"), "org-1")
 
-        runtime.assert_not_awaited()
+        entity_manager.create_direct.assert_not_awaited()
         audit.assert_awaited_once()
         assert audit.await_args.kwargs["policy_allowed"] is False
         assert audit.await_args.kwargs["policy_reason"] == "principal_mismatch"
@@ -803,7 +822,7 @@ class TestCreateLearningEpisodeJob:
         )
 
         with (
-            patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock()) as runtime,
+            _task_in_the_store(task) as entity_manager,
             patch("sibyl.jobs.entities.log_memory_audit_event", AsyncMock()) as audit,
             pytest.raises(ValueError, match="organization_mismatch"),
         ):
@@ -814,7 +833,7 @@ class TestCreateLearningEpisodeJob:
                 policy_context=_policy_payload(org_id="org-2"),
             )
 
-        runtime.assert_not_awaited()
+        entity_manager.create_direct.assert_not_awaited()
         audit.assert_awaited_once()
         assert audit.await_args.kwargs["policy_allowed"] is False
         assert audit.await_args.kwargs["policy_reason"] == "organization_mismatch"
@@ -836,7 +855,7 @@ class TestCreateLearningEpisodeJob:
         )
 
         with (
-            patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock()) as runtime,
+            _task_in_the_store(task) as entity_manager,
             patch("sibyl.jobs.entities.log_memory_audit_event", AsyncMock()) as audit,
             pytest.raises(ValueError, match="project_mismatch"),
         ):
@@ -847,7 +866,7 @@ class TestCreateLearningEpisodeJob:
                 policy_context=_policy_payload(project_id="proj-1"),
             )
 
-        runtime.assert_not_awaited()
+        entity_manager.create_direct.assert_not_awaited()
         audit.assert_awaited_once()
         assert audit.await_args.kwargs["project_id"] == "proj-1"
         assert audit.await_args.kwargs["policy_allowed"] is False
@@ -871,6 +890,7 @@ class TestCreateLearningEpisodeJob:
         task_data = task.model_dump(mode="json")
 
         entity_manager = MagicMock()
+        entity_manager.get = AsyncMock(return_value=task)
         entity_manager.create_direct = AsyncMock(return_value="episode_task-123")
         relationship_manager = MagicMock()
         relationship_manager.create_direct_bulk = AsyncMock(return_value=["rel_episode_task-123"])
@@ -911,6 +931,7 @@ async def test_what_a_private_task_taught_stays_with_its_reader(job: Any) -> Non
         metadata={"memory_scope": "private", "principal_id": "user-1", "project_id": "proj-1"},
     )
     entity_manager = MagicMock()
+    entity_manager.get = AsyncMock(return_value=task)
     entity_manager.create_direct = AsyncMock(side_effect=lambda row: row.id)
     entity_manager.get_notes_for_task = AsyncMock(return_value=[])
     relationship_manager = MagicMock()
@@ -955,6 +976,7 @@ class TestCreateLearningProcedureJob:
         task_data = task.model_dump(mode="json")
 
         entity_manager = MagicMock()
+        entity_manager.get = AsyncMock(return_value=task)
         entity_manager.create_direct = AsyncMock(return_value="procedure-task-123")
         entity_manager.get_notes_for_task = AsyncMock(
             return_value=[
@@ -1042,13 +1064,13 @@ class TestCreateLearningProcedureJob:
         )
 
         with (
-            patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock()) as runtime,
+            _task_in_the_store(task) as entity_manager,
             patch("sibyl.jobs.entities.log_memory_audit_event", AsyncMock()) as audit,
             pytest.raises(ValueError, match="principal_mismatch"),
         ):
             await create_learning_procedure({}, task.model_dump(mode="json"), "org-1")
 
-        runtime.assert_not_awaited()
+        entity_manager.create_direct.assert_not_awaited()
         audit.assert_awaited_once()
         assert audit.await_args.kwargs["policy_allowed"] is False
         assert audit.await_args.kwargs["policy_reason"] == "principal_mismatch"
@@ -1059,49 +1081,39 @@ class TestCreateLearningProcedureJob:
         }
 
 
-class TestUpdateEntityPassageReprojection:
-    @pytest.mark.asyncio
-    async def test_a_reprojection_that_stranded_spans_fails_the_job(self) -> None:
-        """Returning success would retire the job while stale spans stay searchable.
+@pytest.mark.asyncio
+async def test_a_save_whose_old_passages_are_still_there_fails_its_job() -> None:
+    """Success would retire the job while passages of the old text stay searchable."""
+    entity = Entity(
+        id="decision_1",
+        entity_type=EntityType.DECISION,
+        name="Rewritten decision",
+        content="a completely rewritten body",
+    )
+    runtime = SimpleNamespace(
+        entity_manager=SimpleNamespace(get=AsyncMock(return_value=_as_stored(entity))),
+        relationship_manager=SimpleNamespace(),
+    )
+    projection = SimpleNamespace(
+        errors=(), extracted=0, projected_entities=0, relationships=0, projection_state="complete"
+    )
+    with (
+        patch("sibyl.jobs.entities.get_surreal_graph_runtime", AsyncMock(return_value=runtime)),
+        patch("sibyl_core.tools.conflicts.find_similar_entities", AsyncMock(return_value=[])),
+        patch("sibyl.jobs.entities.project_memory_entity", AsyncMock(return_value=projection)),
+        patch(
+            "sibyl.jobs.entities.reproject_entity_passages",
+            AsyncMock(return_value=_cut("stranded stale passages: passage_abc123")),
+        ),
+        patch(
+            "sibyl.jobs.queue.enqueue_entity_embedding_backfill", AsyncMock(return_value="embed-1")
+        ),
+        patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()) as broadcast,
+        pytest.raises(RuntimeError, match="passage_abc123"),
+    ):
+        await create_entity({}, _queued(entity), "decision", "org-1", generate_embeddings=False)
 
-        The body changed, so every span cut from the old one is stale. A sweep
-        that could not remove them all leaves the previous revision answering
-        searches, and nothing else comes back for it once the job is marked
-        done, so the failure has to reach the queue's retry semantics.
-        """
-        updated = Entity(
-            id="decision_1",
-            entity_type=EntityType.DECISION,
-            name="Rewritten decision",
-            organization_id="org-1",
-            content="a completely rewritten body",
-        )
-        runtime = SimpleNamespace(
-            entity_manager=SimpleNamespace(update=AsyncMock(return_value=updated)),
-            relationship_manager=SimpleNamespace(),
-        )
-        reproject = AsyncMock(
-            return_value=SimpleNamespace(
-                errors=("stranded stale passages: passage_abc123",),
-                passages=2,
-            )
-        )
-
-        with (
-            patch(
-                "sibyl.jobs.entities.get_surreal_graph_runtime",
-                AsyncMock(return_value=runtime),
-            ),
-            patch("sibyl.jobs.entities.reproject_entity_passages", reproject),
-            pytest.raises(RuntimeError, match="passage_abc123"),
-        ):
-            await update_entity(
-                {},
-                entity_id="decision_1",
-                updates={"content": "a completely rewritten body"},
-                entity_type="decision",
-                group_id="org-1",
-            )
+    broadcast.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -1115,7 +1127,7 @@ class TestUpdateEntityPassageReprojection:
         ({"status": "review", "migration": {"tool": "sibyl migrate to-team"}}, True),
     ],
 )
-async def test_queued_status_edit_stamps_the_editor_under_the_lock(
+async def test_a_status_edit_queued_by_an_older_server_stamps_the_editor_under_the_lock(
     stored: dict, stamped: bool
 ) -> None:
     from sibyl.jobs import entities as entity_jobs

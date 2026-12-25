@@ -201,13 +201,10 @@ class _TransactionDeleteClient:
                     {"status": "OK", "result": None},
                 ]
             }
-        deleted = [{"uuid": identity} for identity in cast(list[str], params["ids_0"])]
         return {
             "result": [
                 {"status": "OK", "result": None},
-                {"status": "OK", "result": deleted},
-                {"status": "OK", "result": []},
-                {"status": "OK", "result": deleted},
+                {"status": "OK", "result": {"deleted": params["ids_0"]}},
                 {"status": "OK", "result": None},
             ]
         }
@@ -2403,7 +2400,13 @@ async def test_native_embedding_backfill_batches_indexed_updates() -> None:
     assert "WHERE group_id = $group_id AND uuid IN $uuids" in query
     assert f"<array<float, {EMBEDDING_DIM}>>" in query
     assert cast("list[str]", params["uuids_0"]) == [entity.id for entity in entities]
-    assert len(cast("dict[str, object]", params["rows_by_uuid"])) == len(entities)
+    # The comparisons read every row's text: a vector beside it would be copied
+    # for each of them.
+    rows = cast("dict[str, dict[str, object]]", params["rows_by_uuid"])
+    vectors = cast("dict[str, list[float]]", params["vectors_by_uuid"])
+    assert vectors == {entity.id: entity.embedding for entity in entities}
+    assert all("name_embedding" not in row for row in rows.values())
+    assert set(rows) == set(vectors)
 
 
 @pytest.mark.asyncio

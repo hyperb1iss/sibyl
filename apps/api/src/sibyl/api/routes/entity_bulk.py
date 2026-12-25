@@ -1,7 +1,6 @@
 """Canonical bulk ownership for entity routes."""
 
 import asyncio
-from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -9,7 +8,12 @@ from typing import Any
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
 
-from sibyl.api.errors import title_taken
+from sibyl.api.errors import (
+    constraint_violation,
+    safe_error_payload,
+    title_taken,
+    unprocessable_entity,
+)
 from sibyl.api.routes import (
     entity_contracts as contracts,
     entity_policy as policy,
@@ -21,7 +25,6 @@ from sibyl.api.schemas import (
     EntityBackgroundJobsRequeueResponse,
     EntityBulkCreateRequest,
     EntityBulkCreateResponse,
-    EntityCreate,
 )
 from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import may_change_row, verify_entity_project_access
@@ -35,12 +38,21 @@ from sibyl.persistence.content_runtime import (
     get_content_read_session_dependency,
 )
 from sibyl_core.auth import AuthOrganization, ProjectRole
-from sibyl_core.errors import EntityExistsError, EntityNotFoundError, SharedEntryError
+from sibyl_core.errors import (
+    EntityExistsError,
+    EntityNotFoundError,
+    SameEntryTwiceError,
+    SharedEntryError,
+)
+from sibyl_core.memory_pipeline.spans import MemoryStructureError
 from sibyl_core.models.entities import Entity, EntityType, Relationship
 from sibyl_core.projection import (
     MANIFEST_STATE_COMPLETE,
     extract_projected_memory_entities,
+    memories_with_passages,
+    reproject_entity_passages,
 )
+from sibyl_core.services.graph_write_authority import ReadRow
 from sibyl_core.tools.add import ChangeCheck, refuse_narrower_scope, resolve_write_target
 from sibyl_core.tools.helpers import ScopeGuard
 
@@ -51,6 +63,40 @@ router = APIRouter(
     tags=["entities"],
     dependencies=[Depends(require_org_role(*contracts.READ_ROLES))],
 )
+
+
+def _refusal(
+    exc: EntityExistsError | EntityNotFoundError | SameEntryTwiceError | MemoryStructureError,
+) -> HTTPException:
+    """The answer to a batch that was turned down when it was about to be stored."""
+    if isinstance(exc, MemoryStructureError):
+        # The stored entry is atomic, and the new text is too long for that.
+        return unprocessable_entity(
+            str(exc),
+            field=exc.field,
+            remediation="Send atomic: false to take the declaration back.",
+        )
+    if isinstance(exc, EntityNotFoundError):
+        # A note's task can go after the route has checked it.
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, EntityExistsError):
+        return constraint_violation(
+            "duplicate entity name in scope",
+            remediation="Use a different title or update the existing entity.",
+            details={"field": "name"},
+        )
+    return HTTPException(
+        status_code=422,
+        detail=safe_error_payload(
+            error="same_entry_twice",
+            message=str(exc),
+            remediation=(
+                "Give them different titles, or send only the one to keep. An entry is known "
+                "by its type, project, category and the first 100 characters of its title."
+            ),
+            details={"field": "name"},
+        ),
+    )
 
 
 def _background_job_recovery(
@@ -126,6 +172,28 @@ async def _enqueue_bulk_memory_extraction(
         }
 
 
+async def _cut_again(runtime: Any, stored: list[Entity], group_id: str) -> list[Entity]:
+    """Cut the passages of the entries that have some, and return them without vectors.
+
+    A new entry of a batch gets none. One that was saved before can have them,
+    and they would go on serving its old text.
+    """
+    edited = [entity for entity in stored if entity.revision > 1]
+    passages: list[Entity] = []
+    for memory in await memories_with_passages(runtime.entity_manager, edited):
+        result = await reproject_entity_passages(
+            entity_manager=runtime.entity_manager,
+            relationship_manager=runtime.relationship_manager,
+            source=memory,
+            group_id=group_id,
+            generate_embeddings=False,
+        )
+        if result.errors:
+            log.error("bulk_entity_passages_failed", entity_id=memory.id, errors=result.errors)
+        passages.extend(result.created_passages)
+    return passages
+
+
 async def _authorize_bulk_entries(
     batch: EntityBulkCreateRequest,
     *,
@@ -179,49 +247,47 @@ async def _authorize_bulk_entries(
     return scope_keys
 
 
-async def _place_bulk_entry(
-    requested: EntityCreate,
-    scope_key: str | None,
+async def _own_ids(
+    read: ReadRow,
     *,
-    build: Callable[..., Entity],
-    entity_manager: Any,
+    batch: EntityBulkCreateRequest,
+    built: list[Entity],
     principal_id: str | None,
     can_read: ScopeGuard,
     may_change: ChangeCheck,
-) -> tuple[Entity, EntityCreate, str | None]:
-    """The row an entry becomes, and the entry and scope key as they were stored.
+) -> list[str]:
+    """The ID that each entry goes under, by the rules that a single save follows.
 
-    Bulk rows go through the same rules as single writes, so a batch can't
-    replace another member's memory, move a row out of another project, or
-    change who reads one, by reusing its title.
+    So a batch can't replace another member's memory, move a row out of another
+    project, or change who reads one, by reusing its title.
     """
-    built = build(requested, authorized_scope_key=scope_key)
-    project = str(built.metadata.get("project_id") or "") or None
-    try:
-        entity_id, edited = await resolve_write_target(
-            entity_manager,
-            entity_type=requested.entity_type.value,
-            base_parts=serialization.bulk_identity_parts(requested, built.metadata),
-            title=requested.name,
-            principal_id=principal_id,
-            project=project,
-            can_read=can_read,
-            may_change=may_change,
-        )
-        if edited is not None and (requested.metadata or {}).get("memory_scope") is None:
-            metadata, scope_key = serialization.keep_scope(requested.metadata, edited, scope_key)
-            requested = requested.model_copy(update={"metadata": metadata})
-            built = build(requested, authorized_scope_key=scope_key)
-        refuse_narrower_scope(
-            edited,
-            memory_scope=built.metadata.get("memory_scope"),
-            scope_key=built.metadata.get("scope_key"),
-            project=project,
-        )
-    except EntityExistsError as exc:
-        shared = str(exc) if isinstance(exc, SharedEntryError) else None
-        raise title_taken(requested.entity_type.value, shared=shared) from exc
-    return built.model_copy(update={"id": entity_id}), requested, scope_key
+    ids: list[str] = []
+    for requested, entity in zip(batch.entities, built, strict=True):
+        kind = entity.entity_type.value
+        project = str(entity.metadata.get("project_id") or "") or None
+        try:
+            target = await resolve_write_target(
+                read,
+                entity_type=kind,
+                base_parts=serialization.bulk_identity_parts(requested, entity.metadata),
+                title=entity.name,
+                principal_id=principal_id,
+                project=project,
+                can_read=can_read,
+                may_change=may_change,
+            )
+            if "memory_scope" not in entity.unnamed:
+                refuse_narrower_scope(
+                    target.row,
+                    memory_scope=entity.metadata.get("memory_scope"),
+                    scope_key=entity.metadata.get("scope_key"),
+                    project=project,
+                )
+        except EntityExistsError as exc:
+            shared = str(exc) if isinstance(exc, SharedEntryError) else None
+            raise title_taken(kind, shared=shared) from exc
+        ids.append(target.id)
+    return ids
 
 
 @router.post(
@@ -261,35 +327,37 @@ async def create_entities_bulk(
 
     now = datetime.now(UTC)
     principal_id = str(ctx.user.id) if ctx.user is not None else None
-    build = partial(
-        serialization.entity_from_bulk_create, group_id=group_id, now=now, principal_id=principal_id
-    )
-    entities: list[Entity] = []
-    saved: list[tuple[EntityCreate, str | None]] = []
-    for requested, scope_key in zip(batch.entities, scope_keys, strict=True):
-        entity, stored, stored_key = await _place_bulk_entry(
+    built: list[Entity] = [
+        serialization.entity_from_bulk_create(
             requested,
-            scope_key,
-            build=build,
-            entity_manager=runtime.entity_manager,
+            group_id=group_id,
+            now=now,
             principal_id=principal_id,
-            can_read=reader_scope.can_read,
-            may_change=partial(may_change_row, ctx),
+            authorized_scope_key=scope_key,
         )
-        entities.append(entity)
-        saved.append((stored, stored_key))
-    try:
-        created_ids = await runtime.entity_manager.create_direct_bulk(
-            entities,
-            generate_embeddings=not batch.defer_embeddings,
-        )
-    except EntityNotFoundError as exc:
-        # A note's task can go after the check above.
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    persisted_entities = [
-        entity.model_copy(update={"id": created_id})
-        for entity, created_id in zip(entities, created_ids, strict=True)
+        for requested, scope_key in zip(batch.entities, scope_keys, strict=True)
     ]
+
+    try:
+        stored = await runtime.entity_manager.create_direct_bulk_authorized(
+            built,
+            own_ids=partial(
+                _own_ids,
+                batch=batch,
+                built=built,
+                principal_id=principal_id,
+                can_read=reader_scope.can_read,
+                may_change=partial(may_change_row, ctx),
+            ),
+        )
+    except (
+        EntityExistsError,
+        EntityNotFoundError,
+        SameEntryTwiceError,
+        MemoryStructureError,
+    ) as exc:
+        raise _refusal(exc) from exc
+    created_ids = [entity.id for entity in stored]
 
     relationships: list[Relationship] = []
     for created_id, entity in zip(created_ids, batch.entities, strict=True):
@@ -306,13 +374,16 @@ async def create_entities_bulk(
         else:
             await runtime.relationship_manager.create_bulk(relationships)
 
+    owed_vectors = [*stored, *await _cut_again(runtime, stored, group_id)]
     background_jobs: dict[str, Any] = {}
-    if batch.defer_embeddings:
+    if not batch.defer_embeddings:
+        await runtime.entity_manager.embed_stored(owed_vectors)
+    else:
         try:
             from sibyl.jobs.queue import enqueue_entity_embedding_backfill
 
             embedding_job_id = await enqueue_entity_embedding_backfill(
-                [entity.model_dump(mode="json") for entity in persisted_entities],
+                [entity.model_dump(mode="json") for entity in owed_vectors],
                 group_id,
                 relationships=[
                     relationship.model_dump(mode="json") for relationship in relationships
@@ -321,19 +392,19 @@ async def create_entities_bulk(
             log.info(
                 "bulk_entity_embedding_backfill_enqueued",
                 job_id=embedding_job_id,
-                entities=len(entities),
+                entities=len(stored),
                 relationships=len(relationships),
             )
             background_jobs["embedding_backfill"] = {
                 "status": "queued",
                 "job_ids": [embedding_job_id],
-                "queued_entities": len(entities),
+                "queued_entities": len(stored),
                 "queued_relationships": len(relationships),
             }
         except Exception as exc:
             log.warning(
                 "bulk_entity_embedding_backfill_enqueue_failed",
-                entities=len(entities),
+                entities=len(stored),
                 relationships=len(relationships),
                 error=str(exc),
             )
@@ -351,10 +422,10 @@ async def create_entities_bulk(
             }
     projection_sources: list[Entity] = []
     projection_source_ids: list[str] = []
-    for source, created_id in zip(entities, created_ids, strict=True):
+    for source in stored:
         if extract_projected_memory_entities(source):
             projection_sources.append(source)
-            projection_source_ids.append(created_id)
+            projection_source_ids.append(source.id)
 
     if projection_sources:
         try:
@@ -399,12 +470,12 @@ async def create_entities_bulk(
             "status": "skipped",
             "job_ids": [],
             "queued_sources": 0,
-            "skipped_sources": len(entities),
+            "skipped_sources": len(stored),
             "reason": "no_projectable_sources",
         }
 
     background_jobs["memory_extraction"] = await _enqueue_bulk_memory_extraction(
-        entities,
+        stored,
         list(created_ids),
         group_id,
     )
@@ -412,13 +483,13 @@ async def create_entities_bulk(
     responses = [
         serialization.entity_response_from_bulk_create(
             entity,
-            entity_id=entity_id,
+            stored=row,
             group_id=group_id,
             now=now,
             principal_id=principal_id,
             authorized_scope_key=scope_key,
         )
-        for entity_id, (entity, scope_key) in zip(created_ids, saved, strict=True)
+        for row, entity, scope_key in zip(stored, batch.entities, scope_keys, strict=True)
     ]
     return EntityBulkCreateResponse(
         entities=responses,

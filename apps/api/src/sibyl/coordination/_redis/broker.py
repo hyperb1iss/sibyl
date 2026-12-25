@@ -13,11 +13,17 @@ from uuid import UUID
 import structlog
 from arq import ArqRedis, create_pool
 from arq.connections import RedisSettings
-from arq.constants import default_queue_name, health_check_key_suffix
+from arq.constants import (
+    health_check_key_suffix,
+    in_progress_key_prefix,
+    job_key_prefix,
+    result_key_prefix,
+)
 from arq.jobs import Job, JobStatus as ArqJobStatus
 
 from sibyl.backup_ids import generate_backup_id
 from sibyl.config import settings
+from sibyl.coordination._redis.queues import JOBS_QUEUE, OLD_QUEUE
 from sibyl.coordination.broker import (
     RECENT_JOB_INDEX_KEY,
     RECENT_JOB_INDEX_LIMIT,
@@ -27,12 +33,16 @@ from sibyl.coordination.broker import (
     backup_cleanup_job_id,
     crawl_job_id,
     entity_embedding_job_id,
+    job_names,
     job_organization_id,
     memory_extraction_job_id,
     memory_projection_job_id,
     operational_note_distillation_job_id,
+    own_job_id,
     raw_capture_changefeed_job_id,
     raw_promotion_job_id,
+    reflection_dream_job_id,
+    scheduled_job_id,
 )
 from sibyl_core.observability import telemetry_registry
 
@@ -75,16 +85,17 @@ class RedisQueueBroker:
     async def health(self) -> dict[str, Any]:
         """Report queue health for admin, jobs and readiness surfaces.
 
-        Read from Redis itself: the queue depth is the size of arq's queue,
-        and a worker is healthy while its health-check key is live (every arq
-        worker refreshes it as it polls, at the interval WorkerSettings sets,
-        and it expires a second after the last worker stops refreshing it).
+        Read from Redis itself: the queue depth is the size of arq's queue, with
+        what servers of 1.7.1 left in theirs, and a worker is healthy while its
+        health-check key is live (every arq worker refreshes it as it polls, at
+        the interval WorkerSettings sets, and it expires a second after the last
+        worker stops refreshing it).
         """
         try:
             pool = await self.get_pool()
             redis_info = await pool.info()
-            queue_depth = await pool.zcard(default_queue_name)
-            worker_heartbeat = await pool.get(default_queue_name + health_check_key_suffix)
+            queue_depth = await pool.zcard(JOBS_QUEUE) + await pool.zcard(OLD_QUEUE)
+            worker_heartbeat = await pool.get(JOBS_QUEUE + health_check_key_suffix)
         except Exception:
             return {
                 "status": "unhealthy",
@@ -118,7 +129,7 @@ class RedisQueueBroker:
     async def get_pool(self) -> ArqRedis:
         """Get or create the Redis connection pool."""
         if self._pool is None:
-            self._pool = await create_pool(self.get_redis_settings())
+            self._pool = await create_pool(self.get_redis_settings(), default_queue_name=JOBS_QUEUE)
         return self._pool
 
     async def close_pool(self) -> None:
@@ -135,7 +146,6 @@ class RedisQueueBroker:
         max_pages: int = 100,
         max_depth: int | None = None,
         generate_embeddings: bool = True,
-        force: bool = False,
     ) -> str:
         """Enqueue a crawl job for a source."""
         job_kwargs: dict[str, Any] = {
@@ -151,7 +161,6 @@ class RedisQueueBroker:
             "crawl_source",
             str(source_id),
             job_id=job_id,
-            clear_result=force,
             **job_kwargs,
         )
 
@@ -204,9 +213,7 @@ class RedisQueueBroker:
         generate_embeddings: bool = True,
     ) -> str:
         """Enqueue an entity creation job."""
-        from sibyl.jobs.pending import mark_pending
-
-        job_id = f"create_entity:{entity_id}"
+        job_id = own_job_id("create_entity", entity_id)
         result = await self._enqueue_unique(
             "create_entity",
             entity_data,
@@ -222,43 +229,11 @@ class RedisQueueBroker:
             log.info("Create entity job already exists", job_id=job_id, entity_id=entity_id)
             return result.job_id
 
-        await mark_pending(entity_id, job_id, entity_type, group_id)
         log.info(
             "Enqueued create_entity job",
             job_id=result.job_id,
             entity_id=entity_id,
             entity_type=entity_type,
-        )
-        return result.job_id
-
-    async def enqueue_update_entity(
-        self,
-        entity_id: str,
-        updates: dict[str, Any],
-        entity_type: str,
-        group_id: str,
-    ) -> str:
-        """Enqueue an entity update job."""
-        job_id = f"update_entity:{entity_id}"
-        result = await self._enqueue_unique(
-            "update_entity",
-            entity_id,
-            updates,
-            entity_type,
-            group_id,
-            job_id=job_id,
-        )
-
-        if not result.created:
-            log.info("Update entity job already exists", job_id=job_id, entity_id=entity_id)
-            return result.job_id
-
-        log.info(
-            "Enqueued update_entity job",
-            job_id=result.job_id,
-            entity_id=entity_id,
-            entity_type=entity_type,
-            fields=list(updates.keys()),
         )
         return result.job_id
 
@@ -403,7 +378,6 @@ class RedisQueueBroker:
             entities_data,
             group_id,
             job_id=job_id,
-            clear_result=True,
             **job_kwargs,
         )
 
@@ -428,7 +402,7 @@ class RedisQueueBroker:
     ) -> str:
         """Enqueue a learning episode creation job."""
         task_id = task_data.get("id", "unknown")
-        job_id = f"learning_episode:{task_id}"
+        job_id = own_job_id("learning_episode", task_id)
         if policy_context is None:
             result = await self._enqueue_unique(
                 "create_learning_episode",
@@ -461,7 +435,7 @@ class RedisQueueBroker:
     ) -> str:
         """Enqueue a learning procedure creation job."""
         task_id = task_data.get("id", "unknown")
-        job_id = f"learning_procedure:{task_id}"
+        job_id = own_job_id("learning_procedure", task_id)
         if policy_context is None:
             result = await self._enqueue_unique(
                 "create_learning_procedure",
@@ -485,46 +459,6 @@ class RedisQueueBroker:
         log.info("Enqueued learning procedure job", job_id=result.job_id, task_id=task_id)
         return result.job_id
 
-    async def enqueue_update_task(
-        self,
-        task_id: str,
-        updates: dict[str, Any],
-        group_id: str,
-        epic_id: str | None = None,
-        new_status: str | None = None,
-        add_depends_on: list[str] | None = None,
-        remove_depends_on: list[str] | None = None,
-    ) -> str:
-        """Enqueue a task update job."""
-        import time
-
-        epoch_ms = int(time.time() * 1000)
-        job_id = f"update_task:{task_id}:{epoch_ms}"
-
-        result = await self._enqueue_unique(
-            "update_task",
-            task_id,
-            updates,
-            group_id,
-            job_id=job_id,
-            epic_id=epic_id,
-            new_status=new_status,
-            add_depends_on=add_depends_on or [],
-            remove_depends_on=remove_depends_on or [],
-        )
-
-        if not result.created:
-            log.info("Update task job already exists", job_id=job_id, task_id=task_id)
-            return result.job_id
-
-        log.info(
-            "Enqueued update_task job",
-            job_id=result.job_id,
-            task_id=task_id,
-            fields=list(updates.keys()),
-        )
-        return result.job_id
-
     async def enqueue_source_import_drain(
         self,
         import_id: str,
@@ -541,7 +475,6 @@ class RedisQueueBroker:
             "drain_source_import",
             import_id,
             job_id=job_id,
-            clear_result=True,
             organization_id=organization_id,
             principal_id=principal_id,
             policy_context=policy_context,
@@ -573,7 +506,6 @@ class RedisQueueBroker:
             "promote_raw_captures",
             organization_id,
             job_id=job_id,
-            clear_result=True,
             raw_memory_ids=raw_memory_ids,
             limit=limit,
             force=force,
@@ -600,7 +532,6 @@ class RedisQueueBroker:
             "poll_raw_capture_changefeed",
             organization_id,
             job_id=job_id,
-            clear_result=True,
             limit=limit,
         )
 
@@ -623,17 +554,14 @@ class RedisQueueBroker:
         """Enqueue a scheduled worker function through the broker."""
         result = await self._enqueue_unique(
             function,
-            job_id=f"scheduled:{function}",
-            clear_result=True,
+            job_id=scheduled_job_id(function),
         )
         return result.job_id
 
     async def get_job_status(self, job_id: str) -> JobInfo:
         """Get the status of a job."""
         pool = await self.get_pool()
-        job = Job(job_id, pool)
-
-        status = await job.status()
+        job, status = await self._find_job(pool, job_id)
         metadata = await self._load_job_metadata(pool, job_id)
         function = str(metadata.get("function") or "unknown") if metadata else "unknown"
         organization_id = (
@@ -686,6 +614,16 @@ class RedisQueueBroker:
                         job_info.result = None
 
         return job_info
+
+    async def _find_job(self, pool: ArqRedis, job_id: str) -> tuple[Job, ArqJobStatus]:
+        """A job and how it is doing, also while it waits in the queue of an earlier version."""
+
+        job = Job(job_id, pool, _queue_name=JOBS_QUEUE)
+        status = await job.status()
+        if status == ArqJobStatus.not_found:
+            job = Job(job_id, pool, _queue_name=OLD_QUEUE)
+            status = await job.status()
+        return job, status
 
     async def _load_job_metadata(
         self,
@@ -752,9 +690,7 @@ class RedisQueueBroker:
     async def cancel_job(self, job_id: str) -> bool:
         """Cancel a queued job."""
         pool = await self.get_pool()
-        job = Job(job_id, pool)
-
-        status = await job.status()
+        job, status = await self._find_job(pool, job_id)
         if status == ArqJobStatus.queued:
             await job.abort()
             log.info("Cancelled job", job_id=job_id)
@@ -813,7 +749,6 @@ class RedisQueueBroker:
             "cleanup_old_backups",
             *job_args,
             job_id=job_id,
-            clear_result=True,
             **job_kwargs,
         )
 
@@ -842,7 +777,6 @@ class RedisQueueBroker:
             "priority_decay",
             group_id,
             job_id=job_id,
-            clear_result=True,
             min_age_days=min_age_days,
             max_archives_per_run=max_archives_per_run,
         )
@@ -870,12 +804,11 @@ class RedisQueueBroker:
         confidence_threshold: float | None = None,
     ) -> str:
         """Enqueue an org-scoped reflection dream-cycle run."""
-        job_id = f"reflection_dream:{group_id}"
+        job_id = reflection_dream_job_id(group_id, dry_run=dry_run)
         result = await self._enqueue_unique(
             "run_reflection_dream_cycle",
             group_id,
             job_id=job_id,
-            clear_result=True,
             dry_run=dry_run,
             source_limit=source_limit,
             candidate_limit=candidate_limit,
@@ -901,20 +834,30 @@ class RedisQueueBroker:
         function: str,
         *args: Any,
         job_id: str,
-        clear_result: bool = False,
         **kwargs: Any,
     ) -> EnqueueResult:
         pool = await self.get_pool()
+        names = job_names(function, job_id)
+        job_id = next(names)
 
-        if clear_result:
-            await pool.delete(f"arq:result:{job_id}")
-            log.debug("Cleared old result before re-enqueue", job_id=job_id)
-
-        job = await pool.enqueue_job(function, *args, _job_id=job_id, **kwargs)
-        if job is None:
-            await self._record_recent_job(pool, job_id)
-            telemetry_registry().record_job_enqueued(function=function, created=False)
-            return EnqueueResult(job_id=job_id, created=False)
+        while True:
+            # arq refuses a name for as long as it keeps the result of the job
+            # that had it, and says only that something has the name.
+            await pool.delete(f"{result_key_prefix}{job_id}")
+            job = await pool.enqueue_job(function, *args, _job_id=job_id, **kwargs)
+            if job is not None:
+                break
+            # A job of an earlier version works with the texts that it carries, so
+            # it does this work no more than one that has begun already.
+            taken = await pool.exists(f"{in_progress_key_prefix}{job_id}") or (
+                await pool.zscore(OLD_QUEUE, job_id) is not None
+            )
+            if taken and (following := next(names, None)):
+                job_id = following
+            elif await pool.exists(f"{job_key_prefix}{job_id}"):
+                await self._record_recent_job(pool, job_id)
+                telemetry_registry().record_job_enqueued(function=function, created=False)
+                return EnqueueResult(job_id=job_id, created=False)
 
         await self._store_job_metadata(
             pool,

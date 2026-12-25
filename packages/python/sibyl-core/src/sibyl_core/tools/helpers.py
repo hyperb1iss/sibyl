@@ -1,7 +1,7 @@
 """Helper functions and constants for Sibyl MCP tools."""
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import structlog
@@ -343,6 +343,42 @@ _TYPE_KEYWORDS: dict[str, list[str]] = {
         "compare",
     ],
 }
+
+
+# What a surface fills in, or stores as null, when a save doesn't name it.
+_TEXTS = ("content", "description")
+_FILLED_IN = (
+    "category",
+    "languages",
+    "tags",
+    "status",
+    "priority",
+    "complexity",
+    "technologies",
+    "tech_stack",
+    "added_at",
+)
+
+
+def unnamed_fields(
+    metadata: Mapping[str, Any] | None, *, scope_named: bool, **arguments: Any
+) -> frozenset[str]:
+    """The fields that a save says nothing about, for ``Entity.unnamed``.
+
+    Null and "" name nothing, as an argument or in the metadata. An empty list
+    does: it clears what is stored. A scope that a surface filled in is in the
+    metadata like one that the writer chose, so the surface says which it is.
+    """
+    given = metadata or {}
+    return frozenset(
+        ([] if scope_named else ["memory_scope", "scope_key"])
+        + [field for field in _TEXTS if not arguments.get(field)]
+        + [
+            field
+            for field in _FILLED_IN
+            if arguments.get(field) in (None, "") and given.get(field) in (None, "")
+        ]
+    )
 
 
 def auto_tag_task(

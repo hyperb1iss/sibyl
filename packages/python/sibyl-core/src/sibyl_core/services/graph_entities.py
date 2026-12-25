@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+
+import structlog
 
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
@@ -49,7 +51,10 @@ from sibyl_core.services.graph_task_notes import NOTES_GO_ALONG
 
 if TYPE_CHECKING:
     from sibyl_core.models.experience import OperationalExperienceProjection
+    from sibyl_core.services.graph_write_authority import OwnIds
     from sibyl_core.services.operational_projection import OperationalProjectionSource
+
+log = structlog.get_logger()
 
 
 class EntityManager(_EntityWorkItemManager):
@@ -120,27 +125,40 @@ class EntityManager(_EntityWorkItemManager):
             return await _entity_with_native_embedding(entity, self._embedding_provider)
         return entity_left_without_a_vector(entity, self._embedding_provider)
 
-    async def create_direct_authorized(
+    async def create_direct_bulk_authorized(
         self,
-        entity: Entity,
+        entities: Sequence[Entity],
         *,
-        principal_id: str,
-        project_id: str | None,
-        can_read: Callable[[Entity], bool],
-        generate_embedding: bool = False,
-    ) -> Entity:
-        """Persist an authenticated write with a native owner and project fence."""
-        from sibyl_core.services.graph_write_authority import replace_authorized_entity
+        own_ids: OwnIds,
+    ) -> list[Entity]:
+        """Persist writes in one commit, each under an ID that is its writer's when it commits.
 
-        entity = await self._prepared(entity, generate_embedding=generate_embedding)
-        return await replace_authorized_entity(
+        They are stored without vectors. What a save leaves on a row is known
+        when it commits, and only the text that is stored has a vector: see
+        ``embed_stored``.
+        """
+        from sibyl_core.services.graph_write_authority import replace_authorized_entities
+
+        return await replace_authorized_entities(
             self._client,
-            entity,
+            await self.prepare_entities_for_write(
+                [entity.model_copy(update={"embedding": None}) for entity in entities]
+            ),
             group_id=self._group_id,
-            principal_id=principal_id,
-            project_id=project_id,
-            can_read=can_read,
+            own_ids=own_ids,
         )
+
+    async def embed_stored(self, entities: Sequence[Entity]) -> None:
+        """Give stored rows the vectors they are owed. It never fails the save they are from."""
+        try:
+            await self.backfill_embeddings_if_current(entities)
+        except Exception as exc:
+            # A row names the vector that it is owed, so the embedding sweep finds it.
+            log.warning(
+                "stored_entities_not_embedded",
+                entity_ids=[entity.id for entity in entities],
+                error=str(exc),
+            )
 
     async def load_projection_source(self, source_id: str):
         from sibyl_core.services.graph_derivations import load_graph_projection_source
@@ -419,8 +437,14 @@ class EntityManager(_EntityWorkItemManager):
     async def delete(self, entity_id: str) -> bool:
         return entity_id in await self.delete_many([entity_id])
 
-    async def delete_many(self, entity_ids: Sequence[str]) -> set[str]:
+    async def delete_many(
+        self, entity_ids: Sequence[str], *, at_revision: tuple[str, int] | None = None
+    ) -> set[str]:
         """Delete several entities and their links in one transaction.
+
+        ``at_revision`` names one of them and the revision it has to be stored
+        at. If it is stored at another one, nothing is deleted, and
+        ``RevisionConflictError`` says which.
 
         Returns the ids that existed. The links and rows are looked up by index
         first, in clumps the planner serves (see `in_clumps`), and deleted by
@@ -435,31 +459,49 @@ class EntityManager(_EntityWorkItemManager):
         wanted = [entity_id for entity_id in dict.fromkeys(entity_ids) if entity_id]
         if not wanted:
             return set()
-        clumps: dict[str, list] = {}
+        params: dict[str, Any] = {}
 
         def ids_from(table: str, column: str) -> str:
-            lookup, params = clumped(
+            lookup, clumps = clumped(
                 f"SELECT VALUE id FROM {table} WHERE {column} IN $ids", "ids", wanted
             )
-            clumps.update(params)
+            params.update(clumps)
             return lookup
 
-        rows = await _execute_graph_transaction(
+        guard = ""
+        if at_revision is not None:
+            params["guarded"], params["expected"] = at_revision
+            guard = """
+            LET $actual = (SELECT VALUE revision FROM entity
+                WHERE uuid = $guarded AND group_id = $group_id)[0];
+            IF $actual != NONE AND $actual != $expected { RETURN {actual: $actual}; };
+            """
+
+        [result] = await _execute_graph_transaction(
             self._client,
             f"""
             BEGIN TRANSACTION;
+            LET $result = {{
+            {guard}
             LET $edges = array::union(
                 {ids_from("relates_to", "source_id")},
                 {ids_from("relates_to", "target_id")});
             LET $entities = {ids_from("entity", "uuid")};
             DELETE $edges WHERE group_id = $group_id;
-            DELETE $entities WHERE group_id = $group_id RETURN BEFORE;
+            RETURN {{deleted: (DELETE $entities WHERE group_id = $group_id RETURN BEFORE).uuid}};
+            }};
+            RETURN $result;
             COMMIT TRANSACTION;
             """,
             group_id=self._group_id,
-            **clumps,
+            **params,
         )
-        return {str(row["uuid"]) for row in rows}
+        actual, deleted = result.get("actual"), result.get("deleted")
+        if at_revision is not None and isinstance(actual, int):
+            raise RevisionConflictError(*at_revision, actual)
+        if not isinstance(deleted, list):
+            raise RuntimeError("Delete returned no transaction receipt")
+        return {str(entity_id) for entity_id in deleted}
 
     async def _readers_outside_projects(
         self, entity_id: str, changes: Mapping[str, Any]

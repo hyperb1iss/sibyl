@@ -24,7 +24,6 @@ from sibyl_core.projection.passages import (
     reproject_entity_passages,
     restamp_entity_passages,
     retire_entity_passages,
-    scope_bearing_entity_update,
     should_project_passages,
 )
 
@@ -925,15 +924,6 @@ async def _spans_in_store(source: Entity) -> _ScopedStoreEntityManager:
     entities, _ = plan_entity_passages(source, source_id=_SOURCE_ID, group_id=_GROUP)
     assert entities
     return _ScopedStoreEntityManager({entity.id: entity for entity in entities})
-
-
-def test_scope_bearing_update_detection() -> None:
-    assert scope_bearing_entity_update({"memory_scope": "private"}) is True
-    assert scope_bearing_entity_update({"metadata": {"scope_key": "p"}}) is True
-    assert scope_bearing_entity_update({"metadata": {"project_id": None}}) is True
-    assert scope_bearing_entity_update({"name": "renamed"}) is False
-    assert scope_bearing_entity_update({"metadata": {"category": "note"}}) is False
-    assert scope_bearing_entity_update({"content": "new body"}) is False
 
 
 @pytest.mark.asyncio

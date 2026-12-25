@@ -63,6 +63,7 @@ class RecordingEnqueuePool:
         self.calls: list[tuple[str, str | None, dict[str, object]]] = []
         self.extra_args: list[tuple[object, ...]] = []
         self.delete = AsyncMock()
+        self.exists = AsyncMock(return_value=0)
         self.set = AsyncMock()
         self.zadd = AsyncMock()
         self.zremrangebyrank = AsyncMock()
@@ -80,6 +81,11 @@ class RecordingEnqueuePool:
 
 
 class DuplicateEnqueuePool(RecordingEnqueuePool):
+    def __init__(self) -> None:
+        super().__init__()
+        self.exists.return_value = 1
+        self.eval = AsyncMock(return_value=0)
+
     async def enqueue_job(
         self,
         function: str,
@@ -466,12 +472,12 @@ async def test_enqueue_create_learning_procedure_indexes_recent_job() -> None:
         "org-123",
     )
 
-    assert job_id == "learning_procedure:task-123"
+    assert job_id.startswith("learning_procedure:task-123:")
     assert pool.calls[0][0] == "create_learning_procedure"
     assert pool.calls[0][1] == {"id": "task-123", "title": "Ship the thing"}
-    assert pool.calls[0][2] == {"_job_id": "learning_procedure:task-123"}
+    assert pool.calls[0][2] == {"_job_id": job_id}
     assert pool.extra_args[0] == ("org-123",)
-    assert_recent_job_indexed(pool, "learning_procedure:task-123")
+    assert_recent_job_indexed(pool, job_id)
 
 
 @pytest.mark.asyncio
@@ -490,10 +496,10 @@ async def test_enqueue_create_learning_jobs_include_policy_payload() -> None:
         policy_context=policy_context,
     )
 
-    assert job_id == "learning_episode:task-123"
+    assert job_id.startswith("learning_episode:task-123:")
     assert pool.calls[0][0] == "create_learning_episode"
     assert pool.calls[0][2]["policy_context"] == policy_context
-    assert_recent_job_indexed(pool, "learning_episode:task-123")
+    assert_recent_job_indexed(pool, job_id)
 
 
 @pytest.mark.asyncio
@@ -575,7 +581,7 @@ async def test_get_job_status_uses_small_metadata_without_loading_job_args(
             ).encode()
 
     class FakeJob:
-        def __init__(self, job_id: str, _pool: object) -> None:
+        def __init__(self, job_id: str, _pool: object, *, _queue_name: str) -> None:
             assert job_id == "project-memory-1"
 
         async def status(self):
@@ -607,7 +613,7 @@ async def test_get_job_status_falls_back_when_metadata_is_incomplete(
             return b'{"organization_id":"org-123"}'
 
     class FakeJob:
-        def __init__(self, _job_id: str, _pool: object) -> None:
+        def __init__(self, _job_id: str, _pool: object, *, _queue_name: str) -> None:
             pass
 
         async def status(self):
@@ -645,7 +651,7 @@ async def test_get_job_status_reports_failed_redis_result_truthfully(
             ).encode()
 
     class FakeJob:
-        def __init__(self, _job_id: str, _pool: object) -> None:
+        def __init__(self, _job_id: str, _pool: object, *, _queue_name: str) -> None:
             pass
 
         async def status(self):
@@ -699,7 +705,7 @@ async def test_a_failed_job_is_reported_as_failed_whatever_it_raised(
         0,
         0,
         "job-1:update_task",
-        "arq:queue",
+        WorkerSettings.queue_name,
         "job-1",
         serializer=get_kwargs(WorkerSettings).get("job_serializer"),
     )
@@ -762,7 +768,7 @@ async def test_enqueue_reflection_dream_cycle_uses_org_scoped_job_id() -> None:
         confidence_threshold=0.91,
     )
 
-    assert job_id == "reflection_dream:org-123"
+    assert job_id == "reflection_dream:org-123:dry_run"
     assert pool.calls[0][0] == "run_reflection_dream_cycle"
     assert pool.calls[0][1] == "org-123"
     assert pool.calls[0][2]["dry_run"] is True
@@ -770,5 +776,5 @@ async def test_enqueue_reflection_dream_cycle_uses_org_scoped_job_id() -> None:
     assert pool.calls[0][2]["candidate_limit"] == 7
     assert "archive_exceptions" not in pool.calls[0][2]
     assert pool.calls[0][2]["confidence_threshold"] == 0.91
-    assert pool.delete.await_args_list[-1].args == ("arq:result:reflection_dream:org-123",)
-    assert_recent_job_indexed(pool, "reflection_dream:org-123")
+    assert pool.delete.await_args_list[-1].args == ("arq:result:reflection_dream:org-123:dry_run",)
+    assert_recent_job_indexed(pool, "reflection_dream:org-123:dry_run")

@@ -42,6 +42,7 @@ from sibyl.services import work_item_workflow
 from sibyl_core.config import settings
 from sibyl_core.errors import WriteRefusedError
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services import graph_write_authority
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.tools.responses import AddResponse
@@ -317,6 +318,9 @@ async def test_a_lost_connection_is_not_a_missing_epic_or_a_taken_name(
     monkeypatch.setattr(EntityManager, "get", AsyncMock(side_effect=ValueError("bad frame")))
     async with client_for(world, world.ada) as client:
         epic = await client.post("/api/epics/epic_1/start")
+        monkeypatch.setattr(
+            graph_write_authority, "_read_rows", AsyncMock(side_effect=ValueError("bad frame"))
+        )
         row = {"name": "A", "content": "A", "entity_type": "pattern", "skip_conflicts": True}
         # The app under test has no handler for it; the server answers 500.
         with pytest.raises(ValueError, match="bad frame"):

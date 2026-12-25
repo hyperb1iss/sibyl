@@ -4,7 +4,6 @@ Provides background job processing for:
 - Documentation crawling (crawl.py)
 - Entity operations (entities.py)
 - Backup operations (backup.py)
-- Pending entity registry (pending.py)
 
 Job queue client is in queue.py, worker settings in worker.py.
 """
@@ -17,7 +16,6 @@ from sibyl.jobs.entities import (
     create_learning_episode,
     create_learning_procedure,
     project_memory_batch,
-    update_entity,
     update_task,
 )
 from sibyl.jobs.memory_extraction import (
@@ -25,15 +23,6 @@ from sibyl.jobs.memory_extraction import (
     extract_memory_entities,
 )
 from sibyl.jobs.operational_distillation import distill_operational_experience_notes
-from sibyl.jobs.pending import (
-    clear_pending,
-    clear_pending_operations,
-    get_pending_operations,
-    is_pending,
-    mark_pending,
-    process_pending_operations,
-    queue_pending_operation,
-)
 from sibyl.jobs.probes import replay_memory_probes, replay_memory_probes_all_orgs
 from sibyl.jobs.queue import (
     JobStatus,
@@ -53,8 +42,6 @@ from sibyl.jobs.queue import (
     enqueue_reflection_dream_cycle,
     enqueue_source_import_drain,
     enqueue_sync,
-    enqueue_update_entity,
-    enqueue_update_task,
     get_job_status,
     get_redis_settings,
 )
@@ -87,16 +74,6 @@ __all__ = [
     "enqueue_memory_extraction_batches",
     "enqueue_memory_projection",
     "enqueue_operational_note_distillation",
-    "enqueue_update_entity",
-    "enqueue_update_task",
-    # Pending entity registry
-    "mark_pending",
-    "is_pending",
-    "clear_pending",
-    "queue_pending_operation",
-    "get_pending_operations",
-    "clear_pending_operations",
-    "process_pending_operations",
     # Backup queue
     "enqueue_backup",
     "enqueue_backup_cleanup",
@@ -123,7 +100,6 @@ __all__ = [
     "extract_memory_entities",
     "distill_operational_experience_notes",
     "project_memory_batch",
-    "update_entity",
     "update_task",
     "run_reflection_dream_cycle",
     "run_reflection_dream_cycle_all_orgs",

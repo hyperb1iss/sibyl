@@ -529,14 +529,13 @@ MADE_FROM = "The entry was made from"
 
 
 class Jobs:
-    """A queue that keeps what it is given, but for what a task stops waiting for."""
+    """A queue that keeps what it is given."""
 
     def __init__(self) -> None:
         self.given: list[str] = []
 
     def __getattr__(self, name: str) -> Any:
         async def enqueue(*arguments: Any, **named: Any) -> str:
-            named.pop("remove_depends_on", None)
             self.given.append(f"{name} {arguments} {named}")
             return "a job"
 
@@ -705,10 +704,16 @@ async def test_an_entry_that_cannot_be_opened_answers_like_none(
     def mentions(row: str) -> int:
         return sum(row in text for text in kept)
 
+    def but_for_the_revision(answer: tuple[str, int, str]) -> tuple[str, int, str]:
+        """The caller's own task has a new one with every write, whatever that names."""
+        where, status, text = answer
+        return where, status, re.sub(r'"revision": ?\d+', "", text)
+
     telling = {
         where
         for (where, status, text, row), expected in zip(about_open_ones, usual, strict=True)
-        if (where, status, told(text, row)) != expected or mentions(row) > mentions(opened)
+        if but_for_the_revision((where, status, told(text, row))) != but_for_the_revision(expected)
+        or mentions(row) > mentions(opened)
     }
     asked = {where for where, *_ in usual}
     assert asked - telling == asked & set().union(*SAYS_NOTHING.values())

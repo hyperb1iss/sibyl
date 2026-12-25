@@ -121,12 +121,16 @@ interface AddResponse {
   success: boolean;
   id: string | null; // null when success is false
   failure: "refused" | "name_taken" | "name_shared" | "unfinished" | null; // Why success is false
-  message: string; // "Queued: Handle the OAuth callback (processing in background)"
+  message: string; // "Added: Handle the OAuth callback (links and search by meaning follow)"
   timestamp: string;
+  created_at: string | null; // Earlier than timestamp when you added the title before
   conflicts: ConflictWarning[]; // Existing knowledge that looks similar
   background_jobs: Record<string, any>; // Jobs that finish the write
   probe_rehearsal: object | null; // Used by remember
   revision: number | null;
+  content: string | null; // Set when the stored text is not the one this call brought
+  description: string | null; // The same for the short description
+  left_out: Record<string, any> | null; // What was taken off when you shared a private entity
   policy_reason: string; // The rule that allowed the write
   memory_scope?: string; // Who can read it. Not on projects, epics and tasks
   warnings?: string[]; // Assignees that can't open the new task, and what to do
@@ -147,9 +151,16 @@ turned down again. `message` says why. `unfinished` means that something broke, 
 connection to the database, and the entity may or may not be there. Send the same call again: it
 writes the same entity, not a second one.
 
-The ID is final, but the entity can be read and searched only a moment later, once the job finishes.
-A project is stored before the call returns. To wait for any other entity, use REST with
-[`?sync=true`](./rest-entities.md#create-entity).
+The entity and the links you named are stored when the call returns, so it can be read and found by
+its words. Links that Sibyl discovers, the passages of a long text, and search by meaning follow a
+moment later. To wait for them, use REST with [`?sync=true`](./rest-entities.md#create-entity).
+
+Adding the same title again edits your own entity. The new content replaces the old one, and what
+you leave out stays: a task keeps its status, assignees, and dates, a project its status and task
+counts, and every entity its tags and creation time. An empty list clears a field, and
+[the REST page](./rest-entities.md#create-entity) has the rest of the rule. The last call that was
+answered is the one you read. If the title belongs to an entity somebody else wrote, you get your
+own entity with its own ID.
 
 ## What Sibyl Does With It
 
@@ -158,8 +169,8 @@ A project is stored before the call returns. To wait for any other entity, use R
   entity is saved either way, so read the matches and decide: correct the old one, or link with
   `supersedes:`.
 - **The same thing twice.** An entity's ID is worked out from its type, title, and category. If you
-  add the same three again, your earlier entity is updated. If someone else already owns a project
-  or epic with that name, the call is refused.
+  add the same three again, you edit your earlier entity. If someone else already owns a project or
+  epic with that name, the call is refused.
 - **Task tags.** A new task gets tags from its category, its technologies, and words in its title
   and content. For example, "pytest" adds `testing`, and a title with "fix" adds `bug`. Your own
   `tags` are kept.

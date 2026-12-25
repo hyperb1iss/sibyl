@@ -10,10 +10,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.graph_embedding_sweep import sweep_graph_embeddings
 from sibyl_core.tools import manage
+from tests.conftest import reading
 from tests.test_embedding_sweep import CountingProvider, _rows
 from tests.test_embedding_sweep import runtime as runtime
 
@@ -40,13 +42,7 @@ async def _store_for_later(writers, entity: Entity, writer: str) -> None:
     if writer == "bulk":
         await writers.entities.create_direct_bulk([entity], generate_embeddings=False)
     elif writer == "authorized":
-        await writers.entities.create_direct_authorized(
-            entity,
-            principal_id="alice",
-            project_id=None,
-            can_read=lambda _row: True,
-            generate_embedding=False,
-        )
+        await writers.entities.create_direct_bulk_authorized([entity], own_ids=reading(entity.id))
     else:
         await writers.entities.create_direct(entity, generate_embedding=False)
 
@@ -60,6 +56,55 @@ async def test_a_row_whose_job_is_lost_is_embedded_by_the_sweep(runtime, writers
 
     assert (swept.recovered, swept.pending) == (1, 0)
     assert (await _rows(runtime, "entity"))["row"]["vector"] is not None
+
+
+async def test_a_vector_that_comes_with_an_authorized_save_is_made_again(runtime, writers) -> None:
+    await _store_for_later(writers, _topic(embedding=[1.0] * EMBEDDING_DIM), "authorized")
+
+    assert (await _rows(runtime, "entity"))["row"]["vector"] is None
+    assert (await writers.sweep()).recovered == 1
+
+
+@pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
+async def test_a_row_that_says_more_than_its_save_is_embedded_as_it_stands(
+    runtime, writers, bulk
+) -> None:
+    async def store(content: str, **metadata: str) -> dict:
+        entity = _topic(content=content, metadata=metadata)
+        if bulk:
+            await writers.entities.create_direct_bulk([entity], generate_embeddings=True)
+        else:
+            await writers.entities.create_direct(entity, generate_embedding=True)
+        return (await _rows(runtime, "entity"))["row"]
+
+    first = await store("First.", summary="In short.")
+    assert (await store("First."))["vector"] == first["vector"] is not None
+    assert (await store("Second."))["vector"] is None
+
+    writers.provider.texts.clear()
+    assert (await writers.sweep()).recovered == 1
+    [text] = writers.provider.texts
+    assert "Second." in text and "In short." in text
+
+    # A save that brings its summary has said everything, and its vector stays.
+    assert (await store("Third.", summary="In brief."))["vector"] is not None
+
+
+async def test_a_vector_that_stays_keeps_the_name_of_its_model(runtime, writers) -> None:
+    earlier = EntityManager(
+        runtime.client,
+        group_id=runtime.client.group_id,
+        embedding_provider=CountingProvider("earlier"),
+    )
+    await earlier.create_direct(_topic(content="First.", metadata={"summary": "In short."}))
+    before = (await _rows(runtime, "entity"))["row"]
+
+    # This one's vector knows nothing of the summary, so the row doesn't take it.
+    await writers.entities.create_direct(_topic(content="First."))
+    after = (await _rows(runtime, "entity"))["row"]
+
+    assert after["revision"] == 2
+    assert (after["vector"], after["stamp"]) == (before["vector"], before["stamp"])
 
 
 async def test_an_edit_before_the_job_runs_still_ends_with_a_vector(runtime, writers) -> None:

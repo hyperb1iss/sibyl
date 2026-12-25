@@ -53,7 +53,6 @@ export interface PermissionChangedPayload {
 export interface NoteEventPayload {
   id: string;
   task_id: string;
-  op_id?: string;
   author_type?: string;
 }
 
@@ -108,7 +107,6 @@ export interface WebSocketEventPayloadMap {
   entity_created: EntityEventPayload;
   entity_updated: EntityEventPayload;
   entity_deleted: EntityEventPayload;
-  entity_pending: EntityEventPayload;
   search_complete: Record<string, unknown>;
   crawl_started: CrawlSourcePayload;
   crawl_progress: CrawlProgressPayload;
@@ -120,7 +118,6 @@ export interface WebSocketEventPayloadMap {
   /** The server closed the socket because its session or membership has ended. */
   access_refused: Record<string, never>;
   permission_changed: PermissionChangedPayload;
-  note_pending: NoteEventPayload;
   note_created: NoteEventPayload;
   backup_started: BackupEventPayload;
   backup_complete: BackupEventPayload;
@@ -141,7 +138,6 @@ export const WEBSOCKET_BROADCAST_EVENT_TYPES = [
   'entity_created',
   'entity_updated',
   'entity_deleted',
-  'entity_pending',
   'search_complete',
   'crawl_started',
   'crawl_progress',
@@ -149,7 +145,6 @@ export const WEBSOCKET_BROADCAST_EVENT_TYPES = [
   'crawl_sync_complete',
   'health_update',
   'permission_changed',
-  'note_pending',
   'note_created',
   'backup_started',
   'backup_complete',

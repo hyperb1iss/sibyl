@@ -1492,9 +1492,9 @@ async def test_a_synchronous_create_reconciles_the_capture_before_writing_the_ro
     written: list[Entity] = []
 
     class _Manager:
-        async def create_direct(self, entity: Entity, *, generate_embedding: bool = True) -> str:
-            written.append(entity)
-            return entity.id
+        async def create_direct_bulk_authorized(self, entities: Any, **_: Any) -> list[Entity]:
+            written.extend(entities)
+            return list(entities)
 
     entity = Entity(
         id="sync-row",
@@ -1506,16 +1506,14 @@ async def test_a_synchronous_create_reconciles_the_capture_before_writing_the_ro
         metadata={"raw_memory_id": "raw-corrected"},
     )
 
-    created_id, revision = await add_module._create_entity_record(
+    stored = await add_module._create_entity_record(
         _Manager(),
         entity,
-        can_read=lambda _row: True,
-        generate_embeddings=False,
+        own_id=AsyncMock(return_value="sync-row"),
         organization_id="org-1",
     )
 
-    assert created_id == "sync-row"
-    assert revision is None
+    assert stored.id == "sync-row"
     assert graph_metadata_recallable(written[0].metadata) is False
     assert written[0].metadata["correction_blockers"]["raw-corrected"]["blocking"] is True
 
@@ -1537,8 +1535,8 @@ async def test_a_synchronous_create_reads_nothing_for_a_row_with_no_provenance(
     monkeypatch.setattr(memory_lifecycle_module, "get_raw_memory", lookup)
 
     class _Manager:
-        async def create_direct(self, entity: Entity, *, generate_embedding: bool = True) -> str:
-            return entity.id
+        async def create_direct_bulk_authorized(self, entities: Any, **_: Any) -> list[Entity]:
+            return list(entities)
 
     entity = Entity(
         id="plain-row",
@@ -1550,13 +1548,13 @@ async def test_a_synchronous_create_reads_nothing_for_a_row_with_no_provenance(
         metadata={},
     )
 
-    assert await add_module._create_entity_record(
+    stored = await add_module._create_entity_record(
         _Manager(),
         entity,
-        can_read=lambda _row: True,
-        generate_embeddings=False,
+        own_id=AsyncMock(return_value="plain-row"),
         organization_id="org-1",
-    ) == ("plain-row", None)
+    )
+    assert stored.id == "plain-row"
     lookup.assert_not_awaited()
 
 
@@ -1730,7 +1728,7 @@ async def test_a_parent_that_is_gone_leaves_nothing_to_project() -> None:
     """
 
     from sibyl_core.models.entities import Entity, EntityType
-    from sibyl_core.projection.inheritance import parent_lifecycle_as_stored
+    from sibyl_core.projection.inheritance import parent_as_stored
 
     class _Manager:
         async def get(self, entity_id: str) -> Any:
@@ -1746,7 +1744,7 @@ async def test_a_parent_that_is_gone_leaves_nothing_to_project() -> None:
         metadata={"memory_scope": "project"},
     )
 
-    resolved = await parent_lifecycle_as_stored(_Manager(), source, source_id="missing-parent")
+    resolved = await parent_as_stored(_Manager(), source, source_id="missing-parent")
 
     assert resolved is None
 

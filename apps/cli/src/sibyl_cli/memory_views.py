@@ -1,5 +1,6 @@
 """Shared presentation helpers for memory, synthesis, and administration commands."""
 
+import json
 import re
 from collections.abc import Mapping
 from typing import Any, cast
@@ -16,6 +17,7 @@ from sibyl_cli.common import (
     notice,
     print_mutation_receipt,
     success,
+    warn,
 )
 
 SEARCH_PREVIEW_CHARS = 360
@@ -102,7 +104,10 @@ def print_memory_capture_result(
     entity_id = data.get("id", "unknown")
     if wait_searchable:
         success(f"Remembered {kind}: {escape(title)}")
+    elif (data.get("mutation_receipt") or {}).get("applied"):
+        info(f"Saved {kind}: {escape(title)}")
     else:
+        # What a server of 1.7.1 or earlier does with it.
         info(f"Queued {kind}: {escape(title)}")
     print_mutation_receipt(data)
     console.print(f"  [dim]ID: {entity_id}[/dim]")
@@ -111,7 +116,19 @@ def print_memory_capture_result(
     if raw_policy_reason := data.get("raw_policy_reason"):
         console.print(f"  [dim]Policy: {escape(str(raw_policy_reason))}[/dim]")
     print_memory_scope(data)
+    _print_left_out(data)
     _print_probe_rehearsal(data)
+
+
+def _print_left_out(data: Mapping[str, Any]) -> None:
+    """What the entry held for its author alone, with the words, since it no longer has them."""
+    left_out = data.get("left_out")
+    if not isinstance(left_out, Mapping) or not left_out:
+        return
+    warn("Only you could read this entry until now. It no longer holds what you didn't name:")
+    for field, value in left_out.items():
+        words = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        console.print(f"    {field}: {words}", markup=False, highlight=False, soft_wrap=True)
 
 
 _SCOPE_RESOLUTION_NOTES = {

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -11,7 +11,6 @@ from sibyl.config import settings
 from sibyl.coordination._local.broker import LOCAL_BROKER_ERROR, LocalQueueBroker
 from sibyl.coordination._local.events import LocalEventBus
 from sibyl.coordination._local.locks import LocalLockManager
-from sibyl.coordination._local.pending import LocalPendingRegistry
 from sibyl.coordination.broker import (
     RECENT_JOB_INDEX_LIMIT,
     JobInfo,
@@ -167,26 +166,6 @@ async def test_local_lock_manager_serializes_same_entity() -> None:
 
 
 @pytest.mark.asyncio
-async def test_local_pending_registry_expires_pending_state_and_operations() -> None:
-    registry = LocalPendingRegistry()
-
-    await registry.mark_pending("task_123", "create_entity:task_123", "task", "org_456")
-    await registry.queue_pending_operation(
-        "task_123",
-        "add_note",
-        {"content": "Test note"},
-        "user_789",
-    )
-
-    expired_at = datetime.now(UTC) - timedelta(seconds=1)
-    registry._pending_expires["task_123"] = expired_at
-    registry._operations_expires["task_123"] = expired_at
-
-    assert await registry.is_pending("task_123") is None
-    assert await registry.get_pending_operations("task_123") == []
-
-
-@pytest.mark.asyncio
 async def test_local_queue_broker_reports_degraded_health() -> None:
     broker = LocalQueueBroker()
 
@@ -249,32 +228,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
             )
         )
         return {"entity_id": entity_data["id"], "ok": True}
-
-    async def update_task(
-        ctx: dict[str, object],
-        task_id: str,
-        updates: dict[str, object],
-        group_id: str,
-        *,
-        epic_id: str | None = None,
-        new_status: str | None = None,
-        add_depends_on: list[str] | None = None,
-        remove_depends_on: list[str] | None = None,
-    ) -> dict[str, object]:
-        calls.append(
-            (
-                "update_task",
-                (task_id, updates, group_id),
-                {
-                    "epic_id": epic_id,
-                    "new_status": new_status,
-                    "add_depends_on": add_depends_on,
-                    "remove_depends_on": remove_depends_on,
-                    "ctx_has_start_time": "start_time" in ctx,
-                },
-            )
-        )
-        return {"task_id": task_id, "ok": True}
 
     async def run_backup(
         ctx: dict[str, object],
@@ -346,7 +299,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
         functions={
             "crawl_source": crawl_source,
             "create_entity": create_entity,
-            "update_task": update_task,
             "run_backup": run_backup,
             "priority_decay": priority_decay,
             "run_reflection_dream_cycle": run_reflection_dream_cycle,
@@ -361,45 +313,30 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
     assert health["queue_healthy"] is True
     assert health["worker_healthy"] is True
 
-    with patch("sibyl.jobs.pending.mark_pending", AsyncMock()) as mark_pending:
-        crawl_job_id = await broker.enqueue_crawl("source_123", organization_id="org_456")
-        entity_job_id = await broker.enqueue_create_entity(
-            "entity_123",
-            {"id": "entity_123", "name": "Entity"},
-            "task",
-            "org_456",
-            generate_embeddings=False,
-        )
-        task_job_id = await broker.enqueue_update_task(
-            "task_123",
-            {"status": "doing"},
-            "org_456",
-            new_status="doing",
-        )
-        backup_job_id = await broker.enqueue_backup("org_456", backup_id="backup_123")
-        priority_decay_job_id = await broker.enqueue_priority_decay(
-            "org_456",
-            min_age_days=90,
-            max_archives_per_run=12,
-        )
-        reflection_job_id = await broker.enqueue_reflection_dream_cycle(
-            "org_456",
-            dry_run=True,
-            source_limit=3,
-            candidate_limit=7,
-            confidence_threshold=0.91,
-        )
-
-        mark_pending.assert_awaited_once_with(
-            "entity_123",
-            entity_job_id,
-            "task",
-            "org_456",
-        )
+    crawl_job_id = await broker.enqueue_crawl("source_123", organization_id="org_456")
+    entity_job_id = await broker.enqueue_create_entity(
+        "entity_123",
+        {"id": "entity_123", "name": "Entity"},
+        "task",
+        "org_456",
+        generate_embeddings=False,
+    )
+    backup_job_id = await broker.enqueue_backup("org_456", backup_id="backup_123")
+    priority_decay_job_id = await broker.enqueue_priority_decay(
+        "org_456",
+        min_age_days=90,
+        max_archives_per_run=12,
+    )
+    reflection_job_id = await broker.enqueue_reflection_dream_cycle(
+        "org_456",
+        dry_run=True,
+        source_limit=3,
+        candidate_limit=7,
+        confidence_threshold=0.91,
+    )
 
     crawl_info = await _wait_for_job_status(broker, crawl_job_id, JobStatus.COMPLETE)
     entity_info = await _wait_for_job_status(broker, entity_job_id, JobStatus.COMPLETE)
-    task_info = await _wait_for_job_status(broker, task_job_id, JobStatus.COMPLETE)
     backup_info = await _wait_for_job_status(broker, backup_job_id, JobStatus.COMPLETE)
     priority_decay_info = await _wait_for_job_status(
         broker,
@@ -410,14 +347,12 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
 
     assert crawl_info.result == {"source_id": "source_123", "ok": True}
     assert entity_info.result == {"entity_id": "entity_123", "ok": True}
-    assert task_info.result == {"task_id": "task_123", "ok": True}
     assert backup_info.result == {"backup_id": "backup_123", "ok": True}
     assert priority_decay_info.result == {"group_id": "org_456", "archived": 12}
     assert reflection_info.result == {"group_id": "org_456", "dry_run": True, "ok": True}
     assert [call[0] for call in calls] == [
         "crawl_source",
         "create_entity",
-        "update_task",
         "run_backup",
         "priority_decay",
         "run_reflection_dream_cycle",
@@ -717,49 +652,6 @@ async def test_local_queue_broker_enqueues_scheduled_job_through_worker_pool() -
 
 
 @pytest.mark.asyncio
-async def test_local_queue_broker_force_reruns_completed_job() -> None:
-    calls: list[str] = []
-
-    async def crawl_source(
-        _ctx: dict[str, object],
-        source_id: str,
-        *,
-        organization_id: str | None = None,
-        max_pages: int = 100,
-        max_depth: int = 3,
-        generate_embeddings: bool = True,
-    ) -> dict[str, object]:
-        del organization_id, max_pages, max_depth, generate_embeddings
-        calls.append(source_id)
-        return {"source_id": source_id, "calls": len(calls)}
-
-    broker = LocalQueueBroker(
-        functions={"crawl_source": crawl_source},
-        max_concurrency=1,
-        result_ttl_seconds=60,
-    )
-
-    await broker.startup()
-
-    first_job_id = await broker.enqueue_crawl("source_123")
-    first_info = await _wait_for_job_status(broker, first_job_id, JobStatus.COMPLETE)
-    same_job_id = await broker.enqueue_crawl("source_123")
-    same_info = await _wait_for_job_status(broker, same_job_id, JobStatus.COMPLETE)
-    forced_job_id = await broker.enqueue_crawl("source_123", force=True)
-    forced_info = await _wait_for_job_status(broker, forced_job_id, JobStatus.COMPLETE)
-
-    assert first_job_id == "crawl:source_123"
-    assert same_job_id == first_job_id
-    assert forced_job_id == first_job_id
-    assert first_info.result == {"source_id": "source_123", "calls": 1}
-    assert same_info.result == {"source_id": "source_123", "calls": 1}
-    assert forced_info.result == {"source_id": "source_123", "calls": 2}
-    assert calls == ["source_123", "source_123"]
-
-    await broker.shutdown()
-
-
-@pytest.mark.asyncio
 async def test_local_queue_broker_retries_failed_embedding_job() -> None:
     calls = 0
 
@@ -794,62 +686,6 @@ async def test_local_queue_broker_retries_failed_embedding_job() -> None:
     assert retry_job_id == first_job_id
     assert retry_info.result == {"embedded": True}
     assert calls == 2
-
-    await broker.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_local_queue_broker_closes_failed_create_marker_and_retries_same_id() -> None:
-    calls = 0
-
-    async def create_entity(
-        _ctx: dict[str, object],
-        entity_data: dict[str, object],
-        entity_type: str,
-        group_id: str,
-        **_kwargs: object,
-    ) -> dict[str, object]:
-        nonlocal calls
-        del entity_type, group_id
-        calls += 1
-        if calls == 1:
-            raise RuntimeError("database unavailable")
-        return {"entity_id": entity_data["id"]}
-
-    broker = LocalQueueBroker(
-        functions={"create_entity": create_entity},
-        max_concurrency=1,
-        result_ttl_seconds=60,
-    )
-    mark_pending = AsyncMock()
-    clear_pending = AsyncMock(return_value=True)
-
-    await broker.startup()
-    with (
-        patch("sibyl.jobs.pending.mark_pending", mark_pending),
-        patch("sibyl.jobs.pending.clear_pending", clear_pending),
-    ):
-        first_job_id = await broker.enqueue_create_entity(
-            "entity-123",
-            {"id": "entity-123", "name": "Entity"},
-            "session",
-            "org-123",
-        )
-        first_info = await _wait_for_job_status(broker, first_job_id, JobStatus.FAILED)
-        retry_job_id = await broker.enqueue_create_entity(
-            "entity-123",
-            {"id": "entity-123", "name": "Entity"},
-            "session",
-            "org-123",
-        )
-        retry_info = await _wait_for_job_status(broker, retry_job_id, JobStatus.COMPLETE)
-
-    assert first_info.error == "database unavailable"
-    assert retry_job_id == first_job_id == "create_entity:entity-123"
-    assert retry_info.result == {"entity_id": "entity-123"}
-    assert calls == 2
-    assert mark_pending.await_count == 2
-    clear_pending.assert_awaited_once_with("entity-123")
 
     await broker.shutdown()
 
@@ -1114,22 +950,22 @@ async def test_local_queue_broker_keeps_no_vectors_in_a_finished_record() -> Non
 
 @pytest.mark.asyncio
 async def test_local_queue_broker_retires_finished_history_and_purges_without_a_scan() -> None:
-    async def update_task(
+    async def create_entity(
         _ctx: dict[str, object],
-        task_id: str,
-        updates: dict[str, object],
+        entity_data: dict[str, object],
+        entity_type: str,
         group_id: str,
         **_: object,
     ) -> dict[str, object]:
-        return {"task_id": task_id, "group_id": group_id, "size": len(str(updates))}
+        return {"type": entity_type, "group_id": group_id, "size": len(str(entity_data))}
 
     broker = LocalQueueBroker(
-        functions={"update_task": update_task}, max_concurrency=8, result_ttl_seconds=3600
+        functions={"create_entity": create_entity}, max_concurrency=8, result_ttl_seconds=3600
     )
     await broker.startup()
     payload = {"description": "x" * 1024}
     job_ids = [
-        await broker.enqueue_update_task(f"task-{index}", payload, "org-1")
+        await broker.enqueue_create_entity(f"task-{index}", payload, "task", "org-1")
         for index in range(5_000)
     ]
     for _ in range(2_000):
@@ -1165,7 +1001,7 @@ async def test_local_queue_broker_retires_finished_history_and_purges_without_a_
     broker._jobs = CountingJobs(broker._jobs)
     for _ in range(50):
         await broker.get_job_status("missing")
-        await broker.enqueue_update_task("task-extra", payload, "org-1")
+        await broker.enqueue_create_entity("task-extra", payload, "task", "org-1")
     assert CountingJobs.scans == 0
     await broker.shutdown()
 

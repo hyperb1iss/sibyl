@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from sibyl.cli.main import app
+from sibyl.jobs.worker import WorkerSettings
 
 runner = CliRunner()
 cli_main = import_module("sibyl.cli.main")
@@ -82,7 +83,7 @@ def test_worker_command_keeps_arq_path_in_redis_mode(monkeypatch) -> None:
     result = runner.invoke(app, ["worker", "--burst"])
 
     assert result.exit_code == 0
-    run_worker.assert_called_once()
+    run_worker.assert_called_once_with(WorkerSettings, burst=True, ctx={"burst": True})
 
 
 def test_worker_container_refuses_to_idle_beside_a_local_api(monkeypatch) -> None:
