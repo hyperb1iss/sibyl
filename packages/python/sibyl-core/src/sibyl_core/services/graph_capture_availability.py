@@ -108,7 +108,7 @@ async def available_capture_projection_rows[T](
     reader: GraphRowReader | None = None,
     read=None,
     strict: bool = False,
-    retired: bool = False,
+    ran_out: set[str] | None = None,
 ) -> dict[str, T]:
     """Apply current source verdicts virtually without updating rows or bindings.
 
@@ -119,11 +119,13 @@ async def available_capture_projection_rows[T](
     takes a row's absence as a fact about the row.
     A ``reader`` gets the rows that they could open: what a row was made from
     has to be theirs to read, and its own project has to be open to them too.
-    With ``retired`` a row also counts when only its own retirement or that of
-    a source keeps it from them, as long as nothing in it was taken back.
+    With ``ran_out`` a row also counts when only its own retirement or that of
+    a source keeps it from them, as long as nothing in it was taken back. The
+    set receives those that ran out, or that were made from something that did.
     Source bindings describe observed content, never audience authority.
     Audience expansion requires a verified protected publication association.
     """
+    retired = ran_out is not None
     if read is not None:
         read._check_org(organization_id)
         await read.record_entities([row for row in rows.values() if isinstance(row, Entity)])
@@ -291,22 +293,30 @@ async def available_capture_projection_rows[T](
             for identifier, row in _capture_available_rows(*found, retired=True).items()
             if identifier not in current
         }
+    if ran_out is not None:
+        roots = references | unproven_references
+        for identifier in available.keys() & roots.keys():
+            behind = [
+                *(graph_rows[row] for row in _ancestry(identifier, parents, graph_rows)),
+                *(
+                    captures[key]
+                    for key in _capture_ancestry(roots[identifier], dependencies, captures)
+                ),
+            ]
+            if any(capture_ran_out(getattr(each, "metadata", None) or {}) for each in behind):
+                ran_out.add(identifier)
     return available
 
 
 def _stands(metadata: Mapping[str, object], *, review_state: str = "pending") -> bool:
     """Whether a row or a capture still says that it was right, retired or not.
 
-    What is hidden, out of date or replaced does. What somebody deleted or
-    marked wrong doesn't, nor what ran out, because that was only meant for a
-    time, nor what waits for its own work to finish, because nobody has it yet.
+    What is hidden, out of date or replaced does, and so does what ran out.
+    What somebody deleted or marked wrong doesn't, nor what waits for its own
+    work to finish, because nobody has it yet.
     """
-    if (
-        memory_lifecycle_state(metadata, review_state=review_state)
-        == MemoryLifecycleState.DELETED.value
-        or metadata.get("wrong_at")
-        or capture_ran_out(metadata)
-    ):
+    state = memory_lifecycle_state(metadata, review_state=review_state)
+    if state == MemoryLifecycleState.DELETED.value or metadata.get("wrong_at"):
         return False
     return graph_metadata_recallable(metadata) or graph_metadata_retired(metadata)
 

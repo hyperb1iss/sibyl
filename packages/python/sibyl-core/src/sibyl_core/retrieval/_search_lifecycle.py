@@ -51,8 +51,9 @@ async def _superseded_candidate_uuids(
     """Resolve every inbound supersession edge for the candidate set.
 
     With a ``reader`` an edge counts only while its source stands in for the
-    candidate for them, as `standing_replacements` says. Without one, which is
-    for work nobody reads, every edge counts.
+    candidate for them, as `standing_replacements` says. A source that ran out
+    hands its place on, so the edges into it count as edges into the candidate.
+    Without a reader, which is for work nobody reads, every edge counts.
 
     Candidate ids are batched to keep the indexed ``IN`` lookup bounded. Edge
     rows are paged independently because one retired candidate can have many
@@ -82,20 +83,38 @@ async def _superseded_candidate_uuids(
 
     edges_by_target = await memo.once("supersession_edges", list(uuids), load, missing=())
     rows = [row for edges in edges_by_target.values() for row in edges]
-    sources = [source for row in rows if (source := _string_value(row.get("source_id")))]
-    if reader is not None and sources:
+    if reader is None:
+        return _resolve_superseded(rows), len(rows)
 
-        async def stand(missing: list[str]) -> dict[str, bool]:
-            manager = EntityManager(client, group_id=group_id)
-            rows = await manager.get_many(missing, include_embeddings=False)
-            return dict.fromkeys(
-                await standing_replacements(group_id, rows, reader, graph_client=client), True
-            )
+    async def judge(missing: list[str]) -> dict[str, str]:
+        manager = EntityManager(client, group_id=group_id)
+        rows = await manager.get_many(missing, include_embeddings=False)
+        stand, ran_out = await standing_replacements(group_id, rows, reader, graph_client=client)
+        return dict.fromkeys(stand, "stands") | dict.fromkeys(ran_out, "ran out")
 
-        stands = await memo.once("replacements", sources, stand, missing=False)
-        rows = [row for row in rows if stands.get(_string_value(row.get("source_id")) or "", True)]
+    counted: list[dict[str, object]] = []
+    seen: set[tuple[str, object]] = set()
+    while rows:
+        sources = {source for row in rows if (source := _string_value(row.get("source_id")))}
+        verdicts = await memo.once("replacements", sorted(sources), judge, missing="")
+        counted += [row for row in rows if verdicts.get(_edge_source(row), "stands") == "stands"]
+        ended = [row for row in rows if verdicts.get(_edge_source(row)) == "ran out"]
+        seen |= {(_edge_source(row), row["target_id"]) for row in ended}
+        later = await memo.once(
+            "supersession_edges", [_edge_source(row) for row in ended], load, missing=()
+        )
+        rows = [
+            {**edge, "target_id": row["target_id"]}
+            for row in ended
+            for edge in later[_edge_source(row)]
+            if (_edge_source(edge), row["target_id"]) not in seen
+        ]
     # The count reaches the reader, so it is of the edges that counted for them.
-    return _resolve_superseded(rows), len(rows)
+    return _resolve_superseded(counted), len(counted)
+
+
+def _edge_source(row: Mapping[str, object]) -> str:
+    return _string_value(row.get("source_id")) or ""
 
 
 async def _supersession_edge_rows(

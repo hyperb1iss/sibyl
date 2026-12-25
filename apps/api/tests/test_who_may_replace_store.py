@@ -576,6 +576,95 @@ async def test_an_entry_comes_back_when_the_new_one_runs_out(
             assert all(expected[0] in one for one in await found_by(ways, name, old, new))
 
 
+async def run_out(app: SimpleNamespace, *captures: str) -> None:
+    for capture in captures:
+        await let_time_pass(app, capture)
+    assert len((await expire_due_captures()).expired) == len(captures)
+
+
+@pytest.mark.parametrize(
+    ("then", "ada_finds", "grace_finds"),
+    [
+        ("holds", "third", "third"),
+        ("is somebody else's", "first", "third"),
+        ("runs out", "first", "first"),
+        ("delete", "first", "first"),
+        ("mark_wrong", "first", "first"),
+        ("mark_stale", None, None),
+    ],
+)
+async def test_an_entry_that_ran_out_hands_its_place_to_the_one_that_prolonged_it(
+    ways: SimpleNamespace, then: str, ada_finds: str | None, grace_finds: str | None
+) -> None:
+    """Frozen until five, then until eight. At five the usual answer stays away."""
+    grace = ways.member("grace")
+    first, _ = await remember(grace, "ledger", project=ways.shared)
+    fields = {"project": ways.shared, "expires": "1m"}
+    second, short = await remember(grace, "canary", related_to=[f"supersedes:{first}"], **fields)
+    if then == "is somebody else's":
+        fields["project"] = ways.secret
+    third, longer = await remember(grace, "beacon", **fields)
+    await link(ways, third, second, RelationshipType.SUPERSEDES)
+    await run_out(ways, short)
+    if then == "runs out":
+        await run_out(ways, longer)
+    elif then in {"delete", "mark_wrong", "mark_stale"}:
+        assert (await correct(grace, longer, then))["applied"] is True
+
+    ids = {"first": first, "third": third}
+    for name, finds in (("ada", ada_finds), ("grace", grace_finds)):
+        found = await found_by(ways, name, first, second, third)
+        assert found == {(ids[finds],) if finds else ()}, name
+
+
+async def test_a_line_that_ran_out_piece_by_piece_leaves_the_last_that_holds(
+    ways: SimpleNamespace,
+) -> None:
+    ada, short = ways.member("ada"), []
+    line = [(await remember(ada, "ledger", project=ways.shared))[0]]
+    for word in ("canary", "beacon", "lantern"):
+        related = {"related_to": [f"supersedes:{line[-1]}"], "expires": "1m"}
+        entry, capture = await remember(ada, word, project=ways.shared, **related)
+        line.append(entry)
+        short.append(capture)
+
+    await run_out(ways, short[1])
+    assert await searched_by(ways, "ada", *line) == {(line[3],)}
+    await run_out(ways, short[0])
+    assert await searched_by(ways, "ada", *line) == {(line[3],)}
+    await run_out(ways, short[2])
+    assert await searched_by(ways, "ada", *line) == {(line[0],)}
+
+
+async def test_an_entry_that_its_reader_never_had_hands_nothing_on(ways: SimpleNamespace) -> None:
+    """It didn't take the old one from them, so what replaced it doesn't either."""
+    grace = ways.member("grace")
+    first, _ = await remember(grace, "ledger", project=ways.shared)
+    second, short = await remember(grace, "canary", project=ways.secret, expires="1m")
+    third, _ = await remember(grace, "beacon", project=ways.shared)
+    await link(ways, second, first, RelationshipType.SUPERSEDES)
+    await link(ways, third, second, RelationshipType.SUPERSEDES)
+    for step in ("in force", "ran out"):
+        if step == "ran out":
+            await run_out(ways, short)
+        assert await searched_by(ways, "ada", first, third) == {(first, third)}, step
+        assert await searched_by(ways, "grace", first, third) == {(third,)}, step
+
+
+@pytest.mark.parametrize("circle", ["back to the first", "between those that ran out"])
+async def test_a_circle_takes_no_entry_from_everybody(ways: SimpleNamespace, circle: str) -> None:
+    ada = ways.member("ada")
+    first, _ = await remember(ada, "ledger", project=ways.shared)
+    fields = {"project": ways.shared, "expires": "1m"}
+    second, one = await remember(ada, "canary", related_to=[f"supersedes:{first}"], **fields)
+    third, two = await remember(ada, "beacon", related_to=[f"supersedes:{second}"], **fields)
+    last = first if circle == "back to the first" else second
+    await link(ways, last, third, RelationshipType.SUPERSEDES)
+
+    await run_out(ways, one, two)
+    assert await found_by(ways, "ada", first, second, third) == {(first,)}
+
+
 @pytest.mark.parametrize(
     ("action", "named", "reason"),
     [
