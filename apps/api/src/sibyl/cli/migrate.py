@@ -1835,7 +1835,8 @@ def _print_unopened(group_id: str, unopened: UnopenedRows, *, dry_run: bool) -> 
     reasons = {
         backfill.LEFT_NEEDS_OWNER: "no writer, and no owner chosen to take them",
         backfill.LEFT_PRIVATE_WITHOUT_OWNER: "kept private, and nothing says by whom",
-        backfill.LEFT_PROJECT_UNREADABLE: "their project_id is not text, so it names no project",
+        backfill.LEFT_PROJECT_UNREADABLE: "what says who reads them is damaged: a project_id "
+        "that is not text, or an old copy of their data that can't be read",
         unopened_rows.READER_GONE: "private to somebody who can't open them any more, "
         "and still theirs",
         unopened_rows.NOBODY_IN_SCOPE: "a scope that lets nobody in",

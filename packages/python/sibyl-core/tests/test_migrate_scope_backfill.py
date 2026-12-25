@@ -841,14 +841,14 @@ async def test_a_project_that_is_not_text_is_not_guessed(project: object) -> Non
                 ),
                 fact("bos_fact", created_by="bo", metadata={"source_entity_id": "memory"}),
                 fact("a_fact", metadata={"source_entity_id": "memory"}),
-                # These say whose they are.
+                # This one says whose it is.
                 _row("private", metadata={**there, "memory_scope": "private", "scope_key": "ada"}),
                 _row("lost", created_by="ada", metadata={**there, "memory_scope": "private"}),
                 fact("its_fact", created_by="bo", metadata={"source_entity_id": "private"}),
             ],
         )
         captures = {"raw-1": ("private", None, "ada")}
-        unreadable = ["captured", "memory", "task"]
+        unreadable = ["captured", "lost", "memory", "task"]
         stored = "SELECT * FROM entity WHERE uuid IN $names ORDER BY uuid;"
         before = await client.execute_query(stored, names=unreadable)
         assert await _waiting(client, _Captures(captures)) == 4
@@ -865,14 +865,74 @@ async def test_a_project_that_is_not_text_is_not_guessed(project: object) -> Non
             "bos_fact": {"bo"},
             "a_fact": {"olive"},
             "private": {"ada"},
-            "lost": {"ada"},
             "its_fact": {"ada"},
         }
-        # What stands for such a project when a row is read is not written to one.
-        theirs = "SELECT VALUE attributes.project_id FROM entity WHERE uuid IN $names;"
-        assert await client.execute_query(theirs, names=["private", "lost"]) == [project] * 2
         back = await _run(client, reverse=True)
         assert (back.reverted, back.moved_since) == (done.stamped, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_row_whose_old_metadata_cannot_be_read_waits_for_its_repair(
+    connection: StoreConnection,
+) -> None:
+    """The text says who the row is for, so nothing beside it is asked to guess."""
+    said = {
+        "captured": {"memory_scope": "project", "scope_key": "proj-a", "project_id": "proj-a"},
+        "adas": {"project_id": "proj-a"},
+        "lost": {"project_id": "proj-a", "principal_id": "bo"},
+        "task": {"memory_scope": "private", "principal_id": "bo"},
+    }
+    beside = {"captured": {"raw_memory_id": "raw-1"}, "lost": {"memory_scope": "private"}}
+    captures = {"raw-1": ("private", None, "ada")}
+    async with _graph("unreadable-old-copy", connection) as (client, manager):
+        kinds = {"task": EntityType.TASK}
+        await _seed(
+            manager,
+            [
+                *(
+                    _row(name, entity_type=kinds.get(name, EntityType.EPISODE), created_by="ada")
+                    for name in said
+                ),
+                _row(
+                    "fact",
+                    entity_type=EntityType.CLAIM,
+                    created_by="ada",
+                    metadata={"source_entity_id": "adas"},
+                ),
+            ],
+        )
+
+        async def store_text(odd: str) -> None:
+            for name, metadata in said.items():
+                text = f'{json.dumps(metadata)[:-1]}, "odd": {odd}}}'
+                await client.execute_query(
+                    "UPDATE entity SET attributes = $attributes WHERE uuid = $uuid;",
+                    attributes={"metadata": text, **beside.get(name, {})},
+                    uuid=name,
+                )
+
+        await store_text(r'"\ud83d"')
+        stored = "SELECT * FROM entity WHERE uuid IN $names ORDER BY uuid;"
+        before = await client.execute_query(stored, names=list(said))
+        assert await _waiting(client, _Captures(captures)) == 1
+
+        planned = await _run(client, captures=captures, owner="olive", dry_run=True)
+        done = await _run(client, captures=captures, owner="olive")
+
+        # A task without a project is not selected: a member's own stays theirs.
+        waiting = dict.fromkeys(["captured", "adas", "lost"], LEFT_PROJECT_UNREADABLE)
+        assert planned.left == done.left == waiting
+        assert await client.execute_query(stored, names=list(said)) == before
+        assert await _readers(client) == {**{name: set() for name in said}, "fact": {"ada"}}
+
+        await store_text(r'"\ud83d\ude00"')
+        assert await _readers(client) == {
+            "captured": {"ada", "bo"},
+            "adas": {"ada", "bo"},
+            "lost": {"bo"},
+            "task": {"bo"},
+            "fact": {"ada"},
+        }
 
 
 @pytest.mark.asyncio

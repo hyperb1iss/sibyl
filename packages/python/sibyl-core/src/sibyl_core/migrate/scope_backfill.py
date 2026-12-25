@@ -57,8 +57,10 @@ downgraded and a second run is a no-op. Two kinds are counted apart: the rows
 whose own writer said ``organization``, which every member reads, and those with
 a scope that lets nobody in, because it is retired, unknown or empty, or because
 it takes a key and has none. The pass doesn't guess who should read them. Nor
-does it for a row whose project isn't text: it was for a project's members, and
-nothing says for which, so it stays as it is and passes no audience on.
+does it for a row whose project isn't text, or whose old copy can't be read and
+names a scope or project that the row has nowhere else. Such a row was for
+somebody, and nothing says for whom. It stays as it is until it is repaired, and
+passes no audience on.
 
 Every row records which rule applied, what the pass overwrote and what it left,
 which lets ``reverse`` put the prior values back exactly rather than guess which
@@ -546,10 +548,11 @@ class _Audiences:
     async def of(self, entity: Entity, *, depth: int = 0) -> _Audience | str:
         if (stated := _own_audience(entity)) is not None:
             return stated
-        if _lost_its_owner(entity):
-            return await self._traced_person(entity, depth=depth)
+        # Whatever can't be read may also say whose a private row is.
         if stated_project_id(entity.metadata) == UNREADABLE_PROJECT_ID:
             return LEFT_PROJECT_UNREADABLE
+        if _lost_its_owner(entity):
+            return await self._traced_person(entity, depth=depth)
         if (captured := await self._captured(entity)) is not None:
             return captured
         lost_its_capture = _was_captured(entity)
