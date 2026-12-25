@@ -535,6 +535,7 @@ async def inspect_content_policy(
     ctx: AuthContext,
     memory: RawMemory,
 ) -> MemoryPolicyDecision:
+    """Whether the caller may read a memory's text, with the limits of their key."""
     project_id = serialization.memory_project_id(memory)
     accessible_projects = await project_accessible_for_policy(
         ctx=ctx,
@@ -565,6 +566,15 @@ async def inspect_content_policy(
             allowed=False,
             reason="principal_mismatch",
             memory_scope=memory.memory_scope,
+            scope_key=memory.scope_key,
+            policy_context=policy_context,
+        )
+    if decision.allowed and not api_key_memory_scope_allowed(
+        ctx, memory_scope=memory.memory_scope.value, scope_key=memory.scope_key
+    ):
+        decision = _api_key_memory_scope_denial(
+            action=decision.action,
+            memory_scope=memory.memory_scope.value,
             scope_key=memory.scope_key,
             policy_context=policy_context,
         )

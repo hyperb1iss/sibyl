@@ -286,11 +286,11 @@ async def test_resolve_raw_memory_prefix_filters_api_key_memory_scope_matches(
         assert limit == 20
         return memories
 
-    async def fake_policy(*, ctx: AuthContext, memory: RawMemory) -> SimpleNamespace:
-        return SimpleNamespace(allowed=True)
+    async def both_projects(ctx: AuthContext) -> set[str]:
+        return {"project-visible", "project-hidden"}
 
     monkeypatch.setattr(resolve_route, "resolve_raw_memory_prefix", fake_resolve_raw)
-    monkeypatch.setattr(memory_auth, "inspect_content_policy", fake_policy)
+    monkeypatch.setattr(memory_auth, "list_accessible_project_graph_ids", both_projects)
 
     response = await resolve_route.resolve_id_prefix(
         "memory",

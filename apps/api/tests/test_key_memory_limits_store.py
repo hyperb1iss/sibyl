@@ -13,13 +13,19 @@ from typing import Any
 
 import pytest
 
+from sibyl.api.routes import memory as memory_routes
 from sibyl.mcp_tools import context as mcp_context
 from sibyl.mcp_tools.boundary import SibylMCPServer
 from sibyl.mcp_tools.registration import register_tools
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services.graph import EntityManager
 from tests.test_every_named_entry_store import told
-from tests.test_every_read_agrees_store import add, read as read, source  # noqa: PLC0414
+from tests.test_every_read_agrees_store import (
+    add,
+    capture,
+    read as read,  # noqa: PLC0414
+    source,
+)
 from tests.test_routes_net import (
     api_key,
     client_for,
@@ -142,4 +148,30 @@ async def test_a_duplicate_is_named_to_a_key_that_can_open_it(
         "her key for the project": False,
         "her key without limits": True,
         "herself": True,
+    }
+
+
+async def test_an_inspected_memory_shows_its_text_to_a_key_that_can_read_it(
+    read: SimpleNamespace, ada: dict[str, str]
+) -> None:
+    read.app.include_router(memory_routes.router, prefix="/api")
+    # An organization's admins may inspect a memory that they can't read.
+    await read.auth.execute_query(
+        "UPDATE organization_members SET role = 'admin' WHERE user_id = $user;", user=read.ada
+    )
+    text = "The gate code changed."
+    private = await capture(read, read.ada, "private")
+    shared = await capture(read, read.ada, "project", read.shared)
+    shown = {}
+    for name, token in ada.items():
+        for scope, memory in (("private", private), ("project", shared)):
+            inspected = await ask(read, token, "GET", f"/memory/inspect/{memory}")
+            history = await ask(read, token, "GET", f"/memory/blame/{memory}")
+            assert inspected.startswith("200"), inspected
+            shown[(name, scope)] = (text in inspected, history.startswith("200"))
+    limited = "her key for the project"
+    assert shown == {
+        (name, scope): (((name, scope) != (limited, "private")),) * 2
+        for name in ada
+        for scope in ("private", "project")
     }

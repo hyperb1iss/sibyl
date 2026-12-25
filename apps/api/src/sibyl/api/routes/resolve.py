@@ -83,12 +83,6 @@ async def _filter_visible_raw_memories(
 ) -> list[RawMemory]:
     visible: list[RawMemory] = []
     for memory in memories:
-        if not memory_auth.api_key_memory_scope_allowed(
-            ctx,
-            memory_scope=memory.memory_scope.value,
-            scope_key=memory.scope_key,
-        ):
-            continue
         decision = await memory_auth.inspect_content_policy(ctx=ctx, memory=memory)
         if decision.allowed:
             visible.append(memory)
