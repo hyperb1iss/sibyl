@@ -144,6 +144,12 @@ class Entity(BaseModel):
         repr=False,
         description="Revision read from the stored row, absent for synthetic or legacy defaults",
     )
+    observed_record: Any = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Database record of the stored row, absent for a row that wasn't read",
+    )
     metadata: dict[str, Any] = Field(default_factory=dict, description="Additional metadata")
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

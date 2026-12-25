@@ -3,8 +3,9 @@
 A migration reads a row, decides, and writes a while later. In between somebody
 may edit that row or delete it. So a migration writes only the values it is
 about, and only onto a row that is still as it was read: an edit made since
-then stays, and a row deleted since then stays deleted. The caller decides again
-about a row left out this way, or leaves it to the next run.
+then stays, a row deleted since then stays deleted, and one saved again under
+its title is a new row. The caller decides again about a row left out this way,
+or leaves it to the next run.
 
 A row's revision goes up, because who can read it is a change that those who
 made something from the row have to notice. ``updated_at`` stays, because nobody
@@ -21,6 +22,7 @@ from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.records import raise_on_error
 from sibyl_core.services.graph_common import normalize_graph_records
 from sibyl_core.services.graph_entity_store import heal_entity_metadata_snapshots
+from sibyl_core.services.graph_records import observed_row, still_as_read
 
 if TYPE_CHECKING:
     from sibyl_core.models.entities import Entity
@@ -66,8 +68,7 @@ async def write_unchanged_rows(
         group_id=group_id,
     )
     stored, lookups = clumped(
-        "SELECT id, uuid, revision ?? 1 AS revision FROM entity"
-        " WHERE group_id = $group_id AND uuid IN $uuids",
+        "SELECT id, uuid, revision FROM entity WHERE group_id = $group_id AND uuid IN $uuids",
         "uuids",
         [change.row.id for change in changes],
     )
@@ -80,7 +81,7 @@ async def write_unchanged_rows(
         BEGIN TRANSACTION;
         LET $rows = {stored};
         LET $unchanged =
-            (SELECT VALUE uuid FROM $rows WHERE revision = $changes[uuid].revision);
+            (SELECT VALUE uuid FROM $rows WHERE {still_as_read("$changes[uuid].row")});
         LET $left = array::distinct((
             SELECT VALUE $changes[$this].group
             FROM array::complement(object::keys($changes), $unchanged)
@@ -106,7 +107,7 @@ async def write_unchanged_rows(
         changes={
             change.row.id: {
                 "group": index,
-                "revision": change.row.revision,
+                "row": observed_row(change.row),
                 "metadata": change.metadata,
                 "columns": change.columns,
             }
