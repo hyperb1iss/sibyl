@@ -409,7 +409,58 @@ async def test_a_memory_saved_with_add_has_the_projects_readers_and_no_way_back(
 
         with pytest.raises(RefusedError, match="not found"):
             await ada.correct({"raw_memory_id": entry["id"]}, "delete")
-    assert "A memory saved with it cannot be corrected, and you cannot choose its readers." in SKILL
+    assert "Use `add` only for projects and tasks. A memory saved with it cannot be corr" in SKILL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting", ["private", "project"])
+@pytest.mark.parametrize("tool", ["add", "reflect"])
+async def test_add_and_reflect_let_the_call_decide_who_reads_as_well(
+    shop: Shop, tool: str, setting: str
+) -> None:
+    shop.new_memories_are(setting)
+
+    def saves(words: str) -> dict[str, Any]:
+        text = f"Decision: {words}, says {tool} for {setting}."
+        named = {"title": text, "entity_type": "decision"} if tool == "add" else {"persist": True}
+        return {"content": text, "project": shop.project, **named}
+
+    async with shop.people() as (ada, ben):
+        mine, ours = saves("we close early on my birthday"), saves("we close early on Fridays")
+        await ada.call(tool, **mine, memory_scope="private")
+        await ada.call(tool, **ours, memory_scope="project")
+        await ada.finds(mine["content"], mine["content"])
+        await ben.finds(ours["content"], ours["content"])
+        for name in ("context", "search"):
+            assert "my birthday" not in await getattr(ben, name)(mine["content"])
+
+        # Ben may read in the project, and not write.
+        with pytest.raises(RefusedError, match="unverified_membership"):
+            await ben.call(tool, **saves("we close early on Sundays"), memory_scope="project")
+        with pytest.raises(RefusedError, match="'private' or 'project'"):
+            await ada.call(tool, **saves("we never close"), memory_scope="team")
+        assert not {"Sundays", "never"} & set((await ada.context(mine["content"])).split())
+        if tool == "reflect":
+            # Without `persist` it needs no project, and saves nothing for anybody.
+            shown = await ada.call(tool, content="Decision: we sell maps.", memory_scope="project")
+            assert (shown["total_candidates"], shown["persisted_count"]) == (1, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["task", "epic", "project"])
+async def test_a_task_has_no_readers_of_its_own_and_add_says_so(shop: Shop, kind: str) -> None:
+    async with shop.people() as (ada, _ben):
+        with pytest.raises(RefusedError, match=r"Nothing was saved\. `memory_scope` is for memor"):
+            await ada.call(
+                "add",
+                entity_type=kind,
+                title=f"Paint the attic, {kind}",
+                content="In green.",
+                project=ada.project,
+                memory_scope="private",
+            )
+        found = await ada.call("explore", mode="list", types=[kind])
+    assert "Paint the attic" not in json.dumps(found)
 
 
 @pytest.mark.asyncio

@@ -100,11 +100,7 @@ async def authorize_save(
     """
     from sibyl_core.tools.add import refuse_narrower_scope, scope_of_save
 
-    if memory_scope is None:
-        asked = await resolve_capture_default_scope(ctx, project=project)
-    else:
-        key = project if memory_scope == MemoryScope.PROJECT.value else None
-        asked = DefaultWriteScope(MemoryScope(memory_scope), key, "named_by_caller")
+    asked = await resolve_capture_scope(ctx, project=project, memory_scope=memory_scope)
     decision = await authorize_memory_request(
         ctx=ctx,
         write=True,
@@ -214,6 +210,16 @@ def deny_api_key_memory_scope(
     )
     log_policy_decision(ctx=ctx, decision=decision, surface=surface)
     raise ToolRefusedError(decision.reason)
+
+
+async def resolve_capture_scope(
+    ctx: mcp_context.McpContext, *, project: str | None, memory_scope: str | None
+) -> DefaultWriteScope:
+    """The scope that a capture's caller names, or else its default."""
+    if memory_scope is None:
+        return await resolve_capture_default_scope(ctx, project=project)
+    key = project if memory_scope == MemoryScope.PROJECT.value else None
+    return DefaultWriteScope(MemoryScope(memory_scope), key, "named_by_caller")
 
 
 async def resolve_capture_default_scope(

@@ -33,6 +33,7 @@ interface ReflectInput {
   intent?: ContextIntent; // Recorded with the proposals, and changes nothing. Default "general"
   domain?: string; // Subject area
   project?: string; // Project ID. Required when persist is true
+  memory_scope?: "private" | "project"; // Who can read what is saved. Default: the project's setting
 
   // Links
   related_to?: string[];
@@ -59,7 +60,7 @@ The two saving modes:
 
 - When `persist` is true, `persist_source` also saves your notes, and each memory names them as its
   source.
-- Saved memories follow the project's default memory scope, as they do for
+- `memory_scope` says who can read the saved memories and notes, as it does for
   [`remember`](./mcp-remember.md#memory-scope).
 - With `persist` and `active_task` on, saved memories are linked to the project's task in `doing`
   status, if there is exactly one. Use `task_ids` to name tasks yourself.

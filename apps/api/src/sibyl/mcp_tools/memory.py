@@ -421,6 +421,7 @@ async def _reflect_mcp_memory(
     persist_review: bool = False,
     cited_ids: list[str] | str | None = None,
     limit: int = 12,
+    memory_scope: str | None = None,
 ) -> dict[str, Any]:
     from sibyl_core.tools.core import (
         reflect_memory,
@@ -442,7 +443,9 @@ async def _reflect_mcp_memory(
         active_task=active_task and persist,
         accessible_projects=accessible_projects,
     )
-    resolved_scope = await mcp_policy.resolve_capture_default_scope(ctx, project=project)
+    resolved_scope = await mcp_policy.resolve_capture_scope(
+        ctx, project=project, memory_scope=memory_scope
+    )
     memory_scope = resolved_scope.memory_scope.value
     scope_key = resolved_scope.scope_key
     if persist:
@@ -545,6 +548,7 @@ async def _add_mcp_entity(
     check_conflicts: bool = True,
     skip_conflicts: bool = False,
     conflict_threshold: float = 0.85,
+    memory_scope: str | None = None,
 ) -> dict[str, Any]:
     from sibyl_core.tools.core import add
 
@@ -560,6 +564,11 @@ async def _add_mcp_entity(
     if normalized_entity_type == "note" and (metadata or {}).get("task_id"):
         # Only that action checks the task and gives the note the task's readers.
         raise ToolRefusedError("Use manage with action add_note to write a note on a task.")
+    if memory_scope is not None and normalized_entity_type in PROJECT_ADDRESSED_TYPES:
+        raise ToolRefusedError(
+            "Nothing was saved. `memory_scope` is for memories only: everybody who can open a "
+            "project can read it, its epics and its tasks."
+        )
     accessible_projects = await mcp_context.resolve_project_scope(
         ctx,
         project,
@@ -590,6 +599,7 @@ async def _add_mcp_entity(
             project=project,
             accessible_projects=accessible_projects,
             surface="mcp_add",
+            memory_scope=memory_scope,
         )
         authorized_scope = resolved_scope.memory_scope.value
         scope_key = resolved_scope.scope_key
@@ -702,6 +712,7 @@ def register_memory_tools(mcp: MCPServer) -> None:
                 description=f"ID of the project, from `{LIST_PROJECTS}`. A new project needs none."
             ),
         ] = None,
+        memory_scope: SaveScope = None,
         priority: Annotated[
             str | None, Field(description="critical, high, medium (the default), low or someday.")
         ] = None,
@@ -727,8 +738,8 @@ def register_memory_tools(mcp: MCPServer) -> None:
     ) -> dict[str, Any]:
         """Create a task, an epic or a project.
 
-        Save memories with `remember`: one that is saved here can't be corrected, and you can't
-        choose who reads it. Every member of the organization can read a project and the tasks
+        Save memories with `remember`: one that is saved here can't be corrected. Only a memory
+        takes `memory_scope`. Every member of the organization can read a project and the tasks
         that you add to it.
 
         For a task, say in `content` what is wrong and how to tell that it is done. Its `id` is
@@ -754,6 +765,7 @@ def register_memory_tools(mcp: MCPServer) -> None:
             check_conflicts=check_conflicts,
             skip_conflicts=skip_conflicts,
             conflict_threshold=conflict_threshold,
+            memory_scope=memory_scope,
         )
 
     # =========================================================================
@@ -882,6 +894,7 @@ def register_memory_tools(mcp: MCPServer) -> None:
         project: Annotated[
             str | None, Field(description="ID of the project. Required with `persist`.")
         ] = None,
+        memory_scope: SaveScope = None,
         related_to: Annotated[
             list[str] | None, Field(description="IDs of entries to link each proposal to.")
         ] = None,
@@ -902,10 +915,10 @@ def register_memory_tools(mcp: MCPServer) -> None:
     ) -> dict[str, Any]:
         """Split your notes into proposed memories: decisions, plans, ideas, steps.
 
-        Nothing is saved unless `persist` is true, and then the project's setting decides who can
-        read it. If you know the one thing to keep, use `remember`, where you choose the readers.
-        No language model reads the notes: the words in each line decide what it becomes, and
-        lines that fit nothing are left out.
+        Nothing is saved unless `persist` is true. Then pass `memory_scope` too, as for
+        `remember`. If you know the one thing to keep, use that one. No language model reads the
+        notes: the words in each line decide what it becomes, and lines that fit nothing are left
+        out.
         """
         return await _reflect_mcp_memory(
             content=content,
@@ -921,4 +934,5 @@ def register_memory_tools(mcp: MCPServer) -> None:
             persist_review=persist_review,
             cited_ids=cited_ids,
             limit=limit,
+            memory_scope=memory_scope,
         )
