@@ -75,10 +75,14 @@ async def get_stats(*args: Any, **kwargs: Any) -> Any:
     return await _get_stats(*args, **kwargs)
 
 
-async def compile_context(*args: Any, **kwargs: Any) -> Any:
+async def compile_context(
+    goal: str, *, allowed_memory_scope_keys: set[str] | None, **kwargs: Any
+) -> Any:
     from sibyl_core.tools.context import compile_context as _compile_context
 
-    return await _compile_context(*args, **kwargs)
+    return await _compile_context(
+        goal, allowed_memory_scope_keys=allowed_memory_scope_keys, **kwargs
+    )
 
 
 def context_pack_to_dict(*args: Any, **kwargs: Any) -> Any:

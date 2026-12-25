@@ -323,6 +323,7 @@ async def test_pack_admission_drops_a_corrected_item_it_was_handed(
         intent="decide",
         organization_id="org-123",
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
 
     assert [item.id for item in pack.items] == ["decision-live"]
@@ -360,6 +361,7 @@ async def test_a_retired_row_does_not_spend_a_pack_slot(
         organization_id="org-123",
         limit=2,
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
 
     # Both surviving rows are served. Dropping the retired row after selection

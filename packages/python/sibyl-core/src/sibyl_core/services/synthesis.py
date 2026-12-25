@@ -7,7 +7,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import asdict, replace
-from typing import Any
+from typing import Any, Protocol
 
 from sibyl_core.errors import ValidationError
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
@@ -37,9 +37,22 @@ from sibyl_core.tools.responses import ExploreResponse, SearchResponse, SearchRe
 
 SynthesisSearchFn = Callable[..., Awaitable[SearchResponse]]
 SynthesisRelatedFn = Callable[..., Awaitable[list[SynthesisSourceReference]]]
-SynthesisContextFn = Callable[..., Awaitable[ContextPack]]
 SynthesisRememberFn = Callable[..., Awaitable[Any]]
 SynthesisSourceLoader = Callable[..., Awaitable[SourceSnapshot]]
+
+
+class SynthesisContextFn(Protocol):
+    """Builds the pack that a section cites from.
+
+    ``allowed_memory_scope_keys`` is what the caller's key is held to, and None is
+    a caller without such limits. It has no default, so that no call leaves it out
+    by accident.
+    """
+
+    def __call__(
+        self, *, allowed_memory_scope_keys: set[str] | None, **kwargs: Any
+    ) -> Awaitable[ContextPack]: ...
+
 
 SECTION_TEMPLATES: dict[SynthesisOutputType, list[tuple[str, str]]] = {
     SynthesisOutputType.DOCUMENTATION: [
@@ -182,11 +195,13 @@ async def default_related_sources(
     return _sources_from_explore(response)
 
 
-async def default_context_pack(**kwargs: Any) -> ContextPack:
+async def default_context_pack(
+    *, allowed_memory_scope_keys: set[str] | None, **kwargs: Any
+) -> ContextPack:
     from sibyl_core.tools.context import compile_context
 
     kwargs.setdefault("record_exposure", False)
-    return await compile_context(**kwargs)
+    return await compile_context(allowed_memory_scope_keys=allowed_memory_scope_keys, **kwargs)
 
 
 async def default_remember_artifact(**kwargs: Any) -> Any:
@@ -567,7 +582,7 @@ def _context_item_allowed_for_render(
     project_id: str | None,
     principal_id: str | None,
     accessible_projects: set[str] | None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    allowed_memory_scope_keys: set[str] | None,
 ) -> bool:
     """Whether a synthesized section may render this item.
 
@@ -639,6 +654,7 @@ async def materialize_synthesis_section_packs(
             project=run.request.project,
             accessible_projects=accessible_projects,
             principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             organization_id=organization_id,
             limit=8,
             include_related=True,

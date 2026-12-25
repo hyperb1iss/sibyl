@@ -385,6 +385,7 @@ async def test_pack_does_not_reprove_an_admitted_item_that_returns_as_a_neighbou
         principal_id="reader-1",
         accessible_projects={"project-1"},
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
 
     assert [item.id for item in pack.items] == ["decision-1", "decision-2"]

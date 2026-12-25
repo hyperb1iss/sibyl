@@ -1408,6 +1408,7 @@ async def _empty_raw_memory_recall(**_kwargs: Any) -> list[Any]:
 async def compile_context(
     goal: str,
     *,
+    allowed_memory_scope_keys: set[str] | None,
     retrieval_query: str | None = None,
     intent: str | ContextIntent = ContextIntent.BUILD,
     layer: str | ContextLayer = ContextLayer.RECALL,
@@ -1427,7 +1428,6 @@ async def compile_context(
     related_fn: RelatedFn = _default_related_items,
     raw_memory_recall_fn: RawMemoryRecallFn = recall_raw_memory,
     active_work_fn: ActiveWorkFn | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
     record_exposure: bool = True,
     knn_type_overfetch: int = 0,
     naive_retrieval: bool = False,
@@ -1441,6 +1441,10 @@ async def compile_context(
 
     `include_documents=False` keeps both native and fallback retrieval on the
     graph, excluding raw content memory as well as imported documents.
+
+    `allowed_memory_scope_keys` is what the reader's key is held to, and None is a
+    reader without such limits. It has no default, because a call that forgot it
+    would build the pack as if the key had none.
     """
 
     goal = goal.strip()

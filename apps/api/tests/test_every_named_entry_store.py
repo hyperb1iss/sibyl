@@ -64,8 +64,8 @@ CALLERS = ("Grace", "Ada's key for the project")
 SOURCES = ("artifact_ids", "decision_ids", "entity_ids", "task_ids", "required_source_ids")
 # Requests that say and do the same about an entry that is there and open.
 SAYS_NOTHING = {
-    "finds its sources by search, not by these IDs": {
-        f"{operation} {' '.join(SOURCES)}"
+    "cites knowledge, and neither tasks nor epics": {
+        f"{operation} {' '.join(SOURCES)} ({kind})"
         for operation in (
             "MCP synthesis_draft",
             "MCP synthesis_plan",
@@ -73,6 +73,7 @@ SAYS_NOTHING = {
             "POST /synthesis/draft",
             "POST /synthesis/plan",
         )
+        for kind in ("epic", "task")
     },
     "doesn't look at the links yet": {
         "POST /memory/promote/preview related_to",
@@ -170,24 +171,25 @@ def patch(field: str, path: str, **body: Any) -> Rest:
     return field, "PATCH", path, {"json": body}
 
 
-def syntheses(row: str) -> tuple[list[Rest], list[Tool]]:
+def syntheses(kind: EntityType, row: str, word: str) -> tuple[list[Rest], list[Tool]]:
     """Every request for a synthesis about ``row``, over REST and as a tool.
 
-    They name it in each field that takes an ID. Their goal is one that no entry
-    has a word of, and always the same, so that all of them find the same rows.
+    It names the entry in each field that takes an ID. But it cites what a search
+    finds, so it has the word of the entry for a goal, in small letters: in an
+    answer, the word with a capital is from the entry.
     """
-    goal = "lighthouse"
-    fields = " ".join(SOURCES)
+    goal = word.lower()
+    field = f"{' '.join(SOURCES)} ({kind.value})"
     about = {
         "goal": goal,
         "max_sections": 1,
-        **{field: [row] for field in SOURCES[:-1]},
+        **{name: [row] for name in SOURCES[:-1]},
         "required_sections": [{"title": goal, "required_source_ids": [row]}],
     }
     return (
-        [post(fields, path, **about) for path in ("/synthesis/plan", "/synthesis/draft")],
+        [post(field, path, **about) for path in ("/synthesis/plan", "/synthesis/draft")],
         [
-            (fields, tool, about)
+            (field, tool, about)
             for tool in ("synthesis_plan", "synthesis_draft", "synthesis_verify")
         ],
     )
@@ -457,6 +459,7 @@ def told(answer: str, row: str) -> str:
     """An answer without what differs between any two of the same kind."""
     for pattern, stand_in in (
         (re.escape(row), "<entry>"),
+        ("zebrafinch|quokka", "<goal>"),
         (r'"(cursor|next_since)": ?"[^"]+"', "<cursor>"),
         (r"\d{4}-\d\d-\d\d[T ][\d:.]+(Z|[+-]\d\d:\d\d)?", "<time>"),
         (r"\b\d+\.\d+\b", "<score>"),
@@ -606,8 +609,8 @@ class Caller:
         action = [arguments["action"]] if tool == "manage" else []
         return " ".join(["MCP", tool, *action, field]), status, text, about
 
-    async def syntheses(self, row: str) -> list[Answer]:
-        over_rest, over_mcp = syntheses(row)
+    async def syntheses(self, row: str, word: str) -> list[Answer]:
+        over_rest, over_mcp = syntheses(self.kind, row, word)
         return [await self.answer(asked, row, {}) for asked in (*over_rest, *over_mcp)]
 
     async def answers(self, row: str | None = None) -> list[Answer]:
@@ -662,7 +665,8 @@ async def test_an_entry_that_cannot_be_opened_answers_like_none(
     before = await stored(read)
     # A synthesis finds what other requests save. So each is asked for before
     # them, when all of them search the same rows.
-    cited = {row: await caller.syntheses(row) for row in (none, opened, *closed.values())}
+    cited = {row: await caller.syntheses(row, "Zebrafinch") for row in (none, *closed.values())}
+    cited[opened] = await caller.syntheses(opened, "Quokka")
     usual = [
         (where, status, told(text, row))
         for where, status, text, row in cited[none] + await caller.answers(none)
@@ -721,7 +725,7 @@ async def test_every_field_that_names_an_entry_is_asked_about() -> None:
     asked: set[str] = set()
     actions: set[str] = set()
     for kind in (EntityType.TASK, EntityType.EPIC, EntityType.RULE):
-        over_rest, over_mcp = syntheses("{row}")
+        over_rest, over_mcp = syntheses(kind, "{row}", "{word}")
         for field, method, path, _ in requests(places, kind, "{row}", own) + over_rest:
             # A field inside of metadata, or one of several, or in what a capture keeps.
             names = {name.partition(".")[0].rstrip(",") for name in field.split()}

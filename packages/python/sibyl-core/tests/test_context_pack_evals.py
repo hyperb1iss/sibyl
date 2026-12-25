@@ -137,6 +137,7 @@ async def test_context_pack_fixture_passes_coding_handoff_requirements(
         domain="sibyl",
         project="project-sibyl",
         organization_id="org-acme",
+        allowed_memory_scope_keys=None,
     )
 
     result = evaluate_context_pack(
@@ -344,6 +345,7 @@ async def test_context_pack_fixture_passes_haven_privacy_requirements(
         domain="haven",
         project="project-haven",
         organization_id="org-home",
+        allowed_memory_scope_keys=None,
     )
 
     result = evaluate_context_pack(
@@ -455,6 +457,7 @@ async def test_context_pack_fixture_reports_forbidden_haven_memory_leak(
         domain="haven",
         project="project-haven",
         organization_id="org-home",
+        allowed_memory_scope_keys=None,
     )
 
     result = evaluate_context_pack(

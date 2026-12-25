@@ -1122,6 +1122,7 @@ async def test_a_failed_arm_raises_instead_of_serving_machine_results(
             search_fn=machine_search,
             record_exposure=False,
             include_related=False,
+            allowed_memory_scope_keys=None,
         )
 
     assert machine_calls == []
@@ -1153,6 +1154,7 @@ async def test_the_machine_still_falls_back_when_the_arm_is_not_selected(
         search_fn=machine_search,
         record_exposure=False,
         include_related=False,
+        allowed_memory_scope_keys=None,
     )
 
     assert len(machine_calls) == 1
@@ -1189,6 +1191,7 @@ async def test_the_arm_suppresses_active_work_enrichment(
         active_work_fn=active_work,
         record_exposure=False,
         include_related=False,
+        allowed_memory_scope_keys=None,
     )
     assert active_calls == []
 
@@ -1202,6 +1205,7 @@ async def test_the_arm_suppresses_active_work_enrichment(
         active_work_fn=active_work,
         record_exposure=False,
         include_related=False,
+        allowed_memory_scope_keys=None,
     )
     # The machine still enriches, so the suppression above is the arm's doing
     # rather than a request shape that never reached the lookup.

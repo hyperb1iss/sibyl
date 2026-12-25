@@ -327,6 +327,7 @@ async def main():
             accessible_projects={project_id},
             principal_id=principal_id,
             organization_id=group_id,
+            allowed_memory_scope_keys=None,
             include_related=True,
             raw_memory_recall_fn=empty_raw_recall,
         )
@@ -356,6 +357,7 @@ async def main():
             accessible_projects={project_id},
             principal_id=principal_id,
             organization_id=group_id,
+            allowed_memory_scope_keys=None,
             include_related=False,
             raw_memory_recall_fn=empty_raw_recall,
         )

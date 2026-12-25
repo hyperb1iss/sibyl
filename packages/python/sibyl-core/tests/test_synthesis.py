@@ -116,7 +116,9 @@ async def test_default_synthesis_context_pack_opts_out_of_exposure_stamping() ->
     context_module = import_module("sibyl_core.tools.context")
 
     with patch.object(context_module, "compile_context", compile_context):
-        await default_context_pack(goal="synthesis roadmap", organization_id="org-123")
+        await default_context_pack(
+            goal="synthesis roadmap", organization_id="org-123", allowed_memory_scope_keys=None
+        )
 
     compile_context.assert_awaited_once()
     assert compile_context.await_args.kwargs["record_exposure"] is False

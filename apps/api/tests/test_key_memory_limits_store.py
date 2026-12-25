@@ -1,0 +1,118 @@
+"""What a key that is held to some memory reads besides opening an entry.
+
+Ada has a key that is held to a project and its memory, and one without limits.
+An entry of the project that was made from her private capture opens for her and
+for the second key only. Runs on the embedded engine and, with
+SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from sibyl.mcp_tools import context as mcp_context
+from sibyl.mcp_tools.boundary import SibylMCPServer
+from sibyl.mcp_tools.registration import register_tools
+from sibyl_core.models.entities import EntityType
+from tests.test_every_named_entry_store import told
+from tests.test_every_read_agrees_store import add, read as read, source  # noqa: PLC0414
+from tests.test_routes_net import (
+    api_key,
+    client_for,
+    live_namespace as live_namespace,  # noqa: PLC0414
+    org as org,  # noqa: PLC0414
+    token_for,
+)
+from tests.test_routes_stored_values import app as app  # noqa: PLC0414
+from tests.test_routes_task_notes_store import world as world  # noqa: PLC0414
+
+# An answer has the goal in small letters, so this word is only from an entry.
+WORD = "Zebrafinch"
+GOAL = {"goal": WORD.lower(), "max_sections": 1}
+
+
+@pytest.fixture
+async def ada(read: SimpleNamespace) -> dict[str, str]:
+    """The tokens that Ada signs in with."""
+    scopes = ("api:read", "api:write", "mcp")
+    held = [("project", read.shared)]
+    _, limited = await api_key(read, read.ada, projects=[read.shared], scopes=scopes, spaces=held)
+    _, unlimited = await api_key(read, read.ada, projects=None, scopes=scopes)
+    return {
+        "her key for the project": limited,
+        "her key without limits": unlimited,
+        "herself": token_for(read, read.ada),
+    }
+
+
+async def from_a_private_capture(app: SimpleNamespace) -> str:
+    memory = await source(app, "Ada's private capture")
+    return await add(
+        app,
+        EntityType.RULE,
+        WORD,
+        description=WORD,
+        # A handbook has no goal of the caller's, and searches for these words.
+        content=f"{WORD} is durable working knowledge of this project.",
+        metadata={"project_id": app.shared, "raw_memory_id": memory},
+    )
+
+
+async def ask(app: SimpleNamespace, token: str, method: str, path: str, **request: Any) -> str:
+    async with client_for(app, app.ada, token=token) as client:
+        answer = await client.request(method, f"/api{path}", **request)
+    return f"{answer.status_code} {answer.text}"
+
+
+async def use(
+    monkeypatch: pytest.MonkeyPatch, token: str, tool: str, arguments: dict[str, Any]
+) -> str:
+    monkeypatch.setattr(mcp_context, "get_access_token", lambda: SimpleNamespace(token=token))
+    tools = SibylMCPServer("test")
+    register_tools(tools)
+    return str(await tools.call_tool(tool, arguments))
+
+
+async def syntheses(
+    app: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, token: str
+) -> dict[str, str]:
+    """What each request for a synthesis answers."""
+    of_the_project = {"params": {"project": app.shared}}
+    return {
+        "handbook": await ask(app, token, "GET", "/synthesis/handbook", **of_the_project),
+        **{
+            path: await ask(app, token, "POST", path, json=GOAL)
+            for path in ("/synthesis/plan", "/synthesis/draft")
+        },
+        **{
+            tool: await use(monkeypatch, token, tool, GOAL)
+            for tool in ("synthesis_plan", "synthesis_draft", "synthesis_verify")
+        },
+    }
+
+
+async def test_a_synthesis_cites_what_its_key_can_open(
+    read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, ada: dict[str, str]
+) -> None:
+    without = await syntheses(read, monkeypatch, ada["her key for the project"])
+    row = await from_a_private_capture(read)
+
+    for name, token in ada.items():
+        opened = await ask(read, token, "GET", f"/entities/{row}")
+        answers = await syntheses(read, monkeypatch, token)
+        if name == "her key for the project":
+            assert opened.startswith("404")
+            # Neither a count nor a gap says that there is one more entry.
+            differs = {
+                asked
+                for asked, answer in answers.items()
+                if told(answer, row) != told(without[asked], row)
+            }
+            named = {asked for asked, answer in answers.items() if WORD in answer or row in answer}
+            assert (differs, named) == (set(), set())
+        else:
+            assert opened.startswith("200"), name
+            assert {asked for asked, answer in answers.items() if WORD in answer} == set(answers)
