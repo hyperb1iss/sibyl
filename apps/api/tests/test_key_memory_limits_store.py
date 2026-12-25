@@ -12,9 +12,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from sibyl.api.routes import (
     ingestion as ingestion_routes,
+    logs as logs_routes,
     memory as memory_routes,
 )
 from sibyl.mcp_tools import context as mcp_context
@@ -218,3 +220,31 @@ async def test_a_collection_is_listed_to_a_key_for_its_project(
         "herself": everything,
         "her key for her own memory": set(),
     }
+
+
+async def test_the_log_is_read_with_a_key_that_has_no_limits(
+    read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, ada: dict[str, str]
+) -> None:
+    """Over MCP as over REST: the log is the whole server's."""
+    read.app.include_router(logs_routes.router, prefix="/api")
+    await read.auth.execute_query(
+        "UPDATE users SET is_admin = true WHERE uuid = $user;", user=read.ada
+    )
+    held = [("private", read.ada)]
+    _, private = await api_key(
+        read, read.ada, projects=None, scopes=("api:read", "mcp"), spaces=held
+    )
+    _, project = await api_key(read, read.ada, projects=[read.shared], scopes=("api:read", "mcp"))
+    keys = ada | {"her key for her own memory": private, "her key for a project": project}
+    reads = {}
+    for name, token in keys.items():
+        over_rest = await ask(read, token, "GET", "/logs")
+        try:
+            over_mcp = await use(monkeypatch, token, "logs", {})
+        except ToolError as refused:
+            over_mcp = str(refused)
+        reads[name] = (
+            over_rest.startswith("200"),
+            "needs a session or an unrestricted API key" not in over_mcp,
+        )
+    assert reads == {name: ((name in {"her key without limits", "herself"}),) * 2 for name in keys}

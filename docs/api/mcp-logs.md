@@ -58,7 +58,8 @@ who is not one gets `403`.
 
 ## Errors
 
-| [Reason](./index.md#errors-over-mcp)           | What to do                                    |
-| ---------------------------------------------- | --------------------------------------------- |
-| `Server administrator required for log access` | Use the credentials of a server administrator |
-| `Organization context required`                | Sign in to an organization first              |
+| [Reason](./index.md#errors-over-mcp)                                   | What to do                                                  |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `Server administrator required for log access`                         | Use the credentials of a server administrator               |
+| `Reading the server's log needs a session or an unrestricted API key.` | Use a key that is bound to no projects and no memory spaces |
+| `Organization context required`                                        | Sign in to an organization first                            |

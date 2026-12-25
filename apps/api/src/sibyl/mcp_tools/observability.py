@@ -16,6 +16,7 @@ def require_server_admin(ctx: mcp_context.McpContext) -> None:
     """
     if ctx.authority is None or ctx.authority.user.is_admin is not True:
         raise ToolRefusedError("Server administrator required for log access")
+    mcp_context.refuse_bound_key(ctx, "Reading the server's log")
 
 
 def register_observability_tools(mcp: MCPServer) -> None:
@@ -32,7 +33,8 @@ def register_observability_tools(mcp: MCPServer) -> None:
         Returns log entries from the server's in-memory ring buffer.
         Useful for debugging issues without needing direct server access.
 
-        Only the server's administrator can call it.
+        Only the server's administrator can call it, and not with an API key that
+        is bound to projects or memory spaces.
 
         Args:
             limit: Maximum entries to return (default 50, max 500)

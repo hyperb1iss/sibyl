@@ -179,12 +179,8 @@ async def _authorize_mcp_manage_action(
             surface="mcp_manage_correct_memory",
             accessible_teams=accessible_teams,
         )
-    if normalized_action in MCP_SOURCE_CHANGE_ACTIONS and (
-        ctx.api_key_project_ids is not None or ctx.api_key_memory_space_ids is not None
-    ):
-        raise ToolRefusedError(
-            "Changing documentation sources needs a session or an unrestricted API key."
-        )
+    if normalized_action in MCP_SOURCE_CHANGE_ACTIONS:
+        mcp_context.refuse_bound_key(ctx, "Changing documentation sources")
     if normalized_action in MCP_PROJECT_ID_POLICY_ACTIONS:
         memory_scope, scope_key = MemoryScope.PROJECT.value, entity_id
     elif normalized_action in MCP_ENTITY_PROJECT_POLICY_ACTIONS:
