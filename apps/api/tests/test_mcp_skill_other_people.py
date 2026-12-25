@@ -450,6 +450,54 @@ async def test_a_retry_that_names_other_readers_is_a_different_request(shop: Sho
 
 
 @pytest.mark.asyncio
+async def test_manage_takes_the_key_and_the_revision_beside_data_or_in_it(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        task = {"entity_type": "task", "title": "Wax the counter", "content": "It is dull."}
+        task_id = (await ada.call("add", **task, project=ada.project))["id"]
+        note = {"content": "Use the beeswax.", "author_type": "agent"}
+
+        async def noted(data: dict[str, Any] = note, **beside: Any) -> dict[str, Any]:
+            return await ada.call(
+                "manage", action="add_note", entity_id=task_id, data=data, **beside
+            )
+
+        # A retry can send it in the other place.
+        saved = await noted(idempotency_key="wax")
+        for again in (
+            await noted(idempotency_key="wax"),
+            await noted({**note, "idempotency_key": "wax"}),
+            await noted({**note, "idempotency_key": "wax"}, idempotency_key="wax"),
+        ):
+            assert again["data"]["mutation_receipt"]["replayed"] is True
+            assert again["data"]["note_id"] == saved["data"]["note_id"]
+        with pytest.raises(RefusedError, match="`idempotency_key` and the one in `data` differ"):
+            await noted({**note, "idempotency_key": "wax"}, idempotency_key="polish")
+        assert len(shop.as_ada("GET", f"/tasks/{task_id}/notes")["notes"]) == 1
+
+        async def revised(title: str, *, data: dict[str, Any], **beside: Any) -> dict[str, Any]:
+            return await ada.call(
+                "manage",
+                action="update_task",
+                entity_id=task_id,
+                data={"title": title, **data},
+                **beside,
+            )
+
+        read = shop.as_ada("GET", f"/entities/{task_id}")["revision"]
+        await revised("Wax the long counter", data={}, expected_revision=read)
+        for outdated in (
+            {"data": {}, "expected_revision": read},
+            {"data": {"expected_revision": read}},
+        ):
+            refused = await revised("Wax the shelf", **outdated)
+            assert refused["success"] is False
+            assert "revision" in refused["message"].lower(), refused
+        with pytest.raises(RefusedError, match="`expected_revision` and the one in `data` differ"):
+            await revised("Wax the shelf", data={"expected_revision": read}, expected_revision=99)
+        assert shop.as_ada("GET", f"/entities/{task_id}")["name"] == "Wax the long counter"
+
+
+@pytest.mark.asyncio
 async def test_a_teams_memory_is_for_its_members_and_those_who_run_the_organization(
     shop: Shop,
 ) -> None:

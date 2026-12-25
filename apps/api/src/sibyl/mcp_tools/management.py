@@ -592,6 +592,18 @@ async def _manage_memory_correction(
     return payload
 
 
+def _with_arguments_beside_it(data: dict[str, Any] | None, **beside: Any) -> dict[str, Any]:
+    """Put what came beside `data` into it, where callers can still send it themselves."""
+    merged = dict(data or {})
+    for name, value in beside.items():
+        if value is None:
+            continue
+        if merged.get(name) not in (None, value):
+            raise ToolRefusedError(f"`{name}` and the one in `data` differ. Send it once.")
+        merged[name] = value
+    return merged
+
+
 @mcp_idempotency.serialize_request("mcp/manage", action_scoped=True)
 async def _manage_mcp_action(
     *,
@@ -796,10 +808,18 @@ def register_management_tools(mcp: MCPServer) -> None:
         ] = None,
         data: Annotated[
             dict[str, Any] | None,
+            Field(description="What the action needs, by the names in the description."),
+        ] = None,
+        idempotency_key: Annotated[
+            str | None,
+            Field(description="Send the same one when you retry, and the change happens once."),
+        ] = None,
+        expected_revision: Annotated[
+            int | None,
             Field(
                 description=(
-                    "What the action needs, by the names in the description. For every change, "
-                    "`idempotency_key` goes in here as well: send the same one when you retry."
+                    "The revision that you read. If the task or memory has a newer one, the "
+                    "change is refused. Notes and epics ignore it."
                 )
             ),
         ] = None,
@@ -847,5 +867,7 @@ def register_management_tools(mcp: MCPServer) -> None:
         return await _manage_mcp_action(
             action=action,
             entity_id=entity_id,
-            data=data,
+            data=_with_arguments_beside_it(
+                data, idempotency_key=idempotency_key, expected_revision=expected_revision
+            ),
         )

@@ -34,10 +34,12 @@ interface ManageInput {
   action: string;
   entity_id?: string; // What to act on. Most actions need it
   data?: Record<string, any>; // Depends on the action
+
+  // Work in data too. Different values in both places are refused
+  idempotency_key?: string;
+  expected_revision?: number;
 }
 ```
-
-Two more things can go in `data`:
 
 - `idempotency_key`, up to 255 characters, for every action that changes something. Send the same
   key when you retry, and the change happens once. A refused call is not kept, so after
