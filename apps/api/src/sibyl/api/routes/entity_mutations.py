@@ -91,7 +91,8 @@ from sibyl_core.services.graph_visibility import graph_row_only_reader
 from sibyl_core.services.graph_write_authority import row_author, row_project
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
-from sibyl_core.tools.add import row_a_save_edits, stored_description
+from sibyl_core.tools.add import ChangeCheck, row_a_save_edits, stored_description
+from sibyl_core.tools.helpers import ScopeGuard
 
 log = structlog.get_logger()
 
@@ -231,6 +232,42 @@ async def _raise_unless_created(result: Any, entity: EntityCreate, request: Requ
     raise EntityCreationError(message)
 
 
+async def _scope_under_a_title(
+    entity: EntityCreate,
+    metadata: dict[str, Any],
+    scope_key: str | None,
+    *,
+    entity_manager: Any,
+    project: str | None,
+    principal_id: str | None,
+    can_read: ScopeGuard,
+    may_change: ChangeCheck,
+    from_default: bool,
+) -> tuple[dict[str, Any], str | None]:
+    """The metadata and scope key of a save, once the entry with its title is known.
+
+    A save that names no scope leaves the entry the readers it has. A default,
+    which nobody chose, doesn't open a private entry either. Over a shared entry
+    the default stands, and add() refuses it when it leaves out any reader.
+    """
+    names_scope = metadata.get("memory_scope") is not None
+    if names_scope and not from_default:
+        return metadata, scope_key
+    edited = await row_a_save_edits(
+        entity_manager,
+        title=entity.name,
+        entity_type=entity.entity_type.value,
+        category=entity.category,
+        project=project,
+        principal_id=principal_id,
+        can_read=can_read,
+        may_change=may_change,
+    )
+    if edited is None or (names_scope and graph_row_only_reader(edited) is None):
+        return metadata, scope_key
+    return serialization.keep_scope(metadata, edited, scope_key)
+
+
 async def _write_capture_backed_entity(
     content_session: Any,
     *,
@@ -330,6 +367,10 @@ async def create_entity(
     replay_interrupted: bool = Query(
         default=True, description="Allow re-execution when an earlier receipt is incomplete"
     ),
+    scope_from_default: bool = Query(
+        default=False,
+        description="The named scope is a default, so an existing private entity stays private",
+    ),
 ) -> EntityResponse:
     """Create a new entity.
 
@@ -392,6 +433,8 @@ async def create_entity(
         idempotency_payload["query"]["protect_ownership"] = True
     if replay_interrupted is False:
         idempotency_payload["query"]["replay_interrupted"] = False
+    if scope_from_default is True:
+        idempotency_payload["query"]["scope_from_default"] = True
 
     if ctx.user is not None:
         replayed = await replay_idempotent_response(
@@ -420,21 +463,17 @@ async def create_entity(
 
     authorized_principal_id = str(ctx.user.id) if ctx.user is not None else None
     may_change = partial(may_change_row, ctx)
-    if request_metadata.get("memory_scope") is None:
-        edited = await row_a_save_edits(
-            runtime.entity_manager,
-            title=entity.name,
-            entity_type=entity.entity_type.value,
-            category=entity.category,
-            project=verified_project_id,
-            principal_id=authorized_principal_id,
-            can_read=reader_scope.can_read,
-            may_change=may_change,
-        )
-        if edited is not None:
-            request_metadata, authorized_scope_key = serialization.keep_scope(
-                request_metadata, edited, authorized_scope_key
-            )
+    request_metadata, authorized_scope_key = await _scope_under_a_title(
+        entity,
+        request_metadata,
+        authorized_scope_key,
+        entity_manager=runtime.entity_manager,
+        project=verified_project_id,
+        principal_id=authorized_principal_id,
+        can_read=reader_scope.can_read,
+        may_change=may_change,
+        from_default=scope_from_default is True,
+    )
     merged_metadata: dict[str, Any] = {
         **serialization.scoped_graph_metadata(
             request_metadata,

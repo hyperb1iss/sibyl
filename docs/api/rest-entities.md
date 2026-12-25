@@ -192,12 +192,13 @@ send its keys one level up.
 
 The response is `201` with the entity, in the same form as when you get it. **It is still being
 stored**, so reading or searching for it can fail for a moment. `created_at` is `null` until then,
-and the ID is final. Two query parameters change this:
+and the ID is final. These query parameters change how it is saved:
 
-| Parameter           | Default | Description                                                                               |
-| ------------------- | ------- | ----------------------------------------------------------------------------------------- |
-| `sync`              | false   | `true` waits until the entity is stored. Creating a project always waits                  |
-| `protect_ownership` | false   | Refuse to change an entity that someone else owns. Needs `sync=true` and a signed-in user |
+| Parameter            | Default | Description                                                                               |
+| -------------------- | ------- | ----------------------------------------------------------------------------------------- |
+| `sync`               | false   | `true` waits until the entity is stored. Creating a project always waits                  |
+| `protect_ownership`  | false   | Refuse to change an entity that someone else owns. Needs `sync=true` and a signed-in user |
+| `scope_from_default` | false   | Nobody chose the `memory_scope`, so an entity that is private to you stays private        |
 
 An entity's ID comes from its type, name, and category, so creating the same one again updates your
 earlier entity. It keeps the readers it has when you name no `memory_scope`, and you can only widen

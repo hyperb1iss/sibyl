@@ -121,7 +121,7 @@ async def _scope_of_save(
     an entry.
     """
     from sibyl_core.services.graph import get_surreal_graph_runtime
-    from sibyl_core.tools.add import refuse_narrower_scope, row_a_save_edits, stored_scope
+    from sibyl_core.tools.add import row_a_save_edits, scope_of_save
     from sibyl_core.tools.helpers import memory_scope_guard
 
     grants = ctx.api_key_memory_scope_keys
@@ -142,14 +142,7 @@ async def _scope_of_save(
         ),
         may_change=partial(may_change_row, ctx),
     )
-    if row is None:
-        return default
-    if default.memory_scope is MemoryScope.PRIVATE:
-        refuse_narrower_scope(row, memory_scope="private", scope_key=None, project=project)
-    scope, scope_key = stored_scope(row)
-    if scope is None:  # The project is its audience, or the writer outside of one.
-        scope, scope_key = ("project", project) if project else ("private", None)
-    return DefaultWriteScope(MemoryScope(scope), scope_key, "stored_entry_keeps_scope")
+    return scope_of_save(row, default, project=project)
 
 
 def context_pack_scope_allowed(

@@ -342,8 +342,11 @@ _TRANSIENT_CONFLICTS = frozenset({"idempotency_in_progress", "entity_locked"})
 _UNSETTLED_CONFLICTS = _TRANSIENT_CONFLICTS | {"idempotency_reconciliation_required"}
 
 
-def _refused_for_good(exc: SibylClientError) -> bool:
-    """Whether the server settled a write by turning it down and changing nothing."""
+def refused_for_good(exc: SibylClientError) -> bool:
+    """Whether the server settled a write by turning it down and changing nothing.
+
+    The queue keeps no copy of such a write.
+    """
     category = _failure_category(exc)
     return category == "rejected" or (
         category == "conflict" and exc.error_code not in _UNSETTLED_CONFLICTS
@@ -924,7 +927,7 @@ class ClientTransportMixin:
                         raise exc
                     _resolve_pending_write(pending_write_id, None)
                     return {}
-                if pending_write_created and _refused_for_good(exc):
+                if pending_write_created and refused_for_good(exc):
                     # The caller is here to read why. Sending the same payload
                     # again draws the same refusal, so a queued copy could
                     # only park and ask for a decision nobody needs to make. A

@@ -138,10 +138,18 @@ passes, Sibyl marks the memory out of date with the reason `expired`. See
 
 - `principal_id` is the user who saved it.
 - `scope_resolution` says why this scope was used when you did not name one. Here, the project's
-  default scope is private.
+  default scope is private. `stored_entry_keeps_scope` is only for `sibyl remember`, see below.
 - `policy_reason` is the rule that allowed the write.
 
 To retry safely, send an [`Idempotency-Key`](./index.md#retries) header.
+
+`sibyl remember` saves its text here first, and then the [entity](./rest-entities.md#create-entity)
+that is made from it, with the scope that it got back. So for a request from the CLI, the server
+first checks that you can write to the `project_id` in `metadata`, and then looks at the entity that
+has this title. Without a `memory_scope`, the text gets the scope of that entity. You get `409`
+`constraint_violation` when the text would be private and others read that entity, when you name a
+scope that would take it from them, or when the title belongs to an entity that you can't change.
+Nothing is saved when either check refuses.
 
 ### Agent Diary Memory
 

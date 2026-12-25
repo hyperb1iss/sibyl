@@ -120,6 +120,7 @@ _SCOPE_RESOLUTION_NOTES = {
     "default_scope_project_private": "the project keeps new memories private",
     "default_scope_requires_contributor": "sharing here needs contributor access",
     "default_scope_api_key_denied": "this key is not granted project memory",
+    "stored_entry_keeps_scope": "the entry with this title keeps its readers",
 }
 
 

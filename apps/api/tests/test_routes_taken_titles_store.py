@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -26,6 +27,7 @@ from sibyl_core.memory_pipeline.capture import (
 )
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.content_client import normalize_records, surreal_content_client
+from tests.harness.cases import each_case, every
 from tests.test_routes_net import (
     api_key,
     client_for,
@@ -43,9 +45,9 @@ MINE = "Quasarwombat is what I say it is."
 THEIRS = "Quasarwombat drops packets."
 
 
-def body(entity_type: EntityType, **metadata: Any) -> dict[str, Any]:
+def body(world: SimpleNamespace, entity_type: EntityType, **metadata: Any) -> dict[str, Any]:
     return {
-        "name": TITLE,
+        "name": world.title,
         "content": MINE,
         "entity_type": entity_type.value,
         "metadata": metadata,
@@ -63,26 +65,26 @@ async def created(world: SimpleNamespace, path: str, sent: dict[str, Any]) -> di
 async def in_request(
     world: SimpleNamespace, entity_type: EntityType = EntityType.PATTERN, **metadata: Any
 ) -> str:
-    return (await created(world, "?sync=true", body(entity_type, **metadata)))["id"]
+    return (await created(world, "?sync=true", body(world, entity_type, **metadata)))["id"]
 
 
 async def in_a_job(
     world: SimpleNamespace, entity_type: EntityType = EntityType.PATTERN, **metadata: Any
 ) -> str:
-    return (await created(world, "", body(entity_type, **metadata)))["id"]
+    return (await created(world, "", body(world, entity_type, **metadata)))["id"]
 
 
 async def protected(
     world: SimpleNamespace, entity_type: EntityType = EntityType.PATTERN, **metadata: Any
 ) -> str:
-    sent = body(entity_type, **metadata)
+    sent = body(world, entity_type, **metadata)
     return (await created(world, "?sync=true&protect_ownership=true", sent))["id"]
 
 
 async def in_bulk(
     world: SimpleNamespace, entity_type: EntityType = EntityType.PATTERN, **metadata: Any
 ) -> str:
-    answer = await created(world, "/bulk", {"entities": [body(entity_type, **metadata)]})
+    answer = await created(world, "/bulk", {"entities": [body(world, entity_type, **metadata)]})
     return answer["entities"][0]["id"]
 
 
@@ -90,7 +92,7 @@ async def mcp_add(
     world: SimpleNamespace, entity_type: EntityType = EntityType.PATTERN, **metadata: Any
 ) -> str:
     answer = await _add_mcp_entity(
-        title=TITLE,
+        title=world.title,
         content=MINE,
         entity_type=entity_type.value,
         category=None,
@@ -115,7 +117,7 @@ async def mcp_remember(
     world: SimpleNamespace, entity_type: EntityType = EntityType.PATTERN, **metadata: Any
 ) -> str:
     answer = await _remember_mcp_memory(
-        title=TITLE,
+        title=world.title,
         content=MINE,
         kind=entity_type.value,
         domain=None,
@@ -132,10 +134,13 @@ async def mcp_remember(
 NO_READERS = ("private", "public")
 OVER_REST = (in_request, in_a_job, protected, in_bulk)
 OVER_MCP = (mcp_add, mcp_remember)  # which take a project for every entry
+EVERY_PATH = ("?sync=true", "", "?sync=true&protect_ownership=true", "/bulk")
 
 
 @pytest.fixture(autouse=True)
 def as_ada(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.title = TITLE
+    world.app.include_router(memory_routes.router, prefix="/api")
     token = SimpleNamespace(token=token_for(world, world.ada))
     monkeypatch.setattr(mcp_context, "get_access_token", lambda: token)
 
@@ -149,7 +154,7 @@ async def takes_the_id_of(
     place: dict[str, str] | None = None,
     **metadata: Any,
 ) -> str:
-    """Store a row where Ada's next entry with its title would go."""
+    """Store a row where Ada's next entry with this title would go."""
     row_id = await write(world, entity_type, **(place or {}))
     await world.graph.entity_manager.delete(row_id)
     return await store(
@@ -157,7 +162,7 @@ async def takes_the_id_of(
         Entity(
             id=row_id,
             entity_type=entity_type,
-            name=TITLE,
+            name=world.title,
             content=THEIRS,
             created_by=writer,
             metadata={**(place or {}), **metadata, "seen_by": "nobody"},
@@ -170,12 +175,9 @@ async def opened_by_ada(world: SimpleNamespace, row: str) -> int:
         return (await client.get(f"/api/entities/{row}")).status_code
 
 
-@pytest.mark.parametrize(
-    ("write", "in_project", "scope"),
-    [
-        *((write, False, scope) for write in OVER_REST for scope in (None, *NO_READERS)),
-        *((write, True, scope) for write in (*OVER_REST, *OVER_MCP) for scope in NO_READERS),
-    ],
+@each_case(
+    every(write=OVER_REST, in_project=[False], scope=[None, *NO_READERS]),
+    every(write=[*OVER_REST, *OVER_MCP], in_project=[True], scope=NO_READERS),
 )
 async def test_a_row_that_nobody_can_read_is_not_taken_over(
     world: SimpleNamespace, write: Write, in_project: bool, scope: str | None
@@ -192,7 +194,7 @@ async def test_a_row_that_nobody_can_read_is_not_taken_over(
     assert await as_stored(world, hidden) == before
 
 
-@pytest.mark.parametrize("write", [in_request, protected, in_bulk])
+@each_case(every(write=[in_request, protected, in_bulk]))
 async def test_whoever_saves_the_title_of_a_row_without_a_writer_gets_their_own(
     world: SimpleNamespace, write: Write
 ) -> None:
@@ -208,12 +210,9 @@ async def test_whoever_saves_the_title_of_a_row_without_a_writer_gets_their_own(
     assert await write(world, **place) == mine
 
 
-@pytest.mark.parametrize(
-    ("entity_type", "in_project", "scope"),
-    [
-        (EntityType.MILESTONE, False, {}),
-        (EntityType.EPIC, True, {"memory_scope": "private"}),
-    ],
+@each_case(
+    every(entity_type=[EntityType.MILESTONE], in_project=[False], scope=[{}]),
+    every(entity_type=[EntityType.EPIC], in_project=[True], scope=[{"memory_scope": "private"}]),
 )
 async def test_a_container_that_the_caller_cannot_see_does_not_take_its_name(
     world: SimpleNamespace, entity_type: EntityType, in_project: bool, scope: dict[str, str]
@@ -237,14 +236,14 @@ async def test_a_container_that_the_caller_can_see_keeps_its_name(world: SimpleN
 
     async with client_for(world, world.ada) as client:
         answer = await client.post(
-            "/api/entities?sync=true", json=body(EntityType.EPIC, project_id=world.shared)
+            "/api/entities?sync=true", json=body(world, EntityType.EPIC, project_id=world.shared)
         )
 
     assert (answer.status_code, "duplicate" in answer.text) == (409, True), answer.text
     assert "edit the entity that has it" in answer.text
 
 
-@pytest.mark.parametrize("has_writer", [True, False])
+@each_case(every(has_writer=[True, False]))
 async def test_a_project_that_the_caller_cannot_open_is_not_taken_over(
     world: SimpleNamespace, has_writer: bool
 ) -> None:
@@ -266,8 +265,7 @@ async def test_a_project_that_the_caller_cannot_open_is_not_taken_over(
     assert await as_stored(world, theirs) == before
 
 
-@pytest.mark.parametrize("visibility", ["private", "org"])
-@pytest.mark.parametrize("write", [in_request, protected, mcp_add])
+@each_case(every(write=[in_request, protected, mcp_add], visibility=["private", "org"]))
 async def test_who_was_removed_from_their_project_no_longer_describes_it(
     world: SimpleNamespace, write: Write, visibility: str
 ) -> None:
@@ -293,15 +291,9 @@ async def test_who_was_removed_from_their_project_no_longer_describes_it(
     assert await as_stored(world, project) == before
 
 
-@pytest.mark.parametrize(
-    ("path", "entity_type"),
-    [
-        ("?sync=true", EntityType.PATTERN),
-        ("", EntityType.PATTERN),
-        ("?sync=true&protect_ownership=true", EntityType.PATTERN),
-        ("/bulk", EntityType.PATTERN),
-        ("?sync=true", EntityType.PROJECT),
-    ],
+@each_case(
+    every(path=EVERY_PATH, entity_type=[EntityType.PATTERN]),
+    every(path=["?sync=true"], entity_type=[EntityType.PROJECT]),
 )
 async def test_a_key_bound_to_a_project_adds_outside_it_but_replaces_nothing(
     world: SimpleNamespace, path: str, entity_type: EntityType
@@ -310,7 +302,7 @@ async def test_a_key_bound_to_a_project_adds_outside_it_but_replaces_nothing(
     async with client_for(world, world.ada, token=key) as client:
 
         async def save(content: str, **metadata: Any) -> httpx.Response:
-            entry = {**body(entity_type, **metadata), "content": content}
+            entry = {**body(world, entity_type, **metadata), "content": content}
             sent = {"entities": [entry]} if path == "/bulk" else entry
             return await client.post(f"/api/entities{path}", json=sent)
 
@@ -329,7 +321,7 @@ async def test_a_key_bound_to_a_project_adds_outside_it_but_replaces_nothing(
             assert [answer.status_code for answer in inside] == [201, 201]
 
 
-@pytest.mark.parametrize("write", [in_request, protected])
+@each_case(every(write=[in_request, protected]))
 async def test_creating_a_project_again_finishes_the_one_that_broke_off(
     world: SimpleNamespace, write: Write
 ) -> None:
@@ -343,6 +335,34 @@ async def test_creating_a_project_again_finishes_the_one_that_broke_off(
     assert await opened_by_ada(world, project) == 200
 
 
+async def delegate_to(world: SimpleNamespace, *people: str) -> str:
+    key, space = str(uuid4()), str(uuid4())
+    await world.auth.execute_query(
+        "CREATE memory_spaces CONTENT $space;",
+        space={
+            "uuid": space,
+            "organization_id": world.id,
+            "memory_scope": "delegated",
+            "scope_key": key,
+            "state": "active",
+            "created_by_user_id": world.ada,
+        },
+    )
+    for person in people:
+        await world.auth.execute_query(
+            "CREATE memory_space_members CONTENT $member;",
+            member={
+                "uuid": str(uuid4()),
+                "organization_id": world.id,
+                "space_id": space,
+                "principal_type": "user",
+                "principal_id": person,
+                "created_by_user_id": world.ada,
+            },
+        )
+    return key
+
+
 async def stored_as(world: SimpleNamespace, audience: str) -> tuple[dict[str, str], dict[str, str]]:
     """Where an entry with this audience is, and the scope that it names."""
     place = {"project_id": world.shared}
@@ -352,8 +372,13 @@ async def stored_as(world: SimpleNamespace, audience: str) -> tuple[dict[str, st
             "memory_scope": "team",
             "scope_key": team,
         }
+    if audience == "delegated":
+        key = await delegate_to(world, world.ada, world.grace)
+        return place, {"memory_scope": "delegated", "scope_key": key}
     return place, {
         "project": {"memory_scope": "project", "scope_key": world.shared},
+        # As 1.7.0 left it when it was moved: readable by who can open both.
+        "between_projects": {"memory_scope": "project", "scope_key": world.other},
         "organization": {"memory_scope": "organization", "principal_id": world.ada},
         "unnamed": {},
         "private": {"memory_scope": "private", "principal_id": world.ada},
@@ -390,18 +415,26 @@ async def opened_by(world: SimpleNamespace, row: str) -> set[str]:
     return readers
 
 
-@pytest.mark.parametrize(
-    ("write", "audience"),
-    [
-        *((write, "team") for write in OVER_REST),
-        *(
-            (write, audience)
-            for write in (*OVER_REST, *OVER_MCP)
-            for audience in ("team_in_project", "project", "organization", "unnamed", "private")
-        ),
-    ],
+@each_case(
+    # An MCP save reads the project that it names, and so no entry like these.
+    every(
+        project_default=["private", "project"],
+        write=OVER_REST,
+        audience=["team", "between_projects"],
+    ),
+    every(
+        project_default=["private", "project"],
+        write=[*OVER_REST, *OVER_MCP],
+        audience=[
+            "team_in_project",
+            "project",
+            "delegated",
+            "organization",
+            "unnamed",
+            "private",
+        ],
+    ),
 )
-@pytest.mark.parametrize("project_default", ["private", "project"])
 async def test_saving_a_title_again_leaves_the_readers_of_its_entry(
     world: SimpleNamespace, write: Write, audience: str, project_default: str
 ) -> None:
@@ -434,15 +467,14 @@ async def test_saving_a_title_again_leaves_the_readers_of_its_entry(
         )
 
 
-@pytest.mark.parametrize("path", ["?sync=true", "", "?sync=true&protect_ownership=true", "/bulk"])
-@pytest.mark.parametrize("audience", ["team", "project", "private"])
+@each_case(every(path=EVERY_PATH, audience=["team", "project", "private"]))
 async def test_the_answer_names_the_readers_that_the_entry_has(
     world: SimpleNamespace, path: str, audience: str
 ) -> None:
     write = in_bulk if path == "/bulk" else in_request
     place, scope = await stored_as(world, audience)
     entry = await takes_the_id_of(world, write, writer=world.ada, place=place, **scope)
-    sent = body(EntityType.PATTERN, **place)
+    sent = body(world, EntityType.PATTERN, **place)
 
     answer = await created(world, path, {"entities": [sent]} if path == "/bulk" else sent)
 
@@ -451,8 +483,19 @@ async def test_the_answer_names_the_readers_that_the_entry_has(
     assert {name: saved["metadata"].get(name) for name in scope} == scope
 
 
-@pytest.mark.parametrize("write", OVER_REST)
-@pytest.mark.parametrize("audience", ["team", "project", "organization", "unnamed"])
+@each_case(
+    every(
+        write=OVER_REST,
+        audience=[
+            "team",
+            "project",
+            "between_projects",
+            "delegated",
+            "organization",
+            "unnamed",
+        ],
+    )
+)
 async def test_a_narrower_scope_is_refused_under_the_title_of_a_shared_entry(
     world: SimpleNamespace, write: Write, audience: str
 ) -> None:
@@ -461,24 +504,29 @@ async def test_a_narrower_scope_is_refused_under_the_title_of_a_shared_entry(
     entry = await takes_the_id_of(world, write, writer=world.ada, place=place, **scope)
     before = await as_stored(world, entry)
 
+    # Naming the scope of the others is refused as well, so it is no way on.
     change = {
         "team": f"`--scope team --scope-key {scope.get('scope_key')}`",
-        "organization": None,
-    }.get(audience, "`--scope project`")
+        "project": "`--scope project`",
+        "unnamed": "`--scope project`",
+    }.get(audience)
+    shared_with = {
+        "unnamed": "project",
+        "between_projects": "project",
+        "delegated": "memory space",
+    }.get(audience, audience)
 
     with pytest.raises(AssertionError) as refused:
         await write(world, **place, memory_scope="private")
 
-    assert f"entry shared with the {'project' if audience == 'unnamed' else audience}. " in str(
-        refused.value
-    )
+    assert f"entry shared with the {shared_with}. " in str(refused.value)
     assert "Use another title for a new entry" in str(refused.value)
     assert ("--scope" in str(refused.value)) == (change is not None)
     assert change is None or f"or {change} to change that one" in str(refused.value)
     assert await as_stored(world, entry) == before
 
 
-@pytest.mark.parametrize("write", OVER_REST)
+@each_case(every(write=OVER_REST))
 async def test_another_team_is_not_a_wider_scope(world: SimpleNamespace, write: Write) -> None:
     place, scope = await stored_as(world, "team")
     entry = await takes_the_id_of(world, write, writer=world.ada, place=place, **scope)
@@ -491,10 +539,9 @@ async def test_another_team_is_not_a_wider_scope(world: SimpleNamespace, write: 
     assert await as_stored(world, entry) == before
 
 
-@pytest.mark.parametrize("write", OVER_REST)
-@pytest.mark.parametrize(
-    ("audience", "asked"),
-    [("private", "project"), ("project", "project"), ("unnamed", "project"), ("team", "team")],
+@each_case(
+    every(write=OVER_REST, audience=["private", "project", "unnamed"], asked=["project"]),
+    every(write=OVER_REST, audience=["team"], asked=["team"]),
 )
 async def test_an_entry_is_saved_again_with_the_same_readers_or_more(
     world: SimpleNamespace, write: Write, audience: str, asked: str
@@ -509,8 +556,7 @@ async def test_an_entry_is_saved_again_with_the_same_readers_or_more(
     assert await opened_by(world, entry) > {"ada"}
 
 
-@pytest.mark.parametrize("write", OVER_REST)
-@pytest.mark.parametrize("named", [True, False])
+@each_case(every(write=OVER_REST, named=[True, False]))
 async def test_a_team_entry_without_a_writer_is_nobodys_to_take(
     world: SimpleNamespace, write: Write, named: bool
 ) -> None:
@@ -540,7 +586,7 @@ async def remember(world: SimpleNamespace, content: str, scope: str) -> MemoryCa
             return await send(
                 "/memory/raw",
                 {
-                    "title": TITLE,
+                    "title": world.title,
                     "raw_content": content,
                     "memory_scope": scope,
                     "scope_key": request.scope_key,
@@ -550,14 +596,14 @@ async def remember(world: SimpleNamespace, content: str, scope: str) -> MemoryCa
             )
 
         async def entry(_: MemoryCaptureRequest, metadata: Mapping[str, Any]) -> dict[str, Any]:
-            sent = body(EntityType.PATTERN, **metadata)
+            sent = body(world, EntityType.PATTERN, **metadata)
             return await send("/entities?sync=true", {**sent, "content": content})
 
         return await MemoryCaptureService(
             remember_raw_memory=raw, create_graph_entity=entry
         ).capture(
             MemoryCaptureRequest(
-                title=TITLE,
+                title=world.title,
                 content=content,
                 entity_type="pattern",
                 memory_scope=scope,
@@ -576,12 +622,11 @@ async def correct(world: SimpleNamespace, memory: MemoryCaptureResult, action: s
     assert answer.status_code == 200, answer.text
 
 
-@pytest.mark.parametrize("action", ["delete", "mark_wrong"])
+@each_case(every(action=["delete", "mark_wrong", "mark_stale", "hide", "mark_sensitive", "redact"]))
 async def test_what_was_shared_too_widely_is_taken_back_and_saved_again_for_one_person(
     world: SimpleNamespace, action: str
 ) -> None:
     """The way that the sharing guide gives, over the routes that the CLI uses."""
-    world.app.include_router(memory_routes.router, prefix="/api")
     shared = await remember(world, THEIRS, "project")
     entry = shared.payload["id"]
     assert await opened_by(world, entry) == {"ada", "grace"}
@@ -596,7 +641,7 @@ async def test_what_was_shared_too_widely_is_taken_back_and_saved_again_for_one_
     assert await as_stored(world, entry) == withdrawn
     async with client_for(world, world.grace) as client:
         listed = await client.get(f"/api/entities?project_ids={world.shared}&page_size=200")
-    assert (listed.status_code, TITLE in listed.text) == (200, False), listed.text
+    assert (listed.status_code, world.title in listed.text) == (200, False), listed.text
 
     # The next save edits the new entry, and one that takes this back starts another.
     again = await remember(world, "Quasarwombat, once more.", "private")
@@ -607,7 +652,7 @@ async def test_what_was_shared_too_widely_is_taken_back_and_saved_again_for_one_
     assert (await remember(world, MINE, "private")).payload["id"] == third
 
 
-@pytest.mark.parametrize("write", [*OVER_REST, *OVER_MCP])
+@each_case(every(write=[*OVER_REST, *OVER_MCP]))
 async def test_a_save_that_names_no_scope_is_new_beside_a_withdrawn_entry(
     world: SimpleNamespace, write: Write
 ) -> None:
@@ -631,7 +676,6 @@ async def test_a_save_that_names_no_scope_is_new_beside_a_withdrawn_entry(
 
 
 async def test_a_withdrawn_entry_comes_back_as_it_was(world: SimpleNamespace) -> None:
-    world.app.include_router(memory_routes.router, prefix="/api")
     shared = await remember(world, THEIRS, "project")
     await correct(world, shared, "delete")
     mine = (await remember(world, MINE, "private")).payload["id"]
@@ -644,21 +688,21 @@ async def test_a_withdrawn_entry_comes_back_as_it_was(world: SimpleNamespace) ->
     assert ((await as_stored(world, mine))[1], await opened_by(world, mine)) == (MINE, {"ada"})
 
 
-@pytest.mark.parametrize("changed", [{}, {"name": "Quasarwombat, for me"}])
+@each_case(every(changed=[{}, {"name": "Quasarwombat, for me"}]))
 async def test_a_refused_save_gives_its_idempotency_key_back(
     world: SimpleNamespace, changed: dict[str, str]
 ) -> None:
     """`sibyl migrate to-team` sends a refused entry again under its key in the next run."""
     place, scope = await stored_as(world, "project")
     entry = await takes_the_id_of(world, protected, writer=world.ada, place=place, **scope)
-    sent = body(EntityType.PATTERN, **place, memory_scope="private")
+    sent = body(world, EntityType.PATTERN, **place, memory_scope="private")
 
     async def send(**changes: str) -> httpx.Response:
         async with client_for(world, world.ada) as client:
             return await client.post(
                 "/api/entities?sync=true&protect_ownership=true&replay_interrupted=false",
                 json={**sent, **changes},
-                headers={"Idempotency-Key": "migrate-graph-quasarwombat"},
+                headers={"Idempotency-Key": f"migrate-graph-{world.title}"},
             )
 
     for refused in (await send(), await send()):
