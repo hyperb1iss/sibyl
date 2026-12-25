@@ -34,7 +34,7 @@ from sibyl.api.routes import (
     entity_policy as policy,
     entity_serialization as serialization,
 )
-from sibyl.api.routes.task_notices import assignment_warnings, row_in_flight
+from sibyl.api.routes.task_notices import assignment_warnings
 from sibyl.api.routes.tasks import address_task_note, verify_named_tasks
 from sibyl.api.schemas import (
     EntityCreate,
@@ -515,11 +515,7 @@ async def create_entity(
         ),
     )
 
-    warnings = await assignment_warnings(
-        group_id,
-        row_in_flight(entity.entity_type, merged_metadata, authorized_principal_id),
-        assignees,
-    )
+    warnings = await assignment_warnings(group_id, str(result.id), assignees)
     jobs = getattr(result, "background_jobs", None)
     result_background_jobs = jobs if isinstance(jobs, dict) else {}
 

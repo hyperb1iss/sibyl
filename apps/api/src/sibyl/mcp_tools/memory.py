@@ -22,7 +22,7 @@ from sibyl.api.idempotency import (
     idempotency_request_hash,
     reserve_idempotency_record,
 )
-from sibyl.api.routes.task_notices import assignment_warnings, row_in_flight
+from sibyl.api.routes.task_notices import assignment_warnings
 from sibyl.mcp_tools import serialization
 from sibyl.mcp_tools.completion import uninterruptible
 from sibyl.mcp_tools.contracts import (
@@ -672,10 +672,7 @@ async def _add_mcp_entity(
             description=payload.get("description") or content,
         )
     if payload.get("success"):
-        row = row_in_flight(
-            normalized_entity_type, {**full_metadata, "project_id": project}, ctx.user_id
-        )
-        if warnings := await assignment_warnings(ctx.org_id, row, assignees):
+        if warnings := await assignment_warnings(ctx.org_id, str(payload["id"]), assignees):
             payload["warnings"] = warnings
     payload["policy_reason"] = write_decision.reason
     if authorized_scope is not None:

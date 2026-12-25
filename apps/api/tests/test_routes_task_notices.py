@@ -16,7 +16,6 @@ import pytest
 
 from sibyl.api.pubsub import get_pubsub
 from sibyl.api.routes import memory as memory_routes
-from sibyl.api.routes.task_notices import assignment_warnings, row_in_flight
 from sibyl.jobs.net import distill_idle_net_threads
 from sibyl.mcp_tools import context as mcp_context, management, memory as mcp_memory
 from sibyl.persistence.surreal.auth_runtime.api_keys import create_api_key_for_user
@@ -365,6 +364,10 @@ async def test_a_notice_about_a_task_made_from_a_memory_opens_with_its_page(
         assert readers(await feeds(net, thread=f"task:{made}")) == pages
         assert assigned.status_code == (200 if "ada" in pages else 404)
         assert "ada" not in pages or assigned.json()["message"] is not None
+        if "ada" in pages:
+            given = {"assignees": ["@ada", "@grace"]}
+            edited = await call(net, "PATCH", f"/entities/{made}", metadata=given)
+            assert (edited["warnings"] is None) == ("grace" in pages)
         opened.append("ada" in pages)
     # The last one was made from a memory that is gone.
     assert opened == [True, True, False]
@@ -389,8 +392,6 @@ async def test_a_task_that_names_no_reader_is_only_its_writers(net: SimpleNamesp
     another = await task(net, project_id=None)
     edited = await call(net, "PATCH", f"/entities/{another}", metadata={"assignees": names})
     assert edited["warnings"] == warned
-    in_flight = row_in_flight("task", {"organization_id": net.id}, net.ada)
-    assert await assignment_warnings(net.id, in_flight, names) == warned
 
 
 async def test_a_reader_who_loses_the_task_loses_what_was_posted_about_it(
