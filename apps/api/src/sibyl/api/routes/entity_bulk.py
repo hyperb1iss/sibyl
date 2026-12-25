@@ -53,7 +53,17 @@ from sibyl_core.projection import (
     reproject_entity_passages,
 )
 from sibyl_core.services.graph_write_authority import ReadRow
-from sibyl_core.tools.add import ChangeCheck, refuse_narrower_scope, resolve_write_target
+from sibyl_core.tools.add import (
+    ChangeCheck,
+    ReplacedCheck,
+    WriteTarget,
+    _build_relationship,
+    categories_of_save,
+    refuse_narrower_scope,
+    replaced_for,
+    resolve_write_target,
+    stand_in_links,
+)
 from sibyl_core.tools.helpers import ScopeGuard
 
 log = structlog.get_logger()
@@ -92,7 +102,7 @@ def _refusal(
             message=str(exc),
             remediation=(
                 "Give them different titles, or send only the one to keep. An entry is known "
-                "by its type, project, category and the first 100 characters of its title."
+                "by its type, project, category and title."
             ),
             details={"field": "name"},
         ),
@@ -254,26 +264,37 @@ async def _own_ids(
     built: list[Entity],
     principal_id: str | None,
     can_read: ScopeGuard,
+    replaced: ReplacedCheck,
     may_change: ChangeCheck,
+    targets: list[WriteTarget],
 ) -> list[str]:
     """The ID that each entry goes under, by the rules that a single save follows.
 
     So a batch can't replace another member's memory, move a row out of another
-    project, or change who reads one, by reusing its title.
+    project, or change who reads one, by reusing its title. The last call before
+    the commit decides, and ``targets`` holds what it said.
     """
-    ids: list[str] = []
+    placed: dict[str, Entity] = {}
+    targets.clear()
+
+    async def read_with_the_batch(entity_id: str) -> Entity | None:
+        stored = await read(entity_id)
+        return placed.get(entity_id, stored)
+
     for requested, entity in zip(batch.entities, built, strict=True):
         kind = entity.entity_type.value
         project = str(entity.metadata.get("project_id") or "") or None
         try:
             target = await resolve_write_target(
-                read,
+                read_with_the_batch,
                 entity_type=kind,
                 base_parts=serialization.bulk_identity_parts(requested, entity.metadata),
                 title=entity.name,
+                categories=categories_of_save(requested.category, requested.metadata),
                 principal_id=principal_id,
                 project=project,
                 can_read=can_read,
+                replaced=replaced,
                 may_change=may_change,
             )
             if "memory_scope" not in entity.unnamed:
@@ -286,8 +307,9 @@ async def _own_ids(
         except EntityExistsError as exc:
             shared = str(exc) if isinstance(exc, SharedEntryError) else None
             raise title_taken(kind, shared=shared) from exc
-        ids.append(target.id)
-    return ids
+        placed[target.id] = entity
+        targets.append(target)
+    return [target.id for target in targets]
 
 
 @router.post(
@@ -338,6 +360,7 @@ async def create_entities_bulk(
         for requested, scope_key in zip(batch.entities, scope_keys, strict=True)
     ]
 
+    targets: list[WriteTarget] = []
     try:
         stored = await runtime.entity_manager.create_direct_bulk_authorized(
             built,
@@ -347,7 +370,9 @@ async def create_entities_bulk(
                 built=built,
                 principal_id=principal_id,
                 can_read=reader_scope.can_read,
+                replaced=replaced_for(runtime, group_id, reader_scope),
                 may_change=partial(may_change_row, ctx),
+                targets=targets,
             ),
         )
     except (
@@ -360,7 +385,10 @@ async def create_entities_bulk(
     created_ids = [entity.id for entity in stored]
 
     relationships: list[Relationship] = []
-    for created_id, entity in zip(created_ids, batch.entities, strict=True):
+    for created_id, entity, target in zip(created_ids, batch.entities, targets, strict=True):
+        relationships.extend(
+            map(_build_relationship, stand_in_links(created_id, target.stands_in_for))
+        )
         relationships.extend(
             policy.declared_bulk_relationships(created_id, entity.related_to, now=now)
         )

@@ -2015,7 +2015,7 @@ async def test_remember_refuses_hidden_target_before_reservation_or_write(
         scopes=["mcp"],
         org_role="member",
     )
-    entity_manager = SimpleNamespace(get=AsyncMock(return_value=target))
+    entity_manager = SimpleNamespace(get=AsyncMock(side_effect={"decision_hidden": target}.get))
     runtime = SimpleNamespace(entity_manager=entity_manager)
     reserve = AsyncMock()
     remember_raw = AsyncMock()

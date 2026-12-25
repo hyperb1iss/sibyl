@@ -427,11 +427,12 @@ async def test_a_batch_that_holds_one_entry_twice_is_refused(
         entry("Lanes drain here.", metadata={}),
         entry("Lanes drain by kind.", category="operations"),
         entry("Lanes drain daily.", name=f"{start}, part one"),
+        entry("Lanes drain weekly.", name=f"{start}, part two"),
     ]
     async with client_for(world, world.ada) as client:
         for again, first in (
             (entry("Lanes drain last."), 0),
-            (entry("Lanes drain weekly.", name=f"{start}, part two"), 3),
+            (entry("Lanes drain monthly.", name=f"{start}, part two"), 4),
         ):
             refused = await client.post(
                 "/api/entities/bulk", json={"entities": [*apart, entry("Other", name="Z"), again]}
@@ -439,7 +440,7 @@ async def test_a_batch_that_holds_one_entry_twice_is_refused(
             assert refused.status_code == 422, refused.text
             answer = refused.json()["detail"]
             assert answer["error"] == "same_entry_twice"
-            assert f"entities[{first}] and entities[5]" in answer["message"]
+            assert f"entities[{first}] and entities[6]" in answer["message"]
             assert await decisions(world) == {}
 
         stored = await client.post("/api/entities/bulk", json={"entities": apart})

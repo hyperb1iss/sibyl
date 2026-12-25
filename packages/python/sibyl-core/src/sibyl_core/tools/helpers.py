@@ -86,11 +86,6 @@ def row_reader(
     )
 
 
-def memory_scope_guard(**reader: Any) -> ScopeGuard:
-    """Whether a row's audience has this reader in it, for a check on a write."""
-    return row_reader(**reader).can_read
-
-
 def _get_field(entity: Any, field: str, default: Any = None) -> Any:
     """Get field from entity object or its metadata, with fallback default."""
     value = getattr(entity, field, None)

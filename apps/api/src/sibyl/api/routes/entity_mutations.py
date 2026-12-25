@@ -90,7 +90,8 @@ from sibyl_core.projection import (
 )
 from sibyl_core.services.bookkeeping import UNREQUESTED_ENTITY_FIELDS, requested_metadata
 from sibyl_core.services.graph_entity_store import entity_as_updated
-from sibyl_core.services.graph_visibility import graph_row_only_reader
+from sibyl_core.services.graph_runtime import GraphRuntime
+from sibyl_core.services.graph_visibility import GraphRowReader, graph_row_only_reader
 from sibyl_core.services.graph_write_authority import (
     description_is_filled_in,
     row_author,
@@ -100,7 +101,6 @@ from sibyl_core.services.graph_write_authority import (
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
 from sibyl_core.tools.add import ChangeCheck, row_a_save_edits
-from sibyl_core.tools.helpers import ScopeGuard
 
 log = structlog.get_logger()
 
@@ -197,10 +197,11 @@ async def _scope_under_a_title(
     metadata: dict[str, Any],
     scope_key: str | None,
     *,
-    entity_manager: Any,
+    runtime: GraphRuntime,
+    organization_id: str,
     project: str | None,
     principal_id: str | None,
-    can_read: ScopeGuard,
+    reader: GraphRowReader,
     may_change: ChangeCheck,
     from_default: bool,
 ) -> tuple[dict[str, Any], str | None]:
@@ -214,13 +215,15 @@ async def _scope_under_a_title(
     if names_scope and not from_default:
         return metadata, scope_key
     edited = await row_a_save_edits(
-        entity_manager,
+        runtime,
+        organization_id=organization_id,
         title=entity.name,
         entity_type=entity.entity_type.value,
         category=entity.category,
+        metadata=metadata,
         project=project,
         principal_id=principal_id,
-        can_read=can_read,
+        reader=reader,
         may_change=may_change,
     )
     if edited is None or (names_scope and graph_row_only_reader(edited) is None):
@@ -442,10 +445,11 @@ async def create_entity(
         entity,
         request_metadata,
         authorized_scope_key,
-        entity_manager=runtime.entity_manager,
+        runtime=runtime,
+        organization_id=group_id,
         project=verified_project_id,
         principal_id=authorized_principal_id,
-        can_read=reader_scope.can_read,
+        reader=reader_scope,
         may_change=may_change,
         from_default=scope_from_default is True,
     )

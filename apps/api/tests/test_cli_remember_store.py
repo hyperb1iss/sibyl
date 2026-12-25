@@ -22,8 +22,9 @@ from sibyl_cli.main import app as cli
 from typer.testing import CliRunner
 
 from sibyl.api.routes import memory as memory_routes
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.entities import Entity, EntityType, RelationshipType
 from tests.harness.cases import each_case, every
+from tests.test_every_read_agrees_store import link
 from tests.test_routes_net import (
     client_for,
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -31,7 +32,14 @@ from tests.test_routes_net import (
     token_for,
 )
 from tests.test_routes_private_rows_store import as_stored
-from tests.test_routes_taken_titles_store import MINE, THEIRS, TITLE, opened_by, stored_as
+from tests.test_routes_taken_titles_store import (
+    MINE,
+    THEIRS,
+    TITLE,
+    opened_by,
+    replaced_by,
+    stored_as,
+)
 from tests.test_routes_task_notes_store import store, stored_ids, world as world  # noqa: PLC0414
 
 SERVER = "http://sibyl.test/api"
@@ -429,3 +437,34 @@ async def test_a_copied_memory_goes_where_the_migration_sends_it(world: SimpleNa
 
     assert [answer.status_code for answer in answers] == [409, 200], answers[1].text
     assert answers[1].json()["memory_scope"] == "project"
+
+
+async def test_a_replaced_title_that_is_remembered_again_stands_in_for_the_old_entry(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = ("--project", world.shared, "--scope", "project")
+
+    async def saved(content: str) -> str:
+        before = await stored_ids(world)
+        said = await remember(world, monkeypatch, content, *here)
+        assert said.exit_code == 0, said.output
+        return next(iter(await stored_ids(world) - before), "")
+
+    old = await saved(THEIRS)
+    freeze = Entity(
+        id="decision_freeze",
+        entity_type=EntityType.DECISION,
+        name="Freeze",
+        created_by=world.ada,
+        metadata={"project_id": world.shared},
+    )
+    await world.graph.entity_manager.create_direct(freeze)
+    await link(world, freeze.id, old, RelationshipType.SUPERSEDES)
+
+    new = await saved(MINE)
+
+    assert await replaced_by(world, old) == sorted([freeze.id, new])
+    await world.graph.entity_manager.delete(freeze.id)
+    assert await saved("The third text.") == ""
+    texts = [(await as_stored(world, row))[1] for row in (old, new)]
+    assert texts == [THEIRS, "The third text."]

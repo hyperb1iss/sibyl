@@ -1,7 +1,7 @@
 """Add tool for creating new knowledge in the Sibyl graph."""
 
 import inspect
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -64,11 +64,17 @@ from sibyl_core.models.tasks import (
 )
 from sibyl_core.projection import project_memory_entity, reproject_entity_passages
 from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_with_capture
+from sibyl_core.retrieval._search_lifecycle import _superseded_candidate_uuids
 from sibyl_core.runtime_ports import get_queue_port
 from sibyl_core.services.bookkeeping import requested_metadata
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.graph_read_availability import named_entries
-from sibyl_core.services.graph_visibility import ReaderScope, graph_row_only_reader
+from sibyl_core.services.graph_runtime import GraphRuntime
+from sibyl_core.services.graph_visibility import (
+    GraphRowReader,
+    ReaderScope,
+    graph_row_only_reader,
+)
 from sibyl_core.services.graph_write_authority import ReadRow, stored_description
 from sibyl_core.services.graph_write_authority import (
     creates_project as _creates_project,
@@ -87,7 +93,7 @@ from sibyl_core.tools.helpers import (
     _generate_id,
     auto_tag_task,
     get_project_tags,
-    memory_scope_guard,
+    row_reader,
     unnamed_fields,
 )
 from sibyl_core.tools.responses import AddFailure, AddResponse, ConflictWarning
@@ -309,6 +315,25 @@ async def _create_entity_record(
     return stored
 
 
+def stand_in_links(entity_id: str, replaced: Iterable[str]) -> list[dict[str, Any]]:
+    """What a save writes beside an entry that took its title over from replaced ones.
+
+    What replaced them can run out, be deleted, or be open to its writer alone.
+    The old text would then come back beside the new one of the same title.
+    A link that the writer declares as well has the same id.
+    """
+    return [
+        {
+            "id": f"rel_{entity_id}_supersedes_{old}",
+            "source_id": entity_id,
+            "target_id": old,
+            "type": RelationshipType.SUPERSEDES.value,
+            "metadata": {"created_at": datetime.now(UTC).isoformat()},
+        }
+        for old in replaced
+    ]
+
+
 async def _create_relationships_bulk(
     relationship_manager: Any,
     relationships_to_create: list[dict[str, Any]],
@@ -397,6 +422,18 @@ def _projection_receipt(
             "entity_ids": [entity_id],
         }
     return receipt
+
+
+class WriteTarget(NamedTuple):
+    """Where a save lands: the id, and the stored row that it edits there, if any.
+
+    ``stands_in_for`` are the entries whose title the save takes over because
+    newer ones replaced them. It stores `stand_in_links` to those.
+    """
+
+    id: str
+    row: Entity | None = None
+    stands_in_for: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -552,25 +589,33 @@ async def _backfill_embeddings(
     )
 
 
-async def _store(write: _Write, *, own_id: Callable[[ReadRow], Awaitable[str]]) -> _Write:
-    """Store the row and the links it declares, and answer with the write as it was stored."""
+async def _store(write: _Write, *, place: Callable[[ReadRow], Awaitable[WriteTarget]]) -> _Write:
+    """Store the row and its links, and answer with the write as it was stored."""
+    target = WriteTarget(write.entity.id)
+
+    async def own_id(read: ReadRow) -> str:
+        nonlocal target
+        target = await place(read)
+        return target.id
+
     stored = await _create_entity_record(
         write.entity_manager,
         write.entity,
         own_id=own_id,
         organization_id=write.organization_id,
     )
+    declared = [
+        {
+            **relationship,
+            "id": relationship["id"].replace(write.entity.id, stored.id, 1),
+            "source_id": stored.id,
+        }
+        for relationship in write.relationships
+    ]
     write = replace(
         write,
         entity=stored,
-        relationships=[
-            {
-                **relationship,
-                "id": relationship["id"].replace(write.entity.id, stored.id, 1),
-                "source_id": stored.id,
-            }
-            for relationship in write.relationships
-        ],
+        relationships=[*stand_in_links(stored.id, target.stands_in_for), *declared],
     )
     await _create_relationships_bulk(
         write.relationship_manager,
@@ -637,6 +682,32 @@ _NAMED_CONTAINER_TYPES = frozenset({"project", "epic", "milestone"})
 # those. It raises EntityExistsError where the title is taken for good.
 type ChangeCheck = Callable[[Entity], Awaitable[bool]]
 
+# Whether a newer entry stands in for the one with this id, for this writer.
+type ReplacedCheck = Callable[[str], Awaitable[bool]]
+
+
+def replaced_for(
+    runtime: GraphRuntime, organization_id: str, reader: GraphRowReader
+) -> ReplacedCheck:
+    """The check that search makes before it leaves an entry out for this reader."""
+
+    async def replaced(entity_id: str) -> bool:
+        links = await runtime.relationship_manager.get_for_entity(
+            entity_id, relationship_types=[RelationshipType.SUPERSEDES], direction="incoming"
+        )
+        if not links:
+            return False
+        # Two entries can replace each other, and the newest link settles it.
+        superseded, _ = await _superseded_candidate_uuids(
+            runtime.client,
+            group_id=organization_id,
+            uuids=[entity_id, *dict.fromkeys(link.source_id for link in links)],
+            reader=reader,
+        )
+        return entity_id in superseded
+
+    return replaced
+
 
 async def _existing_row(entity_manager: Any, entity_id: str) -> Entity | None:
     try:
@@ -645,11 +716,18 @@ async def _existing_row(entity_manager: Any, entity_id: str) -> Entity | None:
         return None
 
 
-class WriteTarget(NamedTuple):
-    """Where a save lands: the id, and the stored row that it edits there, if any."""
+async def _may_replace_own(
+    row: Entity, *, can_read: ScopeGuard, may_change: ChangeCheck | None
+) -> bool:
+    """Whether the author of an entry may replace it, as they could with a link of their own.
 
-    id: str
-    row: Entity | None = None
+    What the whole organization reads outside of a project is for its owner
+    and admins to replace, whoever wrote it. No save can name those readers.
+    """
+    scope, _ = stored_scope(row)
+    if scope in {"organization", "public"} and not _row_project(row):
+        return False
+    return can_read(row) and (may_change is None or await may_change(row))
 
 
 async def resolve_write_target(
@@ -658,9 +736,11 @@ async def resolve_write_target(
     entity_type: str,
     base_parts: Sequence[str],
     title: str,
+    categories: Collection[str],
     principal_id: str | None,
     project: str | None,
     can_read: ScopeGuard,
+    replaced: ReplacedCheck,
     may_change: ChangeCheck | None = None,
 ) -> WriteTarget:
     """The id this write may use without touching anyone else's row.
@@ -684,33 +764,49 @@ async def resolve_write_target(
     asked first, and the write is refused where an edit would be. A project
     whose maker may neither read nor change it any more is somebody else's.
 
-    A row that a correction took from every reader keeps its id and all it
-    holds, for the day it is restored, but not its title: the write gets the
-    id that it would get beside a row it can't see. When that one was
-    withdrawn as well, its own id qualifies the next.
+    A row that was renamed or given another category no longer has this title,
+    and neither does one that a correction took from every reader, or that a
+    newer entry replaced for this writer, who would not find the text in it. It
+    keeps its id and all it holds, and the write gets the id that it would get
+    beside a row it can't see. When that one has another title by now as well,
+    its own id qualifies the next. The answer names the replaced ones that the
+    writer may replace.
 
     `base_parts` are what the calling write path hashes into its plain id
     (add uses title and category; the bulk route also leads with the
-    project). The answer holds for the rows that `read` returned, so the
+    project), and `categories` is what `categories_of_save` says. The answer
+    holds for the rows that `read` returned, so the
     write itself asks here with the `read` of its own commit.
     """
     taken = f"A {entity_type} named '{title}' already exists"
     qualifiers: list[str] = []
+    stands_in_for: tuple[str, ...] = ()
     candidate = _generate_id(entity_type, *base_parts)
     while True:
         existing = await read(candidate)
         if existing is None:
-            return WriteTarget(candidate)
+            return WriteTarget(candidate, None, stands_in_for)
         author = _row_author(existing)
         moves = _row_project(existing) != project
         theirs = bool(principal_id and author != principal_id)
-        withdrawn = graph_metadata_retired(existing.metadata)
-        hidden = withdrawn or not can_read(existing)
-        if not (moves or theirs or withdrawn) and (
+        lost_title = (
+            graph_metadata_retired(existing.metadata)
+            or existing.name.strip() != title.strip()
+            or _category_of(existing.metadata) not in categories
+        )
+        frees_title = lost_title or await replaced(candidate)
+        if (
+            frees_title
+            and not (lost_title or moves or theirs)
+            and await _may_replace_own(existing, can_read=can_read, may_change=may_change)
+        ):
+            stands_in_for += (candidate,)
+        hidden = frees_title or not can_read(existing)
+        if not (moves or theirs or frees_title) and (
             not hidden or _creates_project(existing, principal_id)
         ):
             if may_change is None or await may_change(existing):
-                return WriteTarget(candidate, existing)
+                return WriteTarget(candidate, existing, stands_in_for)
             if not hidden:
                 raise EntityExistsError(taken)
         foreign = theirs or hidden
@@ -720,7 +816,7 @@ async def resolve_write_target(
             if entity_type in _NAMED_CONTAINER_TYPES and not hidden:
                 raise EntityExistsError(taken)
             qualifiers.append(f"author:{principal_id}")
-        elif withdrawn:
+        elif frees_title:
             qualifiers.append(f"after:{candidate}")
         else:
             raise EntityExistsError(taken)
@@ -812,14 +908,16 @@ def _shared_with(scope: str | None, scope_key: str | None, project: str | None) 
 
 
 async def row_a_save_edits(
-    entity_manager: Any,
+    runtime: GraphRuntime,
     *,
+    organization_id: str,
     title: str,
     entity_type: str,
     category: str | None,
+    metadata: Mapping[str, Any] | None,
     project: str | None,
     principal_id: str | None,
-    can_read: ScopeGuard,
+    reader: GraphRowReader,
     may_change: ChangeCheck,
     refuse_taken: bool = False,
 ) -> Entity | None:
@@ -833,13 +931,15 @@ async def row_a_save_edits(
     """
     try:
         target = await resolve_write_target(
-            partial(_existing_row, entity_manager),
+            partial(_existing_row, runtime.entity_manager),
             entity_type=entity_type,
             base_parts=_base_parts(title, category),
             title=title,
+            categories=categories_of_save(category, metadata),
             principal_id=principal_id,
             project=project,
-            can_read=can_read,
+            can_read=reader.can_read,
+            replaced=replaced_for(runtime, organization_id, reader),
             may_change=may_change,
         )
     except EntityExistsError:
@@ -851,6 +951,20 @@ async def row_a_save_edits(
 
 def _base_parts(title: str, category: str | None) -> tuple[str, str]:
     return title.strip(), category or "general"
+
+
+def _category_of(metadata: Mapping[str, Any] | None) -> str:
+    return str((metadata or {}).get("category") or "general")
+
+
+def categories_of_save(category: str | None, metadata: Mapping[str, Any] | None) -> frozenset[str]:
+    """The categories that the row of a save can have.
+
+    The id is made from the field, but the row of some kinds takes one that the
+    metadata names. Such a row wasn't given another category since.
+    """
+    named = {category or "general"}
+    return frozenset(named | {_category_of(metadata)} if "category" in (metadata or {}) else named)
 
 
 def _choice[ChoiceT: StrEnum](options: type[ChoiceT], value: object, field: str) -> ChoiceT:
@@ -1128,7 +1242,7 @@ async def add(
             if allowed_memory_scope_keys is not None
             else None
         )
-        can_read = memory_scope_guard(
+        reader = row_reader(
             principal_id=principal_id,
             accessible_projects=readable_projects,
             allowed_memory_scope_keys=grants,
@@ -1138,23 +1252,25 @@ async def add(
         )
         written_to = project or (scope_key if memory_scope == "project" else None)
 
-        async def own_id(read: ReadRow) -> str:
+        async def place(read: ReadRow) -> WriteTarget:
             target = await resolve_write_target(
                 read,
                 entity_type=entity_type,
                 base_parts=_base_parts(title, category),
                 title=title,
+                categories=categories_of_save(category, metadata),
                 principal_id=principal_id,
                 project=written_to,
-                can_read=can_read,
+                can_read=reader.can_read,
+                replaced=replaced_for(runtime, org_id, reader),
                 may_change=may_change,
             )
             refuse_narrower_scope(
                 target.row, memory_scope=memory_scope, scope_key=scope_key, project=written_to
             )
-            return target.id
+            return target
 
-        entity_id = await own_id(partial(_existing_row, entity_manager))
+        entity_id = (await place(partial(_existing_row, entity_manager))).id
 
         if skip_conflicts:
             check_conflicts = False
@@ -1527,7 +1643,7 @@ async def add(
         # answered, whatever the queue does afterwards. What a job is for is
         # the work that the stored row leads to, which it reads again: two
         # saves of one row can have their jobs run in any order.
-        write = await _store(write, own_id=own_id)
+        write = await _store(write, place=place)
         stored = write.entity
         # What a stored entity kept of its own text, for a caller that repeats the entity.
         kept_content = stored.content if stored.content != content else None
@@ -1537,8 +1653,8 @@ async def add(
         written: dict[str, Any] = {"status": "complete", "mode": "sync", "job_ids": []}
         skipped = "synchronous_write"
         message = f"Added: {title}"
-        if sync and relationships_to_create:
-            message += f" (linked: {len(relationships_to_create)})"
+        if sync and write.relationships:
+            message += f" (linked: {len(write.relationships)})"
         if not sync:
             try:
                 job_id = await get_queue_port().enqueue_create_entity(
@@ -1588,7 +1704,7 @@ async def add(
                     background_jobs["embedding_backfill"] = {
                         **deferred,
                         "queued_entities": 1,
-                        "queued_relationships": len(relationships_to_create),
+                        "queued_relationships": len(write.relationships),
                     }
                 return AddResponse(
                     success=True,

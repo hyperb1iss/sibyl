@@ -10,9 +10,11 @@ import json
 import re
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from websockets.exceptions import ConnectionClosedError
 
 from sibyl.jobs import entities as entity_jobs
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
@@ -21,21 +23,42 @@ from sibyl_core.projection import project_memory_entity
 from sibyl_core.projection.memory import project_extracted_memory_entities
 from sibyl_core.projection.passages import possible_passage_ids
 from sibyl_core.services import memory_lineage, revised_entries
+from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.surreal_content import get_raw_memory
+from tests.harness.cases import each_case, every
 from tests.test_every_read_agrees_store import link
 from tests.test_routes_net import (
+    api_key,
+    client_for,
     live_namespace as live_namespace,  # noqa: PLC0414
     org as org,  # noqa: PLC0414
 )
+from tests.test_routes_private_rows_store import as_stored
 from tests.test_routes_stored_values import app as app, call  # noqa: PLC0414
+from tests.test_routes_taken_titles_store import (
+    MINE,
+    OVER_MCP,
+    OVER_REST,
+    THEIRS,
+    Write,
+    body as request_body,
+    edit,
+    in_a_job,
+    in_bulk,
+    in_request,
+    replaced_by,
+    takes_the_id_of,
+)
 from tests.test_routes_task_notes_store import world as world  # noqa: PLC0414
 from tests.test_who_may_replace_store import (
     Caller,
     correct,
+    decision,
     found_in,
     promoted,
     read as read,  # noqa: PLC0414
     remember,
+    run_out,
     ways as ways,  # noqa: PLC0414
 )
 
@@ -716,3 +739,274 @@ async def test_an_entry_in_another_project_waits_for_its_own_word(ways: SimpleNa
     assert answer["recall_impact"]["outdated_entity_ids"] == [entry]
     assert await rows_with(ways, "vermilion") == set()
     await assert_found(ways, entry, new="vermilion", old=old, by=())
+
+
+async def who_finds(app: SimpleNamespace, entry: str) -> set[str]:
+    """The members who find it under its title, each in every way to look or in none."""
+    finders = set()
+    for name in ("ada", "grace"):
+        in_each = {entry in answer for answer in (await found(app, name, app.title)).values()}
+        assert len(in_each) == 1, (name, entry)
+        finders |= {name} if in_each == {True} else set()
+    return finders
+
+
+async def replaced_entry(app: SimpleNamespace, write: Write, **by: Any) -> tuple[str, str]:
+    """A shared entry of Ada's, and the newer one that somebody replaced it with."""
+    app.member("ada")
+    old = await write(app, EntityType.DECISION, project_id=app.shared, memory_scope="project")
+    fields = {"author": "ada", "memory_scope": "project", **by}
+    new, _ = await remember(
+        app.member(fields.pop("author")),
+        app.title,
+        project=app.shared,
+        related_to=[f"supersedes:{old}"],
+        **fields,
+    )
+    app.member("ada")
+    return old, new
+
+
+@each_case(every(write=[*OVER_REST, *OVER_MCP]))
+async def test_the_title_of_an_entry_that_was_replaced_is_free(
+    world: SimpleNamespace, ways: SimpleNamespace, write: Write
+) -> None:
+    """In the old entry nobody would find the text, because search has the newer one."""
+    place = {"project_id": ways.shared, "memory_scope": "project"}
+    old, new = await replaced_entry(ways, write)
+    await edit(ways, old, content=THEIRS)
+    before = [await as_stored(ways, row) for row in (old, new)]
+
+    again = await write(ways, EntityType.DECISION, **place)
+
+    assert again not in {old, new}
+    assert (await as_stored(ways, again))[1] == MINE
+    assert [await as_stored(ways, row) for row in (old, new)] == before
+    assert [await who_finds(ways, row) for row in (old, new, again)] == [
+        set(),
+        {"ada", "grace"},
+        {"ada", "grace"},
+    ]
+    assert await write(ways, EntityType.DECISION, **place) == again
+
+
+@pytest.mark.parametrize(
+    "newer", ["runs out", "is deleted", "is marked wrong", "is private to its writer"]
+)
+@each_case(every(write=[*OVER_REST, *OVER_MCP]))
+async def test_a_new_text_stands_in_for_the_old_one_whatever_replaced_that(
+    world: SimpleNamespace, ways: SimpleNamespace, write: Write, newer: str
+) -> None:
+    """A freeze replaced the usual answer, which got a new text while the freeze held."""
+    place = {"project_id": ways.shared, "memory_scope": "project"}
+    fields = {
+        "runs out": {"expires": "2h"},
+        "is private to its writer": {"memory_scope": "private"},
+    }
+    old, new = await replaced_entry(ways, write, **fields.get(newer, {}))
+    entries = [await ways.graph.entity_manager.get(row) for row in (old, new)]
+    said, capture = [entry.metadata.get("raw_memory_id") for entry in entries]
+    word = f"heliotrope{uuid4().hex}"
+    await edit(ways, old, content=f"It is {word}.")
+
+    again = await write(ways, EntityType.DECISION, **place)
+
+    if newer == "runs out":
+        await run_out(ways, capture)
+    elif newer == "is deleted":
+        gone = await call(ways, "DELETE", f"/entities/{new}", user=ways.grace)
+        assert gone.status_code == 204, gone.text
+    elif newer == "is marked wrong":
+        await correct(ways.member("ada"), capture, "mark_wrong")
+    for name in ("ada", "grace"):
+        for way, told in (await found(ways, name, ways.title)).items():
+            finds = (again in told, old in told, word in told, str(said) in told)
+            assert finds == (True, False, False, False), (name, way)
+    # The next save finds the title where the last one put it.
+    ways.member("ada")
+    assert await write(ways, EntityType.DECISION, **place) == again
+    assert word in (await as_stored(ways, old))[1]
+    kept = [] if newer == "is deleted" else [new]
+    assert await replaced_by(ways, old) == sorted([*kept, again])
+
+
+@each_case(every(write=[*OVER_REST, *OVER_MCP]))
+async def test_a_save_that_broke_off_before_its_link_is_finished_by_the_next(
+    world: SimpleNamespace, ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, write: Write
+) -> None:
+    place = {"project_id": ways.shared, "memory_scope": "project"}
+    old, new = await replaced_entry(ways, write)
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            RelationshipManager,
+            "create_direct_bulk",
+            AsyncMock(side_effect=ConnectionClosedError(None, None)),
+        )
+        with pytest.raises((AssertionError, ConnectionClosedError)):
+            await write(ways, EntityType.DECISION, **place)
+    assert await replaced_by(ways, old) == [new]
+
+    again = await write(ways, EntityType.DECISION, **place)
+
+    assert await replaced_by(ways, old) == sorted([new, again])
+
+
+@each_case(every(write=[in_request, in_bulk], declared=["in the same save", "by an earlier one"]))
+async def test_an_entry_is_linked_once_to_the_one_it_replaces(
+    world: SimpleNamespace, ways: SimpleNamespace, write: Write, declared: str
+) -> None:
+    place = {"project_id": ways.shared, "memory_scope": "project"}
+    old, new = await replaced_entry(ways, write)
+    if declared == "by an earlier one":
+        await write(ways, EntityType.DECISION, **place)
+    entry = {
+        **request_body(ways, EntityType.DECISION, **place),
+        "related_to": [f"supersedes:{old}"],
+    }
+    path, sent = ("?sync=true", entry) if write is in_request else ("/bulk", {"entities": [entry]})
+
+    answer = await ways.member("ada").ask("POST", f"/entities{path}", json=sent)
+
+    assert answer.status_code == 201, answer.text
+    again = await write(ways, EntityType.DECISION, **place)
+    assert await replaced_by(ways, old) == sorted([new, again])
+
+
+@each_case(every(write=[in_request, in_a_job, in_bulk]))
+async def test_an_entry_that_is_replaced_while_its_title_is_saved_gets_the_link_too(
+    world: SimpleNamespace, ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, write: Write
+) -> None:
+    """The commit decides where the text goes, and so what it stands in for."""
+    place = {"project_id": ways.shared, "memory_scope": "project"}
+    old = await write(ways, EntityType.DECISION, **place)
+    store = EntityManager.create_direct_bulk_authorized
+    newer: list[str] = []
+
+    async def replaced_first(self: EntityManager, *entities: Any, **more: Any) -> Any:
+        meanwhile.undo()
+        newer.append(await decision(ways, "ada", uuid4().hex))
+        await link(ways, newer[0], old, RelationshipType.SUPERSEDES)
+        return await store(self, *entities, **more)
+
+    with monkeypatch.context() as meanwhile:
+        meanwhile.setattr(EntityManager, "create_direct_bulk_authorized", replaced_first)
+        again = await write(ways, EntityType.DECISION, **place)
+
+    assert again != old
+    assert await replaced_by(ways, old) == sorted([*newer, again])
+
+
+async def test_a_title_takes_over_only_from_an_entry_that_its_writer_may_replace(
+    ways: SimpleNamespace,
+) -> None:
+    """Neither from somebody else's, nor from one that an API key can't read."""
+    _, held = await api_key(
+        ways, ways.ada, projects=[ways.shared], spaces=[("project", ways.shared)]
+    )
+    for write in (in_request, in_bulk):
+        ways.title = f"Quasarwombat {uuid4().hex}"
+        old = await write(ways, EntityType.DECISION, project_id=ways.shared, memory_scope="private")
+        newer = {"memory_scope": "project", "related_to": [f"supersedes:{old}"]}
+        new, _ = await remember(ways.member("ada"), ways.title, project=ways.shared, **newer)
+        entry = request_body(
+            ways, EntityType.DECISION, project_id=ways.shared, memory_scope="project"
+        )
+        path, sent = (
+            ("?sync=true", entry) if write is in_request else ("/bulk", {"entities": [entry]})
+        )
+        for who, credential in ((ways.ada, {"token": held}), (ways.grace, {})):
+            async with client_for(ways, who, **credential) as client:
+                answer = await client.post(f"/api/entities{path}", json=sent)
+            assert answer.status_code == 201, answer.text
+            assert await replaced_by(ways, old) == [new], write.__name__
+
+
+@each_case(every(write=[in_request, in_a_job, in_bulk]))
+async def test_a_member_does_not_replace_what_the_whole_organization_reads(
+    world: SimpleNamespace, ways: SimpleNamespace, write: Write
+) -> None:
+    """Outside a project that takes an admin, and a save of the title doesn't get around it."""
+    everybody = {"memory_scope": "organization", "project_id": None}
+    old = await takes_the_id_of(
+        ways, write, EntityType.DECISION, writer=ways.ada, place={}, memory_scope="organization"
+    )
+    new = await decision(ways, "grace", uuid4().hex, **everybody)
+    await link(ways, new, old, RelationshipType.SUPERSEDES)
+    before = await as_stored(ways, old)
+
+    mine = await write(ways, EntityType.DECISION)
+
+    row = await ways.graph.entity_manager.get(mine)
+    assert (row.content, row.created_by, row.metadata["memory_scope"]) == (
+        MINE,
+        ways.ada,
+        "private",
+    )
+    assert await replaced_by(ways, old) == [new]
+    await ways.graph.entity_manager.delete(new)
+    assert await as_stored(ways, old) == before
+    answers = await found(ways, "grace", ways.title)
+    for way in ("search", "plain search", "context"):
+        assert (old in answers[way], mine in answers[way]) == (True, False), way
+
+
+@each_case(every(write=[in_bulk]))
+async def test_a_freed_title_still_goes_once_into_a_batch(
+    world: SimpleNamespace, ways: SimpleNamespace, write: Write
+) -> None:
+    old, _new = await replaced_entry(ways, write)
+    place = {"project_id": ways.shared, "memory_scope": "project"}
+    entry = {"name": ways.title, "content": MINE, "entity_type": "decision", "metadata": place}
+    twice = [{**entry, "skip_conflicts": True}] * 2
+
+    answer = await ways.member("ada").ask("POST", "/entities/bulk", json={"entities": twice})
+
+    assert (answer.status_code, "same_entry_twice" in answer.text) == (422, True), answer.text
+    assert await write(ways, EntityType.DECISION, **place) != old
+
+
+@each_case(
+    every(
+        write=[*OVER_REST, *OVER_MCP],
+        why=["private to another", "taken back", "replaced by the old one"],
+    )
+)
+async def test_an_entry_that_stands_for_its_writer_is_edited(
+    world: SimpleNamespace, ways: SimpleNamespace, write: Write, why: str
+) -> None:
+    by = {"author": "grace", "memory_scope": "private"} if why == "private to another" else {}
+    old, new = await replaced_entry(ways, write, **by)
+    if why == "taken back":
+        capture = (await ways.graph.entity_manager.get(new)).metadata["raw_memory_id"]
+        await correct(ways.member("ada"), capture, "mark_wrong")
+    elif why == "replaced by the old one":
+        await link(ways, old, new, RelationshipType.SUPERSEDES)
+    await edit(ways, old, content=THEIRS)
+
+    place = {"project_id": ways.shared, "memory_scope": "project"}
+    assert await write(ways, EntityType.DECISION, **place) == old
+
+    assert (await as_stored(ways, old))[1] == MINE
+    context = (await found(ways, "ada", ways.title))["context"]
+    assert (old in context, new in context) == (True, False)
+
+
+@each_case(every(write=[in_request]))
+async def test_a_key_that_cannot_open_the_newer_entry_edits_the_old_one(
+    world: SimpleNamespace, ways: SimpleNamespace, write: Write
+) -> None:
+    old, new = await replaced_entry(ways, write, memory_scope="private")
+    place = {"project_id": ways.shared, "memory_scope": "project"}
+    body = {"name": ways.title, "content": MINE, "entity_type": "decision", "metadata": place}
+    _, held = await api_key(
+        ways, ways.ada, projects=[ways.shared], spaces=[("project", ways.shared)]
+    )
+
+    async def save(**who: str) -> str:
+        async with client_for(ways, ways.ada, **who) as client:
+            answer = await client.post("/api/entities?sync=true", json=body)
+        assert answer.status_code == 201, answer.text
+        return answer.json()["id"]
+
+    assert await save(token=held) == old
+    assert await save() not in {old, new}

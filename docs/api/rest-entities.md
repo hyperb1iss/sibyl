@@ -225,11 +225,19 @@ earlier entity:
   is stored now. Get the entity to see everything it holds.
 - When two of these requests overlap, the entity holds the text of the one that was stored last.
 
-If somebody else wrote an entity with that name, you get your own with its own ID, and so you do
-when a correction took yours back. You get `409` `constraint_violation` if you name a scope that
-would take the entity from people who can read it, if you can't change it any more, or if the name
-belongs to someone else's project, epic, or milestone that you can see. A
-[bot](./auth-api-keys.md#bot-accounts) cannot create a project, and gets `403` `bot_forbidden`.
+If somebody else wrote an entity with that name, you get your own with its own ID. The same happens
+when a correction took yours back, when you gave it another name or category, or when a newer one
+that you can open replaced it with `supersedes:`. It stays as it is, and the name is free again.
+
+After a replacement, your new entity also gets a `supersedes:` link to the old one. So the old text
+does not come back beside the new one when the other replacement ends. There is no such link to an
+entity that the whole organization can read outside a project, because replacing that one takes the
+organization's owner or an admin.
+
+You get `409` `constraint_violation` if you name a scope that would take the entity from people who
+can read it, if you can't change it any more, or if the name belongs to someone else's project,
+epic, or milestone that you can see. A [bot](./auth-api-keys.md#bot-accounts) cannot create a
+project, and gets `403` `bot_forbidden`.
 
 If a task is assigned to an `@inbox` or `#room` that can't open it, or to an inbox that nobody
 reads, `warnings` in the response says which and what to do. Updating `assignees` answers the same
@@ -277,8 +285,7 @@ Takes 1 to 128 entities in one request, in the same form as above:
 - If one entity is refused, none is created. When it is about to be stored and turned down with a
   `400` or `422`, the message starts with its position, such as `entities[3]`.
 - One request can't save the same entry twice. It gets `422` `same_entry_twice`, which names both
-  positions. An entry is known by its type, project, category and the first 100 characters of its
-  title.
+  positions. An entry is known by its type, project, category and title.
 
 The response is `201` with `entities`, the counts `created` and `failed`, and `background_jobs`.
 Everything is stored by then. If one of the jobs fails,

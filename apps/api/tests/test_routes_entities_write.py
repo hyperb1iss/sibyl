@@ -377,7 +377,8 @@ async def test_create_entity_broadcast_carries_no_memory_content() -> None:
 def _storing_as(*ids: str) -> dict[str, AsyncMock]:
     """The bulk writes of an entity manager that stores new rows under ``ids``."""
 
-    async def store(entities: list[Entity], **_kwargs: Any) -> list[Entity]:
+    async def store(entities: list[Entity], *, own_ids: Any, **_kwargs: Any) -> list[Entity]:
+        await own_ids(AsyncMock(return_value=None))
         return [
             entity.model_copy(update={"id": entity_id})
             for entity, entity_id in zip(entities, ids, strict=True)
@@ -3693,6 +3694,7 @@ async def test_create_entities_bulk_never_replaces_another_members_row() -> None
     )
     plain_id = _generate_id("decision", "Shared title", "general")
     someone_elses = SimpleNamespace(
+        name="Shared title",
         entity_type=EntityType.DECISION,
         metadata={"principal_id": "user-someone-else"},
         created_by="user-someone-else",
@@ -3709,7 +3711,9 @@ async def test_create_entities_bulk_never_replaces_another_members_row() -> None
         entity_manager=SimpleNamespace(
             **{**_storing_as(), "create_direct_bulk_authorized": AsyncMock(side_effect=store)}
         ),
-        relationship_manager=SimpleNamespace(create_bulk=AsyncMock(return_value=(0, 0))),
+        relationship_manager=SimpleNamespace(
+            create_bulk=AsyncMock(return_value=(0, 0)), get_for_entity=AsyncMock(return_value=[])
+        ),
     )
 
     with patch(

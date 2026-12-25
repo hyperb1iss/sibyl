@@ -16,8 +16,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from sibyl.api.routes import memory as memory_routes
-from sibyl.mcp_tools import context as mcp_context
+from sibyl.api.routes import entity_mutations, memory as memory_routes
+from sibyl.mcp_tools import context as mcp_context, policy as mcp_policy
 from sibyl.mcp_tools.memory import _add_mcp_entity, _remember_mcp_memory
 from sibyl_core.errors import SharedEntryError
 from sibyl_core.memory_pipeline.capture import (
@@ -25,7 +25,7 @@ from sibyl_core.memory_pipeline.capture import (
     MemoryCaptureResult,
     MemoryCaptureService,
 )
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.entities import Entity, EntityType, RelationshipType
 from sibyl_core.services.content_client import normalize_records, surreal_content_client
 from tests.harness.cases import each_case, every
 from tests.test_routes_net import (
@@ -681,6 +681,7 @@ async def test_a_save_that_names_no_scope_is_new_beside_a_withdrawn_entry(
     over_mcp = {"ada"}  # whose default in this project is private
     assert await opened_by(world, new) == (over_mcp if write in OVER_MCP else {"ada", "grace"})
     assert await write(world, **place) == new
+    assert await replaced_by(world, entry) == []
 
 
 async def test_a_withdrawn_entry_comes_back_as_it_was(world: SimpleNamespace) -> None:
@@ -722,3 +723,198 @@ async def test_a_refused_save_gives_its_idempotency_key_back(
 
     assert landed.status_code == 201, landed.text
     assert (await send(**changed)).json()["id"] == landed.json()["id"]
+
+
+async def edit(world: SimpleNamespace, row: str, **changes: Any) -> None:
+    async with client_for(world, world.ada) as client:
+        answer = await client.patch(f"/api/entities/{row}", json=changes)
+    assert answer.status_code == 200, answer.text
+
+
+async def replaced_by(world: SimpleNamespace, row: str) -> list[str]:
+    """The entries that stand in for this one, each as often as a link says so."""
+    links = await world.graph.relationship_manager.get_for_entity(
+        row, relationship_types=[RelationshipType.SUPERSEDES], direction="incoming"
+    )
+    return sorted(link.source_id for link in links)
+
+
+RENAMED = {"name": "Quasarwombat, as it was"}
+
+
+@each_case(
+    every(
+        write=[*OVER_REST, *OVER_MCP],
+        entity_type=[EntityType.PATTERN],
+        change=[RENAMED, {"category": "network"}],
+    ),
+    every(
+        write=[in_request, mcp_add],
+        entity_type=[EntityType.PROJECT, EntityType.EPIC, EntityType.TASK],
+        change=[RENAMED],
+    ),
+)
+async def test_an_entry_that_was_given_another_title_no_longer_holds_the_old_one(
+    world: SimpleNamespace, write: Write, entity_type: EntityType, change: dict[str, str]
+) -> None:
+    place = {} if entity_type is EntityType.PROJECT else {"project_id": world.shared}
+    renamed = await write(world, entity_type, **place)
+    await edit(world, renamed, content=THEIRS, **change)
+    before = await as_stored(world, renamed)
+
+    new = await write(world, entity_type, **place)
+
+    assert new != renamed
+    assert await as_stored(world, renamed) == before
+    assert await write(world, entity_type, **place) == new
+    assert await replaced_by(world, renamed) == []
+    await edit(world, new, **change)
+    third = await write(world, entity_type, **place)
+    assert third not in {renamed, new}
+    assert await write(world, entity_type, **place) == third
+
+
+async def test_the_name_of_a_container_is_free_once_its_writer_renames_it(
+    world: SimpleNamespace,
+) -> None:
+    place = {"project_id": world.shared}
+    theirs = await takes_the_id_of(
+        world, in_request, EntityType.EPIC, writer=world.grace, place=place
+    )
+    with pytest.raises(AssertionError, match="duplicate entity name"):
+        await in_request(world, EntityType.EPIC, **place)
+    async with client_for(world, world.grace) as client:
+        renamed = await client.patch(f"/api/entities/{theirs}", json=RENAMED)
+    assert renamed.status_code == 200, renamed.text
+
+    assert await in_request(world, EntityType.EPIC, **place) != theirs
+    assert (await as_stored(world, theirs))[1] == THEIRS
+
+
+@each_case(
+    every(
+        write=[in_request, in_a_job, in_bulk],
+        entity_type=[EntityType.PATTERN, EntityType.PROCEDURE, EntityType.DECISION],
+        category=["network", "", None],
+    )
+)
+async def test_a_category_in_the_metadata_is_not_another_category(
+    world: SimpleNamespace, write: Write, entity_type: EntityType, category: str | None
+) -> None:
+    """The ID is made without it, and the entry may hold it all the same."""
+    place = {"project_id": world.shared}
+    saved = {await write(world, entity_type, **place, category=category) for _ in range(3)}
+    assert len(saved) == 1
+
+
+@each_case(every(write=[*OVER_REST, *OVER_MCP]))
+async def test_titles_that_only_differ_at_the_end_are_two_entries(
+    world: SimpleNamespace, write: Write
+) -> None:
+    """The ID is made from the first 100 characters of a title."""
+    title = f"{world.title} {'and what it does to the lanes ' * 4}"
+    saved = []
+    for ending in ("in May", "in June", "in May", "in June"):
+        world.title = title + ending
+        saved.append(await write(world, project_id=world.shared))
+    assert saved[:2] == saved[2:]
+    assert len(set(saved)) == 2
+
+
+@each_case(
+    every(
+        write=OVER_REST,
+        scopes=[({}, {"memory_scope": "private"}), ({"memory_scope": "private"}, {})],
+    )
+)
+async def test_an_open_and_a_private_save_of_one_title_are_one_entry_of_their_writer(
+    world: SimpleNamespace, write: Write, scopes: tuple[dict[str, str], ...]
+) -> None:
+    """Outside every project, what names no scope is its writer's alone as well."""
+    first, second = scopes
+    entry = await write(world, **first)
+    await edit(world, entry, content=THEIRS)
+
+    assert await write(world, **second) == entry
+
+    _, content, metadata = await as_stored(world, entry)
+    assert (content, metadata["memory_scope"]) == (MINE, "private")
+    assert await opened_by(world, entry) == {"ada"}
+
+
+@each_case(every(write=[*OVER_REST, *OVER_MCP]))
+async def test_what_was_marked_wrong_stays_so_when_its_title_is_saved_again(
+    world: SimpleNamespace, write: Write
+) -> None:
+    wrong = await remember(world, THEIRS, "project")
+    await correct(world, wrong, "mark_wrong")
+    entry = wrong.payload["id"]
+    before = await as_stored(world, entry)
+
+    right = await write(world, project_id=world.shared)
+
+    assert right != entry
+    assert await as_stored(world, entry) == before
+    assert (await as_stored(world, right))[1] == MINE
+    assert "ada" in await opened_by(world, right)
+    assert await opened_by(world, entry) == set()
+
+
+async def by_default(
+    world: SimpleNamespace, entity_type: EntityType = EntityType.PATTERN, **metadata: Any
+) -> str:
+    """A save whose scope a client filled in, as `sibyl remember` does without `--scope`."""
+    scope = {"memory_scope": "project", "scope_key": world.shared}
+    sent = body(world, entity_type, **metadata, **scope)
+    return (await created(world, "?scope_from_default=true", sent))["id"]
+
+
+@each_case(every(write=[*OVER_MCP, by_default], private=["before", "meanwhile"]))
+async def test_a_private_entry_stays_private_in_a_project_that_shares(
+    world: SimpleNamespace, write: Write, private: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither do the tags and the metadata show, which the entry keeps.
+
+    It can also be stored after the scope of the save was looked up, and before the save is.
+    """
+    await world.auth.execute_query(
+        "UPDATE projects SET default_memory_scope = 'project' WHERE graph_project_id = $project;",
+        project=world.shared,
+    )
+    place = {"project_id": world.shared}
+
+    async def save_privately() -> str:
+        kept = {"memory_scope": "private", "client": "Nebulaferret"}
+        sent = body(world, EntityType.PATTERN, **place, **kept) | {"tags": ["payroll"]}
+        return (await created(world, "", sent | {"content": THEIRS}))["id"]
+
+    with monkeypatch.context() as patched:
+        if private == "before":
+            hers = await save_privately()
+        else:
+            for module, name in (
+                (mcp_policy, "authorize_save"),
+                (entity_mutations, "_scope_under_a_title"),
+            ):
+                look_up = getattr(module, name)
+
+                async def with_a_save_after_it(*args: Any, _look_up: Any = look_up, **named: Any):
+                    found = await _look_up(*args, **named)
+                    patched.undo()
+                    world.hers = await save_privately()
+                    return found
+
+                patched.setattr(module, name, with_a_save_after_it)
+        entry = await write(world, **place)
+    hers = hers if private == "before" else world.hers
+
+    assert entry == hers
+    _, content, metadata = await as_stored(world, entry)
+    assert (content, metadata["memory_scope"]) == (MINE, "private")
+    assert (metadata["tags"], metadata["client"]) == (["payroll"], "Nebulaferret")
+    assert await opened_by(world, entry) == {"ada"}
+    async with client_for(world, world.grace) as client:
+        listed = await client.get(f"/api/entities?project_ids={world.shared}&page_size=200")
+        found = await client.post("/api/search", json={"query": f"{world.title} Nebulaferret"})
+    for rows in (listed.json()["entities"], found.json()["results"]):
+        assert not [word for word in (entry, "Nebulaferret", "payroll") if word in str(rows)]

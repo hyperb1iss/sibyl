@@ -160,7 +160,9 @@ you leave out stays: a task keeps its status, assignees, and dates, a project it
 counts, and every entity its tags and creation time. An empty list clears a field, and
 [the REST page](./rest-entities.md#create-entity) has the rest of the rule. The last call that was
 answered is the one you read. If the title belongs to an entity somebody else wrote, you get your
-own entity with its own ID.
+own entity with its own ID. You also get a new one when a correction took yours back, when you
+renamed it or gave it another category, or when a newer one that you can open replaced it with
+`supersedes:`. In the last case the new one [replaces it as well](./rest-entities.md#create-entity).
 
 ## What Sibyl Does With It
 
