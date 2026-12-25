@@ -478,6 +478,23 @@ def test_live_jobs_give_archive_tests_a_server(workflow: str) -> None:
             )
 
 
+@pytest.mark.parametrize(
+    "path", sorted((REPO_ROOT / ".github/workflows").glob("*.yml")), ids=lambda path: path.name
+)
+def test_a_step_for_one_part_of_a_matrix_names_a_part_that_exists(path: Path) -> None:
+    """A step whose part was renamed is skipped, and the job still passes."""
+    for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if not isinstance(matrix, dict):
+            continue
+        for step in job.get("steps", []):
+            wanted = re.findall(r"matrix\.(\w+) == '([^']*)'", str(step.get("if", "")))
+            for key, value in wanted:
+                listed = [str(item) for item in matrix.get(key, [])]
+                listed += [str(entry.get(key)) for entry in matrix.get("include", [])]
+                assert value in listed, (name, step.get("name"), value)
+
+
 def test_core_diagnostics_preserve_test_policy_and_other_suites() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["test-suites"]
