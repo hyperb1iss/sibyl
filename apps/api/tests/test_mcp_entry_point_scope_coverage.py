@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from mcp.server.mcpserver.resources import TextResource
 
 from sibyl.mcp_tools.context import McpContext
 from sibyl.server import create_mcp_server
@@ -48,6 +49,10 @@ READ_TOOLS = frozenset(
 )
 
 RESOURCES = frozenset({"sibyl://health", "sibyl://stats"})
+
+# Text from the package that is the same for everybody. It runs no code, so there
+# is nothing to gate below the transport, which asks for the `mcp` scope.
+FIXED_TEXTS = frozenset({"skill://sibyl-tools/SKILL.md"})
 
 # Every call the MCP surface makes into the store. A refused call must leave
 # all of them untouched, and an allowed write must reach at least one, which is
@@ -155,6 +160,7 @@ def _entry_points() -> dict[str, dict[str, Callable[..., object]]]:
         "resources": {
             str(resource.uri): resource.fn  # type: ignore[attr-defined]
             for resource in mcp._resource_manager.list_resources()
+            if not isinstance(resource, TextResource)
         },
         "templates": {
             template.uri_template: template.fn
@@ -201,7 +207,11 @@ def test_registered_entry_points_match_the_pinned_classification() -> None:
     assert set(ENTRY_POINTS["tools"]) == ALL_TOOLS, (
         "MCP tool set changed. Classify each new tool as read or write here."
     )
+    resources = {
+        str(resource.uri) for resource in create_mcp_server()._resource_manager.list_resources()
+    }
     assert set(ENTRY_POINTS["resources"]) == RESOURCES, "MCP resource set changed."
+    assert resources - RESOURCES == FIXED_TEXTS, "MCP resource set changed."
     assert set(TOOL_ARGUMENTS) >= ALL_TOOLS, (
         "Every tool needs a pinned probe so it is invoked on its real path."
     )

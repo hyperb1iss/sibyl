@@ -33,7 +33,7 @@ moon run api:extended-test   # Five test files that api:test leaves out
 
 ```
 Port 3334
-├── /mcp                 MCP server, for AI tools (streamable HTTP, 13 tools)
+├── /mcp                 MCP server, for AI tools (streamable HTTP, 13 tools, one skill)
 ├── /api/*               REST API
 ├── /api/docs            Interactive REST documentation
 ├── /api/openapi.json    OpenAPI document
@@ -54,7 +54,7 @@ through `persistence/` or `sibyl-core`. Slow work goes to `jobs/`. Under `src/si
 | Directory       | Purpose                                                                       |
 | --------------- | ----------------------------------------------------------------------------- |
 | `api/`          | The REST application: `routes/`, request `schemas/`, WebSocket, rate limits   |
-| `mcp_tools/`    | MCP tools                                                                     |
+| `mcp_tools/`    | MCP tools, and in `skills/` the skill that teaches a client to use them       |
 | `auth/`         | Sessions, API keys, single sign-on, roles                                     |
 | `persistence/`  | Accounts, settings, content, backups, and other reads and writes to SurrealDB |
 | `services/`     | Document imports, server settings, and other logic that routes and jobs share |
