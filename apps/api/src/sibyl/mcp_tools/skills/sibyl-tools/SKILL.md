@@ -50,8 +50,8 @@ fits, say so, and do not fill the gap with a guess.
 - Save when the person asks. Offer it when a decision is made, or when something took effort to find
   out. Look with `context` first: if it is there already, correct it.
 - **Title:** the words somebody would search for, such as "Checkout fails with 502 after a cold
-  start", not "Bug fix". Take one that no other memory has. Under a title that exists, the old text
-  can stay, although the answer says `success: true`.
+  start", not "Bug fix". Take one that no other memory has: under a title that this person used
+  before, your text takes the place of theirs.
 - **Content:** what happened or was decided, why, and how to apply it, with full dates. Write for
   somebody who has not seen this conversation. One finding per memory.
 - `kind` is `episode` unless you name another: `decision`, `procedure` for steps, `error_pattern`
@@ -59,7 +59,7 @@ fits, say so, and do not fill the gap with a guess.
 - Use `add` only for projects and tasks. A memory saved with it cannot be corrected.
 
 It is saved when the answer has `success: true`. Keep its `raw_memory_id` for corrections. It can
-take a few seconds until a new memory is found.
+take a few seconds until a search by meaning finds a new memory.
 
 A title of more than 200 characters or a content of more than 50,000 gets `success: false` and a
 `raw_memory_id`: the text was stored all the same. `delete` that memory, then save a shorter one.
@@ -114,8 +114,7 @@ Before you correct:
   `search` return. An ID that starts with `raw_memory:` works in its place.
 - An entry that has none cannot be corrected here. If it is what a finished task
   taught (`episode_task_...`, `procedure_task_...`), run `complete_task` again with the right
-  `learnings`, wait a few seconds and look again. If the old text is still there, `add_note` the
-  right one to the task, and tell the person.
+  `learnings`. They take the place of the old ones after a few seconds.
 
 ## Tasks from start to finish
 
@@ -127,8 +126,8 @@ Before you correct:
   - `start_task` before you begin, so that others see it is taken.
   - `add_note` with `content`, for what you found on the way. Set `author_type` to `agent`.
   - `block_task` with `reason`, and `unblock_task` when it goes on.
-  - `complete_task` with `learnings`: what the next person should know. Get them right the first
-    time: they become memories for all who can read the task, and you can hardly correct them.
+  - `complete_task` with `learnings`: what the next person should know. They become memories for
+    all who can read the task.
   - `archive_task` for work that is dropped.
 
 Finish or archive a task only when the person agrees that it is over.
@@ -144,8 +143,9 @@ Finish or archive a task only when the person agrees that it is over.
 
 If a credential was stored, `delete` the memory at once. Begin your reply with the request to
 replace the credential, because the server keeps deleted text. In a task, overwrite the
-`description` with `update_task`. An old task title, notes and what a task taught cannot be removed
-here, and others can still read them after `archive_task`. Tell the person what is left.
+`description` with `update_task`, and what it taught by running `complete_task` again. An old task
+title and notes cannot be removed here, and others can still read them after `archive_task`. Tell the
+person what is left.
 
 ## When a tool refuses
 

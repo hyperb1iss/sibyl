@@ -239,6 +239,8 @@ async def test_a_private_memory_is_shared_by_saving_it_again_for_others(
         await ben.finds(f"Party, {tool}", "The cake comes at seven.")
         found = await ben.context(f"Party, {tool}") + await ben.search(f"Party, {tool}")
     assert "A cake for Ben." not in found
+    assert "The cake comes at six." not in found
+    assert "that this person used before, your text takes the place of theirs." in SKILL
 
 
 @pytest.mark.asyncio
@@ -676,17 +678,24 @@ async def test_what_a_task_holds_cannot_be_deleted_and_stays_readable(shop: Shop
         for entity_id in (task_id, lesson):
             with pytest.raises(RefusedError, match="Entity not found"):
                 await ada.correct({"raw_memory_id": entity_id}, "delete")
-        await task("update_task", title="Mend it", description="Removed.")
-        await task("archive_task")
 
-        assert await read(task_id) == "Removed."
+        await task("update_task", title="Mend it", description="Removed.")
         assert "Oil the spring each month." in await read(lesson)
+        await task("complete_task", learnings="Nothing more.")
+        taught = await says(lesson, "Nothing more.")
+        assert "Oil the spring" not in taught
+        assert "drawer is jammed" not in taught
+        assert "Oil the spring" not in await ben.search("Mend the till oil the spring each month")
+
+        await task("archive_task")
+        assert await read(task_id) == "Removed."
         assert "The spring is bent." in await ben.search("spring bent")
         archived = await ben.call("explore", mode="list", types=["task"], status="archived")
         assert "Mend the till" in json.dumps(archived)
         assert "The drawer is jammed." not in json.dumps(archived)
     assert "overwrite the `description` with `update_task`" in SKILL
-    assert "An old task title, notes and what a task taught cannot be removed here" in SKILL
+    assert "and what it taught by running `complete_task` again. An old task title and" in SKILL
+    assert "They take the place of the old ones after a few seconds." in SKILL
 
 
 @pytest.mark.asyncio
@@ -1000,7 +1009,7 @@ async def test_a_private_task_keeps_its_notes_and_lessons_and_answers_like_nothi
             with pytest.raises(RefusedError, match=f"Entity not found: {unknown}"):
                 await ada.call("fetch_slice", entity_id=unknown)
     assert "**`Entity not found`:** no entry has this ID, a correction hid it, or this" in SKILL
-    assert "memories for all who can read the task, and you can hardly correct them." in SKILL
+    assert "They become memories for all who can read the task." in SKILL
 
 
 @pytest.mark.asyncio

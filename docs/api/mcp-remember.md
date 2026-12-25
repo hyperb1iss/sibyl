@@ -121,7 +121,8 @@ nothing else that you wrote before. `left_out` in the result holds
   freeze. When the time passes, the memory is marked out of date and stops coming back. An entry
   that it replaced with `supersedes:` then comes back, unless somebody marked the new memory out of
   date before its time. To prolong a freeze, replace it with a new one. The usual entry then stays
-  away until the last of them is over.
+  away until the last of them is over. If you remember the same title again without `expires`, the
+  entry stays for good, even if it still shows the old date. So send `expires` again.
 - **Idempotency key.** Send the same key when you retry after a timeout. If the first call went
   through, you get its response again and nothing is saved twice.
 
