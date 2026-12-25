@@ -10,9 +10,11 @@ the embedded engine and, with SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 
 from __future__ import annotations
 
+import json
 import re
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -27,6 +29,7 @@ from sibyl.mcp_tools.registration import register_tools
 from sibyl.server import create_mcp_server
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import EntityType, RelationshipType
+from sibyl_core.tools import usage_citation
 from sibyl_core.tools.manage import ALL_ACTIONS, ANALYSIS_ACTIONS, EPIC_ACTIONS, TASK_ACTIONS
 from tests.test_every_read_agrees_store import (
     NAMED_OR_WRITTEN,
@@ -52,6 +55,8 @@ from tests.test_routes_task_notes_store import world as world  # noqa: PLC0414
 # tool and its arguments.
 type Rest = tuple[str, str, str, dict[str, Any]]
 type Tool = tuple[str, str, dict[str, Any]]
+# What was asked, the status and the text of its answer, and the entry it was about.
+type Answer = tuple[str, int, str, str]
 
 # Grace maintains the project that every entry is in, and Ada wrote them all.
 CALLERS = ("Grace", "Ada's key for the project")
@@ -165,19 +170,45 @@ def patch(field: str, path: str, **body: Any) -> Rest:
     return field, "PATCH", path, {"json": body}
 
 
-def synthesis(row: str) -> dict[str, Any]:
-    """A synthesis with the entry in every field that names what it is about."""
-    goal = f"goal{uuid4().hex}"
-    return {
+def syntheses(row: str) -> tuple[list[Rest], list[Tool]]:
+    """Every request for a synthesis about ``row``, over REST and as a tool.
+
+    They name it in each field that takes an ID. Their goal is one that no entry
+    has a word of, and always the same, so that all of them find the same rows.
+    """
+    goal = "lighthouse"
+    fields = " ".join(SOURCES)
+    about = {
         "goal": goal,
         "max_sections": 1,
         **{field: [row] for field in SOURCES[:-1]},
         "required_sections": [{"title": goal, "required_source_ids": [row]}],
     }
+    return (
+        [post(fields, path, **about) for path in ("/synthesis/plan", "/synthesis/draft")],
+        [
+            (fields, tool, about)
+            for tool in ("synthesis_plan", "synthesis_draft", "synthesis_verify")
+        ],
+    )
+
+
+def own_rows(candidates: list[list[str]], other_project: str) -> SimpleNamespace:
+    """Rows of the caller, for the requests that change one or put it to use.
+
+    Only the candidates are there already. `Caller.answer` makes any other one
+    for the first request that has its name.
+    """
+    names = ("task", "other_task", "rule", "capture", "corrected", "replacement")
+    return SimpleNamespace(
+        **{name: f"{{own {name}}}" for name in names},
+        candidates=candidates,
+        other_project=other_project,
+    )
 
 
 def requests(app: SimpleNamespace, kind: EntityType, row: str, own: SimpleNamespace) -> list[Rest]:
-    """Every request over REST that names ``row``. ``own`` are rows of the caller."""
+    """Every other request over REST that names ``row``. ``own`` are rows of the caller."""
     words = f"queue{uuid4().hex}"
     text = {"name": words, "content": words}
     project = {"project_id": app.shared}
@@ -236,13 +267,9 @@ def requests(app: SimpleNamespace, kind: EntityType, row: str, own: SimpleNamesp
         ),
         get("thread", "/net/feed", thread=f"task:{row}"),
     ]
-    asked += [
-        post(" ".join(SOURCES), path, **synthesis(row))
-        for path in ("/synthesis/plan", "/synthesis/draft")
-    ]
     for number, related in enumerate((row, f"supersedes:{row}")):
         rule = {**text, "entity_type": "rule", "metadata": project, "related_to": [related]}
-        link_to = {"expected_revision": own.revision, "related_to": [related]}
+        link_to = {"expected_revision": 1, "related_to": [related]}
         into = {
             "promote_to_scope": "project",
             "promote_to_scope_key": app.shared,
@@ -316,7 +343,7 @@ def about_a_task(
     for field, value in {"depends_on": [row], "parent_task_id": row}.items():
         asked += [
             *on_a_task(app, own, text, field, value),
-            post(field, link_to, expected_revision=own.revision, **{field: value}),
+            post(field, link_to, expected_revision=1, **{field: value}),
         ]
     return [*asked, patch("parent_task_id", f"/tasks/{own.task}", parent_task_id=row)]
 
@@ -351,7 +378,7 @@ def about_an_epic(
         post(
             "epic_id",
             f"/entities/{own.other_task}/links",
-            expected_revision=own.revision,
+            expected_revision=1,
             epic_id=row,
         ),
         *on_a_task(app, own, text, "epic_id", row),
@@ -362,7 +389,7 @@ def about_an_epic(
 def tool_calls(
     app: SimpleNamespace, kind: EntityType, row: str, own: SimpleNamespace
 ) -> list[Tool]:
-    """Every call of a tool that names ``row``."""
+    """Every other call of a tool that names ``row``."""
     words = f"queue{uuid4().hex}"
     text = {"title": words, "content": words, "project": app.shared}
     noted = {"content": f"Decision: {words} stays.", "persist": True, "project": app.shared}
@@ -401,10 +428,6 @@ def tool_calls(
                 },
             )
             for change in ("mark_wrong", "restore")
-        ),
-        *(
-            (" ".join(SOURCES), tool, synthesis(row))
-            for tool in ("synthesis_plan", "synthesis_draft", "synthesis_verify")
         ),
     ]
     for related in (row, f"supersedes:{row}"):
@@ -445,13 +468,14 @@ def told(answer: str, row: str) -> str:
 
 
 async def stored(app: SimpleNamespace) -> dict[str, dict[str, Any]]:
-    """Every row of the graph, every capture and every message, by its ID."""
+    """Every row of the graph, and every capture, citation and message, by its ID."""
     found: dict[str, dict[str, Any]] = {}
     links = "SELECT *, in.uuid AS source, out.uuid AS target OMIT fact_embedding FROM relates_to;"
     for client, name, statement in (
         (app.graph.client, "entry", "SELECT * OMIT embedding, name_embedding FROM entity;"),
         (app.graph.client, "link", links),
         (app.content, "capture", "SELECT * OMIT embedding FROM raw_captures;"),
+        (app.content, "citation", "SELECT * FROM memory_usage_events;"),
         (app.content, "message", "SELECT * FROM net_messages;"),
     ):
         for row in normalize_records(await client.execute_query(statement)):
@@ -497,6 +521,10 @@ async def closed_entries(app: SimpleNamespace, kind: EntityType, caller: str) ->
     }
 
 
+# What a capture says that was made to name an entry.
+MADE_FROM = "The entry was made from"
+
+
 class Jobs:
     """A queue that keeps what it is given, but for what a task stops waiting for."""
 
@@ -531,65 +559,78 @@ class Caller:
         except Exception as refused:
             return 404, str(refused)
 
-    async def candidate(self) -> str:
-        pending = {"persist": True, "persist_review": True, "project": self.app.shared}
-        words = f"Decision: we keep queue {uuid4().hex}."
-        answer = await self.ask("POST", "/context/reflect", json={"content": words, **pending})
-        return answer.json()["candidates"][0]["persisted_id"]
+    async def candidates(self) -> list[str]:
+        """Candidates of one reflection, as many as `requests` puts to a review."""
+        decisions = [f"Decision: we keep queue {uuid4().hex}." for _ in range(7)]
+        reflected = {
+            "content": "\n".join(decisions),
+            "persist": True,
+            "persist_review": True,
+            "project": self.app.shared,
+        }
+        answer = await self.ask("POST", "/context/reflect", json=reflected)
+        return [candidate["persisted_id"] for candidate in answer.json()["candidates"]]
 
-    async def capture(self, **metadata: Any) -> str:
+    async def own(self, name: str, row: str) -> str:
+        """A new row of the caller. A capture is one that says that ``row`` came of it."""
+        fields = {"created_by": self.user, "metadata": {"project_id": self.app.shared}}
+        if name in {"task", "other_task"}:
+            return await add(self.app, EntityType.TASK, "Mine", **fields)
+        if name == "rule":
+            return await add(self.app, EntityType.RULE, "Mine", **fields)
         remembered = {
-            "raw_content": f"Capture {uuid4().hex}.",
+            "raw_content": f"{MADE_FROM} {uuid4().hex}.",
             "memory_scope": "project",
             "scope_key": self.app.shared,
-            "metadata": metadata,
+            "metadata": {"supersedes": [row]}
+            if name == "replacement"
+            else {"promoted_entity_id": row, "derived_ids": [row]},
         }
         answer = await self.ask("POST", "/memory/raw", json=remembered)
         return answer.json()["id"]
 
-    async def own(self, row: str, candidates: list[list[str]]) -> SimpleNamespace:
-        """Rows of the caller, for the requests that change one or put it to use."""
-        app = self.app
-        fields = {"created_by": self.user, "metadata": {"project_id": app.shared}}
-        task = await add(app, EntityType.TASK, "Mine", **fields)
-        return SimpleNamespace(
-            task=task,
-            other_task=await add(app, EntityType.TASK, "Mine", **fields),
-            rule=await add(app, EntityType.RULE, "Mine", **fields),
-            revision=(await app.graph.entity_manager.get(task)).revision,
-            capture=await self.capture(promoted_entity_id=row, derived_ids=[row]),
-            corrected=await self.capture(promoted_entity_id=row, derived_ids=[row]),
-            replacement=await self.capture(supersedes=[row]),
-            candidates=candidates,
-            # Grace may also write in a project that the entries aren't in.
-            other_project=app.secret if self.name == "Grace" else app.shared,
-        )
+    async def answer(self, asked: Rest | Tool, about: str, own: dict[str, str]) -> Answer:
+        """What a request answers. Rows of the caller that it names go into ``own``."""
+        words = json.dumps(asked)
+        for name in re.findall(r"\{own (\w+)\}", words):
+            if name not in own:
+                own[name] = await self.own(name, about)
+            words = words.replace(f"{{own {name}}}", own[name])
+        if len(asked) == 4:
+            field, method, path, request = json.loads(words)
+            answer = await self.ask(method, path, **request)
+            where = f"{method} {told(path.partition('?')[0], about)} {field}"
+            return where, answer.status_code, answer.text, about
+        field, tool, arguments = json.loads(words)
+        status, text = await self.use(tool, arguments)
+        action = [arguments["action"]] if tool == "manage" else []
+        return " ".join(["MCP", tool, *action, field]), status, text, about
 
-    async def answers(self, row: str | None = None) -> list[tuple[str, int, str, str]]:
-        """What each request answers about ``row``, or about an open entry of its own."""
-        candidates = [[await self.candidate() for _ in range(3)] for _ in range(2)]
-        await self.candidate()
-        about, own = row or "", await self.own(row or "", candidates)
-        given: list[tuple[str, int, str, str]] = []
-        while True:
-            if row is None:
-                about = await an_entry(self.app, self.kind, "Quokka")
-                own = await self.own(about, candidates)
-            over_rest = requests(self.app, self.kind, about, own)
-            over_mcp = tool_calls(self.app, self.kind, about, own)
-            if len(given) < len(over_rest):
-                field, method, path, request = over_rest[len(given)]
-                answer = await self.ask(method, path, **request)
-                status, text = answer.status_code, answer.text
-                where = f"{method} {told(path.partition('?')[0], about)} {field}"
-            elif len(given) < len(over_rest) + len(over_mcp):
-                field, tool, arguments = over_mcp[len(given) - len(over_rest)]
-                status, text = await self.use(tool, arguments)
-                action = [arguments["action"]] if tool == "manage" else []
-                where = " ".join(["MCP", tool, *action, field])
-            else:
-                return given
-            given.append((where, status, text, about))
+    async def syntheses(self, row: str) -> list[Answer]:
+        over_rest, over_mcp = syntheses(row)
+        return [await self.answer(asked, row, {}) for asked in (*over_rest, *over_mcp)]
+
+    async def answers(self, row: str | None = None) -> list[Answer]:
+        """What each other request answers about ``row``, or about an open entry of its own."""
+        ids = await self.candidates()
+        # Grace may also write in a project that the entries aren't in.
+        other_project = self.app.secret if self.name == "Grace" else self.app.shared
+        names = own_rows([ids[:3], ids[3:6]], other_project)
+
+        def asked(about: str) -> list[Rest | Tool]:
+            return [
+                *requests(self.app, self.kind, about, names),
+                *tool_calls(self.app, self.kind, about, names),
+            ]
+
+        if row is not None:
+            own: dict[str, str] = {}
+            return [await self.answer(request, row, own) for request in asked(row)]
+        given: list[Answer] = []
+        for number in range(len(asked(""))):
+            about = await an_entry(self.app, self.kind, "Quokka")
+            given.append(await self.answer(asked(about)[number], about, {}))
+        return given
 
 
 @pytest.mark.parametrize("name", CALLERS)
@@ -607,19 +648,28 @@ async def test_an_entry_that_cannot_be_opened_answers_like_none(
     )
     jobs = Jobs()
     monkeypatch.setattr(queue, "get_queue", lambda: jobs)
+    # The server hands this out from its settings, which name another database
+    # than the one of the test.
+    citations = AsyncMock(return_value=read.content)
+    monkeypatch.setattr(usage_citation, "get_shared_surreal_content_client", citations)
 
     closed = await closed_entries(read, kind, name)
     none = f"{kind.value}_{uuid4().hex[:12]}"
     if kind is EntityType.EPIC:
         # Its tasks still name an epic that is gone.
         await a_task_of(read, none)
+    opened = await an_entry(read, kind, "Quokka")
     before = await stored(read)
+    # A synthesis finds what other requests save. So each is asked for before
+    # them, when all of them search the same rows.
+    cited = {row: await caller.syntheses(row) for row in (none, opened, *closed.values())}
     usual = [
-        (where, status, told(text, row)) for where, status, text, row in await caller.answers(none)
+        (where, status, told(text, row))
+        for where, status, text, row in cited[none] + await caller.answers(none)
     ]
     wrong: set[str] = set()
     for what, entry in closed.items():
-        answers = await caller.answers(entry)
+        answers = cited[entry] + await caller.answers(entry)
         for (where, status, text, row), expected in zip(answers, usual, strict=True):
             if (where, status, told(text, row)) != expected:
                 wrong.add(f"{where}: {what} answers {status} {text}, and none answers {expected}")
@@ -635,14 +685,18 @@ async def test_an_entry_that_cannot_be_opened_answers_like_none(
         ends = {after[row].get("source"), after[row].get("target")}
         if row.startswith("link") and ends & set(closed.values()):
             wrong.add(f"{row} is a new {after[row]['name']} link of the entry")
+        if row.startswith("citation") and after[row]["item_id"] in closed.values():
+            wrong.add(f"{row} is a new citation of the entry")
     wrong |= {job for job in jobs.given if any(row in job for row in closed.values())}
     assert not wrong, "\n".join(sorted(wrong))
 
     # Each request says or does something else about an entry that is open.
-    about_open_ones = await caller.answers()
-    untouched = await an_entry(read, kind, "Quokka")
-    await caller.own(untouched, [])
-    kept = [str(row) for row in (await stored(read)).values()]
+    about_open_ones = cited[opened] + await caller.answers()
+    kept = [
+        str(row)
+        for row in (await stored(read)).values()
+        if not str(row.get("raw_content")).startswith(MADE_FROM)
+    ]
 
     def mentions(row: str) -> int:
         return sum(row in text for text in kept)
@@ -650,7 +704,7 @@ async def test_an_entry_that_cannot_be_opened_answers_like_none(
     telling = {
         where
         for (where, status, text, row), expected in zip(about_open_ones, usual, strict=True)
-        if (where, status, told(text, row)) != expected or mentions(row) > mentions(untouched)
+        if (where, status, told(text, row)) != expected or mentions(row) > mentions(opened)
     }
     asked = {where for where, *_ in usual}
     assert asked - telling == asked & set().union(*SAYS_NOTHING.values())
@@ -658,17 +712,7 @@ async def test_an_entry_that_cannot_be_opened_answers_like_none(
 
 async def test_every_field_that_names_an_entry_is_asked_about() -> None:
     """A field that is new belongs in `requests` or `tool_calls`, or in the lists above."""
-    own = SimpleNamespace(
-        task="{own}",
-        other_task="{own}",
-        rule="{own}",
-        capture="{own}",
-        corrected="{own}",
-        replacement="{own}",
-        revision=1,
-        candidates=[["{own}"] * 3] * 2,
-        other_project="{own}",
-    )
+    own = own_rows([["{own}"] * 3] * 2, "{own}")
     app = create_api_app()
     schema = app.openapi()
     models = schema["components"]["schemas"]
@@ -677,12 +721,13 @@ async def test_every_field_that_names_an_entry_is_asked_about() -> None:
     asked: set[str] = set()
     actions: set[str] = set()
     for kind in (EntityType.TASK, EntityType.EPIC, EntityType.RULE):
-        for field, method, path, _ in requests(places, kind, "{row}", own):
+        over_rest, over_mcp = syntheses("{row}")
+        for field, method, path, _ in requests(places, kind, "{row}", own) + over_rest:
             # A field inside of metadata, or one of several, or in what a capture keeps.
             names = {name.partition(".")[0].rstrip(",") for name in field.split()}
             operation = f"{method} {template(schema['paths'], path.partition('?')[0])}"
             asked |= {f"{operation} {name}" for name in names}
-        for field, tool, arguments in tool_calls(places, kind, "{row}", own):
+        for field, tool, arguments in tool_calls(places, kind, "{row}", own) + over_mcp:
             actions |= {arguments["action"]} if tool == "manage" else set()
             asked |= {f"MCP {tool} {name.partition('.')[0]}" for name in field.split()}
 
