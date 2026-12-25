@@ -485,9 +485,14 @@ def test_a_lifecycle_apply_requires_an_observed_revision(mock_get_client: MagicM
 
 @pytest.mark.parametrize("json_output", [False, True])
 @pytest.mark.parametrize("impact", [{"partially_applied": True}, {"propagation_complete": False}])
+@pytest.mark.parametrize(("action", "left"), [("delete", "readable"), ("restore", "hidden")])
 @patch("sibyl_cli.memory_admin.get_client")
 def test_partial_corrections_return_failure_and_preserve_the_receipt(
-    mock_get_client: MagicMock, json_output: bool, impact: dict[str, object]
+    mock_get_client: MagicMock,
+    json_output: bool,
+    impact: dict[str, object],
+    action: str,
+    left: str,
 ) -> None:
     data = {**_applied(), "recall_impact": impact}
     client = _client(_planned("delete", state="deleted", flags=[]))
@@ -497,13 +502,13 @@ def test_partial_corrections_return_failure_and_preserve_the_receipt(
         )
     )
     mock_get_client.return_value = _FakeClientContext(client)
-    args = ["correct", SOURCE_ID, "--action", "delete", "--reason", "Cleanup", "--yes"]
+    args = ["correct", SOURCE_ID, "--action", action, "--reason", "Cleanup", "--yes"]
     result = CliRunner().invoke(app, args + (["--json"] if json_output else []))
     assert result.exit_code == 1
     assert "Memory corrected" not in result.output
     assert "correct-1" in result.output
     if not json_output:
-        assert "partially applied" in _flat(result.output)
+        assert f"partially applied; derived records may still be {left}." in _flat(result.output)
 
 
 @pytest.mark.parametrize("receipt", [None, {"applied": False}])

@@ -675,9 +675,10 @@ async def _correct(client: Any, copy: StoredCopy, action: str, **kwargs: Any) ->
         msg = f"{action} on {copy.source_id} was not applied: {receipt.get('reason')}"
         raise ValueError(msg)
     if correction_partially_applied(receipt):
+        left = "hidden" if action == "restore" else "readable"
         msg = (
             f"{action} on {copy.source_id} was only partly applied: "
-            "entries made from it may still be readable"
+            f"entries made from it may still be {left}"
         )
         raise ValueError(msg)
     return replace(copy, revision=receipt["mutation_receipt"]["revision"])
