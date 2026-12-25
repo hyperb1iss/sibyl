@@ -79,10 +79,15 @@ what the new entity does to the other one:
 Any other word is read as part of the ID.
 
 `supersedes:` needs the right to correct the old entry, which its author and the maintainers of its
-project have ([who can correct what](./rest-memory.md#who-can-correct-what)). Without that right the
-call is refused, and nothing is saved. The old entry then leaves the searches and context packs of
-everyone who can read the new one. Everyone else keeps finding it, and so do all of its readers once
-the new one is deleted or marked wrong.
+project have ([who can correct what](./rest-memory.md#who-can-correct-what)). An entry that the
+whole organization can read takes the right to edit it. In a project that is the same people, and
+outside one the organization's owner and admins. Without that right the call is refused, and nothing
+is saved.
+
+The old entry then leaves the searches and context packs of everyone who can read the new one.
+Everyone else keeps finding it. It comes back for all of its readers when the new one is deleted,
+marked wrong, or reaches its [expiry](./mcp-remember.md#options). It stays away when somebody marks
+the new one out of date, hides it or replaces it in turn.
 
 Sibyl adds links of its own. `depends_on` becomes `DEPENDS_ON`, and everything except a project gets
 `BELONGS_TO` to its project. After the entity is stored, Sibyl also links it to up to five existing

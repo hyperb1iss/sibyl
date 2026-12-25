@@ -106,7 +106,9 @@ and others read that entry, the call is refused and nothing is saved. Use anothe
   leading and trailing spaces are removed. They must cover the whole text in order, with no gaps or
   overlaps. Set `atomic` for text that only makes sense whole. You cannot use both.
 - **Expiry.** Use `expires` for something true only for a while, such as an incident or a deploy
-  freeze. When the time passes, the memory is marked out of date and stops coming back.
+  freeze. When the time passes, the memory is marked out of date and stops coming back. An entry
+  that it replaced with `supersedes:` then comes back, unless somebody marked the new memory out of
+  date before its time. To prolong a replacement, save a new one that names both entries.
 - **Idempotency key.** Send the same key when you retry after a timeout. If the first call went
   through, you get its response again and nothing is saved twice.
 

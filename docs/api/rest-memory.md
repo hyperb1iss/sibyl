@@ -494,6 +494,11 @@ has to be able to read the other one too: name a memory with the same scope and 
 `reason` is `replacement_source_has_fewer_readers` or `duplicate_source_has_fewer_readers`, and
 nothing changes. For a memory that is private to you, any memory that you can read will do.
 
+The mark also stays until somebody restores the memory. So the other one can't have an expiry, nor
+be made from a memory that has one: `reason` is then `replacement_source_runs_out` or
+`duplicate_source_runs_out`. Link the two instead, with [`supersedes:`](./mcp-add.md#links) in
+`related_to`. The link ends when the new one expires.
+
 ## Cite Memories
 
 ```http
