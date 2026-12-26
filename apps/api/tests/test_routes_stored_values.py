@@ -72,14 +72,18 @@ async def call(
         return await client.request(method, f"/api{path}", **request)
 
 
-async def act_as_ada_over_mcp(app: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def ada(**_: object) -> mcp_context.McpContext:
+async def act_over_mcp(app: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, user: str) -> None:
+    async def caller(**_: object) -> mcp_context.McpContext:
         authority = await mcp_context._resolve_principal_authority(
-            user_id=app.ada, org_id=app.id, scopes=None
+            user_id=user, org_id=app.id, scopes=None
         )
-        return mcp_context.McpContext(org_id=app.id, user_id=app.ada, authority=authority)
+        return mcp_context.McpContext(org_id=app.id, user_id=user, authority=authority)
 
-    monkeypatch.setattr(mcp_context, "require_context", ada)
+    monkeypatch.setattr(mcp_context, "require_context", caller)
+
+
+async def act_as_ada_over_mcp(app: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    await act_over_mcp(app, monkeypatch, app.ada)
 
 
 async def work_item(app: SimpleNamespace, kind: EntityType) -> str:

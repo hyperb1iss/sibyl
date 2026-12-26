@@ -103,9 +103,12 @@ async def insert_where_they_belong(records: Sequence[Record], insert: Insert) ->
     }
     if not projects:
         return await insert(rows, "", {})
+    # A statement can't read the copy of its metadata that an older row holds, so
+    # where only that can say which project it is in, the writer's word counts.
     lookup, params = clumped(
-        "SELECT id, uuid, attributes.project_id ?? project_id AS project FROM entity"
-        " WHERE uuid IN $holder_ids",
+        "SELECT id, uuid, attributes.project_id ?? project_id"
+        " ?? (IF attributes.metadata != NONE THEN $projects[uuid] END) AS project"
+        " FROM entity WHERE uuid IN $holder_ids",
         "holder_ids",
         list(projects),
     )

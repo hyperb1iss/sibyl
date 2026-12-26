@@ -23,6 +23,7 @@ from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.server import create_mcp_server
 from sibyl_core.config import settings as core_settings
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
+from sibyl_core.models.entities import EntityType
 from sibyl_core.observability import telemetry_registry
 from sibyl_core.services.surreal_content import MemoryScope
 from sibyl_core.tools.responses import ExploreResponse
@@ -177,9 +178,7 @@ def _install_entities(
     async def get(entity_id: str) -> SimpleNamespace:
         if entity_id not in rows:
             raise EntityNotFoundError("Entity", entity_id)
-        return SimpleNamespace(
-            id=entity_id, entity_type=SimpleNamespace(value="task"), metadata=rows[entity_id]
-        )
+        return SimpleNamespace(id=entity_id, entity_type=EntityType.TASK, metadata=rows[entity_id])
 
     async def run(*, action: str, **_: object) -> dict[str, object]:
         ran.append(action)

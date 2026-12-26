@@ -35,6 +35,7 @@ from sibyl_core.projection import (
     operational_experience_manifest_with_state,
     persist_operational_experience,
 )
+from sibyl_core.services.bookkeeping import requested_metadata
 from sibyl_core.services.source_observations import SourceUnavailableError
 
 log = structlog.get_logger()
@@ -81,7 +82,11 @@ async def capture_operational_experience(
     ctx: AuthContext = Depends(get_auth_context),
 ) -> OperationalExperienceCaptureResponse:
     """Persist source evidence and its deterministic typed projections."""
-    experience = payload.experience
+    # Left out before the evidence is retained: everything written from it later
+    # is compared with what it says.
+    experience = payload.experience.model_copy(
+        update={"metadata": requested_metadata(payload.experience.metadata)}
+    )
     if not experience.project_id:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

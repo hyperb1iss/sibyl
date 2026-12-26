@@ -38,7 +38,10 @@ from sibyl_core.migrate.personal_archive_plan import (
 from sibyl_core.models import Entity
 from sibyl_core.services.content_models import RawMemory, raw_memory_from_record
 from sibyl_core.services.graph_entity_store import _entity_record
-from sibyl_core.services.graph_records import entity_from_surreal_row
+from sibyl_core.services.graph_records import (
+    entity_from_surreal_row,
+    metadata_with_its_copy,
+)
 
 _PRIVATE = "private"
 _PHYSICAL_METADATA = frozenset(
@@ -92,6 +95,9 @@ def graph_archive_body(entity: Entity, *, organization_id: str) -> dict[str, Any
     # source revisions remain in the exact destination witnesses.
     # Preserve normalized explicit metadata before typed writers add defaults.
     # A Task datetime model loses nanoseconds retained by its metadata text.
+    # A copy of the metadata inside it is merged first, as a read does it: the
+    # writer leaves one out, and it can say who may read the row.
+    entity = entity.model_copy(update={"metadata": metadata_with_its_copy(entity.metadata)})
     base = Entity.model_validate(entity.model_dump(mode="python"))
     attributes = cast(
         "dict[str, object]", _entity_record(base, group_id=organization_id)["attributes"]

@@ -11,11 +11,10 @@ import structlog
 from pydantic import ValidationError as ModelValidationError
 
 from sibyl_core.auth.memory_policy import (
-    require_text_project_id,
+    require_plain_metadata,
     server_provenance_metadata,
     stamp_memory_scope_metadata,
 )
-from sibyl_core.embeddings.provenance import without_client_embedding_stamp
 from sibyl_core.embeddings.providers import configured_embedding_provider
 from sibyl_core.errors import (
     EntityExistsError,
@@ -60,6 +59,7 @@ from sibyl_core.models.tasks import (
 from sibyl_core.projection import project_entity_passages, project_memory_entity
 from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_with_capture
 from sibyl_core.runtime_ports import get_queue_port
+from sibyl_core.services.bookkeeping import requested_metadata
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.graph_write_authority import (
     row_author as _row_author,
@@ -639,11 +639,11 @@ async def resolve_write_id(
     a same-titled row out of another project the writer had no access to.
 
     The row already at the id keeps it unless this write is its author's and
-    stays in its project; a row with no recorded author in the same project
-    keeps the upsert, as before. Otherwise the write gets an id qualified by
-    its own project and then its own author, which stays stable across that
-    author's re-writes. A second author's container of the same name in the
-    same project is refused.
+    stays in its project. A row with no recorded author isn't free to take
+    over: only a write that has no author either lands on it. Otherwise the
+    write gets an id qualified by its own project and then its own author,
+    which stays stable across that author's re-writes. A second author's
+    container of the same name in the same project is refused.
 
     `base_parts` are what the calling write path hashes into its plain id
     (add uses title and category; the bulk route also leads with the
@@ -658,7 +658,7 @@ async def resolve_write_id(
             return candidate
         author = _row_author(existing)
         moves = _row_project(existing) != project
-        foreign = bool(principal_id and author and author != principal_id)
+        foreign = bool(principal_id and author != principal_id)
         if not moves and not foreign:
             return candidate
         if moves and f"project:{project}" not in qualifiers:
@@ -879,7 +879,7 @@ async def add(
         return _failed("refused", f"Content exceeds {MAX_CONTENT_LENGTH} characters")
 
     try:
-        require_text_project_id(metadata)
+        require_plain_metadata(metadata)
     except ValueError as exc:
         return _failed("refused", str(exc))
 
@@ -995,8 +995,7 @@ async def add(
             "added_at": datetime.now(UTC).isoformat(),
             "organization_id": org_id,
             **stamp_memory_scope_metadata(
-                # A stamp is attached after embedding, never taken from the caller.
-                without_client_embedding_stamp(metadata),
+                requested_metadata(metadata),
                 memory_scope=memory_scope,
                 scope_key=scope_key,
                 principal_id=principal_id,

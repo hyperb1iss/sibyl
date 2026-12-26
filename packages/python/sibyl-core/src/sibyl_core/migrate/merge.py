@@ -11,6 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from sibyl_core.auth.memory_policy import METADATA_COPY_KEY
 from sibyl_core.memory_pipeline.observations import SourceKind
 from sibyl_core.migrate.archive import (
     AUTH_FILENAME,
@@ -269,6 +270,13 @@ def _source_org_ids(archives: list[LoadedArchive]) -> tuple[str, ...]:
 
 def _rewrite_value(value: Any, replacements: dict[str, str], *, field: str = "") -> Any:
     if isinstance(value, str):
+        if field == METADATA_COPY_KEY:
+            # The store's schema imports this package, so not at the top.
+            from sibyl_core.services.graph_common import parsed_json
+
+            # Metadata kept as text names the same ids, and readers take either form.
+            if isinstance(copy := parsed_json(value), dict):
+                return _rewrite_value(copy, replacements)
         return replacements.get(value, value) if field in REFERENCE_FIELDS else value
     if isinstance(value, list):
         return [

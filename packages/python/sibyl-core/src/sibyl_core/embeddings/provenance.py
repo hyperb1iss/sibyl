@@ -150,17 +150,6 @@ def unverified_embedding_metadata(origin: str) -> dict[str, str | int]:
 EMBEDDING_STAMP_KEY = "embedding_metadata"
 
 
-def without_client_embedding_stamp(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Drop an embedding stamp a caller supplied.
-
-    Stamps are server-owned: only the code that produced a vector may say
-    which model produced it. A client-supplied stamp on a row whose vector the
-    server keeps would otherwise vouch for that vector, and the upgrade's
-    evidence would believe it.
-    """
-    return {key: value for key, value in (metadata or {}).items() if key != EMBEDDING_STAMP_KEY}
-
-
 def is_legacy_stamp(value: object) -> bool:
     """Whether a stamp was written before stamps carried a version."""
     return isinstance(value, Mapping) and value.get(STAMP_VERSION_FIELD) is None
@@ -490,5 +479,4 @@ __all__ = [
     "vector_identity_differs_predicate",
     "vector_space",
     "vector_space_predicate",
-    "without_client_embedding_stamp",
 ]

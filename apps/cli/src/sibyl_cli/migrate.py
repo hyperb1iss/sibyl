@@ -990,6 +990,27 @@ async def _undo_graph(target: Any, *, route: dict[str, str], dry_run: bool) -> l
     return outcome.failures
 
 
+async def _send_raw_write(target: Any, intent: dict[str, Any]) -> dict[str, Any]:
+    """Send a saved raw write under its key, with the body it was saved with.
+
+    A server that stored it before answers that body with the first receipt.
+    Newer servers refuse a copy of the metadata inside it, which earlier
+    versions sent along, so after that refusal the copy goes out as provenance.
+    """
+    request, key = intent["request"], intent["key"]
+    try:
+        return await target.remember_raw_memory(**request, _idempotency_key=key)
+    except SibylClientError as exc:
+        metadata = dict(request.get("metadata") or {})
+        if exc.status_code != 422 or "metadata" not in metadata:
+            raise
+    provenance = dict(request.get("provenance") or {})
+    origin = {"origin_inner_metadata": metadata.pop("metadata")}
+    provenance["migration"] = {**(provenance.get("migration") or {}), **origin}
+    request = {**request, "metadata": metadata, "provenance": provenance}
+    return await target.remember_raw_memory(**request, _idempotency_key=key)
+
+
 async def _undo_raw(
     target: Any,
     *,
@@ -1021,9 +1042,7 @@ async def _undo_raw(
         )
     for origin, intent in unconfirmed.items() if not dry_run else ():
         try:
-            response = await target.remember_raw_memory(
-                **intent["request"], _idempotency_key=intent["key"]
-            )
+            response = await _send_raw_write(target, intent)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
             if status in _NEVER_LANDED:
@@ -1483,6 +1502,10 @@ def to_team(
                         metadata["project_id"]
                     )
                     metadata["project_id"] = target_project_id
+                # A server takes no second copy of the metadata inside it, and
+                # this one would name the source's project and scope.
+                if "metadata" in metadata:
+                    provenance["migration"]["origin_inner_metadata"] = metadata.pop("metadata")
                 # A write sent before keeps its key and body, so a retry, even
                 # after an undo moved the route's keys, gets the original receipt.
                 intent = raw_intents.get(original_id) or {
@@ -1505,9 +1528,7 @@ def to_team(
                 raw_intents[original_id] = intent
                 _save_raw_intents(ledger_file, route, raw_intents)
                 try:
-                    response = await target.remember_raw_memory(
-                        **intent["request"], _idempotency_key=intent["key"]
-                    )
+                    response = await _send_raw_write(target, intent)
                 except Exception as exc:
                     failed.append(f"{original_id}: {exc}")
                     continue

@@ -23,11 +23,12 @@ from sibyl_core.auth.memory_policy import (
     MEMORY_PROVENANCE_METADATA_KEYS,
     stamp_memory_scope_metadata,
 )
-from sibyl_core.embeddings.provenance import EMBEDDING_STAMP_KEY, without_client_embedding_stamp
+from sibyl_core.embeddings.provenance import EMBEDDING_STAMP_KEY
 from sibyl_core.memory_pipeline.retrieval_keys import normalize_retrieval_keys
 from sibyl_core.memory_pipeline.source_lifecycle import public_memory_metadata
 from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.bookkeeping import requested_metadata
 from sibyl_core.tools.helpers import _generate_id
 
 log = structlog.get_logger()
@@ -134,7 +135,7 @@ def bulk_create_metadata(
     principal_id: str | None,
     authorized_scope_key: str | None,
 ) -> dict[str, Any]:
-    request_metadata = without_client_embedding_stamp(strip_structure_metadata(entity.metadata))
+    request_metadata = requested_metadata(strip_structure_metadata(entity.metadata))
     metadata: dict[str, Any] = {
         "category": entity.category,
         "languages": entity.languages or [],

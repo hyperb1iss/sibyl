@@ -43,6 +43,8 @@ ENTITY_BOOKKEEPING: Final = (
         PROBE_REHEARSAL_METADATA_KEY,
     }
 )
+# What an entity's metadata shows and no request may write.
+UNREQUESTED_ENTITY_FIELDS: Final = ENTITY_BOOKKEEPING | {"created_by", "organization_id"}
 CAPTURE_BOOKKEEPING: Final = USAGE_STAMP_FIELDS | {"embedding", "embedding_metadata"}
 
 
@@ -51,6 +53,16 @@ def without_bookkeeping(
 ) -> dict[str, Any]:
     """A row, or its metadata, with only the fields that an edit writes."""
     return {key: value for key, value in (values or {}).items() if key not in bookkeeping}
+
+
+def requested_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What an entity takes of the metadata in a request, on every way in.
+
+    A client that sends an entry back as it got it sends what only Sibyl writes
+    along, so that is left out and never refused. With created_by, a request
+    could name the author of a row that was stored without one.
+    """
+    return without_bookkeeping(metadata, UNREQUESTED_ENTITY_FIELDS)
 
 
 def _edited_fields(bookkeeping: frozenset[str], metadata: str) -> str:

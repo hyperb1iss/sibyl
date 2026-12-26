@@ -375,7 +375,7 @@ def create_mock_entity(
 def _allow_project_access():
     """Project membership is asserted in test_wire_scope; stub it here."""
     with patch(
-        "sibyl.api.routes.metrics.verify_entity_project_access",
+        "sibyl.api.routes.metrics.require_entity_read_access",
         AsyncMock(return_value=None),
     ):
         yield

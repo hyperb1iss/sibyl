@@ -8,6 +8,7 @@ import pytest
 from sibyl.mcp_tools import context, management
 from sibyl.mcp_tools.context import McpContext
 from sibyl.mcp_tools.synthesis import _synthesis_mcp_draft
+from sibyl_core.models.entities import EntityType
 
 
 @pytest.mark.parametrize("can_write", [False, True])
@@ -69,7 +70,11 @@ async def test_manage_analysis_remains_available_to_project_readers(
     monkeypatch.setattr(
         management,
         "_readable_target",
-        AsyncMock(return_value=SimpleNamespace(metadata={"project_id": "project-a"})),
+        AsyncMock(
+            return_value=SimpleNamespace(
+                entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
+            )
+        ),
     )
     monkeypatch.setattr("sibyl_core.tools.manage.manage", manage)
     result = await management._manage_mcp_action(

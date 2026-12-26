@@ -180,6 +180,10 @@ These `metadata` keys have a meaning:
 | `assignees`, `technologies`, `depends_on` | Task fields                                                                           |
 | `tech_stack`                              | What a project is built with. Without it, `languages` is used                         |
 
+You can send back the `metadata` you got from an entity. What only Sibyl writes, such as
+`created_by` and `retrieval_count`, is left out. A key named `metadata` inside it answers `422`, so
+send its keys one level up.
+
 The response is `201` with the entity, in the same form as when you get it. **It is still being
 stored**, so reading or searching for it can fail for a moment. `created_at` is `null` until then,
 and the ID is final. Two query parameters change this:
@@ -243,8 +247,11 @@ Changes the fields you send and leaves the rest. The response is the updated ent
 
 It accepts `name`, `description`, `content`, `category`, `languages`, `tags`, `metadata`, `spans`,
 and `atomic`. Lists are replaced. `metadata` is merged with what is there, and keys that Sibyl
-manages are left alone. A new title for a task takes up to 200 characters, also as `metadata.title`.
-A longer one that is stored already can be sent back unchanged.
+manages are left alone. A key named `metadata` inside it answers `422`. A new title for a task takes
+up to 200 characters, also as `metadata.title`. A longer one that is stored already can be sent back
+unchanged as `metadata.title`, but not as `name`.
+
+An edit can't change who wrote an entity or who can read it, except by moving it to another project.
 
 Only the entity's author or a `project_maintainer` can take it out of search with an edit, for
 example by setting `metadata.lifecycle_state` to `archived`. Anyone else gets `403`.

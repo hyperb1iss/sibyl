@@ -35,6 +35,7 @@ from sibyl.services.work_item_workflow import WorkItemAction
 from sibyl_core.auth import ProjectRole
 from sibyl_core.auth.memory_policy import MemoryPolicyDecision
 from sibyl_core.errors import EntityNotFoundError
+from sibyl_core.models.entities import EntityType
 from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.surreal_content import (
     MemoryScope,
@@ -198,7 +199,15 @@ async def _authorize_mcp_manage_action(
     elif normalized_action in MCP_ENTITY_PROJECT_POLICY_ACTIONS:
         if not entity_id:
             return None
-        memory_scope, scope_key = _write_scope(await _readable_target(ctx, entity_id))
+        target = await _readable_target(ctx, entity_id)
+        # Any contributor may change a task, but not a memory that somebody else
+        # wrote. Epic actions look at the kind themselves, and epics have notes.
+        kinds = {EntityType.TASK}
+        if normalized_action == "add_note":
+            kinds.add(EntityType.EPIC)
+        if not normalized_action.endswith("_epic") and target.entity_type not in kinds:
+            raise ToolRefusedError(f"Entity is not a task: {entity_id}")
+        memory_scope, scope_key = _write_scope(target)
     else:
         return None
 
@@ -301,7 +310,6 @@ async def _manage_workflow_transition(
 
     entity: Any | None = None
     if work_item_action in EPIC_TRANSITIONS:
-        from sibyl_core.models.entities import EntityType
         from sibyl_core.services.graph import get_surreal_graph_runtime
 
         runtime = await get_surreal_graph_runtime(ctx.org_id)

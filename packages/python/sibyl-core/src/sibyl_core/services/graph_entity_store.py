@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from sibyl_core.auth.memory_policy import METADATA_COPY_KEY
 from sibyl_core.backends.surreal.connection import _is_transient_connection_error
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM, render_surreal_compatible_sql
@@ -49,6 +50,7 @@ from sibyl_core.services.graph_records import (
     _metadata_str,
     _metadata_str_list,
     _snapshot_without_owned_keys,
+    entity_from_surreal_row,
 )
 from sibyl_core.services.graph_task_notes import insert_where_they_belong
 
@@ -1195,6 +1197,7 @@ def _entity_update_metadata_patch(updates: Mapping[str, Any]) -> dict[str, objec
         # An update that keeps the stored vector cannot relabel it: a stamp
         # moves only together with the vector it describes.
         metadata.pop(EMBEDDING_STAMP_KEY, None)
+    metadata.pop(METADATA_COPY_KEY, None)
 
     excluded_keys = {
         "content",
@@ -1216,7 +1219,44 @@ def _entity_update_metadata_patch(updates: Mapping[str, Any]) -> dict[str, objec
     return metadata
 
 
-__all__ = ["CLEAR_MEMORY_SCOPE", "MAX_ENTITY_CONTENT_CHARS", "heal_entity_metadata_snapshots"]
+_KEPT_APART = {"embedding", "id", "metadata"}
+
+
+def entity_as_updated(stored: Entity, updates: Mapping[str, Any]) -> Entity:
+    """The entity that readers get once ``updates`` are stored over ``stored``.
+
+    A check of an edit asks this and not the edit itself. The writer's own patch
+    goes through the readers' own decoder here, so whatever readers make of a
+    value, the check sees it too.
+    """
+    row = {
+        **{key: getattr(stored, key) for key in Entity.model_fields if key not in _KEPT_APART},
+        "uuid": stored.id,
+        # Readers unwrap one copy, and ``stored`` has been through that already.
+        "attributes": {
+            key: value for key, value in stored.metadata.items() if key != METADATA_COPY_KEY
+        },
+    }
+    return entity_from_surreal_row(
+        _merged(row, _entity_update_patch(updates, updated_at=datetime.now(UTC)))
+    )
+
+
+def _merged(stored: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
+    """What MERGE leaves of ``stored``: objects are merged, and None removes a key."""
+    merged = {**stored, **patch}
+    for key, value in patch.items():
+        if isinstance(value, Mapping) and isinstance(before := stored.get(key), Mapping):
+            merged[key] = _merged(before, value)
+    return {key: value for key, value in merged.items() if value is not None or key not in patch}
+
+
+__all__ = [
+    "CLEAR_MEMORY_SCOPE",
+    "MAX_ENTITY_CONTENT_CHARS",
+    "entity_as_updated",
+    "heal_entity_metadata_snapshots",
+]
 
 
 if TYPE_CHECKING:

@@ -1029,7 +1029,7 @@ async def test_native_entity_manager_update_uses_server_side_merge() -> None:
     updated = await manager.update(
         "task-native",
         {
-            "metadata": {"project_id": "project-native"},
+            "metadata": {"feature": "native"},
             "modified_by": "nova",
             "status": "done",
             "title": "Updated task",
@@ -1040,7 +1040,7 @@ async def test_native_entity_manager_update_uses_server_side_merge() -> None:
     assert updated.name == "Updated task"
     assert updated.metadata["existing"] == "preserved"
     assert updated.metadata["legacy"] == "preserved"
-    assert updated.metadata["project_id"] == "project-native"
+    assert updated.metadata["feature"] == "native"
     assert updated.metadata["status"] == "done"
     assert updated.modified_by == "nova"
     query, params = client.calls[0]

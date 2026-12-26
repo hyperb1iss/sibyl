@@ -156,9 +156,18 @@ async def test_native_discovery_pages_preserve_healthy_tail_after_legacy_carrier
                 created_at=stamp + timedelta(seconds=100 + index),
             )
         )
-    assert await runtime.relationship_manager.create_direct_bulk(edges) == [
-        edge.id for edge in edges
-    ]
+
+    async def store_as_older_versions_did(edge: Relationship) -> None:
+        """Keep the copy of the metadata, which the writer leaves out."""
+        assert await runtime.relationship_manager.create_direct_bulk([edge]) == [edge.id]
+        await runtime.client.execute_query(
+            "UPDATE relates_to SET attributes = $attributes WHERE uuid = $uuid;",
+            uuid=edge.id,
+            attributes=edge.metadata,
+        )
+
+    for edge in edges:
+        await store_as_older_versions_did(edge)
     stored = normalize_records(
         await runtime.client.execute_query(
             "SELECT uuid, attributes FROM relates_to WHERE uuid IN $ids;",
@@ -195,7 +204,7 @@ async def test_native_discovery_pages_preserve_healthy_tail_after_legacy_carrier
         assert baseline.status_code == 200, baseline.text
         assert {row["id"] for row in baseline.json()["edges"]} == set(expected_ids[:2])
         for next_weight in (-2, 2):
-            assert await runtime.relationship_manager.create_direct_bulk([carrier]) == [carrier.id]
+            await store_as_older_versions_did(carrier)
             changed = False
 
             async def replace_after_actual_carrier_capture(
@@ -208,9 +217,7 @@ async def test_native_discovery_pages_preserve_healthy_tail_after_legacy_carrier
                     replacement = carrier.model_copy(
                         update={"metadata": {"metadata": f'{{"weight":{replacement_weight}}}'}}
                     )
-                    assert await runtime.relationship_manager.create_direct_bulk([replacement]) == [
-                        carrier.id
-                    ]
+                    await store_as_older_versions_did(replacement)
                     current = normalize_records(
                         await runtime.client.execute_query(
                             "SELECT attributes FROM relates_to WHERE uuid = $uuid;", uuid=carrier.id

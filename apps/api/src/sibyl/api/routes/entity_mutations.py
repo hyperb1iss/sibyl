@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -60,9 +61,9 @@ from sibyl.persistence.content_runtime import (
 )
 from sibyl_core.auth import AuthOrganization, ProjectRole
 from sibyl_core.auth.memory_policy import (
+    MEMORY_OWNER_METADATA_KEYS,
     SERVER_OWNED_METADATA_KEYS,
 )
-from sibyl_core.embeddings.provenance import without_client_embedding_stamp
 from sibyl_core.errors import (
     EntityCreationError,
     RevisionConflictError,
@@ -70,8 +71,8 @@ from sibyl_core.errors import (
     WriteRefusedError,
 )
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
-from sibyl_core.memory_pipeline.structure import strip_structure_metadata
-from sibyl_core.models.entities import EntityType
+from sibyl_core.memory_pipeline.structure import STRUCTURE_METADATA_KEYS
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.projection import (
     entity_scope_stamps,
     possible_passage_ids,
@@ -80,6 +81,8 @@ from sibyl_core.projection import (
     retire_entity_passages,
     should_project_passages,
 )
+from sibyl_core.services.bookkeeping import UNREQUESTED_ENTITY_FIELDS, requested_metadata
+from sibyl_core.services.graph_entity_store import entity_as_updated
 from sibyl_core.services.graph_write_authority import row_author, row_project
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
@@ -376,9 +379,9 @@ async def create_entity(
     # Use description as content fallback (frontend sends description, add() needs content)
     content = entity.content or entity.description or entity.name
     description = stored_description(entity.entity_type.value, content, entity.description)
-    # The stamp is the server's to write; neither storage nor the response
-    # repeats one the client sent.
-    request_metadata: dict[str, object] = without_client_embedding_stamp(entity.metadata)
+    # These are the server's to write; neither storage nor the response repeats
+    # one the client sent.
+    request_metadata = requested_metadata(entity.metadata)
     idempotency_payload = {
         "body": requested,
         "query": {"sync": sync},
@@ -700,6 +703,11 @@ async def _authorize_move(
     return moved
 
 
+_KEPT_FROM_PATCHES = (
+    SERVER_OWNED_METADATA_KEYS | STRUCTURE_METADATA_KEYS | UNREQUESTED_ENTITY_FIELDS
+)
+
+
 def _patched_metadata(
     existing: Any,
     patch: dict[str, Any],
@@ -719,11 +727,7 @@ def _patched_metadata(
     stored = getattr(existing, "metadata", {}) or {}
     merged = {
         **stored,
-        **{
-            key: value
-            for key, value in strip_structure_metadata(patch).items()
-            if key not in SERVER_OWNED_METADATA_KEYS
-        },
+        **{key: value for key, value in patch.items() if key not in _KEPT_FROM_PATCHES},
         **moved,
     }
     if existing.entity_type == EntityType.TASK and "status" in patch:
@@ -755,32 +759,52 @@ def _changed_keys(existing: Any, metadata: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def _changed_metadata(
-    existing: Any,
-    metadata: dict[str, Any],
+def _audience(row: Entity) -> tuple[Any, ...]:
+    """Who a row is by, and what decides who reads it."""
+    metadata = row.metadata or {}
+    owner = {key: metadata.get(key) for key in MEMORY_OWNER_METADATA_KEYS}
+    task_id = metadata.get("task_id") if row.entity_type == EntityType.NOTE else None
+    return row.created_by, row_author(row), row_project(row), owner, task_id
+
+
+async def _require_edit_access(
+    existing: Entity,
+    updates: dict[str, Any],
     *,
+    moved: dict[str, Any],
     entity_manager: Any,
     ctx: AuthContext,
     content_session: Any,
     project_id: str | None,
-) -> dict[str, Any]:
-    """The keys an edit changes, once the caller may change them.
+) -> None:
+    """Refuse an edit whose result its caller may not bring about.
 
-    An edit that takes a row out of recall does what a correction does, and
-    takes the same: being its author, or what a delete takes. A task is filed
-    only under an epic that the tasks route would take.
+    An edit never changes who a row is by or who reads it, except by the move
+    it was admitted to. One that takes a row out of recall does what a
+    correction does, and takes the same: being its author, or what a delete
+    takes. A task is filed only under an epic that the tasks route would take.
     """
-    changed = _changed_keys(existing, metadata)
+    edited = entity_as_updated(existing, updates)
+    if _audience(edited) != _audience(entity_as_updated(existing, {"metadata": moved})):
+        raise HTTPException(
+            status_code=403, detail="An edit can't change whose entry this is or who can read it"
+        )
     author = ctx.user is not None and row_author(existing) == str(ctx.user.id)
-    if not author and not graph_metadata_recallable({**existing.metadata, **changed}):
+    if not author and not graph_metadata_recallable(edited.metadata):
         await _require_delete_access(
             existing, ctx=ctx, content_session=content_session, project_id=project_id
         )
-    if existing.entity_type == EntityType.TASK and changed.get("epic_id"):
-        await policy.verify_epic(
-            ctx, entity_manager, str(changed["epic_id"]), changed.get("project_id", project_id)
-        )
-    return changed
+    epic_id = edited.metadata.get("epic_id")
+    if (
+        existing.entity_type == EntityType.TASK
+        and epic_id
+        and epic_id != existing.metadata.get("epic_id")
+    ):
+        await policy.verify_epic(ctx, entity_manager, str(epic_id), row_project(edited))
+
+
+# How often an edit is decided when somebody else keeps changing its row.
+_LOOKS = 5
 
 
 @router.patch(
@@ -797,6 +821,26 @@ async def update_entity(
     content_session: Any = Depends(get_content_read_session_dependency),
 ) -> EntityResponse:
     """Update an existing entity."""
+    for _ in range(_LOOKS):
+        with suppress(RevisionConflictError):
+            return await _update_entity(entity_id, update, request, org, ctx, content_session)
+    raise entity_locked()
+
+
+async def _update_entity(
+    entity_id: str,
+    update: EntityUpdate,
+    request: Request,
+    org: AuthOrganization,
+    ctx: AuthContext,
+    content_session: Any,
+) -> EntityResponse:
+    """Decide about an edit and store it, unless the row changed in between.
+
+    Raises:
+        RevisionConflictError: If it did. Who may edit the row, and what the
+            answer may show, has to be decided again then.
+    """
     from sibyl.locks import LockAcquisitionError, entity_lock
 
     _refuse_raw_memory_reference(entity_id)
@@ -828,10 +872,9 @@ async def update_entity(
 
             # Build update dict with only provided fields
             update_data: dict[str, Any] = {"updated_at": datetime.now(UTC)}
-            if update.name is not None:
-                update_data["name"] = update.name
-            if update.description is not None:
-                update_data["description"] = update.description
+            for field in ("name", "description", "category", "languages", "tags"):
+                if (value := getattr(update, field)) is not None:
+                    update_data[field] = value
             if update.content is not None:
                 # Stripped, because the graph writer strips on create and the
                 # declared span offsets are validated against the stripped body.
@@ -839,18 +882,14 @@ async def update_entity(
                 # validation and another at projection, so an accepted plan would
                 # be quietly abandoned for the mechanical cutter.
                 update_data["content"] = update.content.strip()
-            if update.category is not None:
-                update_data["category"] = update.category
-            if update.languages is not None:
-                update_data["languages"] = update.languages
-            if update.tags is not None:
-                update_data["tags"] = update.tags
+            moved: dict[str, Any] = {}
             if update.metadata is not None:
                 patch = _patchable_metadata(existing, update.metadata)
+                moved = await _authorize_move(content_session, ctx, existing, patch)
                 update_data["metadata"] = _patched_metadata(
                     existing,
                     patch,
-                    moved=await _authorize_move(content_session, ctx, existing, patch),
+                    moved=moved,
                     actor_id=str(ctx.user.id) if ctx.user is not None else None,
                 )
 
@@ -868,20 +907,23 @@ async def update_entity(
                 )
 
             if "metadata" in update_data:
-                update_data["metadata"] = await _changed_metadata(
-                    existing,
-                    update_data["metadata"],
-                    entity_manager=runtime.entity_manager,
-                    ctx=ctx,
-                    content_session=content_session,
-                    project_id=project_id,
-                )
-
+                update_data["metadata"] = _changed_keys(existing, update_data["metadata"])
             if ctx.user is not None:
                 update_data["modified_by"] = str(ctx.user.id)
+            await _require_edit_access(
+                existing,
+                update_data,
+                moved=moved,
+                entity_manager=runtime.entity_manager,
+                ctx=ctx,
+                content_session=content_session,
+                project_id=project_id,
+            )
 
             # Perform update
-            updated = await runtime.entity_manager.update(entity_id, update_data)
+            updated = await runtime.entity_manager.update(
+                entity_id, update_data, expected_revision=existing.observed_revision
+            )
             if not updated:
                 raise HTTPException(status_code=500, detail="Update failed")
             await enqueue_owed_embedding(updated, group_id)
@@ -980,7 +1022,7 @@ async def update_entity(
 
     except LockAcquisitionError as e:
         raise entity_locked() from e
-    except (HTTPException, WriteRefusedError):
+    except (HTTPException, RevisionConflictError, WriteRefusedError):
         raise
     except Exception as e:
         log.exception("update_entity_failed", entity_id=entity_id, error=str(e))

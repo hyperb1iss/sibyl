@@ -127,19 +127,28 @@ async def _write_task_relationships(relationship_manager: Any, relationships: li
         raise EntityNotFoundError("relationship target", ", ".join(missing))
 
 
+# Notes go on epics too.
+_NOTED_KINDS = frozenset({EntityType.TASK, EntityType.EPIC})
+
+
 async def _verify_task_access(
     task_id: str,
     org: AuthOrganization,
     ctx: AuthContext,
     required_role: ProjectRole = ProjectRole.CONTRIBUTOR,
+    *,
+    kinds: frozenset[EntityType] = frozenset({EntityType.TASK}),
 ) -> Any:
     """Fetch a task and verify project access.
+
+    Any contributor may change a task, but not a memory that somebody else
+    wrote, so a row of another kind isn't found here.
 
     Raises ProjectAuthorizationError if user lacks required access.
     """
     service = await get_knowledge_read_adapter(str(org.id))
     entity = await service.get_entity(task_id)
-    if not entity:
+    if not entity or entity.entity_type not in kinds:
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
 
     project_id = _project_id_for_policy(entity)
@@ -179,7 +188,7 @@ async def address_task_note(
     task_id = str(entity.metadata.get("task_id") or "").strip()
     if entity.entity_type != EntityType.NOTE or not task_id:
         return entity
-    task = await _verify_task_access(task_id, org, ctx)
+    task = await _verify_task_access(task_id, org, ctx, kinds=_NOTED_KINDS)
     if entity.metadata.get("memory_scope") == MemoryScope.PROJECT and entity.metadata.get(
         "scope_key"
     ) not in (None, "", _project_id_for_policy(task)):
@@ -1277,11 +1286,15 @@ def _task_entity_response(entity: Any) -> EntityResponse:
     )
 
 
+# How often a change is decided when somebody else keeps changing the task.
+_LOOKS = 5
+
+
 async def _change_assignees(
-    group_id: str,
     task_id: str,
+    org: AuthOrganization,
+    auth: AuthContext,
     *,
-    user_id: str,
     change: Callable[[list[str]], list[str]],
     before_write: Callable[[], Awaitable[None]],
 ) -> tuple[Any, bool]:
@@ -1291,19 +1304,28 @@ async def _change_assignees(
     land. A change that leaves the list as it was writes and broadcasts
     nothing, and the task comes back as it stands. ``before_write`` runs
     under the lock once a write is decided and before it is made.
+
+    The caller sees the task that comes back, so access is checked on the row
+    read here, and a row that changes before the write is checked again.
     """
+    group_id = str(org.id)
     async with _locked_task_write(group_id, task_id) as runtime:
-        current = await runtime.entity_manager.get(task_id)
-        assignees = [str(entry) for entry in (current.metadata.get("assignees") or [])]
-        wanted = change(assignees)
-        if wanted == assignees:
-            return current, False
-        await before_write()
-        request = UpdateTaskRequest(assignees=wanted)
-        update_data = _build_update_data(request, user_id)
-        updated = await _write_task_row(runtime, task_id, request, update_data)
-        await _broadcast_task_update(task_id, "update_task", update_data, org_id=group_id)
-        return updated, True
+        for _ in range(_LOOKS):
+            current = await _verify_task_access(task_id, org, auth)
+            assignees = [str(entry) for entry in (current.metadata.get("assignees") or [])]
+            wanted = change(assignees)
+            if wanted == assignees:
+                return current, False
+            await before_write()
+            request = UpdateTaskRequest(
+                assignees=wanted, expected_revision=current.observed_revision
+            )
+            update_data = _build_update_data(request, _task_principal_id(auth))
+            with suppress(RevisionConflictError):
+                updated = await _write_task_row(runtime, task_id, request, update_data)
+                await _broadcast_task_update(task_id, "update_task", update_data, org_id=group_id)
+                return updated, True
+        raise entity_locked()
 
 
 async def _hand_off(
@@ -1336,8 +1358,7 @@ async def _hand_off(
     assignees already changed, reads that note, and posts the notice the
     first run never did.
     """
-    entity = await _verify_task_access(task_id, org, auth)
-    project_id = _project_id_for_policy(entity)
+    await _verify_task_access(task_id, org, auth)
     group_id = str(org.id)
     channel = await resolve_inbox(group_id, auth, channel)
     if require_inbox:
@@ -1358,17 +1379,15 @@ async def _hand_off(
     if replayed is not None:
         return replayed
 
-    thread = f"{TASK_THREAD_PREFIX}{task_id}"
-    body = notice(_handoff_title(entity))
     earlier = idempotent_progress(http_request)
 
     async def owe_notice() -> None:
         await record_idempotent_progress(http_request, {"notice_owed": True, "changed": True})
 
     task, changed = await _change_assignees(
-        group_id,
         task_id,
-        user_id=principal_id,
+        org,
+        auth,
         change=lambda assignees: change(assignees, channel),
         before_write=owe_notice,
     )
@@ -1379,14 +1398,15 @@ async def _hand_off(
     told = owed and await channel_can_open(group_id, channel, task)
     message: NetMessage | None = None
     if told:
+        project_id = _project_id_for_policy(task)
         record = await deliver_net_message(
             organization_id=group_id,
             ctx=auth,
             message_id=new_message_id(),
             channel=channel,
-            thread=thread,
+            thread=f"{TASK_THREAD_PREFIX}{task_id}",
             kind="message",
-            body=body,
+            body=notice(_handoff_title(task)),
             project_id=project_id,
             agent=request.agent,
             session=request.session,
@@ -1654,7 +1674,7 @@ async def create_note(
 
     from sibyl.jobs.pending import is_pending, queue_pending_operation
 
-    await _verify_task_access(task_id, org, auth)
+    await _verify_task_access(task_id, org, auth, kinds=_NOTED_KINDS)
 
     group_id = str(org.id)
     idempotency_path = f"/tasks/{task_id}/notes"
@@ -1809,7 +1829,9 @@ async def list_notes(
 ) -> NotesListResponse:
     """List the notes on a task that the caller may read, newest first."""
     # Read access is sufficient for listing notes
-    task = await _verify_task_access(task_id, org, auth, required_role=ProjectRole.VIEWER)
+    task = await _verify_task_access(
+        task_id, org, auth, required_role=ProjectRole.VIEWER, kinds=_NOTED_KINDS
+    )
     projects = await policy.accessible_project_ids_for_read(auth)
     if project_id := _project_id_for_policy(task):
         projects.add(project_id)

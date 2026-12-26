@@ -80,20 +80,14 @@ def test_bulk_entity_ids_are_idempotent_within_project_and_isolated_between_proj
     assert first.id != build("project_second").id
 
 
-def _project_entity(*, name: str, description: str) -> SimpleNamespace:
-    return SimpleNamespace(
+def _project_entity(*, name: str, description: str) -> Entity:
+    return Entity(
         id="project_new",
         entity_type=EntityType.PROJECT,
         name=name,
         description=description,
         content=description,
-        category=None,
-        languages=[],
-        tags=[],
         metadata={},
-        source_file=None,
-        created_at=None,
-        updated_at=None,
     )
 
 
@@ -500,7 +494,7 @@ async def test_create_entities_bulk_can_defer_embeddings_to_backfill_job() -> No
     )
     entity_manager = SimpleNamespace(
         create_direct_bulk=AsyncMock(return_value=["session_one"]),
-        get=AsyncMock(return_value=SimpleNamespace(metadata={})),
+        get=AsyncMock(return_value=SimpleNamespace(created_by=str(ctx.user.id), metadata={})),
     )
     relationship_manager = SimpleNamespace(
         create_direct_bulk=AsyncMock(return_value=["rel_session_one_related_to_pattern_existing"]),
@@ -2326,20 +2320,14 @@ async def test_create_entities_bulk_stamps_the_caller_onto_scoped_rows() -> None
     assert response.entities[0].metadata["principal_id"] == str(ctx.user.id)
 
 
-def _private_memory_entity(*, owner: str) -> SimpleNamespace:
-    return SimpleNamespace(
+def _private_memory_entity(*, owner: str) -> Entity:
+    return Entity(
         id="decision_private",
         entity_type=EntityType.DECISION,
         name="Private decision",
         description="secret rationale",
         content="secret rationale",
-        category=None,
-        languages=[],
-        tags=[],
         metadata={"memory_scope": "private", "principal_id": owner},
-        source_file=None,
-        created_at=None,
-        updated_at=None,
     )
 
 
@@ -2441,24 +2429,18 @@ async def test_update_entity_keeps_owner_metadata_out_of_the_caller_merge() -> N
 _ctx_for_completion = _ctx()
 
 
-def _task_entity(status: str) -> SimpleNamespace:
-    return SimpleNamespace(
+def _task_entity(status: str) -> Entity:
+    return Entity(
         id="task_done_by_patch",
         entity_type=EntityType.TASK,
         name="Ship the board",
         description="",
         content="",
-        category=None,
-        languages=[],
-        tags=[],
         metadata={"status": status, "project_id": "project_mine"},
-        source_file=None,
-        created_at=None,
-        updated_at=None,
     )
 
 
-async def _patch_task(existing: SimpleNamespace, metadata: dict[str, object]) -> dict:
+async def _patch_task(existing: Entity, metadata: dict[str, object]) -> dict:
     runtime = SimpleNamespace(
         entity_manager=SimpleNamespace(
             get=AsyncMock(return_value=existing),
@@ -2667,24 +2649,18 @@ def test_project_screen_gates_a_note_carrying_only_a_project() -> None:
 _SPANNED_BODY = "alpha beta gamma delta epsilon zeta eta theta iota kappa"
 
 
-def _spanned_memory_entity(*, owner: str, content: str = _SPANNED_BODY) -> SimpleNamespace:
-    return SimpleNamespace(
+def _spanned_memory_entity(*, owner: str, content: str = _SPANNED_BODY) -> Entity:
+    return Entity(
         id="decision_spanned",
         entity_type=EntityType.DECISION,
         name="Spanned decision",
         description=content,
         content=content,
-        category=None,
-        languages=[],
-        tags=[],
         metadata={
             "memory_scope": "private",
             "principal_id": owner,
             "agent_spans": [{"start": 0, "end": 20}, {"start": 20, "end": len(content)}],
         },
-        source_file=None,
-        created_at=None,
-        updated_at=None,
     )
 
 
@@ -3197,7 +3173,7 @@ async def _move(
                 project_id=str(project_id), required_role=ProjectRole.CONTRIBUTOR, actual_role=None
             )
 
-    async def update(_entity_id, patch_data):
+    async def update(_entity_id, patch_data, **_condition):
         return SimpleNamespace(**{**vars(existing), **patch_data})
 
     runtime = SimpleNamespace(

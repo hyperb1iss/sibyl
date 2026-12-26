@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 
@@ -17,7 +18,10 @@ from sibyl_core.errors import WriteRefusedError
 from sibyl_core.models.entities import Entity, EntityType, Procedure
 from sibyl_core.models.tasks import MAX_TITLE_LENGTH, Epic, Task
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, prepare_graph_schema
-from sibyl_core.services.graph_records import entity_from_surreal_row
+from sibyl_core.services.graph_records import (
+    entity_from_surreal_row,
+    metadata_with_its_copy,
+)
 from sibyl_core.services.graph_write_authority import row_project
 from sibyl_core.tasks.manager import TaskManager
 from sibyl_core.tools import helpers, traverse
@@ -185,10 +189,16 @@ def test_a_private_row_stays_its_owners_whatever_its_project_is() -> None:
         ({"project_id": "team"}, {}, set()),
         ({"project_id": "team"}, {"project_id": "team"}, {"ada", "grace"}),
         ({}, {}, {"ada", "grace", "stranger"}),
+        # These name nobody, as in a copy that can be read.
+        ({"project_id": None, "memory_scope": None}, {}, {"ada", "grace", "stranger"}),
+        ({"project_id": "", "memory_scope": ""}, {}, {"ada", "grace", "stranger"}),
+        ({"note": "project_id"}, {}, {"ada", "grace", "stranger"}),
+        ({"project_id": None, "memory_scope": "private"}, {}, set()),
+        ({"project_id": 5}, {}, set()),
     ],
 )
 def test_a_snapshot_that_cannot_be_read_opens_nothing(
-    odd: str, said: dict[str, str], outside: dict[str, str], readers: set[str]
+    odd: str, said: dict[str, Any], outside: dict[str, str], readers: set[str]
 ) -> None:
     snapshot = json.dumps(said)[:-1] + (", " if said else "") + f'"odd": {odd}}}'
     row = {
@@ -196,12 +206,17 @@ def test_a_snapshot_that_cannot_be_read_opens_nothing(
         "entity_type": "note",
         "attributes": {**outside, "metadata": snapshot},
     }
-    metadata = entity_from_surreal_row(row).metadata
     projects = {"ada": {"team"}, "grace": {"team"}, "stranger": set()}
-    assert {
-        reader
-        for reader, theirs in projects.items()
-        if memory_metadata_read_allowed(
-            metadata, principal_id=reader, private_scope_granted=True, accessible_projects=theirs
-        )
-    } == readers
+    read = entity_from_surreal_row(row).metadata
+    # No writer stores a copy, so what is stored anew has to say this without it.
+    for metadata in (read, metadata_with_its_copy(row["attributes"])):
+        assert {
+            reader
+            for reader, theirs in projects.items()
+            if memory_metadata_read_allowed(
+                {key: value for key, value in metadata.items() if key != "metadata"},
+                principal_id=reader,
+                private_scope_granted=True,
+                accessible_projects=theirs,
+            )
+        } == readers

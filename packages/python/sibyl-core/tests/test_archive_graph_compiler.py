@@ -62,7 +62,9 @@ def observe(value):
             output.write(json.dumps(value, sort_keys=True, default=str) + "\n")
 
 
-def inputs(tmp_path, *, metadata=None, edge_metadata=None, protected=False, count=2):
+def inputs(
+    tmp_path, *, metadata=None, edge_metadata=None, edge_weight=0.375, protected=False, count=2
+):
     org, owner, actor, destination = (str(uuid4()) for _ in range(4))
     records = [
         fixtures._entity(org, owner, protected=protected, entity_type="task") for _ in range(count)
@@ -80,7 +82,7 @@ def inputs(tmp_path, *, metadata=None, edge_metadata=None, protected=False, coun
             source_id=records[0]["uuid"],
             target_id=records[1]["uuid"],
             relationship_type=RelationshipType.RELATED_TO,
-            weight=0.375,
+            weight=edge_weight,
             metadata={
                 "valid_at": _TIMESTAMP,
                 "user_json": {"array": [None, {"x": None}]},
@@ -243,6 +245,14 @@ def test_graph_compiler_pure_preserves_validated_neutral_metadata(tmp_path, meta
     parsed, plan = inputs(tmp_path, metadata=metadata)
     _, _, tx = phase(prepared(parsed, plan))
     assert len(tx.parameters["archive_graph_candidates"]) == 3
+
+
+@pytest.mark.parametrize("encode", [dict, json.dumps])
+def test_graph_import_quarantines_an_edge_whose_copy_names_its_source(tmp_path, encode):
+    copy = encode({"origin_execution_id": "foreign"})
+    _, plan = inputs(tmp_path, edge_metadata={"metadata": copy})
+    [edge] = [row for row in plan.rows if row.kind is ArchiveKind.GRAPH_RELATIONSHIP]
+    assert (edge.protection, edge.disposition) == ("protected", ArchiveDisposition.QUARANTINED)
 
 
 def test_graph_import_keeps_the_stored_completion_record(tmp_path):
@@ -526,6 +536,21 @@ async def test_graph_compiler_native_exact_create_nulls_dates_weight_and_physica
             "plan": plan.model_dump(mode="json"),
         }
     )
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("encode", [dict, json.dumps])
+async def test_graph_import_keeps_what_only_the_copy_in_an_edge_says(native, tmp_path, encode):
+    copy = encode({"weight": 0.4, "note": "kept"})
+    parsed, plan = inputs(tmp_path, edge_metadata={"metadata": copy}, edge_weight=1)
+    value = prepared(parsed, plan)
+    _, _, tx = phase(value, url=native.url)
+    await native.client.execute_query(tx.query, **tx.parameters)
+    [edge] = [row for row in plan.rows if row.kind is ArchiveKind.GRAPH_RELATIONSHIP]
+    stored = await cut(native.client, plan.organization_id, edge.destination_id, kind=edge.kind)
+    assert "metadata" not in stored["row"]["attributes"]
+    read = relationship_from_surreal_row(stored["row"])
+    assert (read.weight, read.metadata["note"]) == (0.4, "kept")
 
 
 @pytest.mark.asyncio(loop_scope="module")

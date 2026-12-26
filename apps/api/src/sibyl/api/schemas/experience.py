@@ -2,8 +2,9 @@
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from sibyl_core.auth.memory_policy import require_plain_metadata
 from sibyl_core.models.experience import OperationalExperience
 
 
@@ -19,6 +20,13 @@ class OperationalExperienceCaptureRequest(BaseModel):
         default=True,
         description="Queue provider-backed operational note distillation",
     )
+
+    @field_validator("experience")
+    @classmethod
+    def _plain_metadata(cls, value: OperationalExperience) -> OperationalExperience:
+        """Its metadata goes on every entry that the capture writes."""
+        require_plain_metadata(value.metadata)
+        return value
 
 
 class OperationalExperienceCaptureResponse(BaseModel):

@@ -21,6 +21,7 @@ import pytest
 from sibyl.api.routes import tasks as task_routes
 from sibyl.persistence.graph_runtime import get_task_graph_runtime
 from sibyl_core.models.tasks import Task, TaskStatus
+from sibyl_core.services.graph import EntityManager
 from sibyl_core.services.net import post_net_message
 from tests.test_routes_net import (
     api_key,
@@ -346,6 +347,59 @@ async def test_bad_input_is_refused_before_anything_is_written(
     assert refused.status_code == 422, refused.text
     assert await assignees(world) == []
     assert await stored_messages(world) == []
+
+
+@pytest.mark.parametrize(
+    ("to", "when"),
+    # Assigning Grace again writes nothing, so nothing can change before the write.
+    [("@vic", "before the lock"), ("@vic", "before the write"), ("@grace", "before the lock")],
+)
+async def test_a_task_is_checked_again_as_it_stands_when_it_is_assigned(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, to: str, when: str
+) -> None:
+    """Grace edits the task, closes it or moves it while Ada's request is under way."""
+    runtime = await get_task_graph_runtime(world.id)
+    update, resolve_inbox = EntityManager.update, task_routes.resolve_inbox
+    meanwhile: list[dict[str, Any]] = []
+
+    async def change_first(task_id: str) -> None:
+        if meanwhile:
+            await update(runtime.entity_manager, task_id, meanwhile.pop())
+
+    async def changed_before_the_lock(*args: Any) -> Any:
+        await change_first(task)
+        return await resolve_inbox(*args)
+
+    async def changed_before_the_write(
+        self: EntityManager, entity_id: str, *args: Any, **more: Any
+    ) -> Any:
+        await change_first(entity_id)
+        return await update(self, entity_id, *args, **more)
+
+    if when == "before the lock":
+        monkeypatch.setattr(task_routes, "resolve_inbox", changed_before_the_lock)
+    else:
+        monkeypatch.setattr(EntityManager, "update", changed_before_the_write)
+    news = {"description": "Quasarwombat", "name": "Quasarwombat"}
+    for metadata, status in (
+        ({"project_id": world.secret}, 403),
+        ({"memory_scope": "private", "principal_id": world.grace}, 404),
+        ({"project_id": world.other}, 200),
+    ):
+        task = await create_task(world, world.shared, assignees=["@grace"])
+        posted = len(await stored_messages(world))
+        meanwhile[:] = [{**news, "metadata": metadata}]
+        answer = await assign(world, world.ada, task, to=to)
+        assert (answer.status_code, meanwhile) == (status, []), (metadata, answer.text)
+        assert ("Quasarwombat" in answer.text) == (status == 200), answer.text
+        changed = status == 200 and to == "@vic"
+        assert await assignees(world, task) == ["@grace", *(["@vic"] * changed)]
+        messages = (await stored_messages(world))[posted:]
+        # Vic is in no project, so only Grace is told, about the task as it is now.
+        told = status == 200 and to == "@grace"
+        assert [(row["project_id"], "Quasarwombat" in row["body"]) for row in messages] == (
+            [(world.other, True)] * told
+        )
 
 
 async def test_who_may_assign(world: SimpleNamespace) -> None:
