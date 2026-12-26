@@ -14,6 +14,11 @@ that has no value in `values`, for one that calls every request a bad one, for
 one that refuses everybody the same, and for one that shows nothing to somebody
 without limits either.
 
+It judges text, stored rows and queued jobs, and nothing else. An answer that
+only tells that something is there, who wrote it or how long it is passes. So
+does what stands in a header or on a second page, and so does deleting where
+everybody is refused.
+
 Which routes a limited key may not call at all is decided in
 `test_org_api_key_scope` and `test_team_api_key_scope`. Runs on the embedded
 engine and, with SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
@@ -105,11 +110,22 @@ NOTHING_RAN = {
     "GET /jobs/{job_id}",
     "POST /jobs/status",
 }
-# Requests about records that take more than a request to make. They keep to the
-# limits as well, but a refusal can be about the record.
+# Requests about other records that take more than a request to make. A refusal
+# can be about the record here, and proves nothing. What other tests hold:
 NOT_MADE_UP = {
-    "an uploaded archive": {"POST /archive-imports/check", "GET /archive-imports/{run_id}"},
+    # `test_archive_preview_restricted_empty_key_denies_before_destination_reads`
+    # for a key without a memory space, and for a viewer
+    # `test_archive_http_native_viewer_and_read_only_key_can_read_own_status`.
+    "an uploaded archive": {"POST /archive-imports/check"},
+    # Whoever started a check may read its counts and digests, with any of their
+    # credentials. This is held by
+    # `test_archive_http_native_empty_current_destination_grants_block_post_replay`.
+    "what the check of an archive counted": {"GET /archive-imports/{run_id}"},
+    # `test_a_narrowed_key_is_refused` for a key. Anybody else needs an invitation
+    # to their own address, which `test_access_writes` is about.
     "an invitation that was sent": {"POST /invitations/{token}/accept"},
+    # `test_memory_eval_admission` for the owner of an experiment and for the
+    # role, and `test_validation_route_re_resolves_owner` for a candidate.
     "an experiment that was run": {
         "POST /memory/eval/assignments",
         "POST /memory/eval/candidates/{candidate_id}/validate",
