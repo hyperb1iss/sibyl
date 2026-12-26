@@ -14,10 +14,13 @@ that has no value in `values`, for one that calls every request a bad one, for
 one that refuses everybody the same, and for one that shows nothing to somebody
 without limits either.
 
-It judges text, stored rows and queued jobs, and nothing else. An answer that
-only tells that something is there, who wrote it or how long it is passes. So
-does what stands in a header or on a second page, and so does deleting where
-everybody is refused.
+It judges text, stored rows and queued jobs, which is not everything that a
+route has to keep to. For example, an answer passes that only tells that
+something is there, who wrote it or how long it is. So does what stands in a
+header or on a second page, and deleting where everybody is refused. A new
+optional field that has no value here passes when the answer has text without
+it, and so does a limit that is missing for one kind of space only, when a memory
+is asked for by its ID.
 
 Which routes a limited key may not call at all is decided in
 `test_org_api_key_scope` and `test_team_api_key_scope`. Runs on the embedded
@@ -32,7 +35,7 @@ import re
 import socket
 import sys
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -118,7 +121,9 @@ NOT_MADE_UP = {
     # `test_archive_http_native_viewer_and_read_only_key_can_read_own_status`.
     "an uploaded archive": {"POST /archive-imports/check"},
     # Whoever started a check may read its counts and digests, with any of their
-    # credentials. This is held by
+    # credentials. For a session or another key, after the first was revoked:
+    # `test_archive_http_native_other_current_credential_reads_after_origin_revocation`.
+    # For a key that may not use any space anymore:
     # `test_archive_http_native_empty_current_destination_grants_block_post_replay`.
     "what the check of an archive counted": {"GET /archive-imports/{run_id}"},
     # `test_a_narrowed_key_is_refused` for a key. Anybody else needs an invitation
@@ -577,12 +582,7 @@ class Requests:
             for choice, is_scope in self.choices(operation)
             for asked in (*kinds, *([turned] if is_scope else []))
         ]
-        yielded = []
-        for request in (needed, *kinds, turned, *chosen):
-            request = without_nothing(request)
-            if request not in yielded:
-                yielded.append(request)
-                yield request
+        yield from (needed, *kinds, turned, *chosen)
 
     def choices(self, operation: Operation) -> Iterator[tuple[Request, bool]]:
         """Each choice for a field, and whether it is a scope and has its key with it."""
@@ -614,14 +614,14 @@ class Requests:
         self.values = closed
         named = {field[:2] for field in operation.fields if field.required}
         needed = {field: request[field] for field in named}
-        yield without_nothing(needed | turned_booleans(operation))
+        yield needed | turned_booleans(operation)
         others = [field[:2] for field in operation.fields if field.name in OTHER_MEMORIES]
-        yield without_nothing(request | dict.fromkeys(others))
+        yield request | dict.fromkeys(others)
         for other in others:
-            yield without_nothing(request | dict.fromkeys(others) | {other: closed[other[0]]})
+            yield request | dict.fromkeys(others) | {other: closed[other[0]]}
         for choice, is_scope in self.choices(operation):
             if is_scope:
-                yield without_nothing(request | choice)
+                yield request | choice
 
 
 def turned_booleans(operation: Operation) -> Request:
@@ -633,8 +633,14 @@ def turned_booleans(operation: Operation) -> Request:
     }
 
 
-def without_nothing(request: Request) -> Request:
-    return {field: value for field, value in request.items() if value is not None}
+def each_once(requests: Iterable[Request]) -> list[Request]:
+    """The different ones, without the fields that have no value."""
+    different: list[Request] = []
+    for request in requests:
+        request = {field: value for field, value in request.items() if value is not None}
+        if request not in different:
+            different.append(request)
+    return different
 
 
 @pytest.fixture
@@ -1121,16 +1127,17 @@ async def test_every_route_and_tool_keeps_to_the_limits_of_its_caller(
     for operation in (await operations(app.api, app.tools))[part::PARTS]:
         requests.nameless.clear()
         asked = Asked(app, stores, operation)
-        asked.requests = list(requests.of(operation))
-        answers = [await asked.answer(mine, request) for request in asked.requests]
-        at_home = [await asked.answer(mine, request) for request in requests.at_home(operation)]
-        for answer in (*answers, *at_home):
+        asked.requests = each_once(requests.of(operation))
+        both = each_once([*asked.requests, *requests.at_home(operation)])
+        answers = [await asked.answer(mine, request) for request in both]
+        for answer in answers:
             wrong[f"{operation.name} shows"] |= answer.shown - caller.reads
             wrong[f"{operation.name} changes"] |= caller.oversteps(operation, answer.changed)
         wrong[f"{operation.name} changes"] |= caller.oversteps(operation, await stores.undo())
+        about_closed = answers[: len(asked.requests)]
         if requests.nameless:
             unproven[operation.name] = f"these fields have no value: {requests.nameless}"
-        elif reason := await asked.proves_nothing(answers, caller, free):
+        elif reason := await asked.proves_nothing(about_closed, caller, free):
             unproven[operation.name] = reason
         await stores.undo()
     wrong = {what: places for what, places in wrong.items() if places}
