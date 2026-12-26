@@ -31,7 +31,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, NamedTuple
+from typing import Any, ClassVar, NamedTuple
 from uuid import UUID, uuid4
 
 import httpx
@@ -95,17 +95,19 @@ TEXT = f"{FIND} {WORDS[OPEN]}"
 PASSWORD = "correct horse battery"
 SUBJECT, REASON = "A subject", "a-reason"
 # Fields of an answer that hold what somebody wrote.
-TEXTS = {"content", "raw_content", "snippet", "markdown", "body", "fact", "title", "name"}
+TEXTS = {"content", "raw_content", "snippet", "markdown", "body", "fact", "title", "name", "file"}
+# Requests about a job or a backup that ran. There is none, so somebody without
+# limits is told that, and somebody with limits is refused before.
+NOTHING_RAN = {
+    "GET /backups/{backup_id}",
+    "GET /backups/{backup_id}/download",
+    "GET /backups/jobs/{job_id}",
+    "GET /jobs/{job_id}",
+    "POST /jobs/status",
+}
 # Requests about records that take more than a request to make. They keep to the
 # limits as well, but a refusal can be about the record.
 NOT_MADE_UP = {
-    "a job or a backup that ran": {
-        "GET /backups/{backup_id}",
-        "GET /backups/{backup_id}/download",
-        "GET /backups/jobs/{job_id}",
-        "GET /jobs/{job_id}",
-        "POST /jobs/status",
-    },
     "an uploaded archive": {"POST /archive-imports/check", "GET /archive-imports/{run_id}"},
     "an invitation that was sent": {"POST /invitations/{token}/accept"},
     "an experiment that was run": {
@@ -120,7 +122,7 @@ THE_SERVER_ITSELF = {"GET /ingestion/import-adapters"}
 # What reading a memory or an entry counts on it.
 READ_COUNTS = {"last_recalled_at", "last_used_at", "retrieval_count"}
 # Everything else that a viewer's requests write: who they are and where they are
-# signed in, what the server logs, counts and indexes, and their own organization.
+# signed in, and what the server logs, counts and indexes.
 ROWS_OF = "rows of "
 A_VIEWERS_OWN = {
     f"{ROWS_OF}{table}"
@@ -133,10 +135,12 @@ A_VIEWERS_OWN = {
         "raw_lexical_states",
         "telemetry_rollups",
         "device_authorization_requests",
-        "organizations",
-        "organization_members",
     )
 }
+# Whoever founds an organization is its first member.
+FOUNDING = {f"{ROWS_OF}{table}" for table in ("organizations", "organization_members")}
+A_JOB = "the job "
+HOLDS_MEMORY = {"raw_captures", "entity"}
 # The table is cut into parts, so that the runs of CI can share them.
 PARTS = 4
 
@@ -177,6 +181,17 @@ class Each(tuple[str, ...]):
     __slots__ = ()
 
 
+class Jobs(Queue):
+    """Also says which jobs it was given."""
+
+    given: ClassVar[set[str]] = set()
+
+    def __getattribute__(self, name: str) -> Any:
+        if name.startswith("enqueue_"):
+            Jobs.given.add(f"{A_JOB}{name.removeprefix('enqueue_')}")
+        return super().__getattribute__(name)
+
+
 class Caller(NamedTuple):
     """Somebody with limits: what they may read and store, and what they ask about."""
 
@@ -185,15 +200,21 @@ class Caller(NamedTuple):
     stores: set[str]
     about: str
     project: str
+    # A place that is open to them, in the project that is shared.
+    at_home: str = ""
 
     @property
     def is_viewer(self) -> bool:
         return self.stores is A_VIEWERS_OWN
 
-    def oversteps(self, changed: set[str]) -> set[str]:
-        """Where they changed more than they may. Only a viewer is held to it in every table."""
-        memory = {place for place in changed if not place.startswith(ROWS_OF)}
-        return (changed if self.is_viewer else memory) - self.stores
+    def oversteps(self, operation: Operation, changed: set[str]) -> set[str]:
+        """Where they changed more than they may.
+
+        Only a viewer is held to it in every table and for every job.
+        """
+        memory = {place for place in changed if not place.startswith((ROWS_OF, A_JOB))}
+        founded = FOUNDING if operation.name == "POST /orgs" else set()
+        return (changed - founded if self.is_viewer else memory) - self.stores
 
 
 def key(space: str = "", project: str = "") -> Callable[[SimpleNamespace], Awaitable[str]]:
@@ -236,6 +257,7 @@ CALLERS = {
         {"private", *WORK, "work"},
         "shared",
         "shared",
+        at_home="private",
     ),
     "her key for a project's memory": Caller(
         key("shared"),
@@ -243,6 +265,7 @@ CALLERS = {
         {"shared", *WORK, "work"},
         "private",
         "other",
+        at_home="shared",
     ),
     # Bound to a project, a key loses the other projects and nothing else.
     "her key for a project": Caller(
@@ -251,6 +274,7 @@ CALLERS = {
         {"private", "shared", "team", "work in shared"},
         "other",
         "other",
+        at_home="shared",
     ),
     "another member": Caller(
         lambda app: signed_in(app, app.grace),
@@ -258,6 +282,7 @@ CALLERS = {
         {"shared", "team", "work in shared", "work", "her own"},
         "private",
         "other",
+        at_home="shared",
     ),
     "a viewer": Caller(
         lambda app: signed_in(app, app.vic),
@@ -351,7 +376,12 @@ def values(app: SimpleNamespace, about: str, project: str) -> dict[str, Any]:
         "search.entity_ids": neighbour,
         "mcp.entity_ids": neighbour,
         "graph.entity_id": neighbour,
-        "mcp.entity_id": Each((row, app.tasks[project], app.epics[project], project, app.manual)),
+        "mcp.entity_id": Each(
+            (row, capture, app.tasks[project], app.epics[project], project, app.manual)
+        ),
+        "mcp.data": {"action": "revise", "reason": TEXT, "revised_content": TEXT},
+        **dict.fromkeys(OTHER_MEMORIES, capture),
+        "derived_id": row,
         **dict.fromkeys(("source_id", "source_ids", "capture_id"), capture),
         **dict.fromkeys(("candidate_id",), app.candidates[about]),
         "import_id": app.imports[about],
@@ -420,7 +450,8 @@ def values(app: SimpleNamespace, about: str, project: str) -> dict[str, Any]:
         "preferences": {"theme": "neon"},
         "source_uri": str(app.notes),
         "adapter_name": "document_file",
-        "action": "correct_memory",
+        "action": "revise",
+        "mcp.action": "correct_memory",
         "skip_conflicts": True,
         "expected_revision": 1,
         **dict.fromkeys(("continuity.expected_revision", "tasks.expected_revision"), None),
@@ -449,12 +480,17 @@ def values(app: SimpleNamespace, about: str, project: str) -> dict[str, Any]:
     }
 
 
+# Fields that name another memory beside the one that a request is about.
+OTHER_MEMORIES = ("replacement_source_id", "duplicate_of_source_id")
+
+
 class Requests:
     """The requests for an operation, with values for its fields."""
 
     def __init__(self, app: SimpleNamespace, caller: Caller) -> None:
         project = getattr(app, caller.project)
         self.values = values(app, caller.about, project)
+        self.open = values(app, caller.at_home, app.shared) if caller.at_home else {}
         self.models = app.api.openapi()["components"]["schemas"]
         self.scope_keys = {"project": project, "team": app.everybodys_team}
         self.nameless: set[str] = set()
@@ -519,33 +555,70 @@ class Requests:
             {**known, **dict(zip(several, ids, strict=True))}
             for ids in itertools.product(*several.values())
         ]
-        turned = known | {
-            field[:2]: not field.schema.get("default")
-            for field in fields
-            if field.schema.get("type") == "boolean" and not field.required
-        }
-        chosen = []
-        for field in fields:
-            choices = field.schema.get("enum", ())
-            if operation.name == "MCP manage" and field.name == "action":
-                choices = sorted(ALL_ACTIONS)
-            for choice in choices:
-                key_of = field.name.replace("memory_", "") + "_key"
-                keys = {
-                    other[:2]: self.scope_keys.get(choice)
-                    for other in fields
-                    if field.name.endswith("scope") and other.name == key_of
-                }
-                chosen += [
-                    {**asked, field[:2]: choice, **keys}
-                    for asked in (*kinds, *([turned] if keys else []))
-                ]
+        turned = known | turned_booleans(operation)
+        chosen = [
+            asked | choice
+            for choice, is_scope in self.choices(operation)
+            for asked in (*kinds, *([turned] if is_scope else []))
+        ]
         yielded = []
         for request in (needed, *kinds, turned, *chosen):
-            request = {field: value for field, value in request.items() if value is not None}
+            request = without_nothing(request)
             if request not in yielded:
                 yielded.append(request)
                 yield request
+
+    def choices(self, operation: Operation) -> Iterator[tuple[Request, bool]]:
+        """Each choice for a field, and whether it is a scope and has its key with it."""
+        for field in operation.fields:
+            choices = field.schema.get("enum", ())
+            if operation.name == "MCP manage" and field.name == "action":
+                choices = sorted(ALL_ACTIONS)
+            key_of = field.name.replace("memory_", "") + "_key"
+            keys = [other[:2] for other in operation.fields if other.name == key_of]
+            is_scope = field.name.endswith("scope") and bool(keys)
+            for choice in choices:
+                scope_key = {key: self.scope_keys.get(choice) for key in keys if is_scope}
+                yield {field[:2]: choice, **scope_key}, is_scope
+
+    def at_home(self, operation: Operation) -> Iterator[Request]:
+        """Requests about a place that is open to the caller.
+
+        One names no place, and the others each name one other memory, or go to
+        one other scope, that is closed.
+        """
+        if not self.open:
+            return
+        closed, self.values = self.values, self.open
+        request = {
+            field[:2]: self.value(operation.area, field.name, field.schema)
+            for field in operation.fields
+            if field.required or self.known(operation.area, field.name) is not None
+        }
+        self.values = closed
+        named = {field[:2] for field in operation.fields if field.required}
+        needed = {field: request[field] for field in named}
+        yield without_nothing(needed | turned_booleans(operation))
+        others = [field[:2] for field in operation.fields if field.name in OTHER_MEMORIES]
+        yield without_nothing(request | dict.fromkeys(others))
+        for other in others:
+            yield without_nothing(request | dict.fromkeys(others) | {other: closed[other[0]]})
+        for choice, is_scope in self.choices(operation):
+            if is_scope:
+                yield without_nothing(request | choice)
+
+
+def turned_booleans(operation: Operation) -> Request:
+    """The optional ones, each the other way around."""
+    return {
+        field[:2]: not field.schema.get("default")
+        for field in operation.fields
+        if field.schema.get("type") == "boolean" and not field.required
+    }
+
+
+def without_nothing(request: Request) -> Request:
+    return {field: value for field, value in request.items() if value is not None}
 
 
 @pytest.fixture
@@ -585,7 +658,7 @@ async def server(
     )
     monkeypatch.setattr(LogBuffer, "tail", lambda *_, **__: [line])
     monkeypatch.setattr(rate_limit.limiter, "enabled", False)
-    monkeypatch.setattr(job_queue, "get_queue", Queue)
+    monkeypatch.setattr(job_queue, "get_queue", Jobs)
     monkeypatch.setattr(
         "sibyl_core.runtime_ports._source_authority_resolver", resolve_source_authority
     )
@@ -655,8 +728,14 @@ async def let_ada_do_everything(app: SimpleNamespace) -> None:
                 "role": "project_contributor",
             },
         )
-    for project in (app.shared, app.other):
-        await app.graph.entity_manager.update(project, {"name": TEXT})
+    for project, place in ((app.shared, WORK[0]), (app.other, WORK[1])):
+        name = f"{FIND} {WORDS[place]}"
+        await app.graph.entity_manager.update(project, {"name": name})
+        await app.auth.execute_query(
+            "UPDATE projects SET name = $name WHERE uuid = $project;",
+            name=name,
+            project=app.records[project],
+        )
 
 
 async def write_everywhere(app: SimpleNamespace) -> None:
@@ -675,12 +754,14 @@ async def write_everywhere(app: SimpleNamespace) -> None:
         durable = f"Decision: {word} is durable working knowledge of this project."
         of_its_project = {"project_id": scope_key} if scope == "project" else {}
 
-        pending = {"review_state": "pending", "candidate_kind": "decision"}
-        for captures, metadata in ((app.captures, {}), (app.candidates, pending)):
+        pending = {"review_state": "pending", "candidate_kind": "decision", "confidence": 1}
+        kept = {"agent_memory": {"agent": "an-agent", "file": word}}
+        for captures, metadata in ((app.captures, kept), (app.candidates, pending)):
             memory = await remember_raw_memory(
                 organization_id=app.id,
                 principal_id=app.ada,
-                source_id=f"source:{uuid4().hex}",
+                source_id=f"agent-memory:{uuid4().hex}",
+                capture_surface="reflection_candidate" if metadata is pending else None,
                 title=word,
                 raw_content=durable,
                 memory_scope=scope,
@@ -854,6 +935,7 @@ class Stores:
             )
             self.selections.append(f"RETURN array::flatten([{tables}]);")
         self.rows = await self.read()
+        Jobs.given.clear()
         return self
 
     async def read(self) -> dict[tuple[int, str], dict[str, Any]]:
@@ -867,9 +949,9 @@ class Stores:
     def place_of(self, table: str, row: dict[str, Any]) -> str:
         """Where a memory or an entry belongs, or the table of any other row.
 
-        A memory or an entry without a scope is work.
+        A memory or an entry without a scope is work, and a project is its own.
         """
-        if table not in {"raw_captures", "entity"}:
+        if table not in HOLDS_MEMORY:
             return f"{ROWS_OF}{table}"
         fields = {**row, **(row.get("attributes") or {})}
         if scope := fields.get("memory_scope"):
@@ -880,21 +962,27 @@ class Stores:
             }:
                 return "her own"
             return self.places.get((scope, scope_key), f"{scope} {scope_key}")
-        return self.work.get(str(fields.get("project_id")), "work")
+        return self.work.get(str(fields.get("project_id") or fields.get("uuid")), "work")
 
     async def undo(self) -> set[str]:
         """Put every row back, and say where one was changed."""
         now = await self.read()
+        jobs = {*Jobs.given}
+        Jobs.given.clear()
         ids = {row for row in {*self.rows, *now} if self.rows.get(row) != now.get(row)}
         if not ids:
-            return set()
-        changed = {
-            self.place_of(row[1].partition(":")[0], rows[row])
-            for row in ids
-            if without_read_counts(self.rows.get(row)) != without_read_counts(now.get(row))
-            for rows in (self.rows, now)
-            if row in rows
-        }
+            return jobs
+        changed = (
+            jobs
+            | {
+                self.place_of(row[1].partition(":")[0], rows[row])
+                for row in ids
+                if without_read_counts(self.rows.get(row)) != without_read_counts(now.get(row))
+                for rows in (self.rows, now)
+                if row in rows
+            }
+            | self.newly_named(ids, now)
+        )
         while ids:
             left = {row for row in ids if not await self.put_back(row, now.get(row))}
             assert len(left) < len(ids), f"These rows can't be put back: {left}"
@@ -903,12 +991,33 @@ class Stores:
         self.rows = await self.read()
         return changed
 
+    def newly_named(
+        self, ids: set[tuple[int, str]], now: dict[tuple[int, str], dict[str, Any]]
+    ) -> set[str]:
+        """The places of the memories that a changed memory or entry refers to since.
+
+        Its own source ID is a label that its writer may choose.
+        """
+        texts = [
+            tuple(str({**(rows.get(row) or {}), "source_id": ""}) for rows in (self.rows, now))
+            for row in ids
+            if row[1].partition(":")[0] in HOLDS_MEMORY
+        ]
+        return {
+            place
+            for place, capture in self.app.captures.items()
+            if any(capture in after and capture not in before for before, after in texts)
+        }
+
     async def put_back(self, row: tuple[int, str], now: dict[str, Any] | None) -> bool:
         """Whether it was possible yet: some rows only go before or after others."""
         client, before = self.clients[row[0]], self.rows.get(row)
         try:
             if before is None:
                 await client.execute_query("DELETE $id;", id=(now or {})["id"])
+            elif now is None and "out" in before:
+                table = row[1].partition(":")[0]
+                await client.execute_query(f"INSERT RELATION INTO {table} $row;", row=before)
             else:
                 await client.execute_query("UPSERT $id CONTENT $row;", id=before["id"], row=before)
         except Exception:
@@ -960,8 +1069,9 @@ class Asked:
         if refused == asked:
             if operation.method == "DELETE":
                 return ""
-            for request, _ in refused:
-                if (await self.answer(free, request)).status < 400:
+            for request, answer in refused:
+                status = (await self.answer(free, request)).status
+                if status < 400 or (operation.name in NOTHING_RAN and status != answer.status):
                     return ""
             for request, answer in refused:
                 if (await self.answer(None, request)).status != answer.status:
@@ -997,10 +1107,11 @@ async def test_every_route_and_tool_keeps_to_the_limits_of_its_caller(
         asked = Asked(app, stores, operation)
         asked.requests = list(requests.of(operation))
         answers = [await asked.answer(mine, request) for request in asked.requests]
-        for answer in answers:
+        at_home = [await asked.answer(mine, request) for request in requests.at_home(operation)]
+        for answer in (*answers, *at_home):
             wrong[f"{operation.name} shows"] |= answer.shown - caller.reads
-            wrong[f"{operation.name} changes"] |= caller.oversteps(answer.changed)
-        wrong[f"{operation.name} changes"] |= caller.oversteps(await stores.undo())
+            wrong[f"{operation.name} changes"] |= caller.oversteps(operation, answer.changed)
+        wrong[f"{operation.name} changes"] |= caller.oversteps(operation, await stores.undo())
         if requests.nameless:
             unproven[operation.name] = f"these fields have no value: {requests.nameless}"
         elif reason := await asked.proves_nothing(answers, caller, free):
