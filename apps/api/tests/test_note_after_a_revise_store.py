@@ -206,7 +206,9 @@ async def test_who_reads_the_new_text_of_a_copy_is_left_open(
 
         assert ('"replayed":true' in re.sub(r"[\\\s]", "", said)) is replayed
         assert "the readers that you name: POST /api/memory/share with source_ids=[" in said
-        assert "with target_scope and target_scope_key. Name the key too" in said
+        for_the_command = "takes the project of your directory"
+        assert said.count(for_the_command) == (way == "REST"), "only in `command_note`"
+        assert "with target_scope and target_scope_key" in said
         assert "target_scope=" not in said
         if way == "REST":
             assert f"`sibyl admin memory share {memory} --scope <scope> --scope-key <key>`" in said

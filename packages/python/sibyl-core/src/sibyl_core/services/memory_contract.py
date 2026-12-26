@@ -166,9 +166,12 @@ class LeftBehind:
                 "they stay hidden",
                 "Sharing the memory again publishes the new text to the readers that you name: "
                 f"{request}",
-                "Name the key too, because without one the command takes the project of your "
-                "directory",
             ]
+            if as_command:
+                sentences.append(
+                    "Name the key too, because without one the command takes the project of your "
+                    "directory"
+                )
         return ". ".join(sentences) or None
 
 
