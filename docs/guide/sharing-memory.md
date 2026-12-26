@@ -110,7 +110,9 @@ An agent that saves over MCP can choose the readers with the `memory_scope` argu
 Saving a memory under a title you used before edits the entry that has it, and an edit never changes
 who can read an entry. Without `--scope`, the new text gets the readers of that entry, also in a
 project that shares new memories. The receipt says so. The text it had before is not recalled any
-more, also when the entry is deleted later.
+more, also when the entry is deleted later. A text that was replaced on an earlier version, which
+didn't do this yet, is still found. `sibyl context "<words>"` lists it as `raw_memory:<id>`, and
+`sibyl correct raw_memory:<id> --action stale` takes it out of recall.
 
 The server refuses a private text under the title of an entry that others read. Without `--scope`
 that happens too, when the project keeps new memories private. Nothing is stored then, and the

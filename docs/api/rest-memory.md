@@ -212,9 +212,10 @@ Searches the raw memories in one scope. To search everything you can read, use
 
 `source_degraded: true` means that part of the search failed, and the list may be incomplete.
 
-A text is left out once its author remembers the same title with another one, and while an entry
-that you can read [supersedes](./mcp-add.md#links) the one made from it. Set `as_of` to get what was
-known at an earlier time, also when it was replaced since, but not when it was deleted.
+A text is left out once its author remembers the same title with another one that all of its readers
+can read, and while an entry that you can read [supersedes](./mcp-add.md#links) the one made from
+it. Set `as_of` to get what was known at an earlier time, also when it was replaced since, but not
+when it was deleted.
 
 ## Compile Context Pack
 
@@ -453,7 +454,8 @@ POST /api/memory/inspect/{source_id}/corrections
 | `delete`         | Takes it out of recall and hides the text. The server keeps it, and `restore` brings it back |
 
 `redact` and `delete` also apply to the texts that the memory's entry had before, when its author
-had saved the title several times. `restore` brings those back too.
+had saved the title several times for the same readers. `restore` brings those back too. A copy that
+was shared is a memory of its own, and is deleted by its own ID.
 
 `reason` can have up to 2,000 characters. `expected_revision` and an `Idempotency-Key` header are
 optional.

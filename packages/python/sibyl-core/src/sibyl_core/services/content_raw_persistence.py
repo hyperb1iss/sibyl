@@ -1228,12 +1228,23 @@ def _kept_by_a_save(
     return KEPT_CAPTURE_FIELDS
 
 
+def replaced_by(old: Mapping[str, object], new: Mapping[str, object]) -> tuple[bool, bool]:
+    """What it means for one capture that its entry has the text of another one now.
+
+    First, whether recall leaves the old text out: only if everybody who could
+    read it can read the new one. Then, whether a deletion of the new one takes
+    it along: only if one person wrote both for the same readers.
+    """
+    author = bool(old["principal_id"]) and old["principal_id"] == new["principal_id"]
+    readers = all(old[key] == new[key] for key in ("memory_scope", "scope_key"))
+    return (author if old["memory_scope"] == "private" else readers), author and readers
+
+
 async def mark_texts_replaced(
     organization_id: str,
     replaced: Mapping[str, str],
     *,
     current: Collection[str] = (),
-    since: Mapping[str, str] | None = None,
 ) -> None:
     """Note which capture took the place of which in the entry that they were saved for.
 
@@ -1241,13 +1252,12 @@ async def mark_texts_replaced(
     out from now on, also when the entry is deleted later. It is no correction:
     the capture keeps its lifecycle, and a summary that was made from it stays.
     The facts of the entry follow its text by themselves (made_from_replaced_text).
-    The texts in ``current`` lose the mark that they had from before. ``since``
-    says when each one was replaced, if that wasn't now.
+    The texts in ``current`` lose the mark that they had from before.
 
-    The mark names the later text only when one person wrote both. Whoever
-    deletes a memory takes the earlier texts along that the marks lead back to,
-    and nobody takes away what somebody else wrote. It says so here and not at
-    the read, because a deleted capture is purged and its author with it.
+    `replaced_by` decides whether there is a mark, and whether it names the
+    later text. Whoever deletes a memory takes the earlier texts along that the
+    marks lead back to. That is settled here and not at the read, because a
+    deleted capture is purged, and its author and readers with it.
     """
     if not (replaced or current):
         return
@@ -1259,19 +1269,19 @@ async def mark_texts_replaced(
     async with content_client.surreal_content_client() as client:
         rows = await content_client.select_many(
             client,
-            f"SELECT uuid, principal_id FROM {captures} WHERE organization_id = $organization_id;",
+            f"SELECT uuid, principal_id, memory_scope, scope_key FROM {captures} "
+            "WHERE organization_id = $organization_id;",
             organization_id=organization_id,
             **ids,
         )
-        authors = {str(row["uuid"]): row["principal_id"] for row in rows}
+        stored = {str(row["uuid"]): row for row in rows}
         now = datetime.now(UTC).isoformat()
-        marks = {
-            old: {
-                "at": (since or {}).get(old, now),
-                "by": new if new in authors and authors[new] == authors.get(old) else None,
-            }
-            for old, new in replaced.items()
-        }
+        marks = {}
+        for old, new in replaced.items():
+            if old in stored and new in stored:
+                leaves, goes_along = replaced_by(stored[old], stored[new])
+                if leaves:
+                    marks[old] = {"at": now, "by": new if goes_along else None}
         await content_client.select_many(
             client,
             f"""

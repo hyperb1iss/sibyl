@@ -57,6 +57,8 @@ def public_memory_metadata(metadata: Mapping[str, object] | None) -> dict[str, o
             "content_revisions",
             "source_snapshot_sha256",
             "source_validation_context",
+            "text_replaced_at",
+            "text_replaced_by",
         }
     }
     identity = public.get("reflection_identity")

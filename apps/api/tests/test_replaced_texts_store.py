@@ -63,17 +63,19 @@ def save(
     ways.app.include_router(session_routes.router, prefix="/api")
 
     async def over_mcp(
-        name: str, title: str, text: str, project: str, replaces: str, kind: str
+        name: str, title: str, text: str, project: str, replaces: str, kind: str, scope: str
     ) -> None:
         related = {"related_to": [f"supersedes:{replaces}"]} if replaces else {}
         said = {"title": title, "content": text, "kind": kind, "project": project}
+        said |= {"memory_scope": scope}
         status, answer = await ways.member(name).use("remember", {**said, **related})
         assert status == 200, answer
 
     async def with_the_cli(
-        name: str, title: str, text: str, project: str, replaces: str, kind: str
+        name: str, title: str, text: str, project: str, replaces: str, kind: str, scope: str
     ) -> None:
-        place = ("--project", project, "--scope", "project", "--scope-key", project)
+        shown_to = ("--scope-key", project) if scope == "project" else ()
+        place = ("--project", project, "--scope", scope, *shown_to)
         related = ("--related-to", f"supersedes:{replaces}") if replaces else ()
         said = ("remember", title, text, "--kind", kind, "--wait-searchable")
         done = await sibyl(ways, monkeypatch, getattr(ways, name), *said, *place, *related)
@@ -87,10 +89,11 @@ def save(
         project: str | None = None,
         replaces: str = "",
         kind: str = "decision",
+        scope: str = "project",
     ) -> str:
         way = over_mcp if request.param == "mcp" else with_the_cli
-        await way(name, title, text, project or ways.shared, replaces, kind)
-        [entry] = await named(ways, title, getattr(ways, name))
+        await way(name, title, text, project or ways.shared, replaces, kind, scope)
+        *_, entry = await named(ways, title, getattr(ways, name))
         return entry
 
     return saved
@@ -98,7 +101,8 @@ def save(
 
 async def named(ways: SimpleNamespace, title: str, author: str) -> list[str]:
     rows = await ways.graph.client.execute_query(
-        "SELECT uuid FROM entity WHERE name = $title AND attributes.principal_id = $author;",
+        "SELECT uuid, created_at FROM entity WHERE name = $title "
+        "AND attributes.principal_id = $author ORDER BY created_at;",
         title=title,
         author=author,
     )
@@ -410,6 +414,54 @@ async def test_deleting_a_memory_leaves_what_somebody_else_wrote_before_it(
     assert await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD) == set()
 
 
+async def test_a_private_text_stays_with_its_author_when_the_shared_one_is_deleted(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT, scope="private")
+    first = await text_of(ways, entry)
+    then = datetime.now(UTC).isoformat()
+    hers = {"memory_scope": "private", "scope_key": None}
+    made = {"principal_id": ways.ada, "raw_source_ids": [first], "source_bindings": {first: 1}}
+    summary = await add(
+        ways,
+        EntityType.EPISODE,
+        "What the drill showed",
+        created_by=ways.ada,
+        metadata={**hers, **made},
+    )
+    assert OLD in await recalled(ways, "ada", **hers)
+    assert await opens(ways, "ada", summary)
+
+    assert await save("ada", title, NEW_TEXT) == entry
+
+    # She can read the new text, so that is what recall has for her.
+    assert OLD not in await recalled(ways, "ada", **hers)
+    await correct(ways, await text_of(ways, entry), "delete", by="grace")
+    assert OLD in await recalled(ways, "ada", **hers, as_of=then)
+    assert await opens(ways, "ada", summary)
+    capture = await ways.member("ada").ask("GET", f"/entities/captures/{first}")
+    assert OLD in capture.text
+
+
+async def test_a_text_stays_with_its_project_when_the_entry_moved_to_another(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("grace", title, OLD_TEXT)
+    asked_for_texts = {"search for texts", "raw recall", "session start"}
+    assert asked_for_texts <= await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD)
+    # Ada isn't in the project that it moves to.
+    to = {"metadata": {"project_id": ways.secret}}
+    moved = await ways.member("grace").ask("PATCH", f"/entities/{entry}", json=to)
+    assert moved.status_code == 200, moved.text
+
+    assert await save("grace", title, NEW_TEXT, project=ways.secret) == entry
+
+    assert await ways_to_find(ways, "ada", title, NEW) == set()
+    assert asked_for_texts <= await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD)
+
+
 async def test_what_was_made_from_a_text_stays_without_it(
     ways: SimpleNamespace, save: Save
 ) -> None:
@@ -562,7 +614,11 @@ async def test_recall_of_an_earlier_time_has_the_text_of_that_time(
     then = datetime.now(UTC)
     await save("ada", title, NEW_TEXT)
 
-    assert OLD in await recalled(ways, "ada", as_of=then.isoformat())
+    at_the_time = await recalled(ways, "ada", as_of=then.isoformat())
+    assert OLD in at_the_time
+    capture = await ways.member("ada").ask("GET", f"/entities/captures/{first}")
+    for answer in (at_the_time, capture.text):
+        assert "text_replaced" not in answer
     assert OLD not in await recalled(ways, "ada")
     # A text that its entry gets back is current again, also after two others.
     second = await text_of(ways, entry)

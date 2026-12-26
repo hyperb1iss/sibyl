@@ -201,10 +201,10 @@ async def _retire_replaced_texts(
     """Take the texts out of recall that these entries had until this commit.
 
     A capture is a row of its own, and recall would go on finding the old text
-    after the entry has the new one, or is deleted. Whoever could read the
-    entry can read it still, so nobody needs the old text to know what it says.
-    A capture that another entry was made from as well stays. The links that
-    were drawn from the old text go in any case, because they quote it.
+    after the entry has the new one, or is deleted. It stays for those who
+    can't read the new one, and when another entry was made from it as well.
+    The links that were drawn from the old text go in any case, because they
+    quote it.
     """
     replaced = {}
     changed = []

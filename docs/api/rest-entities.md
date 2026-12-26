@@ -373,7 +373,8 @@ DELETE /api/entities/{entity_id}
 This removes the entity from the graph. Notes on a task or an epic go with it, except those you may
 not delete, such as another person's private note. A memory saved with `sibyl remember` also has the
 note it was last saved from, and agents go on recalling that. The texts of earlier saves under its
-title stay out of recall. To take such a memory out of recall, send the action `delete` to
+title stay out of recall, except one that had readers who can't read the last. To take such a memory
+out of recall, send the action `delete` to
 [the corrections route](./rest-memory.md#correct-a-memory) with the `raw_memory_id` from the
 entity's `metadata`. The graph entry goes with it.
 
