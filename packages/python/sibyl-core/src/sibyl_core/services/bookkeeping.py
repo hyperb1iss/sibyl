@@ -47,7 +47,8 @@ ENTITY_BOOKKEEPING: Final = (
 )
 # What an entity's metadata shows and no request may write.
 UNREQUESTED_ENTITY_FIELDS: Final = ENTITY_BOOKKEEPING | {"created_by", "organization_id"}
-# Since when the entry made from a capture has another text, and the capture of that one.
+# Since when the entry made from a capture has another text, and the capture of that one
+# when the same person wrote it.
 TEXT_REPLACED_AT: Final = "text_replaced_at"
 TEXT_REPLACED_BY: Final = "text_replaced_by"
 # A save of a capture never writes these. Its own copy may be older than they are.

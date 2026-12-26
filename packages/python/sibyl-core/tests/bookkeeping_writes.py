@@ -99,8 +99,11 @@ async def capture_vector(client: Any, organization_id: str, capture_id: str) -> 
 
 
 async def another_text(_client: Any, organization_id: str, capture_id: str) -> None:
-    """What the entry that was made from a capture leaves on it when it gets another one."""
-    await mark_texts_replaced(organization_id, {capture_id: "another"})
+    """What the entry that was made from a capture leaves on it when it gets another one.
+
+    The mark names a later text by the same author. The capture itself is one.
+    """
+    await mark_texts_replaced(organization_id, {capture_id: capture_id})
 
 
 CAPTURE_BOOKKEEPING_WRITES: list[Callable[[Any, str, str], Awaitable[None]]] = [

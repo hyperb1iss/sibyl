@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
@@ -1228,36 +1228,63 @@ def _kept_by_a_save(
     return KEPT_CAPTURE_FIELDS
 
 
-async def mark_texts_replaced(organization_id: str, replaced: Mapping[str, str]) -> None:
+async def mark_texts_replaced(
+    organization_id: str,
+    replaced: Mapping[str, str],
+    *,
+    current: Collection[str] = (),
+    since: Mapping[str, str] | None = None,
+) -> None:
     """Note which capture took the place of which in the entry that they were saved for.
 
     ``replaced`` names the new one by the old one. Recall leaves the old text
     out from now on, also when the entry is deleted later. It is no correction:
     the capture keeps its lifecycle, and a summary that was made from it stays.
     The facts of the entry follow its text by themselves (made_from_replaced_text).
-    The text that an entry has now carries no mark, also when it had one before.
+    The texts in ``current`` lose the mark that they had from before. ``since``
+    says when each one was replaced, if that wasn't now.
+
+    The mark names the later text only when one person wrote both. Whoever
+    deletes a memory takes the earlier texts along that the marks lead back to,
+    and nobody takes away what somebody else wrote. It says so here and not at
+    the read, because a deleted capture is purged and its author with it.
     """
-    if not replaced:
+    if not (replaced or current):
         return
     captures, ids = clumped(
         "SELECT VALUE id FROM raw_captures WHERE uuid IN $ids",
         "ids",
-        [*replaced, *replaced.values()],
+        [*replaced, *replaced.values(), *current],
     )
     async with content_client.surreal_content_client() as client:
+        rows = await content_client.select_many(
+            client,
+            f"SELECT uuid, principal_id FROM {captures} WHERE organization_id = $organization_id;",
+            organization_id=organization_id,
+            **ids,
+        )
+        authors = {str(row["uuid"]): row["principal_id"] for row in rows}
+        now = datetime.now(UTC).isoformat()
+        marks = {
+            old: {
+                "at": (since or {}).get(old, now),
+                "by": new if new in authors and authors[new] == authors.get(old) else None,
+            }
+            for old, new in replaced.items()
+        }
         await content_client.select_many(
             client,
             f"""
             UPDATE {captures}
-            SET metadata.{TEXT_REPLACED_AT} = IF $replaced[uuid] != NONE THEN $now ELSE NONE END,
-                metadata.{TEXT_REPLACED_BY} = $replaced[uuid]
+            SET metadata.{TEXT_REPLACED_AT} = $marks[uuid].at,
+                metadata.{TEXT_REPLACED_BY} = $marks[uuid].by ?? NONE
             WHERE organization_id = $organization_id
-            AND ($replaced[uuid] != NONE OR metadata.{TEXT_REPLACED_BY} != NONE)
+            AND ($marks[uuid] != NONE OR (uuid IN $current AND metadata.{TEXT_REPLACED_AT} != NONE))
             RETURN uuid;
             """,
             organization_id=organization_id,
-            replaced=dict(replaced),
-            now=datetime.now(UTC).isoformat(),
+            marks=marks,
+            current=list(current),
             **ids,
         )
 

@@ -516,7 +516,8 @@ async def test_a_save_leaves_what_landed_on_its_own_row(
     if write is recall_capture:
         assert row["retrieval_count"] == row["metadata"]["retrieval_count"] == 3
     elif write is another_text:
-        assert row["metadata"]["text_replaced_by"] == "another"
+        assert row["metadata"]["text_replaced_at"]
+        assert row["metadata"]["text_replaced_by"] == before.id
     else:
         assert row["embedding"][0] == 0.5
         assert row["metadata"]["embedding_metadata"] == {"model": "arrived"}

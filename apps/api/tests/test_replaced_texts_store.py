@@ -21,7 +21,7 @@ import pytest
 from sibyl.api.routes import session as session_routes
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import EntityType, RelationshipType
-from sibyl_core.services import content_raw_persistence
+from sibyl_core.services import content_client, content_raw_persistence
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.source_observations import (
     SourceUnavailableError,
@@ -155,12 +155,18 @@ async def text_of(ways: SimpleNamespace, entry: str) -> str:
     return (await ways.graph.entity_manager.get(entry)).metadata["raw_memory_id"]
 
 
-async def correct(ways: SimpleNamespace, memory: str, action: str, **more: Any) -> None:
+async def correct(
+    ways: SimpleNamespace, memory: str, action: str, *, by: str = "ada", **more: Any
+) -> None:
     body = {"action": action, "reason": "A drill.", **more}
-    answer = await ways.member("ada").ask(
-        "POST", f"/memory/inspect/{memory}/corrections", json=body
-    )
+    answer = await ways.member(by).ask("POST", f"/memory/inspect/{memory}/corrections", json=body)
     assert answer.status_code == 200, answer.text
+
+
+async def purge(memory: str) -> None:
+    """What is left of a deleted memory once its retention has passed."""
+    async with content_client.surreal_content_client() as client:
+        await client.execute_query("DELETE raw_captures WHERE uuid = $uuid;", uuid=memory)
 
 
 async def recalled(ways: SimpleNamespace, name: str, **when: Any) -> str:
@@ -367,6 +373,41 @@ async def test_deleting_a_memory_takes_its_earlier_texts_along(
     for name in ("ada", "grace"):
         assert await shown(name) == everywhere
     await load_source_observation(source, reader, organization_id=ways.id)
+    # The store forgets a deleted memory after a while, and brings nothing back by that.
+    await correct(ways, last, action)
+    await purge(last)
+    assert await shown("ada") == dict.fromkeys(everywhere, False)
+
+
+async def test_deleting_a_memory_leaves_what_somebody_else_wrote_before_it(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    first = await text_of(ways, entry)
+    then = datetime.now(UTC).isoformat()
+    # Nobody gets the title of somebody else's entry. This is what one looks like
+    # whose text was written by another person than the entry says.
+    await ways.graph.client.execute_query(
+        "UPDATE entity SET created_by = $who, attributes.principal_id = $who WHERE uuid = $entry;",
+        who=ways.grace,
+        entry=entry,
+    )
+    assert await save("grace", title, f"{NEW_TEXT} Soon.") == entry
+    await save("grace", title, NEW_TEXT)
+    last = await text_of(ways, entry)
+
+    async def hers() -> list[bool]:
+        capture = await ways.member("ada").ask("GET", f"/entities/captures/{first}")
+        return [OLD in await recalled(ways, "ada", as_of=then), OLD in capture.text]
+
+    await correct(ways, last, "delete", by="grace")
+
+    assert await hers() == [True, True]
+    assert await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD) == set()
+    await purge(last)
+    assert await hers() == [True, True]
+    assert await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD) == set()
 
 
 async def test_what_was_made_from_a_text_stays_without_it(
@@ -527,7 +568,7 @@ async def test_recall_of_an_earlier_time_has_the_text_of_that_time(
     second = await text_of(ways, entry)
     await save("ada", title, f"{NEW_TEXT} Since May.")
     third = await text_of(ways, entry)
-    await content_raw_persistence.mark_texts_replaced(ways.id, {third: first})
+    await content_raw_persistence.mark_texts_replaced(ways.id, {third: first}, current=[first])
     assert OLD in await recalled(ways, "ada")
     for text, follower in ((second, third), (third, first)):
         kept = await get_raw_memory(organization_id=ways.id, memory_id=text)

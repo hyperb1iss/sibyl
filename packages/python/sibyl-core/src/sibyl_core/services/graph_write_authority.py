@@ -223,7 +223,9 @@ async def _retire_replaced_texts(
     async def mark_the_texts() -> None:
         in_use = await entries_of_texts(client, list(replaced), group_id=group_id)
         await mark_texts_replaced(
-            group_id, {old: new for old, new in replaced.items() if old not in in_use}
+            group_id,
+            {old: new for old, new in replaced.items() if old not in in_use},
+            current=replaced.values(),
         )
 
     async def drop_their_links() -> None:
