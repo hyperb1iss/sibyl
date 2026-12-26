@@ -22,6 +22,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
     correction_event,
     declared_source_ids,
+    made_from_replaced_text,
     merge_source_correction,
 )
 from sibyl_core.models.entities import Entity
@@ -374,7 +375,8 @@ def _legacy_references(
 ) -> dict[str, set[str]]:
     """The capture roots each legacy row's graph ancestry stands on.
 
-    A row whose ancestry is unavailable, unreadable or cyclic is left out.
+    A row whose ancestry is unavailable, unreadable or cyclic is left out, and
+    so is a fact, a name or a passage of a text that its entry no longer has.
     """
     # Many rows share a parent, and the reader's rule is the costly part, so
     # each ancestor is judged once per pass.
@@ -402,6 +404,13 @@ def _legacy_references(
                     and readable(ancestor)
                 ):
                     raise ValueError("graph source is unavailable")
+                if not retired and _projection_row(row):
+                    entries = [graph_rows.get(parent) for parent in parents[ancestor] or ()]
+                    if any(
+                        made_from_replaced_text(row.metadata, getattr(entry, "metadata", None))
+                        for entry in entries
+                    ):
+                        raise ValueError("the entry has another text now")
                 roots.update(_capture_ids(getattr(row, "metadata", None) or {}))
             if identifier in dependent_ids and not roots and not parents.get(identifier):
                 raise ValueError("projection ancestry is unavailable")

@@ -72,6 +72,7 @@ what a type filter returns, and which commands apply. In daily use you meet abou
 
 "From what you save" means this: when you store an episode, a document or a session, the server
 looks for short statements of fact in it, and stores each one as an entity linked to the original.
+Save the original again under its title, and only the facts of the new text are found.
 
 The text you saved is kept word for word as a **raw memory**, outside the graph, and entities point
 back to it. A title can have up to 200 characters, and a text up to 50,000.

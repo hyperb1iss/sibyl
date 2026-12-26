@@ -203,31 +203,44 @@ async def _retire_replaced_texts(
     A capture is a row of its own, and recall would go on finding the old text
     after the entry has the new one, or is deleted. Whoever could read the
     entry can read it still, so nobody needs the old text to know what it says.
-    A capture that another entry was made from as well stays.
+    A capture that another entry was made from as well stays. The links that
+    were drawn from the old text go in any case, because they quote it.
     """
     replaced = {}
+    changed = []
     for own, entity in stored.items():
         before = seen[own].entity
         old = before.metadata.get("raw_memory_id") if before is not None else None
         new = entity.metadata.get("raw_memory_id")
         if old and new and old != new:
             replaced[str(old)] = str(new)
+            changed.append(own)
     if not replaced:
         return
     from sibyl_core.services.content_raw_persistence import mark_texts_replaced
+    from sibyl_core.services.graph_relationships import RelationshipManager
 
-    try:
+    async def mark_the_texts() -> None:
         in_use = await entries_of_texts(client, list(replaced), group_id=group_id)
         await mark_texts_replaced(
             group_id, {old: new for old, new in replaced.items() if old not in in_use}
         )
-    except Exception as exc:
-        # The entries are stored by now, and their writer must hear that.
-        log.warning(
-            "replaced_texts_not_marked",
-            raw_memory_ids=sorted(replaced),
-            error_type=type(exc).__name__,
-        )
+
+    async def drop_their_links() -> None:
+        links = RelationshipManager(client, group_id=group_id)
+        await links.delete_drawn_from(changed, captures=replaced.keys())
+
+    for step in (mark_the_texts, drop_their_links):
+        try:
+            await step()
+        except Exception as exc:
+            # The entries are stored by now, and their writer must hear that.
+            log.warning(
+                "replaced_texts_not_retired",
+                step=step.__name__,
+                raw_memory_ids=sorted(replaced),
+                error_type=type(exc).__name__,
+            )
 
 
 class _Edit(NamedTuple):

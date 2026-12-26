@@ -1233,8 +1233,9 @@ async def mark_texts_replaced(organization_id: str, replaced: Mapping[str, str])
 
     ``replaced`` names the new one by the old one. Recall leaves the old text
     out from now on, also when the entry is deleted later. It is no correction:
-    the capture keeps its lifecycle, and whatever was made from it stays. The
-    text that an entry has now carries no mark, also when it had one before.
+    the capture keeps its lifecycle, and a summary that was made from it stays.
+    The facts of the entry follow its text by themselves (made_from_replaced_text).
+    The text that an entry has now carries no mark, also when it had one before.
     """
     if not replaced:
         return

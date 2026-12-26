@@ -96,6 +96,7 @@ async def store_graph(runtime) -> SimpleNamespace:
         )
 
     capture, source = await remember("note-capture"), await remember("shared-source")
+    rewrite = await remember("note-rewrite")
     published = await publish(runtime, await share_plan(runtime, source.id))
     assert published.success
     owned = {"memory_scope": "private", "principal_id": "user_a"}
@@ -104,13 +105,22 @@ async def store_graph(runtime) -> SimpleNamespace:
             id="note",
             name="Note on a capture",
             entity_type=EntityType.NOTE,
-            metadata={"raw_memory_id": capture.id, **owned},
+            metadata={
+                "raw_memory_id": capture.id,
+                "source_bindings": {capture.id: 1},
+                **owned,
+            },
         ),
         Entity(
             id="passage",
             name="Passage of the note",
             entity_type=EntityType.PASSAGE,
-            metadata={"parent_entity_id": "note", "projection_kind": "passage", **owned},
+            metadata={
+                "parent_entity_id": "note",
+                "projection_kind": "passage",
+                "source_bindings": {capture.id: 1},
+                **owned,
+            },
         ),
         Entity(
             id="topic",
@@ -152,6 +162,7 @@ async def store_graph(runtime) -> SimpleNamespace:
         client=runtime.client,
         organization_id=organization_id,
         capture=capture,
+        rewrite=rewrite,
         source=source,
         published=published.promoted_id,
         published_edges={
@@ -204,6 +215,15 @@ RETIREMENTS: dict[str, Retirement] = {
             "UPDATE entity SET attributes.review_state = 'archived' WHERE uuid = 'note';"
         ),
         lambda graph: ({"note", "passage"}, {"note-to-topic", "passage-to-note"}),
+    ),
+    "a parent is saved with another text": (
+        lambda graph: graph.graph_write(
+            "UPDATE entity SET attributes.raw_memory_id = $id,"
+            " attributes.source_bindings = $bindings WHERE uuid = 'note';",
+            id=graph.rewrite.id,
+            bindings={graph.rewrite.id: 1},
+        ),
+        lambda graph: ({"passage"}, {"passage-to-note"}),
     ),
     "a parent is deleted": (
         lambda graph: graph.graph_write("DELETE entity WHERE uuid = 'note';"),

@@ -54,7 +54,7 @@ def save(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Any,
 ) -> Save:
-    """Save a decision as somebody, and get the ID of its entry."""
+    """Save a memory as somebody, and get the ID of its entry."""
     for variable in ("SIBYL_API_URL", "SIBYL_AUTH_TOKEN", "SIBYL_CONTEXT"):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -62,24 +62,34 @@ def save(
     ways.between_the_requests = AsyncMock()
     ways.app.include_router(session_routes.router, prefix="/api")
 
-    async def over_mcp(name: str, title: str, text: str, project: str, replaces: str) -> None:
+    async def over_mcp(
+        name: str, title: str, text: str, project: str, replaces: str, kind: str
+    ) -> None:
         related = {"related_to": [f"supersedes:{replaces}"]} if replaces else {}
-        said = {"title": title, "content": text, "kind": "decision", "project": project}
+        said = {"title": title, "content": text, "kind": kind, "project": project}
         status, answer = await ways.member(name).use("remember", {**said, **related})
         assert status == 200, answer
 
-    async def with_the_cli(name: str, title: str, text: str, project: str, replaces: str) -> None:
+    async def with_the_cli(
+        name: str, title: str, text: str, project: str, replaces: str, kind: str
+    ) -> None:
         place = ("--project", project, "--scope", "project", "--scope-key", project)
         related = ("--related-to", f"supersedes:{replaces}") if replaces else ()
-        said = ("remember", title, text, "--kind", "decision", "--wait-searchable")
+        said = ("remember", title, text, "--kind", kind, "--wait-searchable")
         done = await sibyl(ways, monkeypatch, getattr(ways, name), *said, *place, *related)
         assert done.exit_code == 0, (done.output, done.exception)
 
     async def saved(
-        name: str, title: str, text: str, *, project: str | None = None, replaces: str = ""
+        name: str,
+        title: str,
+        text: str,
+        *,
+        project: str | None = None,
+        replaces: str = "",
+        kind: str = "decision",
     ) -> str:
         way = over_mcp if request.param == "mcp" else with_the_cli
-        await way(name, title, text, project or ways.shared, replaces)
+        await way(name, title, text, project or ways.shared, replaces, kind)
         [entry] = await named(ways, title, getattr(ways, name))
         return entry
 
@@ -378,6 +388,105 @@ async def test_what_was_made_from_a_text_stays_without_it(
     assert summary in json.dumps(pack.json()["sections"])
     kept = await get_raw_memory(organization_id=ways.id, memory_id=first)
     assert (kept.revision, kept.metadata.get("lifecycle_state")) == (revision, None)
+
+
+BOUGHT = "I bought a {} lamp from Zephyr Hardware yesterday."
+
+
+async def drawn_from(ways: SimpleNamespace, entry: str) -> dict[str, str]:
+    """What an entry's links say, by the ID of the fact or the name that each leads to."""
+    links = await ways.graph.relationship_manager.get_for_entity(entry, direction="outgoing")
+    return {
+        link.target_id: str(link.metadata["fact"])
+        for link in links
+        if link.metadata.get("auto_projected")
+    }
+
+
+async def neighbours(ways: SimpleNamespace, name: str, entry: str) -> str:
+    status, answer = await ways.member(name).use("expand_neighbors", {"entity_ids": [entry]})
+    assert status == 200, answer
+    return answer
+
+
+async def opens(ways: SimpleNamespace, name: str, entry: str) -> str | None:
+    answer = await ways.member(name).ask("GET", f"/entities/{entry}")
+    assert answer.status_code in (200, 404), answer.text
+    return answer.text if answer.status_code == 200 else None
+
+
+async def test_a_fact_leaves_with_the_text_that_it_was_drawn_from(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, BOUGHT.format(OLD), kind="episode")
+    before = await drawn_from(ways, entry)
+    assert len(before) > 1
+    assert any(fact == BOUGHT.format(OLD) for fact in before.values())
+    assert OLD in await neighbours(ways, "grace", entry)
+
+    assert await save("ada", title, BOUGHT.format(NEW), kind="episode") == entry
+
+    for name in ("ada", "grace"):
+        assert await ways_to_find(ways, name, "lamp from Zephyr Hardware", OLD) == set()
+        assert OLD not in await neighbours(ways, name, entry)
+        for fact in before:
+            assert OLD not in (await opens(ways, name, fact) or "")
+        assert {"search", "pack", "mcp context", "mcp synthesis_draft"} <= await ways_to_find(
+            ways, name, "lamp from Zephyr Hardware", NEW
+        )
+    # Both texts name the shop, so its name is there, with what the new one says of it.
+    now = await drawn_from(ways, entry)
+    kept = before.keys() & now.keys()
+    assert kept
+    for each in kept:
+        assert NEW in (await opens(ways, "grace", each) or "")
+
+    await correct(ways, await text_of(ways, entry), "delete")
+
+    assert await ways_to_find(ways, "grace", "lamp from Zephyr Hardware", OLD) == set()
+    for fact in before:
+        assert await opens(ways, "grace", fact) is None
+
+
+async def test_a_name_that_another_memory_has_too_says_what_that_one_says(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, BOUGHT.format(OLD), kind="episode")
+    [shop] = [
+        each for each, fact in (await drawn_from(ways, entry)).items() if "mentions Z" in fact
+    ]
+
+    await save("ada", title, "The gate opens with a key.", kind="episode")
+
+    now = await drawn_from(ways, entry)
+    assert shop not in now
+    assert OLD not in str(now)
+    assert await opens(ways, "grace", shop) is None
+    other = await save("grace", f"Shop {title}", BOUGHT.format(NEW), kind="episode")
+    assert shop in await drawn_from(ways, other)
+    opened = await opens(ways, "grace", shop) or ""
+    assert NEW in opened
+    assert OLD not in opened
+
+
+async def test_a_link_to_the_name_of_another_memory_goes_with_its_text(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    other = await save("grace", f"Shop {title}", BOUGHT.format(NEW), kind="episode")
+    entry = await save("ada", title, BOUGHT.format(OLD), kind="episode")
+    theirs = await drawn_from(ways, other)
+    assert theirs.keys() & (await drawn_from(ways, entry)).keys()
+
+    await save("ada", title, "The gate opens with a key.", kind="episode")
+
+    now = await drawn_from(ways, entry)
+    assert not theirs.keys() & now.keys()
+    assert OLD not in str(now)
+    assert await drawn_from(ways, other) == theirs
+    assert all([await opens(ways, "ada", each) for each in theirs])
 
 
 async def test_a_text_that_another_entry_has_too_stays(ways: SimpleNamespace, save: Save) -> None:
