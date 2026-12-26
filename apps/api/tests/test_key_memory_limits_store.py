@@ -1,4 +1,4 @@
-"""What a key that is held to some memory reads besides opening an entry.
+"""What a key that is held to some memory reads besides opening an entry, and saves over.
 
 Ada has a key that is held to a project and its memory, and one without limits.
 An entry of the project that was made from her private capture opens for her and
@@ -8,8 +8,10 @@ SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
@@ -248,3 +250,54 @@ async def test_the_log_is_read_with_a_key_that_has_no_limits(
             "needs a session or an unrestricted API key" not in over_mcp,
         )
     assert reads == {name: ((name in {"her key without limits", "herself"}),) * 2 for name in keys}
+
+
+@pytest.mark.parametrize("scope", [None, "project"])
+@pytest.mark.parametrize("way", ["REST", "add", "remember"])
+async def test_a_save_leaves_a_private_entry_that_the_key_cannot_open(
+    read: SimpleNamespace,
+    ada: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    way: str,
+    scope: str | None,
+) -> None:
+    """Under the same title. Ada herself would edit it, and share it by naming the project."""
+    secret, title = f"secret{uuid4().hex[:8]}", f"Quasarwombat {uuid4().hex}"
+    entry = {"name": title, "entity_type": "decision", "skip_conflicts": True}
+    private = {
+        **entry,
+        "content": f"The code is {secret}.",
+        "description": f"All about {secret}.",
+        "tags": [secret],
+        "metadata": {"project_id": read.shared, "memory_scope": "private", "note": secret},
+    }
+
+    async def save(token: str, body: dict[str, Any]) -> tuple[str, str]:
+        async with client_for(read, read.ada, token=token) as client:
+            answer = await client.post("/api/entities?sync=true", json=body)
+        assert answer.status_code == 201, answer.text
+        return answer.json()["id"], answer.text
+
+    async def stored(row: str) -> tuple[Any, ...]:
+        entity = await read.graph.entity_manager.get(row)
+        return entity.revision, entity.content, entity.description, entity.metadata
+
+    hers, _ = await save(ada["herself"], private)
+    before = await stored(hers)
+    limited = ada["her key for the project"]
+    named = {"memory_scope": scope} if scope else {}
+    if way == "REST":
+        placed = {"project_id": read.shared, **named}
+        saved, answer = await save(limited, {**entry, "content": "Ask Ada.", "metadata": placed})
+    else:
+        kind = {"entity_type" if way == "add" else "kind": "decision"}
+        asked = {"title": title, "content": "Ask Ada.", "project": read.shared, **kind, **named}
+        answer = await use(monkeypatch, limited, way, asked)
+        found = re.search(r"decision_\w+", answer)
+        assert found is not None, answer
+        saved = found.group(0)
+
+    assert saved != hers
+    assert await stored(hers) == before
+    assert secret not in answer
+    assert not re.search(r'"left_out": ?\{"', answer), answer
