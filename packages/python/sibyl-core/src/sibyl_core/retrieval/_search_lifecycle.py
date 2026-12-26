@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 import structlog
@@ -21,6 +22,7 @@ from sibyl_core.retrieval._search_database import _execute_query_records
 from sibyl_core.retrieval._search_plan import RetrievalPlan, RetrievalSignal
 from sibyl_core.retrieval.candidates import CandidateKind, RetrievalCandidate
 from sibyl_core.services.graph_entities import EntityManager
+from sibyl_core.services.graph_entity_store import entries_of_texts
 from sibyl_core.services.graph_read_availability import (
     GraphReadMemo,
     available_graph_entities,
@@ -37,6 +39,7 @@ _SUPERSEDES_PREDICATE = "SUPERSEDES"
 _SUPERSESSION_LOOKUP_BATCH_SIZE = IN_CLUMP
 _SUPERSESSION_EDGE_PAGE_SIZE = 512
 _NON_ENTITY_CANDIDATE_TYPES = frozenset({"claim", "relationship", "raw_memory"})
+_RAW_MEMORY_PREFIX = "raw_memory:"
 log = structlog.get_logger()
 
 
@@ -116,6 +119,52 @@ async def _superseded_candidate_uuids(
         ]
     # The count reaches the reader, so it is of the edges that counted for them.
     return _resolve_superseded(counted), len(counted)
+
+
+async def _entries_behind(
+    client: Any, *, group_id: str, text_ids: Sequence[str], memo: GraphReadMemo
+) -> dict[str, tuple[str, ...]]:
+    """The entries made from each of these raw memories, named as recall names them."""
+    if not text_ids:
+        return {}
+    found = await memo.once(
+        "entries_of_texts",
+        [text.removeprefix(_RAW_MEMORY_PREFIX) for text in text_ids],
+        partial(entries_of_texts, client, group_id=group_id),
+        missing=(),
+    )
+    return {text: found[text.removeprefix(_RAW_MEMORY_PREFIX)] for text in text_ids}
+
+
+def _replaced_with_their_entries(
+    entries: Mapping[str, Sequence[str]], superseded: set[str]
+) -> set[str]:
+    """The raw memories whose text a reader has in no entry any more, because it was replaced.
+
+    A text that no entry was made from can't have been replaced, and one that
+    another entry still has is current.
+    """
+    return {text for text, made in entries.items() if made and superseded.issuperset(made)}
+
+
+async def replaced_texts(
+    client: Any,
+    *,
+    group_id: str,
+    text_ids: Sequence[str],
+    memo: GraphReadMemo,
+    reader: GraphRowReader,
+) -> set[str]:
+    """Which of these raw memories say only what this reader has a newer entry for."""
+    entries = await _entries_behind(client, group_id=group_id, text_ids=text_ids, memo=memo)
+    superseded, _edge_count = await _superseded_candidate_uuids(
+        client,
+        group_id=group_id,
+        uuids=list(dict.fromkeys(entry for made in entries.values() for entry in made)),
+        memo=memo,
+        reader=reader,
+    )
+    return _replaced_with_their_entries(entries, superseded)
 
 
 def _edge_source(row: Mapping[str, object]) -> str:
@@ -513,10 +562,23 @@ async def _apply_supersession_gate(
             [*node_uuids, *(endpoint for pair in edge_endpoints.values() for endpoint in pair)]
         )
     )
+    # A raw memory isn't one either. It leaves with the entries made from it.
+    text_ids = [
+        candidate.id
+        for _signal, candidates in surviving
+        for candidate in candidates
+        if candidate.type == "raw_memory"
+    ]
     superseded: set[str] = set()
     edge_rows = 0
-    if node_uuids:
+    if node_uuids or text_ids:
         try:
+            entries = await _entries_behind(client, group_id=group_id, text_ids=text_ids, memo=memo)
+            node_uuids = list(
+                dict.fromkeys(
+                    [*node_uuids, *(entry for made in entries.values() for entry in made)]
+                )
+            )
             superseded, edge_rows = await _superseded_candidate_uuids(
                 client,
                 group_id=group_id,
@@ -524,6 +586,7 @@ async def _apply_supersession_gate(
                 memo=memo,
                 reader=_plan_reader(plan, anywhere=True),
             )
+            superseded |= _replaced_with_their_entries(entries, superseded)
         except Exception as exc:
             error_type = type(exc).__name__
             log.error(

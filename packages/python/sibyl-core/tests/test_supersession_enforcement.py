@@ -784,7 +784,10 @@ async def test_correction_resolves_only_its_own_capture_not_its_source_group(
 
 @pytest.mark.asyncio
 async def test_the_edge_lookup_is_not_fed_ids_that_cannot_be_edge_endpoints() -> None:
-    """Raw memories and archived episodes are not entity uuids, so they stay out of the IN list."""
+    """Raw memories and archived episodes are not entity uuids, so they stay out of the IN list.
+
+    What a raw memory was made into is one, and all of them are looked up at once.
+    """
 
     seen_uuids: list[list[str]] = []
 
@@ -798,6 +801,9 @@ async def test_the_edge_lookup_is_not_fed_ids_that_cannot_be_edge_endpoints() ->
                 assert params["snapshot_relationship_ids_0"] == ["rel-1"]
                 assert "snapshot_relationship_ids_1" not in params
                 return [{"targets": [], "states": [], "associations": [], "relationships": []}]
+            elif "raw_memory_ids_0" in params:
+                assert params["raw_memory_ids_0"] == ["abc", "def"]
+                return [{"uuid": "entity-of-abc", "raw_memory_id": "abc"}]
             else:
                 # The edge lookup binds `ids`; the endpoint read binds clumps `ids_0`, ...
                 assert params.get("ids", params.get("ids_0")) == ["rel-1"]
@@ -828,6 +834,7 @@ async def test_the_edge_lookup_is_not_fed_ids_that_cannot_be_edge_endpoints() ->
                 [
                     candidate("entity-real", "decision"),
                     candidate("raw_memory:abc", "raw_memory"),
+                    candidate("raw_memory:def", "raw_memory"),
                     candidate("episode-1", "episode", CandidateKind.EPISODE),
                     candidate("rel-1", "relationship"),
                 ],
@@ -835,7 +842,7 @@ async def test_the_edge_lookup_is_not_fed_ids_that_cannot_be_edge_endpoints() ->
         ],
     )
 
-    assert seen_uuids == [["entity-real"]]
+    assert seen_uuids == [["entity-real", "entity-of-abc"]]
 
 
 @pytest.mark.asyncio

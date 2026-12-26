@@ -18,17 +18,17 @@ from uuid import uuid4
 
 import pytest
 
-from sibyl_core.models.entities import EntityType
+from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.services import content_raw_persistence
 from sibyl_core.services.surreal_content import get_raw_memory
 from tests.test_cli_remember_store import sibyl
-from tests.test_every_read_agrees_store import add, read as read  # noqa: PLC0414
+from tests.test_every_read_agrees_store import add, link, read as read  # noqa: PLC0414
 from tests.test_routes_net import (
     live_namespace as live_namespace,  # noqa: PLC0414
     org as org,  # noqa: PLC0414
 )
 from tests.test_routes_stored_values import app as app  # noqa: PLC0414
-from tests.test_routes_task_notes_store import world as world  # noqa: PLC0414
+from tests.test_routes_task_notes_store import stored_ids, world as world  # noqa: PLC0414
 from tests.test_who_may_replace_store import ways as ways  # noqa: PLC0414
 
 OLD, NEW = "heliotrope", "vermilion"
@@ -124,6 +124,47 @@ async def text_of(ways: SimpleNamespace, entry: str) -> str:
     return (await ways.graph.entity_manager.get(entry)).metadata["raw_memory_id"]
 
 
+async def test_a_text_leaves_with_the_entry_that_was_replaced(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    old = await save("ada", title, OLD_TEXT)
+    for name in ("ada", "grace"):
+        assert {"pack", "mcp context"} <= await ways_to_find(ways, name, ASKED_FOR_THE_OLD, OLD)
+
+    await save("ada", f"Newer {title}", NEW_TEXT, replaces=old)
+
+    for name in ("ada", "grace"):
+        for question in (ASKED_FOR_THE_OLD, title):
+            assert await ways_to_find(ways, name, question, OLD) == set()
+        assert {"pack", "mcp context"} <= await ways_to_find(ways, name, title, NEW)
+
+
+async def test_a_text_stays_with_those_who_cannot_open_what_replaced_its_entry(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    old = await save("ada", title, OLD_TEXT)
+    before = await said(ways, "ada", ASKED_FOR_THE_OLD)
+    assert before["search for texts"] == {OLD}
+
+    # Ada isn't in the project of the entry that replaces hers.
+    newer = await save("grace", f"Newer {title}", NEW_TEXT, project=ways.secret)
+    await link(ways, newer, old, RelationshipType.SUPERSEDES)
+
+    assert await said(ways, "ada", ASKED_FOR_THE_OLD) == before
+    assert await ways_to_find(ways, "ada", title, NEW) == set()
+    assert await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD) == set()
+
+    # An entry that is gone replaces nothing, so everybody needs the old one again.
+    await ways.graph.entity_manager.delete(newer)
+    assert {
+        "pack",
+        "mcp context",
+        "search for texts",
+    } <= await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD)
+
+
 async def test_the_first_text_of_a_title_does_not_come_back(
     ways: SimpleNamespace, save: Save
 ) -> None:
@@ -211,6 +252,29 @@ async def test_what_was_made_from_a_text_stays_without_it(
     assert (kept.revision, kept.metadata.get("lifecycle_state")) == (revision, None)
 
 
+async def test_a_text_that_another_entry_has_too_stays(ways: SimpleNamespace, save: Save) -> None:
+    title = f"Gate {uuid4().hex}"
+    first = await save("ada", title, OLD_TEXT)
+    text = await text_of(ways, first)
+    also = await add(
+        ways,
+        EntityType.PATTERN,
+        f"Also {title}",
+        created_by=ways.ada,
+        metadata={"project_id": ways.shared, "raw_memory_id": text},
+    )
+    before = await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD)
+    assert "search for texts" in before
+
+    await save("ada", f"Newer {title}", NEW_TEXT, replaces=first)
+    assert "search for texts" in await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD)
+    await save("ada", title, NEW_TEXT)
+    assert "search for texts" in await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD)
+
+    await save("ada", f"Newest {title}", NEW_TEXT, replaces=also)
+    assert await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD) == set()
+
+
 async def test_recall_of_an_earlier_time_has_the_text_of_that_time(
     ways: SimpleNamespace, save: Save
 ) -> None:
@@ -263,3 +327,26 @@ async def test_no_client_says_that_a_text_was_replaced(ways: SimpleNamespace) ->
     )
     assert answer.status_code in {200, 201}, answer.text
     assert "search for texts" in await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD)
+
+
+async def test_a_pack_asks_once_for_the_entries_of_all_its_texts(
+    ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada = ways.member("ada")
+    for number in range(12):
+        said = {"title": f"Drill {number}", "content": f"Storm drill {number}.", "kind": "decision"}
+        status, answer = await ada.use("remember", {**said, "project": ways.shared})
+        assert status == 200, answer
+    assert len(await stored_ids(ways)) >= 12
+    asked = []
+    execute = type(ways.graph.client).execute_query
+
+    async def counted(self: Any, query: str, *args: Any, **params: Any) -> Any:
+        if "idx_entity_raw_memory" in query:
+            asked.append(query)
+        return await execute(self, query, *args, **params)
+
+    monkeypatch.setattr(type(ways.graph.client), "execute_query", counted)
+    pack = await ada.ask("POST", "/context/pack", json={"goal": ASKED_FOR_THE_OLD, "limit": 50})
+    assert pack.status_code == 200, pack.text
+    assert len(asked) == 1
