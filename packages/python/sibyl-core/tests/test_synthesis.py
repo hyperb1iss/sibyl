@@ -76,6 +76,10 @@ async def _empty_related(**kwargs: Any) -> list[SynthesisSourceReference]:
     return []
 
 
+# The audience every raw capture carries: here, the reader's own.
+OWN_CAPTURE = {"memory_scope": "private", "principal_id": "user-123"}
+
+
 @pytest.mark.asyncio
 async def test_default_synthesis_search_opts_out_of_exposure_stamping() -> None:
     search = AsyncMock(
@@ -172,6 +176,8 @@ async def test_plan_synthesis_builds_deterministic_source_aware_outline() -> Non
     first = await plan_synthesis(
         request,
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         accessible_projects={"project-sibyl"},
         search_fn=fake_search,
         related_fn=_empty_related,
@@ -179,6 +185,8 @@ async def test_plan_synthesis_builds_deterministic_source_aware_outline() -> Non
     second = await plan_synthesis(
         request,
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         accessible_projects={"project-sibyl"},
         search_fn=fake_search,
         related_fn=_empty_related,
@@ -229,6 +237,8 @@ async def test_plan_synthesis_returns_gap_for_unsupported_required_section() -> 
             ],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -278,6 +288,8 @@ async def test_plan_synthesis_can_cite_the_types_its_section_hints_name() -> Non
             ],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -323,7 +335,7 @@ async def test_a_required_source_is_missing_only_when_its_section_lacks_it(
                             facet=ContextFacet.DECISIONS,
                             reason="found by the search",
                             quality=ContextItemQualityMetadata(updated_at="2026-05-14T12:00:00Z"),
-                            metadata={"source_id": "source:notes"},
+                            metadata={**OWN_CAPTURE, "source_id": "source:notes"},
                         )
                     ],
                 )
@@ -340,6 +352,7 @@ async def test_a_required_source_is_missing_only_when_its_section_lacks_it(
                 entity_type=EntityType.DECISION,
                 name="Open the pool once",
                 content="One pool per request ran us out of connections.",
+                created_by="user-123",
             ),
             observation=SourceObservation(
                 source=identity, generation=0, content_sha256="0" * 64, revision=1, durable=True
@@ -357,6 +370,8 @@ async def test_a_required_source_is_missing_only_when_its_section_lacks_it(
             ],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -403,6 +418,8 @@ async def test_plan_synthesis_uses_entity_ids_and_graph_neighborhoods() -> None:
             entity_ids=["decision:root"],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=fake_related,
     )
@@ -433,6 +450,8 @@ async def test_plan_synthesis_caps_total_neighborhood_expansion_ids() -> None:
             artifact_ids=[f"artifact:{idx}" for idx in range(100)],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=fake_related,
     )
@@ -454,6 +473,8 @@ async def test_materialize_synthesis_section_packs_filters_unauthorized_text() -
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -554,6 +575,8 @@ async def test_materialize_synthesis_section_packs_redacts_visible_text() -> Non
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -580,6 +603,7 @@ async def test_materialize_synthesis_section_packs_redacts_visible_text() -> Non
                             reason="redacted source",
                             source="source:redacted",
                             metadata={
+                                **OWN_CAPTURE,
                                 "source_id": "source:redacted",
                                 "lifecycle_state": "redacted",
                                 "unresolved_claims": ["needs citation"],
@@ -622,6 +646,8 @@ async def test_materialize_synthesis_section_packs_hides_private_sources_by_prin
             required_sections=[SynthesisSectionRequest(title="Private Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -691,6 +717,64 @@ async def test_materialize_synthesis_section_packs_hides_private_sources_by_prin
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("reads", "shown"), [({"project_a"}, 1), ({"project_b"}, 0)])
+async def test_a_project_record_is_a_source_for_everybody_in_the_project(
+    reads: set[str], shown: int
+) -> None:
+    async def fake_search(**kwargs: Any) -> SearchResponse:
+        return SearchResponse(results=[], total=0, query=kwargs["query"], filters={})
+
+    run = await plan_synthesis(
+        SynthesisRequest(
+            goal="Describe the project",
+            required_sections=[SynthesisSectionRequest(title="Evidence")],
+        ),
+        organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
+        search_fn=fake_search,
+        related_fn=_empty_related,
+    )
+
+    async def fake_context(**kwargs: Any) -> ContextPack:
+        record = ContextItem(
+            id="project_a",
+            type="project",
+            name="Project A",
+            content="What project A is for.",
+            score=1.0,
+            facet=ContextFacet.RECENT_MEMORY,
+            reason="project record",
+            source=None,
+            metadata={"created_by": "somebody-else"},
+        )
+        return ContextPack(
+            goal=kwargs["goal"],
+            intent=ContextIntent.RESEARCH,
+            query=kwargs["goal"],
+            domain=None,
+            project=None,
+            sections=[
+                ContextSection(
+                    facet=ContextFacet.RECENT_MEMORY, title="Recent Memory", items=[record]
+                )
+            ],
+            total_items=1,
+        )
+
+    materialized = await materialize_synthesis_section_packs(
+        run,
+        organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
+        accessible_projects=reads,
+        context_fn=fake_context,
+    )
+
+    assert len(materialized.source_packs[0].sources) == shown
+
+
+@pytest.mark.asyncio
 async def test_materialize_synthesis_section_packs_omits_corrected_sources() -> None:
     async def fake_search(**kwargs: Any) -> SearchResponse:
         return SearchResponse(results=[], total=0, query=kwargs["query"], filters={})
@@ -701,6 +785,8 @@ async def test_materialize_synthesis_section_packs_omits_corrected_sources() -> 
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -727,7 +813,7 @@ async def test_materialize_synthesis_section_packs_omits_corrected_sources() -> 
                             reason="current source",
                             source="source:current",
                             quality=ContextItemQualityMetadata(updated_at="2026-05-16T12:00:00Z"),
-                            metadata={"source_id": "source:current"},
+                            metadata={**OWN_CAPTURE, "source_id": "source:current"},
                         ),
                         ContextItem(
                             id="raw_memory:stale",
@@ -739,6 +825,7 @@ async def test_materialize_synthesis_section_packs_omits_corrected_sources() -> 
                             reason="stale source",
                             source="source:stale",
                             metadata={
+                                **OWN_CAPTURE,
                                 "source_id": "source:stale",
                                 "lifecycle_state": "stale",
                             },
@@ -753,6 +840,7 @@ async def test_materialize_synthesis_section_packs_omits_corrected_sources() -> 
                             reason="superseded source",
                             source="source:superseded",
                             metadata={
+                                **OWN_CAPTURE,
                                 "source_id": "source:superseded",
                                 "superseded_by_source_id": "source:current",
                             },
@@ -767,6 +855,7 @@ async def test_materialize_synthesis_section_packs_omits_corrected_sources() -> 
                             reason="duplicate source",
                             source="source:duplicate",
                             metadata={
+                                **OWN_CAPTURE,
                                 "source_id": "source:duplicate",
                                 "duplicate_of_source_id": "source:current",
                             },
@@ -834,6 +923,8 @@ async def test_materialize_synthesis_section_packs_drops_self_feeding_sources(
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -860,6 +951,7 @@ async def test_materialize_synthesis_section_packs_drops_self_feeding_sources(
                             reason="prior artifact",
                             source="source:prior_handbook",
                             metadata={
+                                **OWN_CAPTURE,
                                 "source_id": "source:prior_handbook",
                                 **self_feeding_metadata,
                             },
@@ -873,7 +965,7 @@ async def test_materialize_synthesis_section_packs_drops_self_feeding_sources(
                             facet=ContextFacet.RECENT_MEMORY,
                             reason="underlying memory",
                             source="source:ground_truth",
-                            metadata={"source_id": "source:ground_truth"},
+                            metadata={**OWN_CAPTURE, "source_id": "source:ground_truth"},
                         ),
                     ],
                 )
@@ -916,6 +1008,8 @@ async def test_materialize_keeps_a_prior_artifact_the_caller_asked_for() -> None
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -942,6 +1036,7 @@ async def test_materialize_keeps_a_prior_artifact_the_caller_asked_for() -> None
                             reason="named by the caller",
                             source="source:prior_handbook",
                             metadata={
+                                **OWN_CAPTURE,
                                 "source_id": "source:prior_handbook",
                                 "capture_surface": "synthesis_artifact",
                             },
@@ -956,6 +1051,7 @@ async def test_materialize_keeps_a_prior_artifact_the_caller_asked_for() -> None
                             reason="prior artifact",
                             source="source:unrequested",
                             metadata={
+                                **OWN_CAPTURE,
                                 "source_id": "source:unrequested",
                                 "capture_surface": "synthesis_artifact",
                             },
@@ -999,6 +1095,8 @@ async def test_materialize_exempts_an_artifact_named_by_its_returned_id() -> Non
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -1027,6 +1125,7 @@ async def test_materialize_exempts_an_artifact_named_by_its_returned_id() -> Non
                             reason="named by the caller",
                             source=remembered_source_id,
                             metadata={
+                                **OWN_CAPTURE,
                                 "source_id": remembered_source_id,
                                 "capture_surface": "synthesis_artifact",
                                 "synthesis_artifact_id": "artifact_9f3c",
@@ -1070,6 +1169,8 @@ async def test_materialize_does_not_let_a_named_task_whitelist_a_reflection() ->
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -1109,7 +1210,7 @@ async def test_materialize_does_not_let_a_named_task_whitelist_a_reflection() ->
                             facet=ContextFacet.RECENT_MEMORY,
                             reason="underlying memory",
                             source="source:ground_truth",
-                            metadata={"source_id": "source:ground_truth"},
+                            metadata={**OWN_CAPTURE, "source_id": "source:ground_truth"},
                         ),
                     ],
                 )
@@ -1141,6 +1242,8 @@ async def test_draft_synthesis_artifact_renders_citable_markdown_and_json() -> N
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -1254,6 +1357,8 @@ async def test_synthesis_never_renders_an_index_only_description(
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -1308,6 +1413,8 @@ async def test_draft_synthesis_artifact_reports_unresolved_and_freshness_gaps() 
             required_sections=[SynthesisSectionRequest(title="Claims")],
         ),
         organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -1334,6 +1441,7 @@ async def test_draft_synthesis_artifact_reports_unresolved_and_freshness_gaps() 
                             reason="claim source",
                             source="source:claim",
                             metadata={
+                                **OWN_CAPTURE,
                                 "source_id": "source:claim",
                                 "unresolved_claims": ["needs external confirmation"],
                             },
@@ -1376,6 +1484,7 @@ async def test_remember_synthesis_artifact_persists_source_link_metadata(
             entity_type=EntityType.ARTIFACT,
             name="Allowed artifact",
             content="Remembered artifact text.",
+            created_by="user-123",
         )
     )
     monkeypatch.setattr(
@@ -1393,6 +1502,8 @@ async def test_remember_synthesis_artifact_persists_source_link_metadata(
             required_sections=[SynthesisSectionRequest(title="Evidence")],
         ),
         organization_id=synthesis_runtime.client.group_id,
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
         search_fn=fake_search,
         related_fn=_empty_related,
     )
@@ -1419,7 +1530,7 @@ async def test_remember_synthesis_artifact_persists_source_link_metadata(
                             reason="allowed source",
                             source="source:allowed",
                             quality=ContextItemQualityMetadata(updated_at="2026-05-14T12:00:00Z"),
-                            metadata={"source_id": "source:allowed"},
+                            metadata={**OWN_CAPTURE, "source_id": "source:allowed"},
                         )
                     ],
                 )

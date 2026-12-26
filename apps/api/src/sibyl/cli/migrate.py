@@ -7,12 +7,12 @@ import secrets
 import shlex
 import subprocess
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import uuid4
 
 import typer
@@ -47,6 +47,12 @@ from sibyl_core.migrate.merge import (
     UserCollisionPolicy,
     merge_archives,
 )
+
+if TYPE_CHECKING:
+    from sibyl.persistence.row_owners import RowOwners
+    from sibyl_core.migrate.scope_backfill import ScopeBackfillResult
+    from sibyl_core.migrate.unopened_rows import UnopenedRows
+    from sibyl_core.services.graph import SurrealGraphClient
 
 
 def _archive_json_default(value: object) -> str:
@@ -276,8 +282,22 @@ def _resolve_org_id(requested_org_id: str, archive_org_id: str) -> str:
     return effective_org_id
 
 
+async def _refuse_unknown_org(org_id: str, *, needs_accounts: bool = False) -> None:
+    """Stop at a mistyped id, because opening its graph would set one up.
+
+    A server that holds no accounts at all can still save or check a graph.
+    """
+    from sibyl.persistence import organization_runtime
+
+    org_ids = await organization_runtime.list_org_ids()
+    if org_id not in org_ids and (org_ids or needs_accounts):
+        error(f"There is no organization {org_id} on this server")
+        raise typer.Exit(code=1)
+
+
 def _resolve_export_org_id(requested_org_id: str) -> str:
     if requested_org_id:
+        run_async(_refuse_unknown_org)(requested_org_id)
         return requested_org_id
 
     from sibyl.persistence import organization_runtime
@@ -586,7 +606,11 @@ def _restore_graph_payload(backup_dict: dict[str, object], org_id: str, *, clean
 
     @run_async
     async def _restore() -> bool:
-        from sibyl.cli.db import _coerce_graph_backup_data, _prepare_graph_runtime_async
+        from sibyl.cli.db import (
+            _coerce_graph_backup_data,
+            _prepare_graph_runtime_async,
+            warn_of_waiting_rows,
+        )
         from sibyl_core.tools.admin import restore_backup
 
         try:
@@ -613,6 +637,7 @@ def _restore_graph_payload(backup_dict: dict[str, object], org_id: str, *, clean
                 for issue in result.errors[:10]:
                     console.print(f"  [dim]{escape(issue)}[/dim]")
 
+            await warn_of_waiting_rows(org_id)
             return result.success
         except Exception as exc:
             error(f"  Graph restore failed: {exc}")
@@ -1625,6 +1650,8 @@ def verify_archive(
 
     @run_async
     async def _verify() -> None:
+        if org_id:
+            await _refuse_unknown_org(org_id)
         result = await verify_graph_archive(
             archive,
             organization_id=effective_org_id,
@@ -1636,29 +1663,46 @@ def verify_archive(
     _verify()
 
 
-def _resolve_collapse_org_ids(requested_org_id: str) -> list[str]:
-    """Resolve the org scope for collapse-epics: one explicit org, or all of them.
+async def _org_ids_to_migrate(requested_org_id: str) -> list[str]:
+    """Resolve a data migration's org scope: one explicit org, or all of them.
 
     Unlike the archive commands, a data migration is meant to sweep every org,
     so an omitted ``--org-id`` fans out across the whole auth runtime instead of
     forcing a single choice.
+
+    Awaited inside the migration's own event loop. The shared auth client keeps
+    its sockets on the loop that opened them, so a list read in a loop of its
+    own would leave the migration a client it cannot use.
     """
     if requested_org_id:
+        await _refuse_unknown_org(requested_org_id, needs_accounts=True)
         return [requested_org_id]
 
     from sibyl.persistence import organization_runtime
 
-    @run_async
-    async def _list_org_ids() -> list[str]:
-        return await organization_runtime.list_org_ids()
-
-    org_ids = _list_org_ids()
+    org_ids = await organization_runtime.list_org_ids()
     if not org_ids:
         error("No organizations found in the active auth runtime")
-        info("Create an organization first, or pass --org-id if the graph exists elsewhere")
         raise typer.Exit(code=1)
     info(f"No --org-id supplied; sweeping all {len(org_ids)} organization(s)")
     return org_ids
+
+
+async def _graph_to_migrate(group_id: str, *, dry_run: bool) -> SurrealGraphClient | None:
+    """One organization's graph, or None when a dry run finds that it has none.
+
+    Only a run that writes prepares the schema. A dry run leaves the store as it
+    is, so an operator can count with a new version what a server that is still
+    on an older one has stored.
+    """
+    from sibyl_core.backends.surreal.schema_invariants import fetch_table_definitions
+    from sibyl_core.services.graph import get_surreal_graph_runtime
+
+    client = (await get_surreal_graph_runtime(group_id, ensure_schema=not dry_run)).client
+    if dry_run and "entity" not in await fetch_table_definitions(client.execute_query):
+        info(f"  {group_id}: nothing stored yet")
+        return None
+    return client
 
 
 @app.command("collapse-epics")
@@ -1685,14 +1729,12 @@ def collapse_epics(
     id), maps its status, stashes the original epic status for reversibility,
     and repoints every child task onto ``parent_task_id`` while keeping
     ``epic_id`` intact. ``--reverse`` restores the epics and clears the child
-    parent pointers. Both directions are idempotent and atomic per org.
+    parent pointers. Both directions are idempotent and atomic per org. An epic
+    that somebody changes during the run is left for the next one.
 
     Runs as a dry run by default; pass ``--apply`` to write changes.
     """
     from sibyl_core.migrate.collapse_epics import collapse_epics_in_org
-    from sibyl_core.services.graph import get_surreal_graph_runtime
-
-    org_ids = _resolve_collapse_org_ids(org_id)
 
     if dry_run:
         warn("DRY RUN - no changes will be made (pass --apply to write)")
@@ -1704,10 +1746,12 @@ def collapse_epics(
         total_epics = 0
         total_children = 0
         any_error = False
-        for group_id in org_ids:
-            runtime = await get_surreal_graph_runtime(group_id, ensure_schema=True)
+        for group_id in await _org_ids_to_migrate(org_id):
+            client = await _graph_to_migrate(group_id, dry_run=dry_run)
+            if client is None:
+                continue
             result = await collapse_epics_in_org(
-                runtime.client,
+                client,
                 group_id=group_id,
                 reverse=reverse,
                 dry_run=dry_run,
@@ -1724,6 +1768,8 @@ def collapse_epics(
                 warn(f"  {group_id}: failed")
                 for issue in result.errors[:5]:
                     console.print(f"    [dim]{issue}[/dim]")
+            if result.epics_left:
+                warn(f"  {group_id}: {result.epics_left} epic(s) were not reached; run it again")
             total_epics += result.epics_converted
             total_children += result.children_repointed
 
@@ -1738,11 +1784,102 @@ def collapse_epics(
         raise typer.Exit(code=1)
 
 
+def _breakdown(counts: Mapping[str, int]) -> str:
+    return ", ".join(f"{name} {count}" for name, count in sorted(counts.items()))
+
+
+def _how_to_get_an_owner(slug: str) -> str:
+    return (
+        "    This organization has no owner. Make a member its owner and run this again: "
+        f"sibyld bootstrap org --name <name> --slug {slug} --owner-email <their email> "
+        "--skip-memory-space. That also makes them an administrator of this server"
+    )
+
+
+def _print_audiences(group_id: str, result: ScopeBackfillResult) -> None:
+    """Say who reads the rows that a scope backfill found."""
+    from sibyl_core.migrate import scope_backfill as backfill
+
+    rules = {
+        backfill.SOURCE_OLD_COPY: "the audience they named in the oldest format",
+        backfill.SOURCE_RAW_CAPTURE: "the audience of their raw capture",
+        backfill.SOURCE_TASK: "the audience of their task",
+        backfill.SOURCE_SOURCE_MEMORY: "the audience of the memory they came from",
+        backfill.SOURCE_CRAWLER: "the whole organization, as crawled pages",
+        backfill.SOURCE_DERIVED_PROJECT: "their project's members",
+        backfill.SOURCE_RECORDED_WRITER: "the person who wrote them",
+        backfill.SOURCE_ORGANIZATION_OWNER: "the organization's owner",
+    }
+    info(f"  {group_id}: {'would stamp' if result.dry_run else 'stamped'} {result.stamped} row(s)")
+    for rule, label in rules.items():
+        if by_type := result.stamped_by_rule.get(rule):
+            info(f"    {sum(by_type.values())} for {label} ({_breakdown(by_type)})")
+    if result.repaired:
+        info(f"    {result.repaired} of them were private with no owner on the row")
+    if by_type := result.kept_by_bots:
+        info(
+            f"    {sum(by_type.values())} of them go to the bot that wrote them, "
+            f"and no person reads those ({_breakdown(by_type)})"
+        )
+    if by_type := result.said_organization:
+        info(
+            f"  {group_id}: {sum(by_type.values())} row(s) already said organization, "
+            f"so every member reads them ({_breakdown(by_type)})"
+        )
+
+
+def _print_unopened(group_id: str, unopened: UnopenedRows, *, dry_run: bool) -> None:
+    """Say which rows nobody can open once a scope backfill has run, and why."""
+    from sibyl_core.migrate import scope_backfill as backfill, unopened_rows
+
+    reasons = {
+        backfill.LEFT_NEEDS_OWNER: "no writer, and no owner chosen to take them",
+        backfill.LEFT_PRIVATE_WITHOUT_OWNER: "kept private, and nothing says by whom",
+        backfill.LEFT_PROJECT_UNREADABLE: "what says who reads them is damaged: a project_id "
+        "that is not text, or an old copy of their data that can't be read",
+        unopened_rows.READER_GONE: "private to somebody who can't open them any more, "
+        "and still theirs",
+        unopened_rows.NOBODY_IN_SCOPE: "a scope that lets nobody in",
+        unopened_rows.SOURCE_CLOSED: "the capture or memory they came from is gone, "
+        "retired, or closed to their readers",
+    }
+    would_stay = "would stay" if dry_run else "stay"
+    info(f"  {group_id}: {unopened.total} row(s) {would_stay} unreadable")
+    for reason, label in reasons.items():
+        if counted := unopened.by_reason.get(reason):
+            warn(f"    {sum(counted.values())}: {label} ({_breakdown(counted)})")
+    if by_type := unopened.retired:
+        info(
+            f"  {group_id}: {sum(by_type.values())} more row(s) were corrected or replaced, "
+            f"and are hidden for that ({_breakdown(by_type)})"
+        )
+
+
+def _print_uncounted(group_id: str, problem: Exception, *, dry_run: bool) -> None:
+    """Say that the count of unreadable rows broke off, and what that leaves to do."""
+    reason = escape(str(problem) or type(problem).__name__)
+    if dry_run:
+        error(f"  {group_id}: could not count the rows that would stay unreadable: {reason}")
+        error("    Nothing was written. Run it again")
+    else:
+        warn(f"  {group_id}: could not count the rows that stay unreadable: {reason}")
+        warn("    The migration is done, and every row counted above was written")
+        warn(f"    To count again: sibyld migrate scope-backfill --org-id {group_id}")
+
+
 @app.command("scope-backfill")
 def scope_backfill(
     org_id: Annotated[
         str,
         typer.Option("--org-id", help="Organization UUID; omit to sweep every org"),
+    ] = "",
+    owner: Annotated[
+        str,
+        typer.Option(
+            "--owner",
+            help="User ID of the owner who gets rows nobody else can be found for; "
+            "needed when an organization has several owners",
+        ),
     ] = "",
     reverse: Annotated[
         bool,
@@ -1756,111 +1893,118 @@ def scope_backfill(
         ),
     ] = True,
 ) -> None:
-    """Stamp a memory scope onto graph rows that predate scope stamping.
+    """Give every graph row that says nothing about its readers an audience.
 
-    The read path treats a missing scope as permission to return the row, which
-    is the fail-open behind private memories reaching org co-members. This gives
-    those rows something to check: a row's true scope is recovered from its raw
-    capture where one still resolves, and otherwise a row carrying a project is
-    stamped ``project`` keyed to that project, which is the gate it already
-    passes today.
+    A row with neither a scope nor a project is served only to the person
+    recorded as its writer, and to nobody when no person is recorded. This finds
+    the audience each one was written for: its raw capture's, then the audience
+    of the task or memory it belongs to, the whole organization for a crawled
+    page, its project's members, its writer, and last the organization's owner.
+    A writer counts while they are in the organization. What somebody kept
+    private never goes to the owner, and neither does a memory whose capture is
+    gone: once its writer has left, nobody reads it, and the count says so.
 
-    Rows that no scope value would keep readable are deliberately left alone and
-    reported as skipped. A projectless row is org-readable today only because
-    the absence fails open, and ``organization`` is not an enabled read scope, so
-    stamping one would revoke every reader it has. While skipped is non-zero the
-    fail-open cannot close without hiding those rows.
-
-    Runs as a dry run by default; pass ``--apply`` to write changes.
+    Nothing is deleted, and --reverse puts the earlier values back, except on a
+    row that somebody moved since. Runs as a dry run by default; pass --apply to
+    write changes.
     """
-    from sibyl_core.migrate.scope_backfill import backfill_entity_scope_in_org
-    from sibyl_core.services.graph import get_surreal_graph_runtime
-    from sibyl_core.services.surreal_content import get_raw_memory
+    from sibyl.core_runtime_ports import install_core_runtime_ports
+    from sibyl.persistence.row_captures import StoredRowCaptures
+    from sibyl.persistence.row_owners import resolve_row_owners
+    from sibyl.services.row_readers import member_readers
+    from sibyl_core.backends.surreal.schema_invariants import fetch_table_definitions
+    from sibyl_core.migrate import scope_backfill as backfill
+    from sibyl_core.migrate.unopened_rows import count_unopened_rows
 
-    org_ids = _resolve_collapse_org_ids(org_id)
-
+    if owner and not org_id:
+        raise typer.BadParameter("--owner names one organization's owner; pass --org-id with it")
+    # What the server derived from a capture opens only while its author may
+    # still read that capture, and this is what looks the author up.
+    install_core_runtime_ports()
     if dry_run:
         warn("DRY RUN - no changes will be made (pass --apply to write)")
     else:
         warn("APPLYING - this rewrites the access-control field on real rows")
     info(f"Scope backfill direction: {'reverse (unstamp)' if reverse else 'forward (stamp)'}")
 
-    def _lookup_for(group_id: str):
-        async def raw_scope_lookup(raw_memory_id: str):
-            # The capture is authoritative for scope, key, and owner. Returning
-            # None means it is gone, and the row falls through to derivation.
-            capture = await get_raw_memory(organization_id=group_id, memory_id=raw_memory_id)
-            if capture is None:
-                return None
-            return (
-                str(capture.memory_scope),
-                capture.scope_key,
-                capture.principal_id,
+    async def _count_unopened(
+        client: SurrealGraphClient, group_id: str, who: RowOwners, result: ScopeBackfillResult
+    ) -> None:
+        if "memory_derivations" not in await fetch_table_definitions(client.execute_query):
+            # Only a dry run gets here, and the server can't open a derived row
+            # without this table, so every one of them would count as unreadable.
+            warn(
+                f"  {group_id}: this graph is older than 1.4. Start the new version on it "
+                "before you count which rows stay unreadable"
             )
+            return
+        unopened = await count_unopened_rows(
+            client,
+            group_id=group_id,
+            readers=await member_readers(group_id, who),
+            backfill=result,
+        )
+        _print_unopened(group_id, unopened, dry_run=dry_run)
 
-        return raw_scope_lookup
+    async def _backfill_org(group_id: str) -> bool:
+        who = await resolve_row_owners(group_id)
+        if owner and owner not in who.owners:
+            error(f"  {group_id}: {owner} is not an owner of this organization")
+            if not who.owners:
+                warn(_how_to_get_an_owner(who.slug))
+            return False
+        taker = owner or (who.owners[0] if len(who.owners) == 1 else None)
+        client = await _graph_to_migrate(group_id, dry_run=dry_run)
+        if client is None:
+            return True
+        result = await backfill.backfill_entity_scope_in_org(
+            client,
+            group_id=group_id,
+            captures=StoredRowCaptures(group_id),
+            members=who.members,
+            bots=who.bots,
+            owner=taker,
+            dry_run=dry_run,
+            reverse=reverse,
+        )
+        if not result.success:
+            warn(f"  {group_id}: failed after {result.scanned} row(s)")
+            for issue in result.errors[:5]:
+                console.print(f"    [dim]{issue}[/dim]")
+            # Writes commit per batch, so a failure is not a no-op.
+            if not dry_run:
+                warn("    batches written before the failure stand; run it again")
+            return False
+        if result.outstanding:
+            warn(f"  {group_id}: {result.outstanding} row(s) were not reached; run it again")
+        if reverse:
+            info(f"  {group_id}: {'would revert' if dry_run else 'reverted'} {result.reverted}")
+            if moved := result.moved_since:
+                info(f"  {group_id}: {moved} row(s) were moved since and keep their readers")
+            return True
+
+        _print_audiences(group_id, result)
+        try:
+            await _count_unopened(client, group_id, who, result)
+        except Exception as exc:
+            # The run stands without its count, so only a dry run fails with it.
+            _print_uncounted(group_id, exc, dry_run=dry_run)
+            finished = not dry_run
+        else:
+            finished = True
+        if not result.needs_owner:
+            return finished
+        if who.owners:
+            warn(f"    This organization's owners are: {', '.join(who.owners)}")
+            warn(f"    Choose who takes them: --org-id {group_id} --owner <user ID>")
+        else:
+            warn(_how_to_get_an_owner(who.slug))
+        return finished and dry_run
 
     @run_async
     async def _backfill() -> bool:
-        totals = {"stamped": 0, "skipped": 0, "outstanding": 0}
-        any_error = False
-        for group_id in org_ids:
-            runtime = await get_surreal_graph_runtime(group_id, ensure_schema=True)
-            result = await backfill_entity_scope_in_org(
-                runtime.client,
-                group_id=group_id,
-                raw_scope_lookup=_lookup_for(group_id),
-                dry_run=dry_run,
-                reverse=reverse,
-            )
-            if not result.success:
-                any_error = True
-                warn(f"  {group_id}: failed after {result.scanned} row(s)")
-                for issue in result.errors[:5]:
-                    console.print(f"    [dim]{issue}[/dim]")
-                # Writes commit per batch, so a failure is not a no-op.
-                if result.stamped:
-                    warn(f"    {result.stamped} row(s) were already written before the failure")
-                continue
-            verb = "would stamp" if dry_run else "stamped"
-            if reverse:
-                info(f"  {group_id}: {'would revert' if dry_run else 'reverted'} {result.scanned}")
-            else:
-                # After an --apply the sweep is the useful number; on a dry run
-                # nothing was written, so it just restates the scan.
-                tail = (
-                    f"scanned {result.scanned}"
-                    if dry_run
-                    else f"still scopeless {result.remaining}"
-                )
-                info(
-                    f"  {group_id}: {verb} {result.stamped} "
-                    f"({result.recovered} recovered, {result.derived_project} derived), "
-                    f"skipped {result.skipped}, {tail}"
-                )
-                if result.stampable_remaining:
-                    warn(
-                        f"    {result.stampable_remaining} stampable row(s) were not reached; "
-                        "re-run against a quiet graph"
-                    )
-            totals["stamped"] += result.scanned if reverse else result.stamped
-            totals["skipped"] += result.skipped
-            totals["outstanding"] += result.stampable_remaining
-
-        if reverse:
-            info(f"{'Would revert' if dry_run else 'Reverted'} {totals['stamped']} row(s)")
-        elif dry_run:
-            info(f"Would stamp {totals['stamped']}; leave {totals['skipped']} unstampable")
-        else:
-            success(f"Stamped {totals['stamped']}; left {totals['skipped']} unstampable")
-        if totals["skipped"]:
-            warn(
-                f"{totals['skipped']} row(s) have no readable scope to stamp, so the read "
-                "fail-open cannot close yet without hiding them"
-            )
-        if totals["outstanding"]:
-            warn(f"{totals['outstanding']} stampable row(s) outstanding; re-run when quiet")
-        return not any_error
+        finished = [await _backfill_org(group_id) for group_id in await _org_ids_to_migrate(org_id)]
+        return all(finished)
 
     if not _backfill():
         raise typer.Exit(code=1)

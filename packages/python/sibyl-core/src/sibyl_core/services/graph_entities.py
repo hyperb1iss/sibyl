@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -10,7 +10,7 @@ from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
 from sibyl_core.embeddings.provenance import same_vector_identity
 from sibyl_core.embeddings.providers import entity_embedding_text
-from sibyl_core.errors import RevisionConflictError
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.bookkeeping import ACTIVITY_FIELDS
 from sibyl_core.services.graph_common import (
@@ -38,7 +38,12 @@ from sibyl_core.services.graph_entity_store import (
     titles_over_limit,
 )
 from sibyl_core.services.graph_entity_work_items import _EntityWorkItemManager
-from sibyl_core.services.graph_records import _entity_from_row, entity_from_surreal_row
+from sibyl_core.services.graph_records import (
+    _entity_from_row,
+    entity_from_surreal_row,
+    observed_row,
+    still_as_read,
+)
 from sibyl_core.services.graph_task_notes import NOTES_GO_ALONG
 
 if TYPE_CHECKING:
@@ -120,6 +125,7 @@ class EntityManager(_EntityWorkItemManager):
         *,
         principal_id: str,
         project_id: str | None,
+        can_read: Callable[[Entity], bool],
         generate_embedding: bool = False,
     ) -> Entity:
         """Persist an authenticated write with a native owner and project fence."""
@@ -132,6 +138,7 @@ class EntityManager(_EntityWorkItemManager):
             group_id=self._group_id,
             principal_id=principal_id,
             project_id=project_id,
+            can_read=can_read,
         )
 
     async def load_projection_source(self, source_id: str):
@@ -453,14 +460,36 @@ class EntityManager(_EntityWorkItemManager):
         )
         return {str(row["uuid"]) for row in rows}
 
+    async def _readers_outside_projects(
+        self, entity_id: str, changes: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """The audience a task leaves on its notes once ``changes`` put it in no project."""
+        from sibyl_core.tasks.notes import task_note_audience
+
+        try:
+            row = await self.get(entity_id)
+        except EntityNotFoundError:
+            return {}
+        metadata = {**row.metadata, **changes}
+        return task_note_audience(row.model_copy(update={"project_id": None, "metadata": metadata}))
+
     async def update(
         self,
         entity_id: str,
         updates: dict[str, Any],
         *,
         expected_revision: int | None = None,
+        expected_row: Entity | None = None,
         replace_metadata_keys: Sequence[str] = (),
     ) -> Entity | None:
+        """Write these fields onto a stored entity, and answer it as it is then.
+
+        With ``expected_revision``, only at that revision. With ``expected_row``,
+        an entity as it was read, only onto that very row, unchanged since.
+
+        Raises:
+            RevisionConflictError: If the stored row is another one, or changed.
+        """
         if not updates:
             return await self.get(entity_id)
         if expected_revision is not None and expected_revision < 1:
@@ -472,18 +501,25 @@ class EntityManager(_EntityWorkItemManager):
         # a pre-flattening row the snapshot would answer for the empty slot and
         # undo the removal. Healed before this write rather than after it.
         patch_attributes = patch.get("attributes")
+        moves = "project_id" in patch
+        readers: dict[str, Any] = {}
         if isinstance(patch_attributes, Mapping):
             await _heal_metadata_snapshots_for_write(
                 self._client,
                 {entity_id: patch_attributes},
                 group_id=self._group_id,
             )
+            if moves and patch["project_id"] is None:
+                readers = await self._readers_outside_projects(entity_id, patch_attributes)
         mirror_content = "description" in updates and "content" not in updates
         # An `$expected_revision = NONE OR ...` disjunct makes 3.2.4 plan this
         # write as a table scan; the guard is spelled only when it applies.
-        revision_guard = (
-            "AND revision = $expected_revision" if expected_revision is not None else ""
-        )
+        guard, expected = "", expected_revision
+        if expected_revision is not None:
+            guard = "AND revision = $expected_revision"
+        if expected_row is not None:
+            guard += f" AND {still_as_read('$expected_row')}"
+            expected = expected_row.revision
         rows = await _execute_graph_transaction(
             self._client,
             """
@@ -533,13 +569,15 @@ class EntityManager(_EntityWorkItemManager):
                 SELECT * FROM entity WHERE group_id = $group_id AND uuid = $uuid
                     AND array::len($updated) > 0 LIMIT 1;
                 COMMIT TRANSACTION;
-            """.replace("__REVISION_GUARD__", revision_guard).replace(
-                "__NOTES_GO_ALONG__", NOTES_GO_ALONG if "project_id" in patch else ""
+            """.replace("__REVISION_GUARD__", guard).replace(
+                "__NOTES_GO_ALONG__", NOTES_GO_ALONG if moves else ""
             ),
             group_id=self._group_id,
             uuid=entity_id,
             patch=patch,
             expected_revision=expected_revision,
+            expected_row=observed_row(expected_row) if expected_row is not None else None,
+            readers=readers,
             mirror_content=mirror_content,
             content_mirror_types=list(_CONTENT_MIRRORS_DESCRIPTION_TYPES),
             metadata_replacements={
@@ -548,16 +586,12 @@ class EntityManager(_EntityWorkItemManager):
                 if isinstance(patch_attributes, Mapping) and key in patch_attributes
             },
         )
-        if not rows and expected_revision is not None:
+        if not rows and expected is not None:
             try:
                 current = await self.get(entity_id)
             except KeyError:
                 return None
-            raise RevisionConflictError(
-                entity_id,
-                expected_revision,
-                current.revision,
-            )
+            raise RevisionConflictError(entity_id, expected, current.revision)
         if not rows:
             return None
         return _entity_from_row(rows[0])

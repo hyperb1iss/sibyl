@@ -70,7 +70,7 @@ Binding also limits administration, even when the key's owner is an admin or own
 | Add or remove a team member, or delete a team                               | Every project linked to the team. If the key is bound to memory spaces, also each project's memory space and the team's own |
 | Manage organization members, roles, invitations, or the organization itself | Not possible                                                                                                                |
 | Create or revoke API keys, manage bots, or change account details           | Not possible                                                                                                                |
-| Change or delete work that belongs to no project                            | Not possible                                                                                                                |
+| Change or delete work that belongs to no project                            | Your private memory space. Not possible if the key is bound to projects                                                     |
 | Manage memory spaces, or preview what they show a person                    | Not possible                                                                                                                |
 | Add, change, crawl, or delete documentation sources and their pages         | Not possible                                                                                                                |
 | Read the audit log                                                          | Not possible                                                                                                                |
@@ -212,16 +212,16 @@ They need a person who is signed in or uses a key with no bindings. A bot cannot
 
 ## Errors
 
-| Status | `error`                   | Cause                                                                                             |
-| ------ | ------------------------- | ------------------------------------------------------------------------------------------------- |
-| 401    | `authentication_required` | The key is unknown, expired, or revoked                                                           |
-| 401    | `invalid_token`           | From `/mcp`: the same, or the key has no `mcp` scope                                              |
-| 403    | `insufficient_api_scope`  | The key lacks the scope. `details` names the one you need and the ones it has                     |
-| 403    | `api_key_scope_denied`    | The key has bindings, and this action does not accept a bound key                                 |
-| 403    | `forbidden`               | `message` is `project_scope_denied`: the project is outside the key's bindings, or does not exist |
-| 403    | `forbidden`               | `message` is `api_key_memory_space_denied`: the memory is outside the key's bindings              |
-| 403    | `bot_forbidden`           | A bot tried something only a person may do                                                        |
-| 403    | `bot_suspended`           | The bot has no active sponsor. An admin can transfer it                                           |
+| Status | `error`                   | Cause                                                                                                                                                            |
+| ------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 401    | `authentication_required` | The key is unknown, expired, or revoked                                                                                                                          |
+| 401    | `invalid_token`           | From `/mcp`: the same, or the key has no `mcp` scope                                                                                                             |
+| 403    | `insufficient_api_scope`  | The key lacks the scope. `details` names the one you need and the ones it has                                                                                    |
+| 403    | `api_key_scope_denied`    | The key has bindings, and this action does not accept a bound key                                                                                                |
+| 403    | `forbidden`               | `message` is `project_scope_denied`: the project is outside the key's bindings, or does not exist                                                                |
+| 403    | `forbidden`               | `message` starts with `api_key_memory_space_denied`: the memory is outside the key's bindings. When you write, it goes on with the scopes that the key writes to |
+| 403    | `bot_forbidden`           | A bot tried something only a person may do                                                                                                                       |
+| 403    | `bot_suspended`           | The bot has no active sponsor. An admin can transfer it                                                                                                          |
 
 The server finds a key by its first 16 characters and checks it against an Argon2id hash. It never
 stores the key itself.

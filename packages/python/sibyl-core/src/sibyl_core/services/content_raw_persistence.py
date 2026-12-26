@@ -847,6 +847,30 @@ async def get_raw_memory(
     return models.raw_memory_from_record(record) if record is not None else None
 
 
+async def list_archived_copy_writers(organization_id: str) -> dict[str, str]:
+    """Who remembered each graph row that the server archived a copy of, by row id.
+
+    A row that two people wrote under one id is left out, because the copies
+    don't say whose text it holds now. Promotion puts a row's id on
+    organization and public captures too, and those are nobody's copy.
+    """
+    async with content_client.surreal_content_client() as client:
+        records = await content_client.select_many(
+            client,
+            "SELECT entity_id, array::group(principal_id) AS writers FROM raw_captures "
+            "WHERE organization_id = $organization_id AND entity_id != NONE "
+            "AND principal_id != '' AND entity_type != 'raw_memory' "
+            "AND memory_scope NOT IN $promoted "
+            "GROUP BY entity_id;",
+            organization_id=organization_id,
+            promoted=[MemoryScope.ORGANIZATION.value, MemoryScope.PUBLIC.value],
+        )
+    writers = {
+        str(record["entity_id"]): models.coerce_str_list(record["writers"]) for record in records
+    }
+    return {entity_id: names[0] for entity_id, names in writers.items() if len(names) == 1}
+
+
 async def get_raw_memory_by_source_id(
     *,
     organization_id: str,

@@ -145,7 +145,7 @@ async def test_a_list_by_archived_status_returns_the_archived_rows(
                 id=f"{kind}_{name}",
                 entity_type=entity_type,
                 name=name,
-                metadata={"status": status, "tags": ["payments"]},
+                metadata={"project_id": "project_1", "status": status, "tags": ["payments"]},
             ),
             generate_embedding=False,
         )
@@ -155,7 +155,7 @@ async def test_a_list_by_archived_status_returns_the_archived_rows(
             mode="list",
             types=[kind],
             organization_id=manager._group_id,
-            accessible_projects={f"{kind}_open", f"{kind}_shelved"},
+            accessible_projects={"project_1", f"{kind}_open", f"{kind}_shelved"},
             **filters,
         )
         return {entity.id for entity in result.entities}

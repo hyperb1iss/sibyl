@@ -1,11 +1,13 @@
 """Promotion keeps source read access separate from target mutation authority."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
 
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.reflection import ReflectionCandidate
+from sibyl_core.services.memory_lifecycle import _invalidate_promoted_entity_targets
 from sibyl_core.services.memory_reflection import persist_reflection_candidate
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
@@ -70,3 +72,41 @@ async def test_project_supersession_takes_correction_authority(
         assert target.observed_revision == before.observed_revision
         assert "invalidated_by_entity_id" not in target.metadata
         assert all(edge.relationship_type.value != "SUPERSEDES" for edge in relationships)
+
+
+async def test_retiring_a_memory_leaves_it_where_somebody_just_moved_it(runtime, monkeypatch):
+    def readers(project: str) -> dict[str, str]:
+        return {"memory_scope": "project", "scope_key": project, "project_id": project}
+
+    manager = runtime.entity_manager
+    await manager.create_direct(
+        Entity(
+            id="old", name="Old", entity_type=EntityType.DECISION, metadata=readers("project_a")
+        ),
+        generate_embedding=False,
+    )
+    update = manager.update
+
+    async def after_a_move(*args, **kwargs):
+        monkeypatch.setattr(manager, "update", update)
+        await update("old", {"metadata": readers("project_b")})
+        return await update(*args, **kwargs)
+
+    monkeypatch.setattr(manager, "update", after_a_move)
+
+    assert await _invalidate_promoted_entity_targets(
+        runtime=runtime,
+        entity_ids=["old"],
+        principal_id="owner",
+        writable_projects=["project_a"],
+        maintained_projects=["project_a"],
+        candidate_author_id=None,
+        invalid_at=datetime.now(UTC),
+        reason="Replaced",
+        replacement_entity_id="new",
+        replacement_source_ids=[],
+    ) == ["old"]
+
+    stored = (await manager.get("old")).metadata
+    assert stored["invalidated_by_entity_id"] == "new"
+    assert {key: stored[key] for key in readers("project_b")} == readers("project_b")

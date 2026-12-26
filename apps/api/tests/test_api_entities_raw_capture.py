@@ -432,8 +432,7 @@ async def test_create_entity_replays_saved_idempotent_response() -> None:
     org = MagicMock()
     org.id = uuid4()
 
-    ctx = MagicMock()
-    ctx.user.id = uuid4()
+    ctx = stub_auth_context(user_id=uuid4())
 
     entity = EntityCreate(
         name="Replay memory",
@@ -493,8 +492,7 @@ async def test_regular_entity_create_does_not_archive_raw_capture() -> None:
     org = MagicMock()
     org.id = uuid4()
 
-    ctx = MagicMock()
-    ctx.user.id = uuid4()
+    ctx = stub_auth_context(user_id=uuid4())
 
     entity = EntityCreate(
         name="Normal entity",
@@ -536,8 +534,7 @@ async def test_remember_capture_creates_raw_archive_record(monkeypatch: pytest.M
     org = MagicMock()
     org.id = uuid4()
 
-    ctx = MagicMock()
-    ctx.user.id = uuid4()
+    ctx = stub_auth_context(user_id=uuid4())
 
     entity = EntityCreate(
         name="Architecture decision",

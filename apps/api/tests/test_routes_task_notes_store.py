@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -19,11 +20,13 @@ from fastapi import Request
 from sibyl.api.routes import (
     entities as entity_routes,
     entity_mutations,
+    epics as epic_routes,
     search as search_routes,
     tasks as task_routes,
 )
 from sibyl.auth.dependencies import get_current_user
 from sibyl.jobs import pending
+from sibyl.persistence import row_owners
 from sibyl_core.auth import AuthUser
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import Entity, EntityType
@@ -59,7 +62,13 @@ async def world(org: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simple
     """Grace maintains the shared project; Ada contributes to it."""
     # With a key set, every search for similar rows would call the provider.
     monkeypatch.setattr(document_search, "_embed_query", AsyncMock(side_effect=TimeoutError))
-    for routes in (entity_routes, task_routes, search_routes):
+
+    @asynccontextmanager
+    async def auth_scope() -> AsyncIterator[Any]:
+        yield org.auth
+
+    monkeypatch.setattr(row_owners, "surreal_auth_client_scope", auth_scope)
+    for routes in (entity_routes, task_routes, epic_routes, search_routes):
         org.app.include_router(routes.router, prefix="/api")
     org.app.dependency_overrides[get_current_user] = _signed_in_user
     await org.auth.execute_query(
@@ -154,6 +163,54 @@ async def test_a_task_moves_without_the_notes_that_others_read(world: SimpleName
 
     assert await reads(world.ada) == ({hers},) * 3
     assert await reads(world.grace) == ({shared},) * 3
+
+
+@pytest.mark.parametrize("entity_type", [EntityType.TASK, EntityType.NOTE])
+async def test_what_leaves_every_project_always_has_a_reader(
+    world: SimpleNamespace, entity_type: EntityType
+) -> None:
+    """The writer's own from then on, or the mover's when no member would read it.
+
+    Ozzy belongs to another organization, and Bea's account is deleted.
+    """
+    bea = str(uuid4())
+    await world.auth.execute_query(
+        "CREATE users CONTENT { uuid: $bea, name: 'Bea', email: $bea, deleted_at: time::now() };"
+        "CREATE organization_members CONTENT "
+        "{ uuid: $row, organization_id: $org, user_id: $bea, role: 'member', handle: 'bea' };",
+        bea=bea,
+        row=str(uuid4()),
+        org=world.id,
+    )
+
+    async def readers_after_leaving(writer: str | None, **metadata: str) -> set[str]:
+        row_id = await store(
+            world,
+            Entity(
+                id=f"{entity_type.value}_{uuid4().hex[:12]}",
+                entity_type=entity_type,
+                name="Quasarwombat",
+                created_by=writer,
+                metadata={"project_id": world.shared, **metadata},
+            ),
+        )
+        async with client_for(world, world.owen) as client:
+            left = await client.patch(
+                f"/api/entities/{row_id}", json={"metadata": {"project_id": None}}
+            )
+        assert left.status_code == 200, left.text
+        readers = set()
+        for user in (world.owen, world.ada, world.grace):
+            async with client_for(world, user) as client:
+                if (await client.get(f"/api/entities/{row_id}")).status_code == 200:
+                    readers.add(user)
+        return readers
+
+    assert await readers_after_leaving(world.ada) == {world.ada}
+    for nobody in (None, "a-program", bea, world.ozzy):
+        assert await readers_after_leaving(nobody) == {world.owen}, nobody
+    # The read rule asks who wrote a row like this, and that isn't this field.
+    assert await readers_after_leaving(None, principal_id=world.ada) == {world.owen}
 
 
 async def test_editing_a_note_leaves_it_where_its_task_went_meanwhile(

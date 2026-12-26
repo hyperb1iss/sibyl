@@ -6,6 +6,10 @@ from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.projection.passages import project_entity_passages
 from sibyl_core.services.eval_publication_guards import unavailable_publication_ids
+from sibyl_core.services.graph_capture_availability import (
+    SourceLookupError,
+    available_capture_projection_rows,
+)
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.tools.reflect import reflect_memory
 from tests.test_synthesis_source_observations import content_store as content_store
@@ -70,6 +74,38 @@ async def published_passages(runtime, content_store, monkeypatch):
     assert projection.passages > 1 and not projection.errors
     passage = await runtime.entity_manager.get(projection.created_passages[0].id)
     return source, target, projection, passage
+
+
+@pytest.mark.parametrize("answer", ["no_access", "malformed", "hung_up"])
+async def test_only_a_strict_reader_hears_that_a_source_was_not_loaded(
+    runtime, content_store, monkeypatch, answer
+):
+    *_, passage = await published_passages(runtime, content_store, monkeypatch)
+    resolver = AsyncMock(
+        **{
+            "no_access": {"return_value": None},
+            "malformed": {"side_effect": ValueError("an account without a role")},
+            "hung_up": {"side_effect": ConnectionError("the database hung up")},
+        }[answer]
+    )
+    monkeypatch.setattr(
+        "sibyl_core.services.graph_derivations.get_source_authority_resolver", lambda: resolver
+    )
+
+    async def available(**options):
+        return await available_capture_projection_rows(
+            runtime.client.group_id,
+            {passage.id: passage},
+            graph_client=runtime.client,
+            **options,
+        )
+
+    assert await available() == {}
+    if answer == "hung_up":
+        with pytest.raises(SourceLookupError, match="the database hung up"):
+            await available(strict=True)
+    else:
+        assert await available(strict=True) == {}
 
 
 async def test_projected_passage_retains_graph_ancestry(runtime, content_store, monkeypatch):

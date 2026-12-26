@@ -778,7 +778,8 @@ def _report_graph_plan(
     by_scope: dict[str, int] = {}
     for node in plan.entities:
         by_type[node.source.entity_type] = by_type.get(node.source.entity_type, 0) + 1
-        scope = node.scope or "unscoped"
+        # A task or epic names no scope, and the project's readers read it.
+        scope = node.scope or "project"
         by_scope[scope] = by_scope.get(scope, 0) + 1
     resumed = sum(node.source.uuid in ids for node in plan.entities)
     info(

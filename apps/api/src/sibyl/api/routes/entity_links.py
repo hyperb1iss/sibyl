@@ -19,6 +19,7 @@ from sibyl_core.services.graph_link_writes import (
     add_entity_links_if_revision,
     load_entity_link_snapshot,
 )
+from sibyl_core.services.graph_visibility import graph_row_only_reader
 
 router = APIRouter(
     prefix="/entities",
@@ -42,14 +43,15 @@ async def add_entity_links(
     if source is None:
         raise HTTPException(status_code=404, detail="Entity not found")
     project_id = policy.entity_read_project_id(source.entity)
+    await policy.require_entity_scope_visible(ctx, source.entity, project_id=project_id)
     await verify_entity_project_access(
         content_session,
         ctx,
         project_id,
         required_role=ProjectRole.CONTRIBUTOR,
         require_existing_project=True,
+        only_reader=graph_row_only_reader(source.entity),
     )
-    await policy.require_entity_scope_visible(ctx, source.entity, project_id=project_id)
     if (
         links.epic_id or links.parent_task_id or links.depends_on
     ) and source.entity.entity_type != EntityType.TASK:

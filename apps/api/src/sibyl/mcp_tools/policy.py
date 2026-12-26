@@ -1,8 +1,12 @@
 """Memory authorization and relationship validation for MCP tools."""
 
+from dataclasses import replace
+from functools import partial
+
 import structlog
 
 import sibyl.mcp_tools.context as mcp_context
+from sibyl.auth import authorization
 from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.auth.memory_targets import (
     RelationshipReaderScope,
@@ -20,6 +24,7 @@ from sibyl_core.auth.memory_policy import (
     resolve_default_write_scope,
 )
 from sibyl_core.errors import EntityNotFoundError
+from sibyl_core.models.entities import Entity
 from sibyl_core.services.surreal_content import MemoryScope
 
 log = structlog.get_logger()
@@ -52,6 +57,92 @@ def memory_scope_allowed(
         return True
     effective_scope_key = ctx.user_id if memory_scope == MemoryScope.PRIVATE.value else scope_key
     return api_key_memory_scope_key(memory_scope, effective_scope_key) in set(allowed)
+
+
+async def may_change_row(ctx: mcp_context.McpContext, row: Entity) -> bool:
+    """Whether the caller may save over a row, by the rule that REST applies."""
+    if ctx.authority is None:
+        return False
+    bound = ctx.api_key_project_ids
+    key_projects = frozenset(bound) if bound is not None else None
+    return await authorization.may_change_row(
+        replace(ctx.authority, api_key_project_ids=key_projects), row
+    )
+
+
+async def authorize_save(
+    ctx: mcp_context.McpContext,
+    *,
+    title: str,
+    entity_type: str,
+    category: str | None,
+    project: str | None,
+    accessible_projects: set[str] | None,
+    surface: str,
+) -> tuple[DefaultWriteScope, MemoryPolicyDecision]:
+    """Authorize a save that names no scope, and say which one it lands in.
+
+    Raises SharedEntryError when it was to be private and its title belongs to
+    a shared entry, since nobody chose to show its text to others.
+    """
+    default = await resolve_capture_default_scope(ctx, project=project)
+    decision = await authorize_memory_request(
+        ctx=ctx,
+        write=True,
+        memory_scope=default.memory_scope.value,
+        scope_key=default.scope_key,
+        surface=surface,
+    )
+    landed = await _scope_of_save(
+        ctx,
+        default,
+        title=title,
+        entity_type=entity_type,
+        category=category,
+        project=project,
+        accessible_projects=accessible_projects,
+    )
+    return landed, decision
+
+
+async def _scope_of_save(
+    ctx: mcp_context.McpContext,
+    default: DefaultWriteScope,
+    *,
+    title: str,
+    entity_type: str,
+    category: str | None,
+    project: str | None,
+    accessible_projects: set[str] | None,
+) -> DefaultWriteScope:
+    """The scope a save lands in: that of the entry it edits, or the default for a new one.
+
+    MCP tools take no scope argument, so none of their saves changes who reads
+    an entry.
+    """
+    from sibyl_core.services.graph import get_surreal_graph_runtime
+    from sibyl_core.tools.add import row_a_save_edits, scope_of_save
+    from sibyl_core.tools.helpers import memory_scope_guard
+
+    grants = ctx.api_key_memory_scope_keys
+    row = await row_a_save_edits(
+        (await get_surreal_graph_runtime(ctx.org_id)).entity_manager,
+        title=title,
+        entity_type=entity_type,
+        category=category,
+        project=project,
+        principal_id=ctx.user_id,
+        can_read=memory_scope_guard(
+            principal_id=ctx.user_id,
+            accessible_projects=accessible_projects,
+            allowed_memory_scope_keys=set(grants) if grants is not None else None,
+            accessible_teams=set(ctx.accessible_teams),
+            accessible_delegations=set(ctx.accessible_delegations),
+            surface="add",
+        ),
+        may_change=partial(may_change_row, ctx),
+    )
+    return scope_of_save(row, default, project=project)
 
 
 def context_pack_scope_allowed(
@@ -262,6 +353,8 @@ async def validate_task_epic(
         user_id=ctx.user_id,
         accessible_projects=await mcp_context.get_accessible_projects(ctx),
         memory_grants=ctx.api_key_memory_scope_keys,
+        accessible_teams=ctx.accessible_teams,
+        accessible_delegations=ctx.accessible_delegations,
     )
     if epic is None or not relationship_target_visible(epic, scope=scope):
         raise ToolRefusedError(f"Epic not found: {epic_id}")
@@ -287,5 +380,7 @@ async def validate_relationship_targets_for_caller(
             user_id=ctx.user_id,
             accessible_projects=accessible_projects,
             memory_grants=ctx.api_key_memory_scope_keys,
+            accessible_teams=ctx.accessible_teams,
+            accessible_delegations=ctx.accessible_delegations,
         ),
     )

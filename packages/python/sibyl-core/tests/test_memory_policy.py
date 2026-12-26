@@ -16,6 +16,7 @@ from sibyl_core.auth.memory_policy import (
     authorize_memory_write,
     memory_metadata_read_allowed,
     memory_scope_policy_key,
+    private_scope_granted_for,
     stamp_memory_scope_metadata,
 )
 from sibyl_core.auth.models import OrganizationRole
@@ -470,12 +471,14 @@ def test_stamped_metadata_keeps_an_unrecognized_scope_so_reads_deny() -> None:
     assert not memory_metadata_read_allowed(
         stamped,
         principal_id="author",
+        row_author_id=None,
         private_scope_granted=True,
         accessible_projects=set(),
     )
     assert not memory_metadata_read_allowed(
         stamped,
         principal_id="victim",
+        row_author_id=None,
         private_scope_granted=True,
         accessible_projects=set(),
     )
@@ -496,28 +499,85 @@ def test_stamped_metadata_keeps_a_project_row_on_its_verified_key() -> None:
     }
 
 
-def test_metadata_read_is_open_only_when_no_scope_is_recorded() -> None:
-    assert memory_metadata_read_allowed(
-        {"principal_id": "victim"},
-        principal_id="attacker",
-        private_scope_granted=True,
-        accessible_projects=set(),
+WRITER = "writer"
+
+
+def _reads_unscoped_row(
+    reader: str | None,
+    *,
+    author: str | None = WRITER,
+    metadata: dict[str, object] | None = None,
+    **overrides: object,
+) -> bool:
+    keys = overrides.pop("allowed_memory_scope_keys", None)
+    return memory_metadata_read_allowed(
+        metadata or {},
+        principal_id=reader,
+        row_author_id=author,
+        private_scope_granted=private_scope_granted_for(keys, principal_id=reader),
+        accessible_projects=overrides.pop("accessible_projects", {"project_1"}),
+        allowed_memory_scope_keys=keys,
+        **overrides,
     )
+
+
+def test_a_row_naming_no_audience_is_read_only_by_its_writer() -> None:
+    assert _reads_unscoped_row(WRITER)
+    assert not _reads_unscoped_row("colleague")
+    assert not _reads_unscoped_row(None)
+    # Nobody is recorded, so nobody reads it, an unauthenticated caller included.
+    assert not _reads_unscoped_row("colleague", author=None)
+    assert not _reads_unscoped_row(None, author=None)
+
+
+def test_a_row_naming_no_audience_does_not_take_its_writer_from_the_bag() -> None:
+    """The bag is what a payload fills, and it can hold a program's name."""
+    planted = {"created_by": "colleague", "principal_id": "colleague", "scope_key": "colleague"}
+
+    assert not _reads_unscoped_row("colleague", metadata=planted)
+    assert _reads_unscoped_row(WRITER, metadata=planted)
+
+
+def test_a_key_without_a_private_grant_does_not_read_its_owners_unscoped_rows() -> None:
+    project_only = {memory_scope_policy_key(MemoryScope.PROJECT, "project_1")}
+    private = {memory_scope_policy_key(MemoryScope.PRIVATE, WRITER)}
+
+    assert not _reads_unscoped_row(WRITER, allowed_memory_scope_keys=project_only)
+    assert _reads_unscoped_row(WRITER, allowed_memory_scope_keys=private)
+
+
+def test_an_unscoped_row_in_a_project_is_still_read_by_the_project() -> None:
+    in_project = {"project_id": "project_1"}
+
+    assert _reads_unscoped_row("colleague", metadata=in_project)
+    assert not _reads_unscoped_row(
+        "colleague", metadata=in_project, accessible_projects={"project_2"}
+    )
+    # The writer has no reading of their own past the project's.
+    assert not _reads_unscoped_row(WRITER, metadata=in_project, accessible_projects=set())
+    # A project's own row names no project; it is addressed by its id.
+    assert _reads_unscoped_row("colleague", row_project_id="project_1")
+
+
+def test_metadata_read_of_a_private_row_answers_to_its_stamped_owner() -> None:
     assert not memory_metadata_read_allowed(
         {"memory_scope": "private", "principal_id": "victim"},
         principal_id="attacker",
+        row_author_id=None,
         private_scope_granted=True,
         accessible_projects=set(),
     )
     assert not memory_metadata_read_allowed(
         {"memory_scope": "private", "scope_key": "victim"},
         principal_id="attacker",
+        row_author_id=None,
         private_scope_granted=True,
         accessible_projects=set(),
     )
     assert memory_metadata_read_allowed(
         {"memory_scope": "private", "scope_key": "victim"},
         principal_id="victim",
+        row_author_id=None,
         private_scope_granted=True,
         accessible_projects=set(),
     )
@@ -529,12 +589,14 @@ def test_metadata_read_denies_a_private_row_without_a_private_grant() -> None:
     assert memory_metadata_read_allowed(
         metadata,
         principal_id="owner",
+        row_author_id=None,
         private_scope_granted=True,
         accessible_projects=set(),
     )
     assert not memory_metadata_read_allowed(
         metadata,
         principal_id="owner",
+        row_author_id=None,
         private_scope_granted=False,
         accessible_projects=set(),
     )
@@ -578,12 +640,14 @@ def test_promoted_candidate_cannot_inherit_a_forged_owner_from_its_capture() -> 
     assert not memory_metadata_read_allowed(
         entity.metadata,
         principal_id="victim",
+        row_author_id=entity.created_by,
         private_scope_granted=True,
         accessible_projects=set(),
     )
     assert memory_metadata_read_allowed(
         entity.metadata,
         principal_id="attacker",
+        row_author_id=entity.created_by,
         private_scope_granted=True,
         accessible_projects=set(),
     )
@@ -644,10 +708,36 @@ def test_api_key_grant_narrows_a_read_it_can_never_authorize_one() -> None:
     assert not allowed(own_row, {memory_scope_policy_key(MemoryScope.PROJECT, "p1")})
 
 
+@pytest.mark.parametrize(
+    "grants", [None, set(), {memory_scope_policy_key(MemoryScope.PROJECT, "p1")}]
+)
+def test_an_organization_row_is_read_like_the_page_it_was_crawled_from(
+    grants: set[str] | None,
+) -> None:
+    """Document search asks a key for no memory grant, so neither does the row."""
+
+    def allowed(metadata: dict[str, str], reader: str | None = "reader") -> bool:
+        return memory_metadata_read_allowed(
+            metadata,
+            principal_id=reader,
+            row_author_id=None,
+            private_scope_granted=grants is None,
+            allowed_memory_scope_keys=grants,
+            accessible_projects={"p1"},
+        )
+
+    crawled = {"memory_scope": "organization"}
+    assert allowed(crawled)
+    assert allowed({**crawled, "project_id": "p1"})
+    assert not allowed({**crawled, "project_id": "p2"})
+    assert not allowed(crawled, reader=None)
+    assert not allowed({"memory_scope": "public"})
+
+
 def test_search_scope_policy_denies_bands_it_cannot_verify() -> None:
     from sibyl_core.tools.search import _matches_memory_scope_policy
 
-    for scope in ("team", "delegated", "organization", "shared", "public"):
+    for scope in ("team", "delegated", "shared", "public"):
         entity = SimpleNamespace(metadata={"memory_scope": scope, "scope_key": "not_mine"})
         assert not _matches_memory_scope_policy(
             entity,
@@ -684,9 +774,11 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
         "classifies untrusted source scopes into mapped or quarantine candidates; "
         "does not authorize destination visibility"
     ),
-    "migrate/scope_backfill.py::_recovered": "write stamp: applies a capture's authoritative scope",
-    "migrate/scope_backfill.py::_reverse_in_org": "write stamp: names the clear the upsert requires",
-    "migrate/scope_backfill.py::_stamped_entity": "write stamp: derives a scope for a row that has none",
+    "migrate/scope_backfill.py::_lost_its_owner": "write stamp: finds private rows that name nobody",
+    "migrate/scope_backfill.py::_own_audience": "write stamp: copies a row's audience to its own parts",
+    "migrate/unopened_rows.py::_closed_by_its_project": (
+        "count label: says why nobody opened a row, after the read rule turned everybody away"
+    ),
     "models/reflection.py::ClaimRecord.from_dict": "deserializes a stored field",
     "services/graph_write_authority.py::row_author": (
         "write id guard: identifies the effective private owner to prevent "
@@ -699,6 +791,10 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
     "services/graph_task_notes.py::_in_project": (
         "write stamp: puts a new note in the project its task is in by then, unless "
         "the note names readers that are not a project's"
+    ),
+    "tasks/notes.py::shared_task_note_contents": (
+        "write content: picks the reader whose view of the notes a private task's "
+        "learnings may hold; the read rule decides what that reader sees"
     ),
     "projection/memory.py::_projected_entity": "write stamp: mirrors an inherited scope",
     "projection/memory.py::_projected_fact_entity": "write stamp: mirrors an inherited scope",
@@ -718,6 +814,9 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
         "does not decide read visibility"
     ),
     "tools/add.py::add": "write guard: refuses a scope it was not authorized to keep",
+    "tools/add.py::stored_scope": (
+        "write stamp: a save that names no scope keeps the one on the row it edits"
+    ),
     "tools/admin.py::_normalized_backup_metadata": "write stamp for a restored row",
     "tools/reflect.py::_persist_reflection_source_review": "passes an authorized scope to a write",
     "tools/search.py::_graph_candidate_metadata": "reports the scope on a candidate contract",

@@ -29,8 +29,9 @@ curl -s "$SERVER/api/entities/$ID" -H "Authorization: Bearer $TOKEN"
 | Create, change | `api:write`   | Owner, admin, or member | `project_contributor`        |
 | Delete         | `api:write`   | Owner, admin, or member | `project_maintainer`         |
 
-A private entity is visible only to the person who created it. See
-[Roles and Permissions](./auth-authorization.md).
+A private entity is visible only to the person who created it, and that person can change and delete
+it with any role on the project. See
+[Roles and Permissions](./auth-authorization.md#what-each-action-needs).
 
 ## List Entities
 
@@ -173,12 +174,17 @@ These `metadata` keys have a meaning:
 | Key                                       | Meaning                                                                               |
 | ----------------------------------------- | ------------------------------------------------------------------------------------- |
 | `project_id`                              | The ID of its project. `null` means none, and a number, list, or object answers `422` |
-| `memory_scope`                            | `private` or `project`. The project's default applies without it                      |
+| `memory_scope`                            | `private` or `project`. See below for what happens without it                         |
 | `epic_id`                                 | The epic a task belongs to                                                            |
 | `status`, `priority`                      | Task, epic, and project fields. An unknown value answers `422`                        |
 | `complexity`                              | A task field. An unknown value answers `422`                                          |
 | `assignees`, `technologies`, `depends_on` | Task fields                                                                           |
 | `tech_stack`                              | What a project is built with. Without it, `languages` is used                         |
+
+Without a `memory_scope`, an entity in a project is for that project's members, and one outside a
+project is private to you. An API key bound to memory spaces needs your private one for a private
+entity, whether you name the scope or not. Without it you get `403`, and the message names the
+scopes that the key writes to.
 
 The response is `201` with the entity, in the same form as when you get it. **It is still being
 stored**, so reading or searching for it can fail for a moment. `created_at` is `null` until then,
@@ -190,9 +196,12 @@ and the ID is final. Two query parameters change this:
 | `protect_ownership` | false   | Refuse to change an entity that someone else owns. Needs `sync=true` and a signed-in user |
 
 An entity's ID comes from its type, name, and category, so creating the same one again updates your
-earlier entity. If the name belongs to someone else's project, epic, or milestone, you get `409`
-`constraint_violation`. A [bot](./auth-api-keys.md#bot-accounts) cannot create a project, and gets
-`403` `bot_forbidden`.
+earlier entity. It keeps the readers it has when you name no `memory_scope`, and you can only widen
+the scope of one that is private to you. You get `409` `constraint_violation` if you name a scope
+that would take it from people who can read it, if you can't change it any more, or if the name
+belongs to someone else's project, epic, or milestone that you can see. An entity that a correction
+took back doesn't hold its name, so you get a new one beside it. A
+[bot](./auth-api-keys.md#bot-accounts) cannot create a project, and gets `403` `bot_forbidden`.
 
 If a task is assigned to an `@inbox` or `#room` that can't open it, or to an inbox that nobody
 reads, `warnings` in the response says which and what to do. Updating `assignees` answers the same
@@ -252,7 +261,8 @@ example by setting `metadata.lifecycle_state` to `archived`. Anyone else gets `4
 Sending another `metadata.project_id` moves the entity. You need `project_contributor` in both
 projects, and a key bound to projects or memory spaces needs both of them. A project memory is then
 read by the people in its new project. Only an organization admin can move an entity out of every
-project, and not with a bound key.
+project, unless it is private to you. A key bound to projects can't, and one bound to memory spaces
+needs your private one if only you can read the entity then.
 
 A raw memory, whose ID starts with `raw_memory:`, gets `422` here. Use a
 [correction](./rest-memory.md#correct-a-memory).
@@ -362,5 +372,5 @@ entities are:
 
 - `400` `project_scope_key_mismatch`: `metadata` asks for `project` scope with a `scope_key` that is
   not its `project_id`. Send the same project in both, or leave out `scope_key`.
-- `409` `entity_locked`: another request is writing the same entity, and yours waited too long. Send
-  it again.
+- `409` `entity_locked`: another request is writing the same entity, and yours waited too long, or
+  the entity kept changing while you moved it to another project. Send it again.

@@ -106,7 +106,7 @@ one.
 interface AddResponse {
   success: boolean;
   id: string | null; // null when success is false
-  failure: "refused" | "name_taken" | "unfinished" | null; // Why success is false
+  failure: "refused" | "name_taken" | "name_shared" | "unfinished" | null; // Why success is false
   message: string; // "Queued: Handle the OAuth callback (processing in background)"
   timestamp: string;
   conflicts: ConflictWarning[]; // Existing knowledge that looks similar
@@ -114,6 +114,7 @@ interface AddResponse {
   probe_rehearsal: object | null; // Used by remember
   revision: number | null;
   policy_reason: string; // The rule that allowed the write
+  memory_scope?: string; // Who can read it. Not on projects, epics and tasks
   warnings?: string[]; // Assignees that can't open the new task, and what to do
 }
 
@@ -127,10 +128,10 @@ interface ConflictWarning {
 }
 ```
 
-`refused` and `name_taken` mean that nothing was saved and the same call would be turned down again.
-`message` says why. `unfinished` means that something broke, such as the connection to the database,
-and the entity may or may not be there. Send the same call again: it writes the same entity, not a
-second one.
+`refused`, `name_taken` and `name_shared` mean that nothing was saved and the same call would be
+turned down again. `message` says why. `unfinished` means that something broke, such as the
+connection to the database, and the entity may or may not be there. Send the same call again: it
+writes the same entity, not a second one.
 
 The ID is final, but the entity can be read and searched only a moment later, once the job finishes.
 A project is stored before the call returns. To wait for any other entity, use REST with

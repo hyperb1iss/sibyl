@@ -423,6 +423,7 @@ async def _readable_correction_targets(
         if not memory_metadata_read_allowed(
             row_metadata,
             principal_id=principal_id,
+            row_author_id=getattr(row, "created_by", None),
             private_scope_granted=private_scope_granted_for(
                 allowed_memory_scope_keys, principal_id=principal_id
             ),
@@ -859,7 +860,11 @@ async def _invalidate_promoted_entity_targets(
             replacement_entity_id=replacement_entity_id,
             replacement_source_ids=replacement_source_ids,
         )
-        await runtime.entity_manager.update(entity_id, {"metadata": metadata})
+        # A value sent back as it was read would undo a move made since.
+        changed = {
+            key: value for key, value in metadata.items() if target.metadata.get(key) != value
+        }
+        await runtime.entity_manager.update(entity_id, {"metadata": changed})
         updated.append(entity_id)
     return updated
 

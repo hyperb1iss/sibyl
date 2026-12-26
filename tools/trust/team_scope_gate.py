@@ -954,6 +954,7 @@ def _observe_graph_metadata_read(
     allowed = memory_metadata_read_allowed(
         memory.graph_metadata,
         principal_id=principal.user_id,
+        row_author_id=None,
         private_scope_granted=private_scope_granted_for(
             allowed_memory_scope_keys,
             principal_id=principal.user_id,

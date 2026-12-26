@@ -746,7 +746,7 @@ async def get_document_related_entities(
             if score < 0.1:
                 continue
 
-            # Enforce project RBAC for graph entities (unassigned is visible).
+            # Enforce project RBAC for graph entities.
             project_id = (entity.metadata or {}).get("project_id")
             if (
                 accessible_projects is not None
@@ -761,6 +761,7 @@ async def get_document_related_entities(
             if not memory_metadata_read_allowed(
                 entity.metadata,
                 principal_id=reader_user_id,
+                row_author_id=entity.created_by,
                 accessible_projects=accessible_projects,
                 allowed_memory_scope_keys=memory_grants,
                 private_scope_granted=private_scope_granted_for(

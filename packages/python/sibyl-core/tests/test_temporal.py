@@ -25,6 +25,9 @@ from sibyl_core.tools.temporal import (
     temporal_query,
 )
 
+# Who wrote both ends of every edge below, and who asks for it.
+READER = "user_a"
+
 
 def _make_temporal_edge(
     edge_id: str,
@@ -121,6 +124,8 @@ def _temporal_edge_row(edge: SimpleNamespace, names: dict[str, str]) -> dict[str
         "source_name": names.get(source_id, ""),
         "target_id": target_id,
         "target_name": names.get(target_id, ""),
+        "source_created_by": READER,
+        "target_created_by": READER,
         "created_at": edge.created_at,
         "expired_at": edge.expired_at,
         "valid_at": edge.valid_at,
@@ -518,6 +523,7 @@ class TestGetEntityHistory:
         response = await get_entity_history(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id=None,
         )
         assert response.total == 0
@@ -544,6 +550,7 @@ class TestGetEntityHistory:
         response = await get_entity_history(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id="entity_123",
         )
         assert response.mode == "history"
@@ -578,6 +585,7 @@ class TestGetEntityHistory:
         response = await get_entity_history(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id="entity_123",
             as_of=as_of,
         )
@@ -593,6 +601,7 @@ class TestGetEntityHistory:
         response = await get_entity_history(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id="entity_123",
         )
         assert response.total == 0
@@ -621,6 +630,7 @@ class TestGetEntityHistory:
         response = await get_entity_history(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id="entity_123",
         )
 
@@ -645,6 +655,7 @@ class TestGetEntityTimeline:
         response = await get_entity_timeline(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id=None,
         )
         assert response.total == 0
@@ -680,6 +691,7 @@ class TestGetEntityTimeline:
         response = await get_entity_timeline(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id="task_1",
         )
         assert response.mode == "timeline"
@@ -695,6 +707,7 @@ class TestGetEntityTimeline:
         response = await get_entity_timeline(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id="entity_123",
         )
         assert "Timeline shows" in (response.message or "")
@@ -729,6 +742,7 @@ class TestGetEntityTimeline:
         response = await get_entity_timeline(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id="task_1",
         )
 
@@ -766,6 +780,7 @@ class TestFindConflicts:
         response = await find_conflicts(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
         )
         assert response.mode == "conflicts"
         assert response.total == 1
@@ -779,6 +794,7 @@ class TestFindConflicts:
         response = await find_conflicts(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id="specific_entity",
         )
         assert response.entity_id == "specific_entity"
@@ -796,6 +812,7 @@ class TestFindConflicts:
         response = await find_conflicts(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
         )
         assert response.total == 0
         assert "Query failed" in (response.message or "")
@@ -809,6 +826,7 @@ class TestFindConflicts:
         response = await find_conflicts(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
             entity_id=None,
         )
         assert response.entity_id is None
@@ -838,6 +856,7 @@ class TestFindConflicts:
         response = await find_conflicts(
             client=client,
             organization_id="org_123",
+            principal_id=READER,
         )
 
         assert response.total == 1
@@ -901,6 +920,7 @@ class TestTemporalIntegration:
                 mode="history",
                 entity_id="task_1",
                 organization_id="org_123",
+                principal_id=READER,
             )
             assert history.mode == "history"
             assert history.total == 1

@@ -26,7 +26,11 @@ from sibyl.persistence.auth_runtime import (
     verify_entity_project_access as verify_runtime_entity_project_access,
 )
 from sibyl_core.auth import ProjectRole
+from sibyl_core.errors import EntityExistsError
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.memory_scope import MemoryScope
+from sibyl_core.services.graph_visibility import graph_row_only_reader
+from sibyl_core.services.graph_write_authority import row_author, row_project
 
 
 def _request_project_id(request: Request, project_id_param: str) -> str | None:
@@ -209,6 +213,7 @@ async def verify_entity_project_access(
     *,
     required_role: ProjectRole = ProjectRole.VIEWER,
     require_existing_project: bool = False,
+    only_reader: str | None = None,
 ) -> ProjectRole | None:
     """Verify access to an entity's project.
 
@@ -220,6 +225,8 @@ async def verify_entity_project_access(
         ctx: Auth context
         entity_project_id: The project_id from the entity's metadata (graph_project_id)
         required_role: Minimum role required for access
+        only_reader: The one person who may read the entity, when there is one;
+            they may change it too, without the role
 
     Returns:
         The effective role if access granted, None otherwise
@@ -234,7 +241,42 @@ async def verify_entity_project_access(
         entity_project_id=entity_project_id,
         required_role=required_role,
         require_existing_project=require_existing_project,
+        only_reader=only_reader,
     )
+
+
+async def may_change_row(ctx: AuthContext, row: Entity) -> bool:
+    """Whether the caller may save over a stored row that is theirs or names no writer.
+
+    Saving an entry again under its title edits it, so this asks the rule for
+    an edit. A project without a record broke off while it was created, and
+    whoever made it saves it again to finish it.
+
+    Raises:
+        EntityExistsError: If only the API key keeps its owner from the row. No
+            other row is meant then, so the title is taken.
+    """
+    is_project = row.entity_type is EntityType.PROJECT
+    project_id = row.id if is_project else row_project(row)
+    try:
+        await verify_entity_project_access(
+            None,
+            ctx,
+            project_id,
+            required_role=ProjectRole.CONTRIBUTOR,
+            require_existing_project=True,
+            # Outside a project the row is the caller's own, or names nobody.
+            only_reader=graph_row_only_reader(row) if project_id else row_author(row),
+        )
+    except ApiKeyProjectScopeError as exc:
+        raise EntityExistsError(f"A {row.entity_type.value} with this title exists") from exc
+    except ProjectAuthorizationError:
+        return False
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_404_NOT_FOUND:
+            raise
+        return is_project and row_author(row) == str(ctx.user.id)
+    return True
 
 
 async def require_readable_project(

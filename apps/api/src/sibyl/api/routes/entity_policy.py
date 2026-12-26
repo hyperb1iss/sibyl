@@ -5,13 +5,13 @@ import types
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from functools import partial
 from typing import Any
 
 import structlog
 from fastapi import HTTPException, Request
 
 from sibyl.api.routes import memory_auth
+from sibyl.api.routes.entity_serialization import written_memory_scope
 from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
@@ -44,6 +44,7 @@ from sibyl_core.models.relations import (
     parse_relation_declarations,
 )
 from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
+from sibyl_core.services.graph_visibility import graph_row_scope_allowed
 from sibyl_core.services.memory import declared_suppression_allowed
 
 log = structlog.get_logger()
@@ -220,6 +221,7 @@ def entity_visible_to_reader(
     return memory_metadata_read_allowed(
         getattr(entity, "metadata", None),
         principal_id=reader_user_id,
+        row_author_id=getattr(entity, "created_by", None),
         accessible_projects=accessible_projects,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
         accessible_teams=accessible_teams,
@@ -353,16 +355,64 @@ async def resolve_entity_list_project_filter(
     return effective_project_ids, sorted(accessible_projects), True
 
 
+@dataclass(frozen=True, slots=True)
+class ReaderScope:
+    """One snapshot of what a caller may read, taken before anything is written.
+
+    Resolving membership per entry let a mid-request change make sibling order
+    matter, and re-resolving after persistence meant an auth-store failure
+    could raise with rows already in the graph.
+    """
+
+    user_id: str | None
+    accessible_projects: set[str]
+    memory_grants: set[str] | None
+    accessible_teams: frozenset[str] = frozenset()
+    accessible_delegations: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, ctx: AuthContext, accessible_projects: set[str]) -> "ReaderScope":
+        return cls(
+            user_id=reader_user_id(ctx),
+            accessible_projects=accessible_projects,
+            memory_grants=reader_memory_grants(ctx),
+            accessible_teams=frozenset(ctx.accessible_teams),
+            accessible_delegations=frozenset(ctx.accessible_delegations),
+        )
+
+    def can_read(self, entity: Any) -> bool:
+        """Whether the caller is among a row's readers, retired rows included."""
+        return graph_row_scope_allowed(
+            entity,
+            principal_id=self.user_id,
+            accessible_projects=self.accessible_projects,
+            allowed_memory_scope_keys=self.memory_grants,
+            accessible_teams=set(self.accessible_teams),
+            accessible_delegations=set(self.accessible_delegations),
+        )
+
+
+async def reader_scope(ctx: AuthContext) -> ReaderScope:
+    return ReaderScope.of(ctx, await accessible_project_ids_for_read(ctx))
+
+
 def reader_filter(ctx: AuthContext, accessible_projects: set[str]) -> Callable[[Any], bool]:
     """The read rule for graph rows, bound to one caller."""
-    return partial(
-        entity_visible_to_reader,
-        reader_user_id=reader_user_id(ctx),
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=reader_memory_grants(ctx),
-        accessible_teams=set(ctx.accessible_teams),
-        accessible_delegations=set(ctx.accessible_delegations),
+    scope = ReaderScope.of(ctx, accessible_projects)
+    return lambda entity: (
+        graph_metadata_recallable(getattr(entity, "metadata", None)) and scope.can_read(entity)
     )
+
+
+def work_item_visible(ctx: AuthContext, entity: Any) -> bool:
+    """Whether the caller is among a work item's readers, its project apart.
+
+    The role check decides about the project, and answers a caller who may not
+    open it. This one comes first, because a row that only its writer can read
+    has to look missing to everyone else, an administrator included.
+    """
+    project_id = entity_read_project_id(entity)
+    return ReaderScope.of(ctx, {project_id} if project_id else set()).can_read(entity)
 
 
 async def verify_epic(
@@ -470,70 +520,51 @@ async def declared_bulk_relationships(
     return relationships
 
 
-@dataclass(frozen=True, slots=True)
-class ReaderScope:
-    """One snapshot of what a caller may read, taken before anything is written.
-
-    Resolving membership per entry let a mid-request change make sibling order
-    matter, and re-resolving after persistence meant an auth-store failure
-    could raise with rows already in the graph.
-    """
-
-    user_id: str | None
-    accessible_projects: set[str]
-    memory_grants: set[str] | None
-
-
-async def reader_scope(ctx: AuthContext) -> ReaderScope:
-    return ReaderScope(
-        user_id=reader_user_id(ctx),
-        accessible_projects=await accessible_project_ids_for_read(ctx),
-        memory_grants=reader_memory_grants(ctx),
-    )
-
-
 # Declared scopes a graph write keys to the project the request verified. A
-# private row drops the key when it is stamped, and an undeclared row has none.
+# private row drops the key when it is stamped, and an unscoped row has none.
 _PROJECT_KEYED_SCOPES = frozenset({"private", "project"})
 
 
 async def authorized_graph_scope_key(
     ctx: AuthContext,
     *,
+    entity_type: EntityType,
     metadata: Mapping[str, Any] | None,
     verified_project_id: str | None,
     surface: str,
     request: Request | None = None,
 ) -> str | None:
-    """The scope key a graph write is stamped with, once its declared scope passes.
+    """The scope key a graph write is stamped with, once its audience passes.
 
-    Undeclared, private and project writes key to the project the request
+    What a row gets for a scope is settled first, so a write that names no
+    audience is held to the same rule as one that says private.
+
+    Unscoped, private and project writes key to the project the request
     already verified, so a payload never addresses a row at a project its
     writer has not proved access to. A project write that names another project
     as its key is refused, because keying it to the verified one would show the
     row to readers its writer did not choose. An API key bound to memory spaces
-    proves the declared space too, because the project check knows nothing of
-    those. Every other declared scope names its own audience: it is authorized
-    exactly as ``POST /memory/raw`` authorizes it, and the key it names is
-    stamped only after that passes. A refused scope raises before anything is
-    written.
+    proves the space too, because the project check knows nothing of those.
+    Every other scope names its own audience: it is authorized exactly as
+    ``POST /memory/raw`` authorizes it, and the key it names is stamped only
+    after that passes. A refused scope raises before anything is written.
     """
     fields = metadata or {}
-    declared = fields.get("memory_scope")
-    declared_key = fields.get("scope_key")
-    project_keyed = isinstance(declared, str) and declared in _PROJECT_KEYED_SCOPES
-    if declared is None or project_keyed:
+    scope = written_memory_scope(fields, entity_type=entity_type)
+    scope_key = fields.get("scope_key")
+    project_keyed = isinstance(scope, str) and scope in _PROJECT_KEYED_SCOPES
+    if scope is None or project_keyed:
         memory_auth.refuse_project_scope_key_mismatch(
-            memory_scope=declared, scope_key=declared_key, project_id=verified_project_id
+            memory_scope=scope, scope_key=scope_key, project_id=verified_project_id
         )
-        if declared is None or ctx.api_key_memory_scope_keys is None:
+        if scope is None or ctx.api_key_memory_scope_keys is None:
             return verified_project_id
-        declared_key = verified_project_id if declared == "project" else None
+        scope_key = verified_project_id if scope == "project" else None
     decision = await memory_auth.authorize_memory_policy(
         ctx=ctx,
         action=MemoryPolicyAction.WRITE,
-        memory_scope=str(declared),
-        scope_key=str(declared_key) if declared_key not in (None, "") else None,
+        memory_scope=str(scope),
+        scope_key=str(scope_key) if scope_key not in (None, "") else None,
         surface=surface,
         request=request,
         project_id=verified_project_id,
@@ -567,6 +598,8 @@ async def validate_related_to_targets_for_write(
                 user_id=scope.user_id,
                 accessible_projects=scope.accessible_projects,
                 memory_grants=scope.memory_grants,
+                accessible_teams=scope.accessible_teams,
+                accessible_delegations=scope.accessible_delegations,
             ),
         )
     except RelatedTargetNotFoundError as exc:

@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.event_types import WSEvent
+from sibyl.api.routes import entity_policy as policy
 from sibyl.api.stored_text import readable_body
 from sibyl.api.websocket import broadcast_event
 from sibyl.auth.context import AuthContext
@@ -20,7 +21,7 @@ from sibyl.persistence.auth_runtime import verify_entity_project_access
 from sibyl.services.work_item_workflow import WorkItemAction, transition_work_item
 from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
 from sibyl_core.models.entities import EntityType
-from sibyl_core.services import KnowledgeReadService
+from sibyl_core.services.graph_visibility import graph_row_only_reader
 
 log = structlog.get_logger()
 _WRITE_ROLES = (
@@ -100,16 +101,6 @@ class UpdateEpicRequest(BaseModel):
 # =============================================================================
 
 
-async def _get_epic(service: KnowledgeReadService, epic_id: str):
-    """Get an epic by ID, raising HTTPException if not found or wrong type."""
-    epic = await service.get_entity(epic_id)
-    if not epic:
-        raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
-    if epic.entity_type != EntityType.EPIC:
-        raise HTTPException(status_code=400, detail=f"Entity is not an epic: {epic_id}")
-    return epic
-
-
 async def _verify_epic_access(
     epic_id: str,
     org: AuthOrganization,
@@ -122,17 +113,18 @@ async def _verify_epic_access(
     Raises ProjectAuthorizationError if user lacks required access.
     """
     service = await get_knowledge_read_adapter(str(org.id))
-    epic = await _get_epic(service, epic_id)
-
-    # Extract project_id from entity metadata
-    project_id = epic.metadata.get("project_id") if epic.metadata else None
+    epic = await service.get_entity(epic_id)
+    if not epic or not policy.work_item_visible(ctx, epic):
+        raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
     await verify_entity_project_access(
         ctx=ctx,
-        entity_project_id=project_id,
+        entity_project_id=policy.entity_read_project_id(epic),
         required_role=required_role,
         require_existing_project=True,
+        only_reader=graph_row_only_reader(epic),
     )
-
+    if epic.entity_type != EntityType.EPIC:
+        raise HTTPException(status_code=400, detail=f"Entity is not an epic: {epic_id}")
     return epic
 
 

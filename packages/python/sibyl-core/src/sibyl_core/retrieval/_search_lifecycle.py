@@ -357,7 +357,7 @@ async def _available_edge_endpoints(
                 content=entity.content,
                 score=0,
                 source=None,
-                metadata=entity.metadata,
+                metadata={**entity.metadata, "created_by": entity.created_by},
                 project_id=entity.metadata.get("project_id"),
             )
             if _candidate_allowed(candidate, plan=plan, requested_types=set(), facet=None):
@@ -568,8 +568,11 @@ def _merged_supersession_metadata(
 
 
 def _source_candidate_allowed(row, plan: RetrievalPlan) -> bool:
-    raw_type = getattr(row, "entity_type", None)
+    # An ancestor arrives as a stored entity, a search result as a candidate,
+    # which calls its type `type` and carries the writer its row names in its bag.
+    raw_type = getattr(row, "entity_type", None) or getattr(row, "type", None)
     row_type = getattr(raw_type, "value", raw_type) or "raw_memory"
+    author = getattr(row, "created_by", None) or row.metadata.get("created_by")
     candidate = RetrievalCandidate(
         id=row.id,
         type=row_type,
@@ -577,7 +580,7 @@ def _source_candidate_allowed(row, plan: RetrievalPlan) -> bool:
         content="",
         score=0,
         source=None,
-        metadata=row.metadata,
+        metadata={**row.metadata, "created_by": author},
         project_id=getattr(row, "project_id", None) or row.metadata.get("project_id"),
     )
     return _candidate_allowed(candidate, plan=plan, requested_types=set(), facet=None)

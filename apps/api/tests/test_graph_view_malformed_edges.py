@@ -28,7 +28,12 @@ async def test_native_final_malformed_edge_preserves_independent_graph_facts(
     first, second, malformed_id, healthy_id = [str(uuid4()) for _ in range(4)]
     await runtime.entity_manager.create_direct_bulk(
         [
-            Entity(id=identifier, name=identifier, entity_type=EntityType.NOTE)
+            Entity(
+                id=identifier,
+                name=identifier,
+                entity_type=EntityType.NOTE,
+                metadata={"project_id": fixture.project},
+            )
             for identifier in (first, second)
         ],
         generate_embeddings=False,
@@ -112,7 +117,15 @@ async def test_native_discovery_pages_preserve_healthy_tail_after_legacy_carrier
     adapter = adapters.GraphQueryAdapter(runtime, fixture.org)
     anchor, endpoint = [str(uuid4()) for _ in range(2)]
     await runtime.entity_manager.create_direct_bulk(
-        [Entity(id=key, name=key, entity_type=EntityType.NOTE) for key in (anchor, endpoint)],
+        [
+            Entity(
+                id=key,
+                name=key,
+                entity_type=EntityType.NOTE,
+                metadata={"project_id": fixture.project},
+            )
+            for key in (anchor, endpoint)
+        ],
         generate_embeddings=False,
     )
     healthy_metadata = [

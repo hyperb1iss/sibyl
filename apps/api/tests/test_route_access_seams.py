@@ -35,6 +35,7 @@ async def test_verify_task_access_uses_knowledge_read_adapter() -> None:
         "project-1",
         required_role=ProjectRole.CONTRIBUTOR,
         require_existing_project=True,
+        only_reader=None,
     )
 
 
@@ -60,4 +61,5 @@ async def test_verify_epic_access_uses_knowledge_read_adapter() -> None:
         entity_project_id="project-9",
         required_role=ProjectRole.CONTRIBUTOR,
         require_existing_project=True,
+        only_reader=None,
     )

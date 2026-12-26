@@ -266,6 +266,19 @@ def constraint_violation(
     )
 
 
+def title_taken(entity_type: str, *, shared: str | None = None) -> HTTPException:
+    """Refuse a save under a title that another entry has.
+
+    `shared` is what to say when the caller could write to that entry, but
+    asked for fewer readers than it has.
+    """
+    return constraint_violation(
+        shared or "duplicate entity name in scope",
+        remediation=_remediation_for("constraint_violation"),
+        details={"field": "name", "entity_type": entity_type},
+    )
+
+
 def unprocessable_entity(
     message: str,
     *,
@@ -535,7 +548,7 @@ def _remediation_for(error: str) -> str | None:
     return {
         "authentication_required": "Run 'sibyl auth login' or set SIBYL_AUTH_TOKEN.",
         "conflict": "Refresh the resource state and retry the operation.",
-        "constraint_violation": "Use a different title or update the existing entity.",
+        "constraint_violation": "Use another title, or edit the entity that has it.",
         "forbidden": "Check your organization and project permissions.",
         "invalid_request": "Check the command arguments and try again.",
         "locked_by_env": "Change it in the deployment, or unset the variable to manage it here.",

@@ -11,6 +11,7 @@ from sibyl_cli import capture_support, command_support, memory_views, recall
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
     console,
+    err_console,
     error,
     handle_client_error,
     info,
@@ -133,10 +134,12 @@ def remember_memory(
         raise typer.Exit(code=1)
     kind = kind or "episode"
 
+    given = content_option if content_option is not None else content
+    piped = not content_file and given in (None, "-")
     try:
         resolved_content = (
             resolve_content_input(
-                content_option if content_option is not None else content,
+                given,
                 content_file=content_file,
                 required=True,
             )
@@ -271,6 +274,10 @@ def remember_memory(
                     wait_searchable=wait_searchable,
                 )
         except SibylClientError as e:
+            if piped and e.error_code == "constraint_violation":
+                # An argument or a file is still there, but a pipe is read once.
+                err_console.print("Your text, to save it again:")
+                typer.echo(resolved_content, err=True)
             handle_client_error(e)
         except ValueError as e:
             error(escape(str(e)))

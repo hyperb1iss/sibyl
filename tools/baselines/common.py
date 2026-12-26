@@ -126,7 +126,14 @@ def parse_http_response(response: httpx.Response) -> dict[str, Any]:
     return {"status_code": response.status_code, "body": body}
 
 
-async def ensure_rest_seed(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
+async def ensure_rest_seed(
+    client: httpx.AsyncClient, token: str, *, project_id: str
+) -> dict[str, Any]:
+    """The baseline episode, stored for everybody in the fixture's project.
+
+    An episode that names no scope would be private, and a private memory gets
+    no derived topics, which the recorded results were measured with.
+    """
     headers = auth_headers(token)
     search_response = await client.post(
         "/search",
@@ -154,6 +161,8 @@ async def ensure_rest_seed(client: httpx.AsyncClient, token: str) -> dict[str, A
             "metadata": {
                 "capture_mode": "baseline",
                 "capture_surface": "rest",
+                "memory_scope": "project",
+                "project_id": project_id,
             },
         },
     )

@@ -51,6 +51,7 @@ def _entity_row(
     principal_id: str | None = None,
     project_id: str | None = None,
     scope_key: str | None = None,
+    created_by: str | None = OWNER,
     extra_attributes: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A Surreal entity row shaped the way the hydration query returns one."""
@@ -75,6 +76,7 @@ def _entity_row(
         "group_id": ORG,
         "memory_scope": memory_scope,
         "project_id": project_id,
+        "created_by": created_by,
         "created_at": datetime(2026, 8, 1, tzinfo=UTC),
         "updated_at": datetime(2026, 8, 1, tzinfo=UTC),
         "revision": 1,
@@ -86,6 +88,7 @@ def _entity(
     *,
     entity_type: EntityType = EntityType.DECISION,
     content: str = "body",
+    created_by: str | None = OWNER,
     metadata: dict[str, Any] | None = None,
 ) -> Entity:
     return Entity(
@@ -95,6 +98,7 @@ def _entity(
         description="",
         content=content,
         organization_id=ORG,
+        created_by=created_by,
         metadata=metadata or {},
     )
 
@@ -1351,6 +1355,7 @@ class TestWalkAuthorizationGatesRoutes:
         """A key narrowed to a project does not inherit the principal's privates."""
         rows = [
             _entity_row("own_private", memory_scope="private", principal_id=OWNER),
+            _entity_row("own_unscoped", created_by=OWNER),
             _entity_row(
                 "project_row",
                 memory_scope="project",
@@ -1363,7 +1368,9 @@ class TestWalkAuthorizationGatesRoutes:
                 outgoing=[{"uuid": row["uuid"], "relationship": "RELATED_TO"} for row in rows],
                 rows=rows,
             ),
-            entity_manager=_FakeEntityManager({"seed": _entity("seed")}),
+            entity_manager=_FakeEntityManager(
+                {"seed": _entity("seed", metadata={"project_id": "proj_a"})}
+            ),
         )
 
         with _runtime_patch(runtime):

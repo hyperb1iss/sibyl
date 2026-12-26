@@ -264,7 +264,7 @@ async def test_a_task_that_moved_away_does_not_hold_its_old_epic_open(
 async def test_a_note_keyed_to_another_project_than_its_task_is_refused(
     world: SimpleNamespace, home: str | None
 ) -> None:
-    task = await _store(world, EntityType.TASK, home and world.shared)
+    task = await _store(world, EntityType.TASK, home and world.shared, created_by=world.owen)
     async with client_for(world, world.owen) as client:
         refused = await client.post(
             "/api/entities",

@@ -70,6 +70,10 @@ class EntityExistsError(WriteRefusedError):
     """A write whose row would land on one that belongs to someone else."""
 
 
+class SharedEntryError(EntityExistsError):
+    """A write that would take the row at its id away from people who read it."""
+
+
 class SearchError(SibylError):
     """Raised when a search operation fails."""
 

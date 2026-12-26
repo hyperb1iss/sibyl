@@ -16,6 +16,8 @@ from sibyl.api.schemas.entities import EntityResponse
 from sibyl_core.auth import ProjectRole
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType, RelationshipType
+from sibyl_core.tools.add import WriteTarget
+from tests.harness.auth import stub_auth_context
 
 
 @pytest.mark.asyncio
@@ -29,6 +31,7 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
 
     content_session = AsyncMock()
     ctx = MagicMock()
+    ctx.api_key_memory_scope_keys = None
 
     entity = EntityCreate(
         name="Test task",
@@ -55,6 +58,7 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
     related_target.entity_type = EntityType.DECISION
     related_target.project_id = None
     related_target.metadata = {}
+    related_target.created_by = str(ctx.user.id)
     runtime = MagicMock()
     runtime.entity_manager = MagicMock()
     runtime.entity_manager.get = AsyncMock(return_value=related_target)
@@ -107,16 +111,22 @@ async def test_entities_create_keeps_the_description_beside_the_content() -> Non
         entity_type=EntityType.DECISION,
     )
 
+    runtime = MagicMock()
+    runtime.entity_manager.get = AsyncMock(side_effect=KeyError("not found"))
+
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
-        patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
+        patch(
+            "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
+            AsyncMock(return_value=runtime),
+        ),
     ):
         resp = await create_entity(
             request=MagicMock(headers={}, cookies={}),
             entity=entity,
             org=org,
-            ctx=MagicMock(),
+            ctx=stub_auth_context(),
             content_session=AsyncMock(),
             sync=False,
         )
@@ -134,7 +144,10 @@ async def test_entities_create_answers_422_for_an_unknown_status() -> None:
         patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
         patch("sibyl_core.tools.add.get_graph_runtime", AsyncMock()),
         patch("sibyl_core.tools.add.get_project_tags", AsyncMock(return_value=[])),
-        patch("sibyl_core.tools.add.resolve_write_id", AsyncMock(return_value="task_new")),
+        patch(
+            "sibyl_core.tools.add.resolve_write_target",
+            AsyncMock(return_value=WriteTarget("task_new")),
+        ),
         pytest.raises(HTTPException) as refused,
     ):
         await create_entity(
@@ -222,6 +235,7 @@ async def test_entities_create_validates_the_target_behind_a_predicate() -> None
 
     content_session = AsyncMock()
     ctx = MagicMock()
+    ctx.api_key_memory_scope_keys = None
 
     entity = EntityCreate(
         name="Reconsidered decision",
@@ -240,6 +254,7 @@ async def test_entities_create_validates_the_target_behind_a_predicate() -> None
     related_target.entity_type = EntityType.DECISION
     related_target.project_id = None
     related_target.metadata = {}
+    related_target.created_by = str(ctx.user.id)
     runtime = MagicMock()
     runtime.entity_manager = MagicMock()
     runtime.entity_manager.get = AsyncMock(return_value=related_target)
@@ -262,7 +277,8 @@ async def test_entities_create_validates_the_target_behind_a_predicate() -> None
         )
 
     assert resp.id == "decision_new"
-    assert [call.args[0] for call in runtime.entity_manager.get.await_args_list] == [
+    # The lookups after these two ask what the new title would land on.
+    assert [call.args[0] for call in runtime.entity_manager.get.await_args_list][:2] == [
         "decision_123",
         "decision_456",
     ]
@@ -393,6 +409,7 @@ class TestRelatedToExistenceOracle:
         visible.id = "decision_hidden"
         visible.project_id = None
         visible.metadata = {}
+        visible.created_by = "reader-a"
         manager = MagicMock()
         manager.get = AsyncMock(return_value=visible)
         await validate_related_to_targets_for_write(

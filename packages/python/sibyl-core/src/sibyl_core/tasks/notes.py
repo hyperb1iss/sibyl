@@ -9,15 +9,16 @@ from typing import Any
 
 import structlog
 
+from sibyl_core.auth.memory_policy import memory_row_names_audience
 from sibyl_core.models.entities import Entity, Relationship, RelationshipType
+from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.tasks import AuthorType, Note, Task
 from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
 from sibyl_core.services.graph_visibility import graph_row_read_allowed
 
 log = structlog.get_logger()
 
-# What decides who may read a task. A row that carries none of them is open to
-# the whole organization.
+# What decides who may read a task.
 _AUDIENCE_KEYS = ("project_id", "memory_scope", "scope_key", "principal_id")
 
 # Stands for a reader who wrote nothing and was given nothing by name, so what
@@ -34,7 +35,11 @@ def task_note_audience(task: Entity) -> dict[str, Any]:
     fields = dict(task.metadata)
     if project_id := getattr(task, "project_id", None):
         fields["project_id"] = project_id
-    return {key: fields[key] for key in _AUDIENCE_KEYS if fields.get(key) is not None}
+    audience = {key: fields[key] for key in _AUDIENCE_KEYS if fields.get(key) is not None}
+    if not memory_row_names_audience(audience) and task.created_by:
+        # Such a task is its writer's own, and so is what is said about it.
+        return {"memory_scope": MemoryScope.PRIVATE.value, "principal_id": task.created_by}
+    return audience
 
 
 async def write_task_note(
@@ -52,8 +57,8 @@ async def write_task_note(
     """Store a note on ``task``, readable by the people who can read the task.
 
     A note says nothing of its own about who may read it, so one stored without
-    its task's audience is open to everybody in the organization. Writing the
-    same note again keeps the stored one as it stands, readers included, and
+    its task's audience is hidden from the people working on the task. Writing
+    the same note again keeps the stored one as it stands, readers included, and
     only finishes its link to the task. A task that is gone by now raises
     ``EntityNotFoundError``.
     """
@@ -106,16 +111,18 @@ async def readable_task_notes(
 
 
 async def shared_task_note_contents(task: Task, *, entity_manager: Any, group_id: str) -> list[str]:
-    """The text of the notes that everybody in the task's project may read.
+    """The text of the notes that everybody who reads the task may read.
 
-    What a finished task taught is stored for the whole project, so a note
-    meant for fewer people stays out of it, even when its own writer finishes
+    What a finished task taught is stored for those same people, so a note
+    meant for fewer of them stays out of it, even when its own writer finishes
     the task. The notes only add to the learnings, so failing to read them
     costs the additions and nothing else.
     """
+    audience = task_note_audience(task)
+    private = audience.get("memory_scope") == MemoryScope.PRIVATE
     visible = partial(
         graph_row_read_allowed,
-        principal_id=_ANY_PROJECT_READER,
+        principal_id=audience.get("principal_id") if private else _ANY_PROJECT_READER,
         accessible_projects={task.project_id} if task.project_id else set(),
         allowed_memory_scope_keys=None,
     )

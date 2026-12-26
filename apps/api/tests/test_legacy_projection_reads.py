@@ -125,7 +125,12 @@ async def legacy_store(monkeypatch):
             generate_embedding=False,
         )
         await runtime.entity_manager.create_direct(
-            Entity(id="ordinary-org-resource", entity_type=EntityType.NOTE, name="Shared resource"),
+            Entity(
+                id="ordinary-org-resource",
+                entity_type=EntityType.NOTE,
+                name="Shared resource",
+                metadata={"project_id": "project-a"},
+            ),
             generate_embedding=False,
         )
         await runtime.relationship_manager.create_direct_bulk(
@@ -364,14 +369,14 @@ async def test_mcp_explore_preserves_private_parent_audience(legacy_store, reade
 async def test_graph_connection_counts_preserve_private_parent_audience(legacy_store, reader):
     from functools import partial
 
-    from sibyl.api.routes.entity_policy import entity_visible_to_reader
+    from sibyl_core.services.graph_visibility import graph_row_read_allowed
 
     store = legacy_store
     counts = await GraphQueryAdapter(store.runtime, str(store.org.id)).get_connection_counts(
         ["ordinary-org-resource"],
         entity_visible=partial(
-            entity_visible_to_reader,
-            reader_user_id=str(getattr(store, reader).user.id),
+            graph_row_read_allowed,
+            principal_id=str(getattr(store, reader).user.id),
             accessible_projects={"project-a"},
             allowed_memory_scope_keys=None,
         ),

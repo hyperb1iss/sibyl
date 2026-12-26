@@ -476,6 +476,39 @@ def test_remember_command_uses_full_memory_pipeline_with_active_task_link(
     mock_resolve_project_from_cwd.assert_called_once_with()
 
 
+@patch("sibyl_cli.memory.resolve_project_from_cwd", return_value="project_123")
+@patch("sibyl_cli.memory.get_client")
+@pytest.mark.parametrize(
+    ("given", "piped", "shown"),
+    [(["Thirty days."], None, False), (["-"], "Thirty days.\n", True), ([], "Thirty days.", True)],
+)
+def test_remember_gives_piped_text_back_when_its_title_is_shared(
+    mock_get_client: MagicMock,
+    mock_resolve_project_from_cwd: MagicMock,
+    given: list[str],
+    piped: str | None,
+    shown: bool,
+) -> None:
+    """Nothing was saved, and a pipe can't be read again."""
+    client = _mock_capture_client()
+    message = (
+        "This title belongs to an entry shared with the project. Use another title for a new "
+        "entry, or `--scope project` to change that one."
+    )
+    client.remember_raw_memory.side_effect = SibylClientError(
+        message, status_code=409, detail=message, error_code="constraint_violation"
+    )
+    mock_get_client.return_value = _FakeClientContext(client)
+
+    result = CliRunner().invoke(app, ["remember", "Session length", *given], input=piped)
+
+    assert result.exit_code == 1
+    printed = " ".join(_strip_ansi(result.stderr).split())
+    assert message in printed
+    assert ("Your text, to save it again: Thirty days." in printed) is shown
+    client.create_entity.assert_not_called()
+
+
 @patch("sibyl_cli.memory.get_client")
 def test_remember_command_rejects_symlink_content_file(
     mock_get_client: MagicMock,

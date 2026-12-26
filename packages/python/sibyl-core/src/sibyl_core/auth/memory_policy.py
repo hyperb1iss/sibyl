@@ -23,7 +23,7 @@ MEMORY_OWNER_METADATA_KEYS = frozenset(
         # Migration provenance. A write may not supply these: they tell the
         # scope backfill's reverse pass which rows it owns and what to restore
         # them to, so a payload that forges them can nominate itself for a
-        # rollback that strips its scope back to the fail-open.
+        # rollback that strips its scope.
         "scope_backfill_source",
         "scope_backfill_prior",
     }
@@ -88,6 +88,14 @@ SERVER_OWNED_METADATA_KEYS = (
     | MEMORY_LINEAGE_METADATA_KEYS
     | WORK_ITEM_ACTOR_METADATA_KEYS
 )
+
+
+# Work items are addressed by project membership through project_id, which
+# every read path already enforces. Giving them a memory scope as well would
+# add a second audience channel that only some writers fill in, splitting the
+# population in two and hiding them from lookups that thread project access
+# but no reader identity.
+PROJECT_ADDRESSED_TYPES = frozenset({"project", "epic", "task"})
 
 
 class MemoryPolicyAction(StrEnum):
@@ -740,10 +748,10 @@ def _optional_str(value: object) -> str | None:
 
 
 #: Stands for the project of a row that names one with a value that isn't
-#: text. Reading it as no project would show the row to the whole
-#: organization, so it is a project that nobody can be in. No ID that Sibyl
-#: gives has a space, and `memory_metadata_read_allowed` turns this one down
-#: even for somebody who has it.
+#: text. The row was for that project's members, and nothing says who they
+#: are, so it is a project that nobody can be in. No ID that Sibyl gives has a
+#: space, and `memory_metadata_read_allowed` turns this one down even for
+#: somebody who has it.
 UNREADABLE_PROJECT_ID = "project_id is not text"
 
 
@@ -788,11 +796,10 @@ def memory_row_scope_metadata(
     A graph row carries its scope twice: stamped into the attribute bag, and
     promoted to the indexed ``memory_scope`` column. Writers set both from one
     value, but a bag that lost its stamp reads as unscoped, and the read rule
-    admits an unscoped row to every reader of its project, or to the whole
-    organization when it has none. Every surface that parses a stored row
-    folds the column in here, so search and a direct read cannot disagree
-    about who may see it. A stamp the bag carries always wins. For the same
-    reason, a project that isn't text gets its one reading here.
+    admits an unscoped row to every reader of its project. Every surface that
+    parses a stored row folds the column in here, so search and a direct read
+    cannot disagree about who may see it. A stamp the bag carries always wins.
+    For the same reason, a project that isn't text gets its one reading here.
     """
     fields = dict(metadata) if isinstance(metadata, Mapping) else {}
     column = row.get("memory_scope")
@@ -822,10 +829,51 @@ def private_scope_granted_for(
     return memory_scope_policy_key(MemoryScope.PRIVATE, principal_id) in granted
 
 
+def memory_row_names_audience(
+    metadata: Mapping[str, Any] | None,
+    *,
+    row_project_id: str | None = None,
+) -> bool:
+    """Whether a row says who may read it, by a scope or by its project.
+
+    A row that says neither falls back to the people it can be traced to: its
+    writer for an entity, and the readers of both its ends for a relationship,
+    which records no writer.
+    """
+    fields = metadata if isinstance(metadata, Mapping) else {}
+    return (
+        fields.get("memory_scope") is not None
+        or (row_project_id or stated_project_id(fields)) is not None
+    )
+
+
+def memory_row_only_reader(
+    metadata: Mapping[str, Any] | None,
+    *,
+    row_author_id: str | None,
+    row_project_id: str | None = None,
+) -> str | None:
+    """The one person a row is readable by, or None when it has another audience.
+
+    A private row names its owner. A row with neither a scope nor a project is
+    its writer's: a stored row's `created_by` column, or `Entity.created_by`.
+    The attribute bag is no substitute, because a program's name there can sit
+    beside the person in the column. None also stands for such a row that names
+    nobody, which no one may read.
+    """
+    fields = metadata if isinstance(metadata, Mapping) else {}
+    if not memory_row_names_audience(fields, row_project_id=row_project_id):
+        return _optional_str(row_author_id)
+    if _coerce_scope(fields.get("memory_scope")) is not MemoryScope.PRIVATE:
+        return None
+    return _optional_str(fields.get("principal_id")) or _optional_str(fields.get("scope_key"))
+
+
 def memory_metadata_read_allowed(
     metadata: Mapping[str, Any] | None,
     *,
     principal_id: str | None,
+    row_author_id: str | None,
     private_scope_granted: bool,
     accessible_projects: Iterable[str] | None,
     accessible_teams: Iterable[str] | None = None,
@@ -841,34 +889,46 @@ def memory_metadata_read_allowed(
     private memory stays reachable only by its owner no matter which tool
     walked to it.
 
-    `private_scope_granted` and `accessible_projects` are required rather than
-    defaulted because both previously defaulted open, and a caller that forgot
-    either got a permissive answer that looked converged. An API key with no
-    private memory grant must pass False; a caller that cannot resolve
-    memberships must pass None, which denies rather than admits.
+    A row with neither a scope nor a project is its writer's own, read on the
+    same terms as a private one. `memory_row_only_reader` says who that is.
+
+    `organization` marks what the server took in for everyone, such as a crawled
+    page. No caller can write it, and `authorize_memory_read` refuses it, so it
+    is decided here, for graph rows alone.
+
+    `private_scope_granted`, `accessible_projects` and `row_author_id` are
+    required rather than defaulted, because a caller that forgot one got an
+    answer that looked converged. An API key with no private memory grant must
+    pass False; a caller that cannot resolve memberships or a writer must pass
+    None, which denies rather than admits.
     """
     fields = metadata if isinstance(metadata, Mapping) else {}
     raw_scope = fields.get("memory_scope")
-    if raw_scope is None:
+    effective_project = row_project_id or stated_project_id(fields)
+    # A check on one row passes the row's own project as an accessible one.
+    in_project = effective_project != UNREADABLE_PROJECT_ID and effective_project in (
+        _string_set(accessible_projects) or ()
+    )
+    if raw_scope is None and effective_project is not None:
         # Work items are deliberately unstamped, so an absent scope is not the
         # same as an absent audience: the project is the channel, and skipping
         # it here is what let callers read other projects' tasks by name.
-        effective_project = row_project_id or stated_project_id(fields)
-        if effective_project is None:
-            return True
-        if effective_project == UNREADABLE_PROJECT_ID:
-            return False
-        projects = _string_set(accessible_projects)
-        return projects is not None and effective_project in projects
-    memory_scope = _coerce_scope(raw_scope)
+        return in_project
+    memory_scope = MemoryScope.PRIVATE if raw_scope is None else _coerce_scope(raw_scope)
     if memory_scope is None:
         return False
 
     scope_key = _optional_str(fields.get("scope_key"))
     reader = _optional_str(principal_id)
+    if memory_scope is MemoryScope.ORGANIZATION:
+        # Document search serves the same page to every member and every API
+        # key, whatever memory the key was granted, so grants do not count here.
+        return reader is not None and (effective_project is None or in_project)
     if memory_scope is MemoryScope.PRIVATE:
-        owner = _optional_str(fields.get("principal_id")) or scope_key
-        allowed = private_scope_granted and reader is not None and owner == reader
+        only_reader = memory_row_only_reader(
+            fields, row_author_id=row_author_id, row_project_id=row_project_id
+        )
+        allowed = private_scope_granted and reader is not None and only_reader == reader
     else:
         allowed = authorize_memory_read(
             principal_id=reader,
@@ -958,7 +1018,7 @@ def stamp_memory_scope_metadata(
     scope = _coerce_scope(memory_scope) if memory_scope is not None else None
     if scope is None:
         # An unrecognized scope is kept rather than dropped: the read check
-        # denies it, while an absent scope is the fail-open case.
+        # denies it, while an absent one opens the row to its project.
         if memory_scope is not None:
             stamped["memory_scope"] = memory_scope
         return stamped
@@ -979,6 +1039,7 @@ __all__ = [
     "MEMORY_LINEAGE_METADATA_KEYS",
     "MEMORY_OWNER_METADATA_KEYS",
     "MEMORY_PROVENANCE_METADATA_KEYS",
+    "PROJECT_ADDRESSED_TYPES",
     "SERVER_OWNED_METADATA_KEYS",
     "UNREADABLE_PROJECT_ID",
     "WORK_ITEM_ACTOR_METADATA_KEYS",
@@ -990,6 +1051,7 @@ __all__ = [
     "authorize_memory_share",
     "authorize_memory_write",
     "memory_metadata_read_allowed",
+    "memory_row_names_audience",
     "memory_row_project_id",
     "memory_row_scope_metadata",
     "memory_scope_policy_key",

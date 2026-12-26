@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -118,6 +119,29 @@ def test_threshold_check_reports_error_rate_and_latency_failures(tmp_path: Path)
 
 
 @pytest.mark.asyncio
+async def test_a_users_graph_writes_are_shared_with_their_team(tmp_path: Path) -> None:
+    written: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/local/signup":
+            return httpx.Response(201, json={"access_token": "token"})
+        if request.url.path == "/teams":
+            assert request.headers["Authorization"] == "Bearer token"
+            return httpx.Response(200, json={"id": "team-1"})
+        written.append(json.loads(request.content)["metadata"])
+        return httpx.Response(201, json={})
+
+    config = _config(tmp_path)
+    async with httpx.AsyncClient(
+        base_url="http://api.test", transport=httpx.MockTransport(respond)
+    ) as client:
+        user, _ = await multi_user._create_user(client=client, config=config, index=0)
+        await multi_user._request_entity_create(client, user, config, 0)
+
+    assert [(row["memory_scope"], row["scope_key"]) for row in written] == [("team", "team-1")]
+
+
+@pytest.mark.asyncio
 async def test_failed_warmup_requests_fail_a_run_whose_measured_requests_all_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -132,7 +156,7 @@ async def test_failed_warmup_requests_fail_a_run_whose_measured_requests_all_pas
         return httpx.Response(200, json={})
 
     async def create_users(**_: object) -> tuple[list[PerfUser], list[RequestSample]]:
-        return [PerfUser(0, "perf@example.test", "token", None, None)], []
+        return [PerfUser(0, "perf@example.test", "token", None, None, "team-perf")], []
 
     real_client = httpx.AsyncClient
     monkeypatch.setattr(multi_user, "_create_users", create_users)

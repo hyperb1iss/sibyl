@@ -4,20 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import time
+from functools import partial
 from typing import Any
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from sibyl.api.errors import outcome_label
+from sibyl.api.errors import outcome_label, title_taken
 from sibyl.api.idempotency import (
     mutation_receipt,
+    release_refused_request,
     replay_idempotent_response,
     save_idempotent_response,
     serialize_idempotent_request,
 )
 from sibyl.api.raw_capture_events import publish_raw_capture_changed
-from sibyl.api.routes import memory_auth, memory_serialization as serialization
+from sibyl.api.routes import (
+    entity_policy,
+    memory_auth,
+    memory_serialization as serialization,
+)
 from sibyl.api.schemas import (
     MemoryAuditListResponse,
     MemoryCitationRequest,
@@ -28,7 +34,7 @@ from sibyl.api.schemas import (
     RawMemoryResponse,
 )
 from sibyl.api.stored_text import readable_body
-from sibyl.auth.authorization import verify_entity_project_access
+from sibyl.auth.authorization import may_change_row, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     get_auth_context,
@@ -45,8 +51,10 @@ from sibyl.services.recall_limits import (
 )
 from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
 from sibyl_core.auth.memory_policy import (
+    DefaultWriteScope,
     MemoryPolicyAction,
 )
+from sibyl_core.errors import EntityExistsError, SharedEntryError
 from sibyl_core.observability import elapsed_ms, telemetry_registry
 from sibyl_core.services.memory_expiry import resolve_capture_expiry
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
@@ -55,6 +63,12 @@ from sibyl_core.services.surreal_content import (
     RawMemoryRecallResult,
     recall_raw_memory_with_sources as recall_raw_memory,
     remember_raw_memory,
+)
+from sibyl_core.tools.add import (
+    SCOPES_NOBODY_NAMES,
+    refuse_narrower_scope,
+    row_a_save_edits,
+    scope_of_save,
 )
 
 log = structlog.get_logger()
@@ -90,6 +104,79 @@ def _capture_expiry(request: RawMemoryRememberRequest) -> dict[str, Any]:
     return {} if expires_at is None else {"expires_at": expires_at}
 
 
+def _entry_saved_next(request: RawMemoryRememberRequest) -> tuple[str, str | None] | None:
+    """The kind and category of the entry that the caller saves after this text, if any.
+
+    `sibyl remember` stores its text first and the entry after that, under the
+    same title. Every release says so in the same way: the kind is in the
+    metadata, and the entry's links are in the provenance, even when there are
+    none. Text that gets no entry, as with `--raw`, comes without links.
+    """
+    kind = request.metadata.get("remember_kind")
+    if (
+        request.capture_surface != "cli"
+        or request.diary
+        or "related_to" not in request.provenance
+        or not isinstance(kind, str)
+    ):
+        return None
+    category = request.metadata.get("domain")
+    return kind, category if isinstance(category, str) else None
+
+
+async def _with_the_readers_of_its_entry(
+    request: RawMemoryRememberRequest,
+    default: DefaultWriteScope | None,
+    *,
+    http_request: Request,
+    organization_id: str,
+    ctx: AuthContext,
+) -> tuple[RawMemoryRememberRequest, str | None]:
+    """The request with the scope that its text and the entry after it both get.
+
+    Saving a title again edits the entry that has it. So a save that names no
+    scope, which is one with a ``default``, takes the scope of that entry. A
+    save that the entry would refuse is refused here, before its text is stored.
+    """
+    saved_next = _entry_saved_next(request)
+    if saved_next is None:
+        return request, default.reason if default else None
+    kind, category = saved_next
+    project = memory_auth.capture_project_hint(request)
+    readers = await entity_policy.reader_scope(ctx)
+    runtime = await entity_policy.get_entity_graph_runtime(organization_id)
+    try:
+        row = await row_a_save_edits(
+            runtime.entity_manager,
+            title=request.title,
+            entity_type=kind,
+            category=category,
+            project=project,
+            principal_id=ctx.user_id,
+            can_read=readers.can_read,
+            may_change=partial(may_change_row, ctx),
+            refuse_taken=True,
+        )
+        if default is None:
+            refuse_narrower_scope(
+                row,
+                memory_scope=request.memory_scope,
+                scope_key=request.scope_key,
+                project=project,
+            )
+            return request, None
+        landed = scope_of_save(row, default, project=project)
+        if landed.memory_scope in SCOPES_NOBODY_NAMES:
+            # The entry's request will name this scope, and would be refused for it.
+            refuse_narrower_scope(row, memory_scope="private", scope_key=None, project=project)
+    except EntityExistsError as exc:
+        await release_refused_request(http_request)
+        shared = str(exc) if isinstance(exc, SharedEntryError) else None
+        raise title_taken(kind, shared=shared) from exc
+    scope = {"memory_scope": landed.memory_scope.value, "scope_key": landed.scope_key}
+    return request.model_copy(update=scope), landed.reason
+
+
 @router.post(
     "/raw",
     response_model=RawMemoryResponse,
@@ -117,21 +204,20 @@ async def remember_raw(
         # Replay matches on the body the caller sent, so a retry after the
         # project's default changed still finds its first response.
         request_body = request.model_dump(mode="json")
-        scope_resolution: str | None = None
+        default: DefaultWriteScope | None = None
         if request.memory_scope is None and request.scope_key:
             # The default decides the key along with the scope, so a key on
             # its own would be silently replaced; refuse it instead.
             raise HTTPException(status_code=422, detail="scope_key requires memory_scope")
         if request.memory_scope is None:
-            resolved = await memory_auth.resolve_capture_default_scope(
+            default = await memory_auth.resolve_capture_default_scope(
                 ctx=ctx,
                 project_id=None if request.diary else memory_auth.capture_project_hint(request),
             )
-            scope_resolution = resolved.reason
             request = request.model_copy(
                 update={
-                    "memory_scope": resolved.memory_scope.value,
-                    "scope_key": resolved.scope_key,
+                    "memory_scope": default.memory_scope.value,
+                    "scope_key": default.scope_key,
                 }
             )
         memory_auth.refuse_project_scope_key_mismatch(
@@ -190,6 +276,9 @@ async def remember_raw(
                 result_count=1,
             )
             return replayed
+        request, scope_resolution = await _with_the_readers_of_its_entry(
+            request, default, http_request=http_request, organization_id=str(org.id), ctx=ctx
+        )
         metadata = memory_auth.diary_metadata(
             metadata=request.metadata,
             diary=request.diary,

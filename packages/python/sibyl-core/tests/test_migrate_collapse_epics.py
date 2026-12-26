@@ -1,7 +1,7 @@
-"""Tests for the W14 collapse-epics data migration (memory:// only).
+"""Tests for the W14 collapse-epics data migration.
 
-These run the real migration SQL against an ephemeral in-memory SurrealDB graph,
-never a live org, so the round-trip (status mapping, parent repointing, marker
+These run the real migration SQL against an ephemeral SurrealDB graph, in memory
+or in a namespace of its own on a test server, never a live org, so the round-trip (status mapping, parent repointing, marker
 storage, reversibility, idempotency, org isolation) is exercised end to end.
 """
 
@@ -9,25 +9,45 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Any
 
 import pytest
 
+from sibyl_core.auth.memory_policy import UNREADABLE_PROJECT_ID
+from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.migrate.collapse_epics import (
     MIGRATED_FROM_EPIC_STATUS_KEY,
     collapse_epics_in_org,
 )
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.tasks import Epic, EpicStatus, Task, TaskStatus
-from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
+from sibyl_core.services.graph_client import (
+    SurrealGraphClient,
+    mark_graph_schema_dirty,
+    prepare_graph_schema,
+)
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_entity_store import (
     _ENTITY_BULK_UPSERT_QUERY,
     _entity_record,
 )
+from sibyl_core.services.graph_visibility import graph_row_read_allowed
+from tests.conftest import StoreConnection
 
 
-async def _make_graph(group_id: str) -> tuple[SurrealGraphClient, EntityManager]:
-    client = SurrealGraphClient(group_id=group_id, url="memory://")
+@pytest.fixture(params=["embedded", "live"])
+def connection(request: pytest.FixtureRequest) -> StoreConnection:
+    if request.param == "live":
+        request.getfixturevalue("live_namespace")
+    return request.getfixturevalue("store_connection")
+
+
+async def _make_graph(
+    group_id: str, connection: StoreConnection | None = None
+) -> tuple[SurrealGraphClient, EntityManager]:
+    store = connection.graph if connection else {"url": "memory://"}
+    client = SurrealGraphClient(group_id=group_id, **store)
     await client.connect()
     await prepare_graph_schema(client)
     return client, EntityManager(client, group_id=group_id)
@@ -76,7 +96,8 @@ async def _create_legacy_epic_child(
         metadata.pop("parent_task_id", None)
         attributes["metadata"] = json.dumps(metadata)
     record["attributes"] = attributes
-    await client.execute_query(_ENTITY_BULK_UPSERT_QUERY, rows=[record])
+    query = render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=client._url)
+    await client.execute_query(query, rows=[record])
 
 
 @pytest.mark.asyncio
@@ -255,6 +276,185 @@ async def test_dry_run_writes_nothing() -> None:
     await client.close()
 
 
+async def _stored(client: SurrealGraphClient) -> dict[str, dict[str, Any]]:
+    rows = normalize_records(await client.execute_query("SELECT * FROM entity;"))
+    return {row["uuid"]: row for row in rows}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_what_changes_during_the_run_is_not_written_over(
+    monkeypatch: pytest.MonkeyPatch, connection: StoreConnection, reverse: bool
+) -> None:
+    """An epic moves together with its tasks, or waits for the next run."""
+    client, manager = await _make_graph(f"org-epics-moving-{reverse}", connection)
+    children: dict[str, str] = {}
+    for name in ("still", "edited", "gone", "again", "edited_child", "gone_child"):
+        epic = _epic(title=name, status=EpicStatus.IN_PROGRESS)
+        epic.id = name
+        await manager.create_direct(epic)
+        child = _task(title=f"{name} task", status=TaskStatus.DOING, epic_id=name)
+        await _create_legacy_epic_child(client, child, group_id=client.group_id)
+        children[name] = child.id
+    if reverse:
+        assert (
+            await collapse_epics_in_org(client, group_id=client.group_id, dry_run=False)
+        ).epics_converted == 6
+    before = await _stored(client)
+    write = client.execute_query_raw
+
+    async def somebody_works_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(client, "execute_query_raw", write)
+        await manager.update("edited", {"content": "new body"})
+        await manager.delete("gone")
+        # The same id at the same revision, and still another row.
+        again = await manager.get("again")
+        await manager.delete("again")
+        await manager.create_direct(again.model_copy(update={"content": "saved again"}))
+        await manager.update(children["edited_child"], {"content": "new body"})
+        await manager.delete(children["gone_child"])
+        return await write(*args, **kwargs)
+
+    monkeypatch.setattr(client, "execute_query_raw", somebody_works_meanwhile)
+    result = await collapse_epics_in_org(
+        client, group_id=client.group_id, reverse=reverse, dry_run=False
+    )
+
+    after = await _stored(client)
+    assert set(before) - set(after) == {"gone", children["gone_child"]}
+    assert after["edited"]["content"] == after[children["edited_child"]]["content"] == "new body"
+    old, new = ("task", "epic") if reverse else ("epic", "task")
+    kinds = {name: after[name]["entity_type"] for name in children if name in after}
+    assert kinds == {"still": new} | dict.fromkeys(
+        ("edited", "again", "edited_child", "gone_child"), old
+    )
+    assert after["again"]["revision"] == before["again"]["revision"]
+    parents = {
+        name: after[child].get("parent_task_id")
+        for name, child in children.items()
+        if child in after
+    }
+    assert parents["still"] == (None if reverse else "still")
+    assert parents["edited"] == before[children["edited"]].get("parent_task_id")
+    # The run says what it did and what is left, and the next one reaches it.
+    assert (result.epics_converted, result.children_repointed, result.epics_left) == (1, 1, 4)
+    again = await collapse_epics_in_org(
+        client, group_id=client.group_id, reverse=reverse, dry_run=False
+    )
+    assert (again.epics_converted, again.epics_left) == (4, 0)
+    final = await _stored(client)
+    assert {final[name]["entity_type"] for name in kinds} == {new}
+    assert final["edited"]["content"] == final[children["edited_child"]]["content"] == "new body"
+    await client.close()
+    # The next store starts empty, and preparing one is remembered per group.
+    mark_graph_schema_dirty(client.group_id)
+
+
+@pytest.mark.asyncio
+async def test_an_epic_inside_another_comes_back_as_an_epic() -> None:
+    client, manager = await _make_graph("org-epics-nested")
+    outer = _epic(title="Outer", status=EpicStatus.IN_PROGRESS)
+    await manager.create_direct(outer)
+    inner = _epic(title="Inner", status=EpicStatus.PLANNING)
+    inner.metadata = {**inner.metadata, "epic_id": outer.id, "parent_task_id": outer.id}
+    await manager.create_direct(inner)
+
+    for reverse in (False, True):
+        result = await collapse_epics_in_org(
+            client, group_id=client.group_id, reverse=reverse, dry_run=False
+        )
+        assert (result.epics_converted, result.epics_left) == (2, 0)
+
+    stored = await _stored(client)
+    assert {stored[epic.id]["entity_type"] for epic in (outer, inner)} == {"epic"}
+    assert stored[inner.id]["parent_task_id"] == outer.id
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_only_what_makes_an_epic_a_task_is_written() -> None:
+    client, manager = await _make_graph("org-epics-narrow")
+    epic = _epic(title="Launch", status=EpicStatus.IN_PROGRESS)
+    await manager.create_direct(epic)
+    child = _task(title="Child", status=TaskStatus.DOING, epic_id=epic.id)
+    await _create_legacy_epic_child(client, child, group_id=client.group_id)
+    await client.execute_query(
+        "UPDATE entity SET description = NONE, attributes.description = NONE;"
+    )
+    before = await _stored(client)
+
+    def changed(after: dict[str, Any], row: str) -> set[str]:
+        old, new = before[row], after[row]
+        inside = {
+            f"attributes.{key}"
+            for key in {*old["attributes"], *new["attributes"]}
+            if old["attributes"].get(key) != new["attributes"].get(key)
+        }
+        return inside | {
+            key for key in {*old, *new} - {"attributes"} if old.get(key) != new.get(key)
+        }
+
+    await collapse_epics_in_org(client, group_id=client.group_id, dry_run=False)
+
+    after = await _stored(client)
+    assert changed(after, epic.id) == {
+        "entity_type",
+        "labels",
+        "status",
+        "revision",
+        "attributes.entity_type",
+        "attributes.status",
+        f"attributes.{MIGRATED_FROM_EPIC_STATUS_KEY}",
+    }
+    assert changed(after, child.id) == {"parent_task_id", "revision", "attributes.parent_task_id"}
+    assert after[epic.id]["labels"] == ["task", "Entity"]
+
+    await collapse_epics_in_org(client, group_id=client.group_id, reverse=True, dry_run=False)
+    restored = await _stored(client)
+    assert changed(restored, epic.id) == changed(restored, child.id) == {"revision"}
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_an_epic_whose_old_metadata_cannot_be_read_stays_closed_until_its_repair(
+    connection: StoreConnection,
+) -> None:
+    """The text names the project. What stands for it when it is read is not stored."""
+    client, manager = await _make_graph("org-epics-unreadable", connection)
+    epic = _epic(title="Launch", status=EpicStatus.IN_PROGRESS, project_id="proj-a")
+    await manager.create_direct(epic)
+
+    async def store_text(odd: str) -> None:
+        await client.execute_query(
+            "UPDATE entity SET project_id = NONE, attributes.project_id = NONE,"
+            " attributes.metadata = $text;",
+            text=f'{{"project_id": "proj-a", "odd": {odd}}}',
+        )
+
+    async def opens() -> bool:
+        return graph_row_read_allowed(
+            await manager.get(epic.id),
+            principal_id="ada",
+            accessible_projects={"proj-a"},
+            allowed_memory_scope_keys=None,
+        )
+
+    for reverse, entity_type in ((False, "task"), (True, "epic")):
+        await store_text(r'"\ud83d"')
+        done = await collapse_epics_in_org(
+            client, group_id=client.group_id, reverse=reverse, dry_run=False
+        )
+        assert (done.success, done.epics_converted) == (True, 1)
+        row = (await _stored(client))[epic.id]
+        assert (row["entity_type"], row.get("project_id")) == (entity_type, None)
+        assert UNREADABLE_PROJECT_ID not in json.dumps(row, default=str)
+        assert not await opens()
+
+        await store_text(r'"\ud83d\ude00"')
+        assert await opens()
+    await client.close()
+
+
 @pytest.mark.asyncio
 async def test_child_without_epic_is_untouched() -> None:
     group_id = "00000000-0000-0000-0000-0000000000a7"
@@ -346,11 +546,9 @@ async def test_round_trip_preserves_epic_only_metadata() -> None:
 async def test_reverse_drops_the_marker_on_a_pre_flattening_row() -> None:
     """The rollback clears the marker, so a snapshot must not hand it back.
 
-    The migrations drive the canonical upsert themselves, so nothing the write
-    path does around it applied to them. On a row whose metadata lives only in
-    the JSON snapshot, that left the removed marker resurrecting on the next
-    read and the reverse pass permanently un-idempotent: it would keep selecting
-    the same row forever.
+    On a row whose metadata lives only in the JSON snapshot, a marker taken off
+    the row alone comes back on the next read, and the reverse pass would keep
+    selecting the same row forever.
     """
     group_id = "00000000-0000-0000-0000-0000000000c1"
     client, manager = await _make_graph(group_id)

@@ -20,7 +20,7 @@ from tests.test_synthesis_source_observations import runtime as runtime
 explore_module = importlib.import_module("sibyl_core.tools.explore")
 
 
-def plan(org, principal="user_a"):
+def plan(org, principal="user_a", teams=()):
     return build_context_retrieval_plan(
         query="approval",
         organization_id=org,
@@ -29,6 +29,7 @@ def plan(org, principal="user_a"):
         principal_id=principal,
         project=None,
         accessible_projects=None,
+        accessible_teams=teams,
     )
 
 
@@ -49,12 +50,12 @@ def candidate(edge):
     )
 
 
-async def edge_results(runtime, edge, principal="user_a"):
+async def edge_results(runtime, edge, principal="user_a", teams=()):
     lists, _receipt = await _apply_supersession_gate(
         client=runtime.client,
         group_id=runtime.client.group_id,
         source_lists=[(RetrievalSignal.EDGE_FULLTEXT, [candidate(edge)])],
-        plan=plan(runtime.client.group_id, principal),
+        plan=plan(runtime.client.group_id, principal, teams),
     )
     return lists[0][1]
 
@@ -106,7 +107,7 @@ async def test_graph_edge_ordinary_endpoints_remain_available(
 ):
     for key in ("ordinary-a", "ordinary-b"):
         await runtime.entity_manager.create_direct(
-            Entity(id=key, name=key, entity_type=EntityType.PATTERN)
+            Entity(id=key, name=key, entity_type=EntityType.PATTERN, created_by="user_a")
         )
     edge = Relationship(
         id="ordinary-edge",
@@ -156,6 +157,49 @@ async def test_graph_edge_ordinary_endpoints_remain_available(
     )
 
 
+@pytest.mark.parametrize(
+    "end",
+    [
+        {"created_by": "user_a"},
+        {"metadata": {"memory_scope": "private", "principal_id": "user_a"}},
+    ],
+    ids=["unscoped", "private"],
+)
+@pytest.mark.parametrize("hidden_side", ["source", "target"])
+async def test_an_edge_naming_no_audience_is_read_by_whoever_reads_both_ends(
+    runtime, content_store, monkeypatch, end, hidden_side
+):
+    """The edge records no writer, and its fact names both ends."""
+    await runtime.entity_manager.create_direct(
+        Entity(id="hidden-end", name="Acquisition", entity_type=EntityType.PATTERN, **end)
+    )
+    await runtime.entity_manager.create_direct(
+        Entity(
+            id="team-end",
+            name="Roadmap",
+            entity_type=EntityType.PATTERN,
+            metadata={"memory_scope": "team", "scope_key": "team_x"},
+        )
+    )
+    ends = ("hidden-end", "team-end")
+    edge = Relationship(
+        id="mixed-audience",
+        relationship_type=RelationshipType.RELATED_TO,
+        metadata={"fact": "Acquisition delays the roadmap"},
+        source_id=ends[hidden_side == "target"],
+        target_id=ends[hidden_side == "source"],
+    )
+    await runtime.relationship_manager.create(edge)
+
+    readers = {
+        reader
+        for reader in ("user_a", "user_b")
+        if await edge_results(runtime, edge, reader, teams={"team_x"})
+    }
+
+    assert readers == {"user_a"}
+
+
 @pytest.mark.parametrize("protected_side", ["source", "target"])
 async def test_graph_edge_checks_each_actual_endpoint_even_with_forged_metadata(
     runtime, content_store, monkeypatch, protected_side
@@ -164,7 +208,12 @@ async def test_graph_edge_checks_each_actual_endpoint_even_with_forged_metadata(
         runtime, content_store, monkeypatch
     )
     await runtime.entity_manager.create_direct(
-        Entity(id="ordinary-neighbor", name="Ordinary", entity_type=EntityType.PATTERN)
+        Entity(
+            id="ordinary-neighbor",
+            name="Ordinary",
+            entity_type=EntityType.PATTERN,
+            created_by="user_a",
+        )
     )
     endpoints = (
         (target.id, "ordinary-neighbor")
