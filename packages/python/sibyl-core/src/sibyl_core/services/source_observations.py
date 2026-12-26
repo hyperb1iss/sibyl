@@ -10,10 +10,7 @@ from sibyl_core.auth.memory_policy import (
     memory_row_project_id,
     private_scope_granted_for,
 )
-from sibyl_core.memory_pipeline.lifecycle import (
-    graph_metadata_recallable,
-    raw_memory_lifecycle_recallable,
-)
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.memory_pipeline.observations import (
     SourceIdentity,
     SourceKind,
@@ -22,7 +19,7 @@ from sibyl_core.memory_pipeline.observations import (
 )
 from sibyl_core.memory_pipeline.source_lifecycle import correction_event
 from sibyl_core.models.entities import Entity
-from sibyl_core.services.content_models import RawMemory
+from sibyl_core.services.content_models import RawMemory, raw_memory_recallable
 from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 
@@ -74,7 +71,7 @@ def observe_raw_capture(memory: RawMemory, authority: SourceReadAuthority) -> So
         type(memory.observed_revision) is not int
         or memory.observed_revision != memory.revision
         or memory.deleted_at is not None
-        or not raw_memory_lifecycle_recallable(memory)
+        or not raw_memory_recallable(memory)
         or not _authorize_share_source_read(
             memory=memory,
             principal_id=authority.principal_id,

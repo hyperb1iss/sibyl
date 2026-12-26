@@ -108,6 +108,16 @@ def raw_memory_lifecycle_recallable(
     return not any(metadata.get(key) for key in RECALL_EXCLUDED_METADATA_KEYS)
 
 
+def lifecycle_withholds_text(memory: MemoryLifecycleView) -> bool:
+    """Whether a correction took the words themselves out of reach."""
+    lifecycle = memory_lifecycle_from_metadata(
+        dict(memory.metadata),
+        source_id=str(memory.id),
+        review_state=memory.review_state,
+    )
+    return _normalized_state(lifecycle.state) == "deleted" or "redacted" in lifecycle.flags
+
+
 def raw_memory_retirement(memory: MemoryLifecycleView) -> str | None:
     """What keeps a raw memory out of recall, or None while recall returns it.
 

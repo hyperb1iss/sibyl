@@ -44,7 +44,7 @@ from sibyl_core.auth import OrganizationRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyDecision,
 )
-from sibyl_core.memory_pipeline.lifecycle import raw_memory_retirement
+from sibyl_core.memory_pipeline.lifecycle import lifecycle_withholds_text, raw_memory_retirement
 from sibyl_core.memory_pipeline.source_lifecycle import public_memory_metadata
 from sibyl_core.models.reflection import (
     claim_records_from_metadata,
@@ -581,12 +581,7 @@ def _memory_lifecycle_state(memory: RawMemory) -> str:
 
 def lifecycle_redacts_content(memory: RawMemory | RawCaptureRecord) -> bool:
     """Whether a correction (deleted, redacted) took the words out of reach."""
-    lifecycle = memory_lifecycle_from_metadata(
-        memory.metadata,
-        source_id=str(memory.id),
-        review_state=memory.review_state,
-    )
-    return str(lifecycle.state).lower() == "deleted" or "redacted" in lifecycle.flags
+    return memory.taken_back or lifecycle_withholds_text(memory)
 
 
 def withheld_memory_metadata(metadata: Mapping[str, object]) -> dict[str, Any]:

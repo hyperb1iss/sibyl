@@ -37,6 +37,10 @@ from sibyl_core.services import content_documents as documents
 from sibyl_core.services import content_models as models
 from sibyl_core.services.bookkeeping import TEXT_REPLACED_AT
 from sibyl_core.services.content_models import RawMemory, RawMemoryRecallResult
+from sibyl_core.services.content_raw_persistence import (
+    raw_memories_from_rows,
+    texts_taken_back,
+)
 from sibyl_core.services.eval_publication_guards import unavailable_publication_ids
 from sibyl_core.utils.resilience import with_timeout
 
@@ -1125,6 +1129,10 @@ async def _recall_raw_memory_result(
             raw_memories=[*fulltext_memories, *vector_memories],
             source_authority=authority,
         )
+        unavailable |= await texts_taken_back(
+            organization_id,
+            {memory.id: memory.metadata for memory in [*fulltext_memories, *vector_memories]},
+        )
 
         def current_publication(memory: RawMemory) -> bool:
             return memory.id not in unavailable
@@ -1168,6 +1176,9 @@ async def _recall_raw_memory_result(
                 {memory.id: memory.metadata for memory in lexical_memories},
                 raw_memories=lexical_memories,
                 source_authority=authority,
+            )
+            unavailable |= await texts_taken_back(
+                organization_id, {memory.id: memory.metadata for memory in lexical_memories}
             )
             lexical_memories = list(filter(current_publication, lexical_memories))
             source_results.append(CandidateSourceResult.success("raw_lexical", lexical_memories))
@@ -1312,7 +1323,7 @@ async def list_raw_memories_for_scope(
             **params,
             limit=query_limit,
         )
-    memories = [models.raw_memory_from_record(row) for row in rows]
+        memories = await raw_memories_from_rows(organization_id, rows)
     if include_lifecycle_hidden:
         return memories[:limit]
     return models.recallable_memories(memories, limit=limit, as_of=datetime.now(UTC))

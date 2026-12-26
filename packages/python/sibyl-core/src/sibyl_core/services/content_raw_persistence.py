@@ -26,6 +26,7 @@ from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
 )
 from sibyl_core.errors import RevisionConflictError, SourceObservationConflictError
+from sibyl_core.memory_pipeline.lifecycle import lifecycle_withholds_text
 from sibyl_core.memory_pipeline.quality import (
     expand_memory_quality_storage_metadata,
     normalize_memory_quality_metadata,
@@ -842,20 +843,80 @@ async def remember_reflection_candidate_review(
     )
 
 
+async def texts_taken_back(
+    organization_id: str, metadata_by_id: Mapping[str, Mapping[str, object]]
+) -> set[str]:
+    """Which of these texts led to one that was deleted or redacted since.
+
+    Whoever deletes a memory names the text that its entry has now, and means
+    the earlier ones too. That is asked at the read, so nothing more is written
+    and `restore` brings all of them back.
+    """
+    following = {
+        text: str(metadata[TEXT_REPLACED_BY])
+        for text, metadata in metadata_by_id.items()
+        if metadata.get(TEXT_REPLACED_BY)
+    }
+    if not following:
+        return set()
+    after: dict[str, str | None] = {}
+    asked = set(following.values())
+    async with content_client.surreal_content_client() as client:
+        while asked:
+            texts, ids = clumped(
+                "SELECT VALUE id FROM raw_captures WHERE uuid IN $ids", "ids", sorted(asked)
+            )
+            rows = await content_client.select_many(
+                client,
+                "SELECT uuid, organization_id, review_state, deleted_at, metadata "
+                "OMIT metadata.content_revisions, metadata.correction_history "
+                f"FROM {texts} WHERE organization_id = $organization_id;",
+                organization_id=organization_id,
+                **ids,
+            )
+            after |= dict.fromkeys(asked)
+            for memory in map(models.raw_memory_from_record, rows):
+                if memory.deleted_at is None and not lifecycle_withholds_text(memory):
+                    after[memory.id] = str(memory.metadata.get(TEXT_REPLACED_BY) or "")
+            asked = {text for text in after.values() if text} - after.keys()
+
+    def leads_nowhere(text: str | None) -> bool:
+        passed: set[str] = set()
+        while text and text not in passed:
+            passed.add(text)
+            text = after[text]
+        return text is None
+
+    return {text for text, follower in following.items() if leads_nowhere(follower)}
+
+
+async def raw_memories_from_rows(
+    organization_id: str, rows: Iterable[Mapping[str, object]]
+) -> list[RawMemory]:
+    memories = [models.raw_memory_from_record(row) for row in rows]
+    gone = await texts_taken_back(
+        organization_id, {memory.id: memory.metadata for memory in memories}
+    )
+    for memory in memories:
+        memory.taken_back = memory.id in gone
+    return memories
+
+
 async def get_raw_memory(
     *,
     organization_id: str,
     memory_id: str,
 ) -> RawMemory | None:
     async with content_client.surreal_content_client() as client:
-        record = await content_client.select_one(
+        rows = await content_client.select_many(
             client,
             "SELECT * FROM raw_captures "
             "WHERE uuid = $memory_id AND organization_id = $organization_id LIMIT 1;",
             memory_id=memory_id,
             organization_id=organization_id,
         )
-    return models.raw_memory_from_record(record) if record is not None else None
+        memories = await raw_memories_from_rows(organization_id, rows)
+    return memories[0] if memories else None
 
 
 async def list_archived_copy_writers(organization_id: str) -> dict[str, str]:
@@ -927,14 +988,15 @@ async def get_raw_memory_by_source_id(
             params["scope_key"] = scope_key
 
     async with content_client.surreal_content_client() as client:
-        record = await content_client.select_one(
+        rows = await content_client.select_many(
             client,
             "SELECT * FROM raw_captures "
             f"WHERE {' AND '.join(filters)} "
             "ORDER BY captured_at DESC LIMIT 1;",
             **params,
         )
-    return models.raw_memory_from_record(record) if record is not None else None
+        memories = await raw_memories_from_rows(organization_id, rows)
+    return memories[0] if memories else None
 
 
 async def list_raw_memories_by_source_id(
@@ -1020,7 +1082,7 @@ async def resolve_raw_memory_prefix(
             prefix_upper=f"{normalized}\uffff",
             limit=limit,
         )
-    return [models.raw_memory_from_record(row) for row in rows]
+        return await raw_memories_from_rows(organization_id, rows)
 
 
 async def list_principal_raw_memory_digests(
@@ -1171,8 +1233,8 @@ async def mark_texts_replaced(organization_id: str, replaced: Mapping[str, str])
 
     ``replaced`` names the new one by the old one. Recall leaves the old text
     out from now on, also when the entry is deleted later. It is no correction:
-    the capture keeps its lifecycle, and whatever was made from it stays. A
-    text that gets its entry back is current again.
+    the capture keeps its lifecycle, and whatever was made from it stays. The
+    text that an entry has now carries no mark, also when it had one before.
     """
     if not replaced:
         return
@@ -1189,7 +1251,7 @@ async def mark_texts_replaced(organization_id: str, replaced: Mapping[str, str])
             SET metadata.{TEXT_REPLACED_AT} = IF $replaced[uuid] != NONE THEN $now ELSE NONE END,
                 metadata.{TEXT_REPLACED_BY} = $replaced[uuid]
             WHERE organization_id = $organization_id
-            AND ($replaced[uuid] != NONE OR $replaced[metadata.{TEXT_REPLACED_BY}] = uuid)
+            AND ($replaced[uuid] != NONE OR metadata.{TEXT_REPLACED_BY} != NONE)
             RETURN uuid;
             """,
             organization_id=organization_id,

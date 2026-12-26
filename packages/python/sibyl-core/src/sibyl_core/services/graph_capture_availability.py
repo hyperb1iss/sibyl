@@ -27,6 +27,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
 from sibyl_core.models.entities import Entity
 from sibyl_core.models.reflection import MemoryLifecycleState
 from sibyl_core.services import content_client, content_models
+from sibyl_core.services.content_raw_persistence import texts_taken_back
 from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_read_validation import entity_evidence_values
 from sibyl_core.services.graph_visibility import GraphRowReader
@@ -230,6 +231,15 @@ async def available_capture_projection_rows[T](
                             if error is not None:
                                 raise RuntimeError(error)
                             records = content_client.normalize_records(result)
+                        gone = await texts_taken_back(
+                            organization_id,
+                            {
+                                str(record.get("uuid")): content_models.coerce_dict(
+                                    record.get("metadata")
+                                )
+                                for record in records
+                            },
+                        )
                     except Exception as exc:
                         _lookup_failed(
                             "graph_capture_lifecycle_lookup_failed",
@@ -242,7 +252,7 @@ async def available_capture_projection_rows[T](
                         try:
                             memory = content_models.raw_memory_from_record(record)
                             if (
-                                memory.id not in requested
+                                memory.id not in requested - gone
                                 or memory.organization_id != organization_id
                                 or memory.observed_revision is None
                             ):
