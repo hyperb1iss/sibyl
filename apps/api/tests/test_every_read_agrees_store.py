@@ -117,7 +117,9 @@ ABOUT_KNOWLEDGE = {
 }
 
 
-# Areas whose answers are about something else than entries.
+# Areas whose answers are about something else than entries. What they show of
+# captures and documents is for `test_every_route_keeps_limits_store.py`, which
+# asks every route.
 OTHER_AREAS = {
     "admin",
     "ai-settings",
@@ -131,12 +133,14 @@ OTHER_AREAS = {
     "invitations",
     "jobs",
     "logs",
+    "memory",
     "net",
     "org-invitations",
     "org-members",
     "orgs",
     "project-members",
     "project-settings",
+    "rag",
     "settings",
     "setup",
     "sources",
@@ -153,42 +157,7 @@ NO_ENTRIES = {
         "GET /entities/captures",
         "GET /entities/captures/{capture_id}",
         "PATCH /entities/captures/{capture_id}",
-        "GET /memory/agent-memories",
-        "GET /memory/audit",
-        "GET /memory/source-imports/{import_id}",
-        "GET /memory/spaces",
-        "GET /memory/spaces/{space_id}",
-        "PATCH /memory/spaces/{space_id}",
-        "POST /memory/eval/assignments",
-        "POST /memory/eval/candidates/{candidate_id}/validate",
-        "POST /memory/eval/experiments/{experiment_id}/attempts/{attempt_id}/admit",
-        "POST /memory/eval/experiments/{experiment_id}/consolidate",
-        "POST /memory/experience",
-        "POST /memory/inspect/{source_id}/corrections",
-        "POST /memory/inspect/{source_id}/corrections/preview",
-        "POST /memory/promote",
-        "POST /memory/promote/preview",
-        "POST /memory/raw",
-        "POST /memory/raw/recall",
-        "POST /memory/reflection/promote",
-        "POST /memory/reflection/promote/preview",
-        "POST /memory/reflection/review/auto",
-        "POST /memory/reflection/review/drain",
-        "POST /memory/share",
-        "POST /memory/share/preview",
-        "POST /memory/spaces",
-        "POST /memory/spaces/{space_id}/members",
-        "POST /memory/spaces/{space_id}/members/preview",
         "POST /context/reflect",
-    },
-    "pages of documents": {
-        "GET /rag/pages/by-url",
-        "GET /rag/pages/{document_id}",
-        "GET /rag/sources/{source_id}/pages",
-        "PATCH /rag/pages/{document_id}",
-        "POST /rag/code-examples",
-        "POST /rag/hybrid-search",
-        "POST /rag/search",
     },
     "names and counts of projects": {"GET /metrics/projects-summary"},
     NAMED_OR_WRITTEN: {
@@ -217,11 +186,15 @@ NO_ENTRIES = {
         "POST /tasks/{task_id}/unblock",
     },
 }
-# What answers of the other areas say about an entry: the ID of a team's own, and
-# the word that a message was posted with.
+# What answers of the other areas say about an entry: the ID of a team's own, the
+# word that a message was posted with, and what an experiment or an experience
+# was about.
 ELSEWHERE = {
     "graph_entity_id": "teams",
     "thread": "net",
+    "task_id": "memory",
+    "entity_ids": "memory",
+    "related_source_ids": "memory",
 }
 # Routes that the schema leaves out: its own pages, the server's log, and the
 # live updates, which `test_a_live_update_names_no_entry` is about.
