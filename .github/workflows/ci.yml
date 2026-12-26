@@ -473,10 +473,13 @@ jobs:
           # The shard is an argument, not PYTEST_ADDOPTS, so that moon never
           # takes one shard's cached result for the other's.
           - suite: api
-            shard: 1/2
+            shard: 1/3
             command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
           - suite: api
-            shard: 2/2
+            shard: 2/3
+            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - suite: api
+            shard: 3/3
             command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
           - suite: cli
             command: moon run cli:test-cov
