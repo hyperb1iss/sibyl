@@ -214,7 +214,7 @@ Searches the raw memories in one scope. To search everything you can read, use
 
 A text is left out once its author remembers the same title with another one, and while an entry
 that you can read [supersedes](./mcp-add.md#links) the one made from it. Set `as_of` to get what was
-known at an earlier time, also when it was replaced since.
+known at an earlier time, also when it was replaced since, but not when it was deleted.
 
 ## Compile Context Pack
 
@@ -451,6 +451,9 @@ POST /api/memory/inspect/{source_id}/corrections
 | `restore`        | Brings back a memory that an earlier correction hid. Its text stays as it is                 |
 | `redact`         | Hides the text. The server keeps it, and `restore` brings it back                            |
 | `delete`         | Takes it out of recall and hides the text. The server keeps it, and `restore` brings it back |
+
+`redact` and `delete` also apply to the texts that the memory's entry had before, when its author
+had saved the title several times. `restore` brings those back too.
 
 `reason` can have up to 2,000 characters. `expected_revision` and an `Idempotency-Key` header are
 optional.

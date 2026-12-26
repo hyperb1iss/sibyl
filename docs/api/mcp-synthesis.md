@@ -164,7 +164,7 @@ example of each. The fields that need an explanation:
 | `source_packs[].sources[].id`      | `graph_entity:<id>`, or `raw_capture:<id>` for a raw memory |
 | `source_packs[].hidden_count`      | Left out: hidden, or you may not read them                  |
 | `source_packs[].redaction_count`   | Listed without their text, because it was redacted          |
-| `source_packs[].correction_count`  | Left out: corrected, or replaced by something newer         |
+| `source_packs[].correction_count`  | Left out: found, but marked as corrected                    |
 | `source_packs[].freshness`         | When each source was last current                           |
 | `source_packs[].unresolved_claims` | Statements nobody has confirmed                             |
 | `artifact.markdown`                | The document. From `synthesis_draft` only                   |

@@ -245,7 +245,11 @@ async def test_a_private_memory_is_shared_by_saving_it_again_for_others(
         later = await save("The cake comes at seven.")
         assert (later["memory_scope"], later["left_out"]) == ("project", None)
         await ben.finds(f"Party, {tool}", "The cake comes at seven.")
-        found = await ben.context(f"Party, {tool}") + await ben.search(f"Party, {tool}")
+        found = ""
+        for words in (f"Party, {tool}", "A cake for Ben", "The cake comes at six"):
+            found += await ben.context(words) + await ben.search(words)
+            # Not even for whoever saved both, and found by its own words.
+            found += await ada.context(words) + await ada.search(words)
     assert "A cake for Ben." not in found
     assert "The cake comes at six." not in found
     assert "that this person used before, your text takes the place of theirs." in SKILL
@@ -622,11 +626,11 @@ async def test_a_private_replacement_leaves_a_shared_memory_to_everybody_else(
                 await ada.correct(old, how, **{other[how]: new["raw_memory_id"]})
 
         found = [await ben.search(f"Returns {how}"), await ben.context(f"Returns {how}")]
-        hers = await ada.search(f"Returns {how}")
+        hers = [await ada.search(f"Returns {how}"), await ada.context(f"Fourteen days, {how}")]
 
     assert all(f"Fourteen days, {how}." in text for text in found)
     assert all(f"Thirty days, {how}." not in text for text in found)
-    assert (f"Fourteen days, {how}." in hers) is (how != "related_to")
+    assert {f"Fourteen days, {how}." in text for text in hers} == {how != "related_to"}
     assert "are refused if the other memory has fewer readers" in SKILL
     assert "hides the old one only from readers of the new one" in SKILL
 
