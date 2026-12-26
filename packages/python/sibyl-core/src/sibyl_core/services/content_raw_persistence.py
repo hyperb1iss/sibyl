@@ -6,7 +6,7 @@ import asyncio
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
@@ -49,11 +49,13 @@ from sibyl_core.services import content_models as models
 from sibyl_core.services.bookkeeping import (
     CAPTURE_BOOKKEEPING,
     EDITED_CAPTURE_FIELDS,
+    KEPT_CAPTURE_FIELDS,
+    TEXT_REPLACED_AT,
+    TEXT_REPLACED_BY,
     without_bookkeeping,
 )
 from sibyl_core.services.content_models import RawMemory, RawMemoryDigest, RawMemoryWrite
 from sibyl_core.services.eval_publication_guards import PUBLICATION_ADMISSION_GUARD
-from sibyl_core.services.usage import USAGE_STAMP_FIELDS
 
 if TYPE_CHECKING:
     from sibyl_core.memory_pipeline.observations import SourceObservation
@@ -1149,8 +1151,9 @@ def _kept_by_a_save(
 ) -> frozenset[str]:
     """What a save leaves as the row has it, since its own copy may be older.
 
-    Usage alone counts recalls. A vector stays while the text it describes
-    does, which only a save that names its revision can know.
+    Usage alone counts recalls, and only the entry's own save says that it has
+    another text. A vector stays while the text it describes does, which only
+    a save that names its revision can know.
     """
     if (
         fenced
@@ -1160,7 +1163,40 @@ def _kept_by_a_save(
         and _raw_memory_embedding_surface(memory) == _raw_memory_embedding_surface(existing)
     ):
         return CAPTURE_BOOKKEEPING
-    return USAGE_STAMP_FIELDS
+    return KEPT_CAPTURE_FIELDS
+
+
+async def mark_texts_replaced(organization_id: str, replaced: Mapping[str, str]) -> None:
+    """Note which capture took the place of which in the entry that they were saved for.
+
+    ``replaced`` names the new one by the old one. Recall leaves the old text
+    out from now on, also when the entry is deleted later. It is no correction:
+    the capture keeps its lifecycle, and whatever was made from it stays. A
+    text that gets its entry back is current again.
+    """
+    if not replaced:
+        return
+    captures, ids = clumped(
+        "SELECT VALUE id FROM raw_captures WHERE uuid IN $ids",
+        "ids",
+        [*replaced, *replaced.values()],
+    )
+    async with content_client.surreal_content_client() as client:
+        await content_client.select_many(
+            client,
+            f"""
+            UPDATE {captures}
+            SET metadata.{TEXT_REPLACED_AT} = IF $replaced[uuid] != NONE THEN $now ELSE NONE END,
+                metadata.{TEXT_REPLACED_BY} = $replaced[uuid]
+            WHERE organization_id = $organization_id
+            AND ($replaced[uuid] != NONE OR $replaced[metadata.{TEXT_REPLACED_BY}] = uuid)
+            RETURN uuid;
+            """,
+            organization_id=organization_id,
+            replaced=dict(replaced),
+            now=datetime.now(UTC).isoformat(),
+            **ids,
+        )
 
 
 async def save_raw_memory(

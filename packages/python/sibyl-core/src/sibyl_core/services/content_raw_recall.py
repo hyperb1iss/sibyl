@@ -35,6 +35,7 @@ from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.services import content_client
 from sibyl_core.services import content_documents as documents
 from sibyl_core.services import content_models as models
+from sibyl_core.services.bookkeeping import TEXT_REPLACED_AT
 from sibyl_core.services.content_models import RawMemory, RawMemoryRecallResult
 from sibyl_core.services.eval_publication_guards import unavailable_publication_ids
 from sibyl_core.utils.resilience import with_timeout
@@ -399,6 +400,7 @@ def _raw_memory_recall_where(
             ("metadata.valid_from", "<="),
             ("metadata.invalid_at", ">"),
             ("metadata.valid_to", ">"),
+            (f"metadata.{TEXT_REPLACED_AT}", ">"),
         ):
             clauses.append(
                 _raw_memory_disjunction(

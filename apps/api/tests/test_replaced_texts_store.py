@@ -1,0 +1,265 @@
+"""A text that an entry no longer has is not recalled beside the entry.
+
+A saved memory is stored twice, as its text and as the entry made from it.
+Whoever has the newer entry gets no old text in its place, whether the newer one
+replaced the old entry or was saved under the same title. Runs on the embedded
+engine and, with SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from sibyl_core.models.entities import EntityType
+from sibyl_core.services import content_raw_persistence
+from sibyl_core.services.surreal_content import get_raw_memory
+from tests.test_cli_remember_store import sibyl
+from tests.test_every_read_agrees_store import add, read as read  # noqa: PLC0414
+from tests.test_routes_net import (
+    live_namespace as live_namespace,  # noqa: PLC0414
+    org as org,  # noqa: PLC0414
+)
+from tests.test_routes_stored_values import app as app  # noqa: PLC0414
+from tests.test_routes_task_notes_store import world as world  # noqa: PLC0414
+from tests.test_who_may_replace_store import ways as ways  # noqa: PLC0414
+
+OLD, NEW = "heliotrope", "vermilion"
+OLD_TEXT = f"After the storm drill the gate opens with {OLD}."
+NEW_TEXT = f"The gate opens with {NEW}."
+# Only the old text has these words, so an answer finds it by itself.
+ASKED_FOR_THE_OLD = "storm drill"
+
+type Save = Callable[..., Awaitable[str]]
+
+
+@pytest.fixture(params=["mcp", "cli"])
+def save(
+    request: pytest.FixtureRequest,
+    ways: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> Save:
+    """Save a decision as somebody, and get the ID of its entry."""
+    for variable in ("SIBYL_API_URL", "SIBYL_AUTH_TOKEN", "SIBYL_CONTEXT"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    ways.between_the_requests = AsyncMock()
+
+    async def over_mcp(name: str, title: str, text: str, project: str, replaces: str) -> None:
+        related = {"related_to": [f"supersedes:{replaces}"]} if replaces else {}
+        said = {"title": title, "content": text, "kind": "decision", "project": project}
+        status, answer = await ways.member(name).use("remember", {**said, **related})
+        assert status == 200, answer
+
+    async def with_the_cli(name: str, title: str, text: str, project: str, replaces: str) -> None:
+        place = ("--project", project, "--scope", "project", "--scope-key", project)
+        related = ("--related-to", f"supersedes:{replaces}") if replaces else ()
+        said = ("remember", title, text, "--kind", "decision", "--wait-searchable")
+        done = await sibyl(ways, monkeypatch, getattr(ways, name), *said, *place, *related)
+        assert done.exit_code == 0, (done.output, done.exception)
+
+    async def saved(
+        name: str, title: str, text: str, *, project: str | None = None, replaces: str = ""
+    ) -> str:
+        way = over_mcp if request.param == "mcp" else with_the_cli
+        await way(name, title, text, project or ways.shared, replaces)
+        [entry] = await named(ways, title, getattr(ways, name))
+        return entry
+
+    return saved
+
+
+async def named(ways: SimpleNamespace, title: str, author: str) -> list[str]:
+    rows = await ways.graph.client.execute_query(
+        "SELECT uuid FROM entity WHERE name = $title AND attributes.principal_id = $author;",
+        title=title,
+        author=author,
+    )
+    return [str(row["uuid"]) for row in rows]
+
+
+async def said(ways: SimpleNamespace, name: str, question: str) -> dict[str, set[str]]:
+    """Which of the two texts each answer to a question has, anywhere in it."""
+    goal = {"goal": question, "limit": 50, "include_related": False}
+    words = {"query": question, "limit": 50}
+    place = {"memory_scope": "project", "scope_key": ways.shared}
+    texts = {"types": ["raw_memory"], **place}
+    caller = ways.member(name)
+    asked = [
+        ("pack", "/context/pack", goal),
+        ("naive pack", "/context/pack", {**goal, "evidence": {"retrieval_mode": "naive"}}),
+        ("search", "/search", words),
+    ]
+    if name != "vic":
+        asked += [
+            ("pack of the project", "/context/pack", {**goal, "project": ways.shared}),
+            ("search for texts", "/search", {**words, **texts}),
+        ]
+    answers = {}
+    for way, path, body in asked:
+        answer = await caller.ask("POST", path, json=body)
+        assert answer.status_code == 200, (way, answer.text)
+        answers[way] = answer.text
+    for tool, body in (("context", goal), ("search", words)):
+        way = f"mcp {tool}"
+        status, answers[way] = await caller.use(tool, {**body, "all_projects": True})
+        assert status == 200, answers[way]
+    return {way: {word for word in (OLD, NEW) if word in text} for way, text in answers.items()}
+
+
+async def ways_to_find(ways: SimpleNamespace, name: str, question: str, word: str) -> set[str]:
+    return {way for way, found in (await said(ways, name, question)).items() if word in found}
+
+
+async def text_of(ways: SimpleNamespace, entry: str) -> str:
+    return (await ways.graph.entity_manager.get(entry)).metadata["raw_memory_id"]
+
+
+async def test_the_first_text_of_a_title_does_not_come_back(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    """Neither while the entry has another text, nor after it was deleted."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    first = await text_of(ways, entry)
+    assert await save("ada", title, NEW_TEXT) == entry
+    assert await text_of(ways, entry) != first
+
+    for name in ("ada", "grace"):
+        for question in (ASKED_FOR_THE_OLD, title):
+            assert await ways_to_find(ways, name, question, OLD) == set()
+        assert {"pack", "mcp context"} <= await ways_to_find(ways, name, title, NEW)
+    # Nobody outside the project gets either.
+    assert set().union(*(await said(ways, "vic", title)).values()) == set()
+
+    gone = await ways.member("grace").ask("DELETE", f"/entities/{entry}")
+    assert gone.status_code == 204, gone.text
+    for name in ("ada", "grace"):
+        for question in (ASKED_FOR_THE_OLD, title):
+            assert await ways_to_find(ways, name, question, OLD) == set()
+
+    # The text is still stored as it was, for the history of the memory.
+    kept = await get_raw_memory(organization_id=ways.id, memory_id=first)
+    assert kept.raw_content == OLD_TEXT
+
+
+async def test_a_title_that_somebody_else_saves_leaves_both_texts(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    """Theirs is an entry of its own, and the first one says what it said."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    before = await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD)
+    assert "search for texts" in before
+    assert await save("grace", title, NEW_TEXT) != entry
+    assert await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD) == before
+
+
+async def test_taking_back_the_new_text_or_its_deletion_leaves_the_first_one_out(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    first = await text_of(ways, entry)
+    await save("ada", title, NEW_TEXT)
+    second = await text_of(ways, entry)
+    ada = ways.member("ada")
+
+    async def correct(memory: str, action: str, **more: Any) -> None:
+        body = {"action": action, "reason": "A drill.", **more}
+        answer = await ada.ask("POST", f"/memory/inspect/{memory}/corrections", json=body)
+        assert answer.status_code == 200, answer.text
+
+    await correct(second, "delete")
+    assert set().union(*(await said(ways, "ada", title)).values()) == set()
+    assert await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD) == set()
+    await correct(second, "restore")
+    assert {"pack", "mcp context"} <= await ways_to_find(ways, "ada", title, NEW)
+    # The first text can still be corrected, which doesn't make it the entry's again.
+    await correct(first, "revise", revised_content=f"{OLD_TEXT} So it was.")
+    for question in (ASKED_FOR_THE_OLD, title):
+        assert await ways_to_find(ways, "ada", question, OLD) == set()
+
+
+async def test_what_was_made_from_a_text_stays_without_it(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    """A second save corrects nothing, so nobody loses a summary or a copy of the first."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    first = await text_of(ways, entry)
+    revision = (await get_raw_memory(organization_id=ways.id, memory_id=first)).revision
+    made = {"project_id": ways.shared, "raw_source_ids": [first], "source_bindings": {first: 1}}
+    summary = await add(ways, EntityType.EPISODE, "What the storm drill showed", metadata=made)
+
+    await save("ada", title, NEW_TEXT)
+
+    pack = await ways.member("ada").ask(
+        "POST", "/context/pack", json={"goal": "What the storm drill showed", "limit": 50}
+    )
+    assert summary in json.dumps(pack.json()["sections"])
+    kept = await get_raw_memory(organization_id=ways.id, memory_id=first)
+    assert (kept.revision, kept.metadata.get("lifecycle_state")) == (revision, None)
+
+
+async def test_recall_of_an_earlier_time_has_the_text_of_that_time(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    first = await text_of(ways, entry)
+    then = datetime.now(UTC)
+    await save("ada", title, NEW_TEXT)
+
+    async def recalled(**when: Any) -> str:
+        place = {"memory_scope": "project", "scope_key": ways.shared}
+        body = {"query": ASKED_FOR_THE_OLD, **place, **when}
+        found = await ways.member("ada").ask("POST", "/memory/raw/recall", json=body)
+        assert found.status_code == 200, found.text
+        return found.text
+
+    assert OLD in await recalled(as_of=then.isoformat())
+    assert OLD not in await recalled()
+    # A text that its entry gets back is current again, and the other isn't.
+    second = await text_of(ways, entry)
+    await content_raw_persistence.mark_texts_replaced(ways.id, {second: first})
+    assert OLD in await recalled()
+    kept = await get_raw_memory(organization_id=ways.id, memory_id=second)
+    assert kept.metadata["text_replaced_by"] == first
+
+
+async def test_a_save_stands_when_the_old_text_cannot_be_marked(
+    ways: SimpleNamespace, save: Save, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    away = AsyncMock(side_effect=RuntimeError("the store is away"))
+    monkeypatch.setattr(content_raw_persistence, "mark_texts_replaced", away)
+    assert await save("ada", title, NEW_TEXT) == entry
+    away.assert_awaited_once()
+    assert (await ways.graph.entity_manager.get(entry)).content == NEW_TEXT
+
+
+async def test_no_client_says_that_a_text_was_replaced(ways: SimpleNamespace) -> None:
+    answer = await ways.member("ada").ask(
+        "POST",
+        "/memory/raw",
+        json={
+            "title": "Gate",
+            "raw_content": OLD_TEXT,
+            "memory_scope": "project",
+            "scope_key": ways.shared,
+            "metadata": {"text_replaced_at": "2020-01-01T00:00:00+00:00", "text_replaced_by": "x"},
+        },
+    )
+    assert answer.status_code in {200, 201}, answer.text
+    assert "search for texts" in await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD)
