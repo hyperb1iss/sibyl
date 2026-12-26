@@ -127,7 +127,7 @@ async def _append_raw_memories(
                     scope_key=scope_key,
                     limit=remaining,
                 )
-                raw_memories = await without_replaced_texts(
+                raw_memories, _failure = await without_replaced_texts(
                     raw_memories, organization_id=organization_id, reader=reader
                 )
             except Exception as exc:

@@ -21,6 +21,7 @@ import pytest
 from sibyl.api.routes import session as session_routes
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import EntityType, RelationshipType
+from sibyl_core.retrieval import _search_lifecycle
 from sibyl_core.services import (
     content_client,
     content_raw_persistence,
@@ -747,6 +748,24 @@ async def test_no_client_says_that_a_text_was_replaced(ways: SimpleNamespace) ->
     )
     assert answer.status_code in {200, 201}, answer.text
     assert "search for texts" in await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD)
+
+
+async def test_recall_answers_while_the_graph_cannot_say_what_was_replaced(
+    ways: SimpleNamespace, save: Save, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await save("ada", f"Gate {uuid4().hex}", OLD_TEXT)
+    away = AsyncMock(side_effect=ConnectionError("the graph is away"))
+    monkeypatch.setattr(_search_lifecycle, "get_surreal_graph_runtime", away)
+
+    found = json.loads(await recalled(ways, "ada"))
+
+    assert OLD in str(found["memories"])
+    assert found["source_degraded"] is True
+    assert found["source_failures"] == [
+        {"source": "replaced_texts", "error_type": "ConnectionError"}
+    ]
+    bundle = f"/session/bundle?query={ASKED_FOR_THE_OLD}&project_ids={ways.shared}&memory_limit=20"
+    assert OLD in (await ways.member("ada").ask("GET", bundle)).text
 
 
 async def test_a_pack_asks_once_for_the_entries_of_all_its_texts(

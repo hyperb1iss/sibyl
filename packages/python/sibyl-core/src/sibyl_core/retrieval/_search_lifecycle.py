@@ -13,6 +13,7 @@ import structlog
 
 from sibyl_core.backends.surreal.in_clumps import IN_CLUMP, clumped
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
+from sibyl_core.memory_pipeline.retrieval import CandidateSourceFailure
 from sibyl_core.retrieval._search_candidates import (
     _candidate_allowed,
     _candidate_from_edge_record,
@@ -183,18 +184,27 @@ async def replaced_texts(
 
 async def without_replaced_texts(
     memories: Sequence[RawMemory], *, organization_id: str, reader: GraphRowReader
-) -> list[RawMemory]:
-    """What raw recall found, without the texts that this reader has a newer entry for."""
+) -> tuple[list[RawMemory], CandidateSourceFailure | None]:
+    """What raw recall found, without the texts that this reader has a newer entry for.
+
+    Recall doesn't need the graph. While that can't be read, the memories come
+    back as they are, with what failed.
+    """
     if not memories:
-        return []
-    replaced = await replaced_texts(
-        (await get_surreal_graph_runtime(organization_id)).client,
-        group_id=organization_id,
-        text_ids=[memory.id for memory in memories],
-        memo=GraphReadMemo(organization_id),
-        reader=reader,
-    )
-    return [memory for memory in memories if memory.id not in replaced]
+        return [], None
+    try:
+        replaced = await replaced_texts(
+            (await get_surreal_graph_runtime(organization_id)).client,
+            group_id=organization_id,
+            text_ids=[memory.id for memory in memories],
+            memo=GraphReadMemo(organization_id),
+            reader=reader,
+        )
+    except Exception as exc:
+        failure = CandidateSourceFailure("replaced_texts", type(exc).__name__)
+        log.warning("replaced_texts_lookup_failed", error_type=failure.error_type)
+        return list(memories), failure
+    return [memory for memory in memories if memory.id not in replaced], None
 
 
 def _edge_source(row: Mapping[str, object]) -> str:

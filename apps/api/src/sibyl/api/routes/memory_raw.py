@@ -514,11 +514,13 @@ async def recall_raw(
                 source_failures = []
             # What was known at an earlier time had not been replaced by then.
             if request.as_of is None:
-                memories = await without_replaced_texts(
+                memories, failure = await without_replaced_texts(
                     memories,
                     organization_id=str(org.id),
                     reader=entity_policy.reader_of(ctx, set(source_projects or ())),
                 )
+                if failure:
+                    source_failures.append(failure.as_metadata())
         await memory_auth.log_memory_audit(
             action="memory.recall",
             ctx=ctx,

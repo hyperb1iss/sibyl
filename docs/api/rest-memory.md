@@ -214,8 +214,9 @@ Searches the raw memories in one scope. To search everything you can read, use
 
 A text is left out once its author remembers the same title with another one that all of its readers
 can read, and while an entry that you can read [supersedes](./mcp-add.md#links) the one made from
-it. Set `as_of` to get what was known at an earlier time, also when it was replaced since, but not
-when it was deleted.
+it. When the server can't look that up, you get such texts too, and `source_failures` names
+`replaced_texts`. Set `as_of` to get what was known at an earlier time, also when it was replaced
+since, but not when it was deleted.
 
 ## Compile Context Pack
 
