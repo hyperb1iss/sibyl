@@ -370,6 +370,7 @@ async def _apply_current_entity_gate(
                 client,
                 group_id=group_id,
                 uuids=entity_ids,
+                metadata={_entity_id(entity): entity.metadata for entity, _ in metadata_filtered},
                 memo=read_memo,
                 reader=reader,
             )

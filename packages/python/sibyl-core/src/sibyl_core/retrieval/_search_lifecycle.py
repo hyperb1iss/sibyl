@@ -49,10 +49,14 @@ async def _superseded_candidate_uuids(
     *,
     group_id: str,
     uuids: Sequence[str],
+    metadata: Mapping[str, Mapping[str, Any]] | None = None,
     memo: GraphReadMemo | None = None,
     reader: GraphRowReader | None = None,
 ) -> tuple[set[str], int]:
     """Resolve every inbound supersession edge for the candidate set.
+
+    With the candidates' ``metadata`` an entry takes along what was drawn from
+    it: its passages, facts and names. All of them quote it.
 
     With a ``reader`` an edge counts only while its source stands in for the
     candidate for them, as `standing_replacements` says. A source that ran out
@@ -76,6 +80,14 @@ async def _superseded_candidate_uuids(
         return set(), 0
     memo = memo or GraphReadMemo(group_id)
     memo._check_org(group_id)
+    drawn_from = {
+        piece: str(of.get("source_entity_id") or of.get("parent_entity_id") or piece)
+        for piece, of in (metadata or {}).items()
+        if of.get("projection_kind")
+    }
+
+    def with_what_quotes_them(superseded: set[str]) -> set[str]:
+        return superseded | {piece for piece, entry in drawn_from.items() if entry in superseded}
 
     async def load(missing: list[str]) -> dict[str, tuple[dict[str, object], ...]]:
         by_target: dict[str, list[dict[str, object]]] = {}
@@ -85,10 +97,11 @@ async def _superseded_candidate_uuids(
                 by_target.setdefault(target, []).append(row)
         return {target: tuple(rows) for target, rows in by_target.items()}
 
-    edges_by_target = await memo.once("supersession_edges", list(uuids), load, missing=())
+    targets = list(dict.fromkeys([*uuids, *drawn_from.values()]))
+    edges_by_target = await memo.once("supersession_edges", targets, load, missing=())
     rows = [row for edges in edges_by_target.values() for row in edges]
     if reader is None:
-        return _resolve_superseded(rows), len(rows)
+        return with_what_quotes_them(_resolve_superseded(rows)), len(rows)
 
     async def judge(missing: list[str]) -> dict[str, str]:
         manager = EntityManager(client, group_id=group_id)
@@ -119,7 +132,7 @@ async def _superseded_candidate_uuids(
             if (_edge_source(edge), target) not in seen
         ]
     # The count reaches the reader, so it is of the edges that counted for them.
-    return _resolve_superseded(counted), len(counted)
+    return with_what_quotes_them(_resolve_superseded(counted)), len(counted)
 
 
 async def _entries_behind(
@@ -600,6 +613,11 @@ async def _apply_supersession_gate(
                 client,
                 group_id=group_id,
                 uuids=node_uuids,
+                metadata={
+                    candidate.id: candidate.metadata
+                    for _signal, candidates in surviving
+                    for candidate in candidates
+                },
                 memo=memo,
                 reader=_plan_reader(plan, anywhere=True),
             )

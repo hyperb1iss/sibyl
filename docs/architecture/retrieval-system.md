@@ -118,9 +118,11 @@ or hidden memory would let it steer the answer through its neighbors.
 
 Raw memories do not start an expansion, because relationships belong to entities. For the same
 reason nothing supersedes a raw memory itself: it is dropped when every entry made from it has been
-superseded for the reader. Saving a title again also marks the text that the entry had before, and
-recall leaves marked texts out before any limit applies. Facts and passages name the raw memory they
-were taken from, so they leave with it, and a fact that the new text states too is stored again.
+superseded for the reader. The facts, passages and names taken from a superseded entry are dropped
+with it. Saving a title again also marks the text that the entry had before, if all of its readers
+can read the new one, and recall leaves marked texts out before any limit applies. Facts and
+passages name the raw memory they were taken from, so they leave with it, and a fact that the new
+text states too is stored again.
 
 Vector search uses an HNSW index, an approximate nearest-neighbor index, built with `efc=150` and
 `m=12`. The query-time `ef` is at least 40 and rises with the number of candidates requested.

@@ -201,6 +201,61 @@ async def test_a_text_leaves_with_the_entry_that_was_replaced(
         assert {"pack", "mcp context"} <= await ways_to_find(ways, name, title, NEW)
 
 
+@pytest.mark.parametrize("cut", ["event", "passage"])
+async def test_what_was_drawn_from_an_entry_leaves_with_it(
+    ways: SimpleNamespace, save: Save, cut: str
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    lamp = "lamp from Zephyr Hardware"
+    aside = "\n\n".join(f"Paragraph {n}. " + "We deploy on Fridays. " * 40 for n in range(12))
+    text = BOUGHT.format(OLD) if cut == "event" else f"{aside}\n\n{BOUGHT.format(OLD)}"
+    kind = "episode" if cut == "event" else "decision"
+    old = await save("ada", title, text, kind=kind)
+    pieces = await ways.graph.client.execute_query(
+        "SELECT VALUE uuid FROM entity WHERE entity_type = $cut AND content CONTAINS $word;",
+        cut=cut,
+        word=OLD,
+    )
+    assert pieces
+    # A name says what the entry said that mentioned it first.
+    pieces += [each for each, fact in (await drawn_from(ways, old)).items() if "mentions Z" in fact]
+    assert len(pieces) > (cut == "event")
+
+    async def shown(name: str) -> set[str]:
+        found = await ways.member(name).ask("POST", "/search", json={"query": lamp, "limit": 50})
+        assert found.status_code == 200, found.text
+        return {result["id"] for result in found.json()["results"]}
+
+    # A pack shows what is linked to an entry beside it.
+    visit = await add(ways, EntityType.EPISODE, "Yearly inventory", metadata=ways.in_project)
+    for piece in pieces:
+        await link(ways, visit, piece, RelationshipType.RELATED_TO)
+
+    async def beside_the_visit(name: str) -> set[str]:
+        goal = {"goal": "Yearly inventory", "limit": 50, "related_limit": 5}
+        pack = await ways.member(name).ask("POST", "/context/pack", json=goal)
+        assert pack.status_code == 200, pack.text
+        items = [item for section in pack.json()["sections"] for item in section["items"]]
+        [found] = [item for item in items if item["id"] == visit]
+        return {related["id"] for related in found["related"]}
+
+    async def assert_away() -> None:
+        for name in ("ada", "grace"):
+            assert await ways_to_find(ways, name, lamp, OLD) == set()
+            assert not await shown(name) & {old, *pieces}
+            assert not await beside_the_visit(name) & {*pieces}
+
+    assert {*pieces} <= await shown("grace")
+    assert {*pieces} <= await beside_the_visit("grace")
+    newer = await save("ada", f"Newer {title}", "It opens with a key.", replaces=old, kind=kind)
+    await assert_away()
+    # The title is free again. What takes it over keeps the old entry away by itself.
+    assert await save("ada", title, "It opens with a code.", kind=kind) != old
+    await assert_away()
+    await correct(ways, await text_of(ways, newer), "delete")
+    await assert_away()
+
+
 async def test_a_text_stays_with_those_who_cannot_open_what_replaced_its_entry(
     ways: SimpleNamespace, save: Save
 ) -> None:
