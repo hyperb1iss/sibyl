@@ -816,6 +816,10 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
     "services/content_models.py::raw_memory_from_record": "deserializes a raw memory's stored scope",
     "services/content_raw_persistence.py::get_raw_memory_by_dedupe_key": "matches a stored dedupe key",
     "services/content_raw_persistence.py::get_raw_memory_by_source_id": "matches a stored source id",
+    "services/content_raw_persistence.py::replaced_by": (
+        "write stamp: compares the audiences of two texts of one entry, so that the old one "
+        "leaves recall only where the new one is; never opens a row"
+    ),
     "session_bundle.py::summarize_memory": "serializes the scope for display",
     "session_bundle.py::summarize_raw_memory": "serializes the scope for display",
     "services/dream_checkpoints.py::insert_dream_candidate": (

@@ -236,7 +236,11 @@ async def test_the_drain_does_not_archive_a_draft_that_a_person_set_back(
     parent, _, child = corrected_chain
     monkeypatch.setattr(content, "surreal_content_client", content_client.surreal_content_client)
     # The route's answer wants real ids, and the people here are only named.
-    monkeypatch.setattr(content, "_raw_capture_from_record", lambda record: record)
+    monkeypatch.setattr(
+        content,
+        "_raw_captures_from_rows",
+        AsyncMock(side_effect=lambda _organization_id, rows: rows),
+    )
     monkeypatch.setattr(
         "sibyl_core.services.memory_lifecycle.get_surreal_graph_runtime",
         AsyncMock(side_effect=RuntimeError("no graph in this test")),
