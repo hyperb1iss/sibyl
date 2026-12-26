@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from types import MappingProxyType
 from typing import Any, NamedTuple
@@ -176,6 +176,7 @@ async def replace_authorized_entities(
                 if len(placed) > 1:
                     exc.args = (f"entities[{position}]: {exc}",)
                 raise
+        before = datetime.now(UTC)
         stored = await _replace_seen(
             client,
             [edit.record for edit in edits],
@@ -185,7 +186,7 @@ async def replace_authorized_entities(
             continue
         if any(own not in stored or stored[own].observed_revision is None for own in ids):
             raise RuntimeError("Protected entity write returned an invalid transaction receipt")
-        await _retire_replaced_texts(client, group_id, seen, stored)
+        await _retire_replaced_texts(client, group_id, seen, stored, before)
         return [
             stored[own].model_copy(update={"left_out": dict(edit.left_out)})
             for own, edit in zip(ids, edits, strict=True)
@@ -197,6 +198,7 @@ async def _retire_replaced_texts(
     group_id: str,
     seen: Mapping[str, _Seen],
     stored: Mapping[str, Entity],
+    since: datetime,
 ) -> None:
     """Take the texts out of recall that these entries had until this commit.
 
@@ -204,7 +206,8 @@ async def _retire_replaced_texts(
     after the entry has the new one, or is deleted. It stays for those who
     can't read the new one, and when another entry was made from it as well.
     The links that were drawn from the old text go in any case, because they
-    quote it.
+    quote it. ``since`` is a moment before the commit: another save can have
+    replaced this one's text by now, and that mark is a later one.
     """
     replaced = {}
     changed = []
@@ -226,6 +229,7 @@ async def _retire_replaced_texts(
             group_id,
             {old: new for old, new in replaced.items() if old not in in_use},
             current=replaced.values(),
+            before=since,
         )
 
     async def drop_their_links() -> None:

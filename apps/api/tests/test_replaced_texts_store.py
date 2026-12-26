@@ -21,7 +21,11 @@ import pytest
 from sibyl.api.routes import session as session_routes
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import EntityType, RelationshipType
-from sibyl_core.services import content_client, content_raw_persistence
+from sibyl_core.services import (
+    content_client,
+    content_raw_persistence,
+    graph_write_authority,
+)
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.source_observations import (
     SourceUnavailableError,
@@ -624,7 +628,9 @@ async def test_recall_of_an_earlier_time_has_the_text_of_that_time(
     second = await text_of(ways, entry)
     await save("ada", title, f"{NEW_TEXT} Since May.")
     third = await text_of(ways, entry)
-    await content_raw_persistence.mark_texts_replaced(ways.id, {third: first}, current=[first])
+    await content_raw_persistence.mark_texts_replaced(
+        ways.id, {third: first}, current=[first], before=datetime.now(UTC)
+    )
     assert OLD in await recalled(ways, "ada")
     for text, follower in ((second, third), (third, first)):
         kept = await get_raw_memory(organization_id=ways.id, memory_id=text)
@@ -632,6 +638,29 @@ async def test_recall_of_an_earlier_time_has_the_text_of_that_time(
     # Three texts that follow one another in a circle still get an answer.
     await correct(ways, second, "delete")
     assert OLD in await recalled(ways, "ada")
+
+
+async def test_a_text_that_the_next_save_replaced_stays_away_when_its_own_ends_later(
+    ways: SimpleNamespace, save: Save, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, "The gate stays open.")
+    retire = graph_write_authority._retire_replaced_texts
+    waiting = [True]
+
+    async def after_the_next_save(*args: Any) -> None:
+        if waiting:
+            waiting.clear()
+            assert await save("ada", title, NEW_TEXT) == entry
+        await retire(*args)
+
+    monkeypatch.setattr(graph_write_authority, "_retire_replaced_texts", after_the_next_save)
+    assert await save("ada", title, OLD_TEXT) == entry
+
+    assert not waiting
+    assert (await ways.graph.entity_manager.get(entry)).content == NEW_TEXT
+    assert await ways_to_find(ways, "ada", ASKED_FOR_THE_OLD, OLD) == set()
+    assert "raw recall" in await ways_to_find(ways, "ada", title, NEW)
 
 
 async def test_a_save_stands_when_the_old_text_cannot_be_marked(

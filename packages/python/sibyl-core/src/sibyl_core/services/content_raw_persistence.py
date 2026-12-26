@@ -1244,7 +1244,8 @@ async def mark_texts_replaced(
     organization_id: str,
     replaced: Mapping[str, str],
     *,
-    current: Collection[str] = (),
+    current: Collection[str],
+    before: datetime,
 ) -> None:
     """Note which capture took the place of which in the entry that they were saved for.
 
@@ -1252,7 +1253,8 @@ async def mark_texts_replaced(
     out from now on, also when the entry is deleted later. It is no correction:
     the capture keeps its lifecycle, and a summary that was made from it stays.
     The facts of the entry follow its text by themselves (made_from_replaced_text).
-    The texts in ``current`` lose the mark that they had from before.
+    The texts in ``current`` lose a mark from ``before``. A later one is from a
+    save that has replaced them since.
 
     `replaced_by` decides whether there is a mark, and whether it names the
     later text. Whoever deletes a memory takes the earlier texts along that the
@@ -1289,12 +1291,14 @@ async def mark_texts_replaced(
             SET metadata.{TEXT_REPLACED_AT} = $marks[uuid].at,
                 metadata.{TEXT_REPLACED_BY} = $marks[uuid].by ?? NONE
             WHERE organization_id = $organization_id
-            AND ($marks[uuid] != NONE OR (uuid IN $current AND metadata.{TEXT_REPLACED_AT} != NONE))
+            AND ($marks[uuid] != NONE OR (uuid IN $current
+                AND metadata.{TEXT_REPLACED_AT} != NONE AND metadata.{TEXT_REPLACED_AT} < $before))
             RETURN uuid;
             """,
             organization_id=organization_id,
             marks=marks,
             current=list(current),
+            before=before.isoformat(),
             **ids,
         )
 

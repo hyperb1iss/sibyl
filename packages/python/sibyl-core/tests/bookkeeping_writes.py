@@ -103,7 +103,9 @@ async def another_text(_client: Any, organization_id: str, capture_id: str) -> N
 
     The mark names a later text by the same author. The capture itself is one.
     """
-    await mark_texts_replaced(organization_id, {capture_id: capture_id})
+    await mark_texts_replaced(
+        organization_id, {capture_id: capture_id}, current=(), before=datetime.now(UTC)
+    )
 
 
 CAPTURE_BOOKKEEPING_WRITES: list[Callable[[Any, str, str], Awaitable[None]]] = [
