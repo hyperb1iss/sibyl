@@ -116,7 +116,10 @@ The first seven run at the same time. Sibyl then drops what the reader may not s
 superseded or retired, and only then expands the graph. The order matters: starting from a retired
 or hidden memory would let it steer the answer through its neighbors.
 
-Raw memories do not start an expansion, because relationships belong to entities.
+Raw memories do not start an expansion, because relationships belong to entities. For the same
+reason nothing supersedes a raw memory itself: it is dropped when every entry made from it has been
+superseded for the reader. Saving a title again also marks the text that the entry had before, and
+recall leaves marked texts out before any limit applies.
 
 Vector search uses an HNSW index, an approximate nearest-neighbor index, built with `efc=150` and
 `m=12`. The query-time `ef` is at least 40 and rises with the number of candidates requested.
