@@ -21,6 +21,7 @@ from sibyl_core.retrieval._search_candidates import (
 from sibyl_core.retrieval._search_database import _execute_query_records
 from sibyl_core.retrieval._search_plan import RetrievalPlan, RetrievalSignal
 from sibyl_core.retrieval.candidates import CandidateKind, RetrievalCandidate
+from sibyl_core.services.content_models import RawMemory
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_entity_store import entries_of_texts
 from sibyl_core.services.graph_read_availability import (
@@ -30,7 +31,7 @@ from sibyl_core.services.graph_read_availability import (
     standing_replacements,
 )
 from sibyl_core.services.graph_relationships import RelationshipManager
-from sibyl_core.services.graph_runtime import GraphRuntime
+from sibyl_core.services.graph_runtime import GraphRuntime, get_surreal_graph_runtime
 from sibyl_core.services.graph_visibility import GraphRowReader, ReaderByOneRule
 
 _SUPERSEDES_PREDICATE = "SUPERSEDES"
@@ -165,6 +166,22 @@ async def replaced_texts(
         reader=reader,
     )
     return _replaced_with_their_entries(entries, superseded)
+
+
+async def without_replaced_texts(
+    memories: Sequence[RawMemory], *, organization_id: str, reader: GraphRowReader
+) -> list[RawMemory]:
+    """What raw recall found, without the texts that this reader has a newer entry for."""
+    if not memories:
+        return []
+    replaced = await replaced_texts(
+        (await get_surreal_graph_runtime(organization_id)).client,
+        group_id=organization_id,
+        text_ids=[memory.id for memory in memories],
+        memo=GraphReadMemo(organization_id),
+        reader=reader,
+    )
+    return [memory for memory in memories if memory.id not in replaced]
 
 
 def _edge_source(row: Mapping[str, object]) -> str:

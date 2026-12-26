@@ -18,6 +18,7 @@ from uuid import uuid4
 
 import pytest
 
+from sibyl.api.routes import session as session_routes
 from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.services import content_raw_persistence
 from sibyl_core.services.surreal_content import get_raw_memory
@@ -53,6 +54,7 @@ def save(
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     ways.between_the_requests = AsyncMock()
+    ways.app.include_router(session_routes.router, prefix="/api")
 
     async def over_mcp(name: str, title: str, text: str, project: str, replaces: str) -> None:
         related = {"related_to": [f"supersedes:{replaces}"]} if replaces else {}
@@ -103,12 +105,18 @@ async def said(ways: SimpleNamespace, name: str, question: str) -> dict[str, set
         asked += [
             ("pack of the project", "/context/pack", {**goal, "project": ways.shared}),
             ("search for texts", "/search", {**words, **texts}),
+            ("raw recall", "/memory/raw/recall", {**place, **words}),
         ]
     answers = {}
     for way, path, body in asked:
         answer = await caller.ask("POST", path, json=body)
         assert answer.status_code == 200, (way, answer.text)
         answers[way] = answer.text
+    if name != "vic":
+        bundle = f"/session/bundle?query={question}&project_ids={ways.shared}&memory_limit=20"
+        started = await caller.ask("GET", bundle)
+        assert started.status_code == 200, started.text
+        answers["session start"] = started.text
     for tool, body in (("context", goal), ("search", words)):
         way = f"mcp {tool}"
         status, answers[way] = await caller.use(tool, {**body, "all_projects": True})
@@ -146,7 +154,7 @@ async def test_a_text_stays_with_those_who_cannot_open_what_replaced_its_entry(
     title = f"Gate {uuid4().hex}"
     old = await save("ada", title, OLD_TEXT)
     before = await said(ways, "ada", ASKED_FOR_THE_OLD)
-    assert before["search for texts"] == {OLD}
+    assert all(before[way] == {OLD} for way in ("search for texts", "raw recall", "session start"))
 
     # Ada isn't in the project of the entry that replaces hers.
     newer = await save("grace", f"Newer {title}", NEW_TEXT, project=ways.secret)
@@ -162,6 +170,8 @@ async def test_a_text_stays_with_those_who_cannot_open_what_replaced_its_entry(
         "pack",
         "mcp context",
         "search for texts",
+        "raw recall",
+        "session start",
     } <= await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD)
 
 

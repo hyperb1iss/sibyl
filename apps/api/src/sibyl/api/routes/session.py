@@ -9,6 +9,7 @@ from typing import Any
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from sibyl.api.routes.entity_policy import reader_of
 from sibyl.api.schemas import SessionBundleContext, SessionBundleResponse
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -19,6 +20,8 @@ from sibyl.services.recall_limits import (
     recall_concurrency_slot,
 )
 from sibyl_core.auth import AuthOrganization, OrganizationRole
+from sibyl_core.retrieval._search_lifecycle import without_replaced_texts
+from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.surreal_content import recall_raw_memory
 from sibyl_core.session_bundle import (
@@ -92,6 +95,7 @@ async def _append_raw_memories(
     selected_project_ids: list[str],
     accessible_projects: Iterable[str],
     allowed_memory_scope_keys: frozenset[str] | None = None,
+    reader: GraphRowReader,
     limit: int,
 ) -> None:
     if not principal_id or limit <= 0:
@@ -122,6 +126,9 @@ async def _append_raw_memories(
                     memory_scope=memory_scope,
                     scope_key=scope_key,
                     limit=remaining,
+                )
+                raw_memories = await without_replaced_texts(
+                    raw_memories, organization_id=organization_id, reader=reader
                 )
             except Exception as exc:
                 log.warning(
@@ -224,6 +231,7 @@ async def get_session_bundle(
                 allowed_memory_scope_keys=None
                 if api_key_memory_scope_keys is None
                 else frozenset(api_key_memory_scope_keys),
+                reader=reader_of(ctx, set(accessible_projects)),
                 limit=memory_limit,
             )
             single_project_id = selected_project_ids[0] if len(selected_project_ids) == 1 else None
