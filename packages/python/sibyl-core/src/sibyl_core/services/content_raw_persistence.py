@@ -875,19 +875,32 @@ async def texts_taken_back(
                 **ids,
             )
             after |= dict.fromkeys(asked)
-            for memory in map(models.raw_memory_from_record, rows):
-                if memory.deleted_at is None and not lifecycle_withholds_text(memory):
-                    after[memory.id] = str(memory.metadata.get(TEXT_REPLACED_BY) or "")
+            after |= {
+                memory.id: _follower(memory) for memory in map(models.raw_memory_from_record, rows)
+            }
             asked = {text for text in after.values() if text} - after.keys()
+    return {text for text, follower in following.items() if _leads_nowhere(follower, after)}
 
-    def leads_nowhere(text: str | None) -> bool:
-        passed: set[str] = set()
-        while text and text not in passed:
-            passed.add(text)
-            text = after[text]
-        return text is None
 
-    return {text for text, follower in following.items() if leads_nowhere(follower)}
+def taken_back_among(captures: Mapping[str, models.RawMemory]) -> frozenset[str]:
+    """What `texts_taken_back` says, for somebody who holds every capture of the organization."""
+    after = {identifier: _follower(memory) for identifier, memory in captures.items()}
+    return frozenset(text for text, by in after.items() if by and _leads_nowhere(by, after))
+
+
+def _follower(memory: models.RawMemory) -> str | None:
+    """The text after this one, empty for the last one, and None for one that was taken back."""
+    if memory.deleted_at is not None or lifecycle_withholds_text(memory):
+        return None
+    return str(memory.metadata.get(TEXT_REPLACED_BY) or "")
+
+
+def _leads_nowhere(text: str | None, after: Mapping[str, str | None]) -> bool:
+    passed: set[str] = set()
+    while text and text not in passed:
+        passed.add(text)
+        text = after.get(text)
+    return text is None
 
 
 async def raw_memories_from_rows(

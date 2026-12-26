@@ -340,6 +340,34 @@ async def test_refresh_shows_a_row_again_once_it_is_restored(runtime, content_st
     assert drawn(view(held)) == whole
 
 
+async def test_refresh_drops_what_an_earlier_text_led_to_when_the_later_one_is_deleted(
+    runtime, content_store
+) -> None:
+    graph = await store_graph(runtime)
+    held = await refresh_proven_graph(graph.client, ProvenGraph(graph.organization_id))
+    nodes, edges = whole = drawn(view(held))
+    await graph.content_write(
+        "UPDATE raw_captures SET metadata.text_replaced_by = $later WHERE uuid = $id;",
+        later=graph.rewrite.id,
+        id=graph.capture.id,
+    )
+    held = await refresh_proven_graph(graph.client, held)
+    assert drawn(view(held)) == whole
+    delete = "UPDATE raw_captures SET deleted_at = $at WHERE uuid = $id;"
+
+    await graph.content_write(delete, at=datetime.now(UTC), id=graph.rewrite.id)
+    held = await refresh_proven_graph(graph.client, held)
+
+    assert drawn(view(held)) == (
+        nodes - {"note", "passage"},
+        edges - {"note-to-topic", "passage-to-note"},
+    )
+    rebuilt = await refresh_proven_graph(graph.client, ProvenGraph(graph.organization_id))
+    assert drawn(view(held)) == drawn(view(rebuilt))
+    await graph.content_write(delete, at=None, id=graph.rewrite.id)
+    assert drawn(view(await refresh_proven_graph(graph.client, held))) == whole
+
+
 async def test_refresh_reads_only_the_rows_that_moved(
     runtime, content_store, monkeypatch: pytest.MonkeyPatch
 ) -> None:

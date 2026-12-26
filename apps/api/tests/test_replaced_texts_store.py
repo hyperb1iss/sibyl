@@ -413,7 +413,10 @@ async def test_deleting_a_memory_takes_its_earlier_texts_along(
         place = {"memory_scope": "project", "scope_key": ways.shared}
         found = await caller.ask("POST", "/search", json={**search, **place})
         about = await caller.ask("POST", "/search", json={"query": "What the drill showed"})
+        drawn = await caller.ask("GET", "/graph/map")
+        assert drawn.status_code == 200, drawn.text
         return {
+            "map": summary in drawn.text,
             "summary": summary in about.text,
             "recall": OLD in await recalled(ways, name, as_of=then),
             "search": OLD in found.text,
@@ -421,7 +424,7 @@ async def test_deleting_a_memory_takes_its_earlier_texts_along(
             "capture": OLD in capture.text,
         }
 
-    everywhere = dict.fromkeys(("recall", "search", "inspect", "capture", "summary"), True)
+    everywhere = dict.fromkeys(("map", "recall", "search", "inspect", "capture", "summary"), True)
     for name in ("ada", "grace"):
         assert await shown(name) == everywhere
     await correct(ways, last, action)
