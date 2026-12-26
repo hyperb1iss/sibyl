@@ -51,6 +51,7 @@ from sibyl_core.auth.memory_policy import (
 from sibyl_core.memory_pipeline.capture import MemoryCaptureRequest, MemoryCaptureService
 from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
+    UNKNOWN_SOURCE_REVISION,
     source_revision_bindings,
 )
 from sibyl_core.services.memory_expiry import capture_expiry_metadata, resolve_capture_expiry
@@ -104,6 +105,19 @@ async def _raw_memory_of_unfinished_run(claim: ApiIdempotencyRecord | None) -> R
     return await get_raw_memory(
         organization_id=str(claim.organization_id), memory_id=str(raw_memory_id)
     )
+
+
+def _bindings_to(raw_memory: RawMemory, text: str) -> dict[str, int]:
+    """The versions of the memory that an entry with this text may claim to have read.
+
+    A run that broke off is finished with the text of its call. If the memory
+    was revised in between, that text is none of its present ones, and the
+    entry waits for the new text, as in ``_claimed_capture_provenance``.
+    """
+    bindings = source_revision_bindings([raw_memory])
+    if raw_memory.raw_content.strip() == text:
+        return bindings
+    return dict.fromkeys(bindings, UNKNOWN_SOURCE_REVISION)
 
 
 async def _settle_remember_claim(claim: ApiIdempotencyRecord, payload: dict[str, Any]) -> None:
@@ -320,7 +334,7 @@ async def _remember_mcp_memory(
         return {
             "id": raw_memory.id,
             "source_id": raw_memory.source_id,
-            SOURCE_BINDINGS_KEY: source_revision_bindings([raw_memory]),
+            SOURCE_BINDINGS_KEY: _bindings_to(raw_memory, request.stored_content),
         }
 
     async def create_graph_entity(

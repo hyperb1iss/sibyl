@@ -654,6 +654,40 @@ async def test_a_save_that_waited_gets_the_text_it_was_revised_to(
     await assert_found(ways, entry, new=new, old=old)
 
 
+async def test_a_call_that_is_repeated_does_not_bring_the_old_text_back(
+    ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It broke off before the entry was stored, and the memory has another text since."""
+    ada = ways.member("ada")
+    old = f"heliotrope{uuid4().hex[:8]}"
+    asked = {
+        "title": "Deploy day",
+        "content": f"The code is {old}.",
+        "kind": "decision",
+        "project": ways.shared,
+        "memory_scope": "project",
+        "idempotency_key": "deploy-day",
+    }
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            "sibyl_core.tools.add.get_graph_runtime",
+            AsyncMock(side_effect=ConnectionClosedError(None, None)),
+        )
+        _, answer = await ada.use("remember", asked)
+    capture = re.search(r'"raw_memory_id": ?"([^"]+)"', answer.replace("\\", ""))
+    assert capture is not None, answer
+    assert "unfinished" in answer
+    new = await revised(ada, capture.group(1))
+
+    status, answer = await ada.use("remember", asked)
+
+    assert status == 200, answer
+    entry = re.search(r"decision_\w+", answer)
+    assert entry is not None, answer
+    assert capture.group(1) in answer
+    await assert_found(ways, entry.group(0), new=new, old=old)
+
+
 async def episode(caller: Caller, text: str) -> tuple[Entity, str]:
     """Save something that facts are drawn from, and return the entry as it is stored."""
     asked = {"title": "Trip", "content": text, "kind": "episode", "project": caller.app.shared}

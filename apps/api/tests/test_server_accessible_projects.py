@@ -443,7 +443,11 @@ async def test_remember_mcp_memory_scopes_project_metadata(monkeypatch) -> None:
     add = AsyncMock(return_value={"success": True, "id": "decision_123", "revision": 1})
     remember_raw = AsyncMock(
         return_value=SimpleNamespace(
-            id="raw_123", source_id="mcp:remember:decision", revision=1, metadata={}
+            id="raw_123",
+            source_id="mcp:remember:decision",
+            raw_content="Remember writes should attach to the target project.",
+            revision=1,
+            metadata={},
         )
     )
     link_raw = AsyncMock(return_value=True)
@@ -592,6 +596,7 @@ async def test_remember_mcp_memory_replays_idempotent_receipt(monkeypatch) -> No
         return_value=SimpleNamespace(
             id="raw_123",
             source_id="mcp:remember:decision",
+            raw_content="Agent writes need durable proof.",
             revision=3,
             metadata={},
         )
@@ -1636,7 +1641,11 @@ async def test_remember_mcp_memory_links_single_active_project_task(monkeypatch)
     add = AsyncMock(return_value={"success": True, "id": "decision_123", "revision": 1})
     remember_raw = AsyncMock(
         return_value=SimpleNamespace(
-            id="raw_123", source_id="mcp:remember:decision", revision=1, metadata={}
+            id="raw_123",
+            source_id="mcp:remember:decision",
+            raw_content="Remember writes should attach to the active task.",
+            revision=1,
+            metadata={},
         )
     )
     explore = AsyncMock(return_value=SimpleNamespace(entities=[SimpleNamespace(id="task_active")]))
@@ -2438,6 +2447,7 @@ async def test_remember_mcp_resolves_source_access_beyond_the_target_project(mon
         return_value=SimpleNamespace(
             id="raw_123",
             source_id="mcp:remember:decision",
+            raw_content="A note citing another project.",
             revision=3,
             metadata={
                 "raw_source_ids": ["source-capture"],
