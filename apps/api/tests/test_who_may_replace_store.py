@@ -277,7 +277,7 @@ async def found_by(
         status, told = await caller.use(tool, {**body, **(place or {"all_projects": True})})
         assert status == 200, told
         found = told.split('"diagnostics"')[0].split('"retrieval"')[0]
-        answers.add(tuple(row for row in rows if f'"id": "{row}"' in found))
+        answers.add(tuple(row for row in rows if f'"id":"{row}"' in found.replace(" ", "")))
     return answers
 
 
