@@ -70,14 +70,18 @@ async def test_mcp_baseline_results_preserve_wire_aliases() -> None:
     assert "structured_content" not in actual
 
 
-def test_mcp_corpus_search_explicitly_reads_and_labels_all_projects() -> None:
+def test_mcp_corpus_is_what_a_capture_would_write() -> None:
     manifest = json.loads((REPO_ROOT / "baselines/manifest.json").read_text(encoding="utf-8"))
-    generated_cases = build_mcp_cases(manifest["graph_fixture"])
+
+    assert build_mcp_cases(manifest["graph_fixture"]) == read_jsonl(
+        REPO_ROOT / "baselines/mcp_smoke.jsonl"
+    )
+
+
+def test_mcp_corpus_search_explicitly_reads_and_labels_all_projects() -> None:
     committed_cases = read_jsonl(REPO_ROOT / "baselines/mcp_smoke.jsonl")
-    generated_search = next(case for case in generated_cases if case["id"] == "mcp-search")
     committed_search = next(case for case in committed_cases if case["id"] == "mcp-search")
 
-    assert generated_search == committed_search
     assert committed_search["arguments"]["all_projects"] is True
     assert committed_search["expect"]["equals"]["/isError"] is False
     assert (
