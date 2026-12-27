@@ -34,7 +34,6 @@ from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.reflection import MemoryLifecycleState, memory_lifecycle_from_metadata
 from sibyl_core.services import content_client
 from sibyl_core.services.content_models import RawMemory, raw_memory_from_record
-from sibyl_core.services.memory_source_validation import _stored_source_ids
 
 log = structlog.get_logger()
 
@@ -137,6 +136,10 @@ async def captures_run_out(organization_id: str, capture_ids: Iterable[str]) -> 
     Asked before another memory is marked as replaced by them. The mark is
     written into that memory, so it would outlast what it names.
     """
+    # The CLI reads stamps with this module, and is installed without the
+    # database client that this one needs.
+    from sibyl_core.services.memory_source_validation import _stored_source_ids
+
     seen: set[str] = set()
     frontier = set(capture_ids)
     while frontier:
