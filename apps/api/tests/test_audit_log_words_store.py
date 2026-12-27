@@ -376,9 +376,20 @@ async def test_inspect_and_blame_list_the_events_of_a_search_result(log: SimpleN
     pack = await ask(log, "POST", "/context/pack", {"goal": "queue worker"}, user=log.owen)
     found = f"raw_memory:{note['id']}"
     assert found in [item["id"] for part in pack["sections"] for item in part["items"]]
-    cited = [note["id"], found, f"raw_capture:{note['id']}"]
-    for form in cited:
-        await ask(log, "POST", "/memory/cite", {"cited_ids": [form]}, user=log.owen)
+    other = {"title": "Other", "raw_content": "Another queue worker."}
+    other = await ask(log, "POST", "/memory/raw", other, user=log.owen)
+    for form in (note["id"], found, f"raw_capture:{note['id']}"):
+        cited = [form, other["id"]]
+        await ask(log, "POST", "/memory/cite", {"cited_ids": cited}, user=log.owen)
+    # An older version logged the name that somebody gave to another memory.
+    named_like_it = {
+        "uuid": str(uuid4()),
+        "organization_id": log.id,
+        "action": "memory.remember",
+        "details": {"source_ids": [found], "derived_ids": [other["id"]]},
+        "created_at": datetime.now(UTC),
+    }
+    await log.auth.execute_query("INSERT INTO audit_logs $record;", record=named_like_it)
     # Older than the newest events that the other filters look through.
     for _ in range(100):
         await log_memory_audit_event(
@@ -398,12 +409,15 @@ async def test_inspect_and_blame_list_the_events_of_a_search_result(log: SimpleN
         actions = {event["action"] for event in source["recent_audit_events"]}
         assert {"memory.remember", "memory.context_pack", "memory.cite"} <= actions
         assert "memory.recall" not in actions
+        events_shown = {event["id"] for event in source["recent_audit_events"]}
+        assert named_like_it["uuid"] not in events_shown
         named = [
             event["source_ids"]
             for event in source["recent_audit_events"]
             if event["action"] == "memory.cite"
         ]
-        assert sorted(named) == sorted([form] for form in cited)
+        assert named == [[note["id"]]] * 3
+        assert other["id"] not in str(source["recent_audit_events"])
 
 
 async def test_a_refused_key_is_logged_with_the_reason_it_got(log: SimpleNamespace) -> None:

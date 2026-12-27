@@ -676,27 +676,28 @@ def _derived_records(
     ]
 
 
-def _audit_events_for_visibility(
-    events: list[MemoryAuditEventResponse],
-    *,
-    memory: RawMemory,
-    content_visible: bool,
-    content_redacted: bool,
+def _history_of(
+    memory: RawMemory, events: list[MemoryAuditEventResponse], *, content_visible: bool
 ) -> list[MemoryAuditEventResponse]:
-    if not content_redacted:
-        return events
-    withheld: dict[str, Any] = {} if content_visible else {"details": {}}
-    return [
-        event.model_copy(
-            update={
-                **withheld,
-                "source_ids": [
-                    memory.id for value in event.source_ids if value in _id_forms(memory)
-                ],
-            }
-        )
-        for event in events
-    ]
+    """The memory's events, naming it and what was made or corrected from it.
+
+    An event can name memories that the reader of this one has no access to: a
+    search names everything that it found, and a citation all that was cited.
+    """
+    forms = _id_forms(memory)
+    history = []
+    for event in events:
+        shown: dict[str, Any] = {
+            "source_ids": [memory.id for value in event.source_ids if value in forms],
+            "source_ids_truncated": None,
+        }
+        if event.action not in _MAKING_ACTIONS and not event.action.startswith("memory.correction"):
+            shown["derived_ids"] = [memory.id for value in event.derived_ids if value in forms]
+            shown["derived_ids_truncated"] = None
+        if not content_visible:
+            shown["details"] = {}
+        history.append(event.model_copy(update=shown))
+    return history
 
 
 def metadata_dicts(value: object) -> list[dict[str, Any]]:
@@ -814,11 +815,8 @@ def memory_source_inspect_response(
         if content_redacted
         else public_memory_metadata(memory.metadata)
     )
-    visible_audit_events = _audit_events_for_visibility(
-        audit_events,
-        memory=memory,
-        content_visible=policy_decision.allowed,
-        content_redacted=content_redacted,
+    visible_audit_events = _history_of(
+        memory, audit_events, content_visible=policy_decision.allowed
     )
     derived_records = _derived_records(events=visible_audit_events, memory=memory)
     derived_ids = [record.id for record in derived_records]

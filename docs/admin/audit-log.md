@@ -69,7 +69,9 @@ Set an `end_time` in the past, so that new events do not shift the pages while y
 Memory events name memories by their ID and don't quote them. They say which person and which agent
 asked, but hold no titles, search words, or other text that people or agents wrote. An agent's name
 shows if it is one word. The `metadata` sent with a correction is recorded only for memories that
-belong to a project. See [Inspection and Audit](../api/rest-memory.md#inspection-and-audit).
+belong to a project. The same rule applies when older events are shown. In the database and its
+backups, an event stays as the version that wrote it left it. See
+[Inspection and Audit](../api/rest-memory.md#inspection-and-audit).
 
 These are not recorded:
 

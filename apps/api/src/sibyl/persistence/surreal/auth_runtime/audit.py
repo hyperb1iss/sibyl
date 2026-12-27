@@ -258,6 +258,7 @@ def _memory_audit_row_matches(
     memory_scope: str | None,
     project_id: str | None,
     policy_allowed: bool | None,
+    about: Sequence[str],
 ) -> bool:
     action_value = audit_event_action(row)
     if not action_value.startswith("memory."):
@@ -270,6 +271,13 @@ def _memory_audit_row_matches(
     if project_id and details.get("project_id") != project_id:
         return False
     if policy_allowed is not None and details.get("policy_allowed") != policy_allowed:
+        return False
+    if about and not any(
+        _memory_audit_id_matches(details, field, record_id)
+        for field in ("source_ids", "derived_ids")
+        for record_id in about
+    ):
+        # It was stored as the name of another memory, which the event doesn't show.
         return False
     if not _memory_audit_id_matches(details, "source_ids", source_id):
         return False
@@ -291,8 +299,9 @@ async def list_memory_audit_events(
 ) -> list[SurrealRecord]:
     """The newest memory events that match.
 
-    ``about`` takes the forms of one memory's ID and finds every event that names
-    it, however old. The other filters look through the newest events only.
+    ``about`` takes the forms of one memory's ID, and the newest events that name
+    it are found however old they are. The other filters look only through the
+    newest events of the organization.
     """
     if action and not action.startswith(_MEMORY_AUDIT_ACTION_PREFIX):
         return []
@@ -337,6 +346,7 @@ async def list_memory_audit_events(
             memory_scope=memory_scope,
             project_id=project_id,
             policy_allowed=policy_allowed,
+            about=about,
         ):
             events.append(row)
         if len(events) >= bounded_limit:
