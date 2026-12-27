@@ -169,6 +169,13 @@ def shop(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Shop]:
         yield shop
 
 
+@pytest.fixture(autouse=True)
+def _new_memories_are_private_again(shop: Shop) -> Iterator[None]:
+    """Put back what a test sets, because the tests of this file share one server."""
+    yield
+    shop.new_memories_are("private")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("setting", ["private", "project"])
 @pytest.mark.parametrize("named", ["private", "project", None])
@@ -234,6 +241,7 @@ async def test_a_private_memory_is_shared_by_saving_it_again_for_others(
         assert (shared["id"], shared["memory_scope"]) == (private["id"], "project")
         assert shared["left_out"] == {"tags": ["surprise"]}
 
+        shop.new_memories_are("project")
         later = await save("The cake comes at seven.")
         assert (later["memory_scope"], later["left_out"]) == ("project", None)
         await ben.finds(f"Party, {tool}", "The cake comes at seven.")
