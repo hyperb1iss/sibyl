@@ -27,6 +27,7 @@ PYPROJECTS = (
 #: follows no rule that always holds, so a new dependency is looked up on
 #: archlinux.org and added here.
 ARCH_PACKAGES = {
+    "anyio": "python-anyio",
     "cryptography": "python-cryptography",
     "httpx": "python-httpx",
     "packaging": "python-packaging",

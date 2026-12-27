@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 from uuid import UUID, uuid4
 
+import anyio
 import structlog
 
 from sibyl_core.backends.surreal.connection import (
@@ -46,6 +47,7 @@ from sibyl_core.backends.surreal.url_schemes import (
 )
 
 if TYPE_CHECKING:
+    from surrealdb._surrealdb_ext import AsyncEmbeddedDB
     from surrealdb.connections.async_ws import AsyncWsSurrealConnection
     from surrealdb.request_message.message import RequestMessage
     from surrealdb.types import Value
@@ -65,6 +67,9 @@ _DEFAULT_POOL_SIZE = 4
 # for a keepalive or proxy to have silently closed it is probed first, so the
 # write itself is never the statement that discovers the dead socket.
 _WRITE_PREFLIGHT_IDLE_SECONDS = 5.0
+# How long an embedded query may still run after its caller was cancelled, so
+# that one which never ends can't keep the process from stopping.
+_CANCELLED_QUERY_SECONDS = 60.0
 
 
 def _connect_timeout_seconds(url: str) -> float | None:
@@ -107,6 +112,75 @@ class _ConnectableSurrealClient(SurrealClient, Protocol):
     async def connect(self) -> None: ...
 
 
+class _FinishingEngine:
+    """The SDK's handle on an embedded engine, with queries that run to their end.
+
+    The SDK drops a query with the task that waits for it. A write that is
+    dropped half done leaves the vector index in memory broken, and the engine
+    aborts the process at one of the next writes.
+
+    The wait is here, around the engine's own future, because the end of an
+    event loop cancels every task: one that wrapped the query would go too.
+    """
+
+    def __init__(self, engine: AsyncEmbeddedDB) -> None:
+        self._engine = engine
+        self.connect = engine.connect
+        self.close = engine.close
+
+    async def execute(self, request: bytes) -> bytes:
+        answer = asyncio.ensure_future(self._engine.execute(request))
+        try:
+            await asyncio.wait({answer})
+        except asyncio.CancelledError as exc:
+            cancellation = exc
+        else:
+            return answer.result()
+        limit = asyncio.get_running_loop().call_later(_CANCELLED_QUERY_SECONDS, answer.cancel)
+        # A cancelled anyio scope repeats itself on every turn of the loop. The
+        # shield keeps it out, so a later cancellation comes from somebody else.
+        # That one is raised: a scope would stop its own, and the caller goes on.
+        with anyio.CancelScope(shield=True):
+            while not answer.done():
+                try:
+                    await asyncio.wait({answer})
+                except asyncio.CancelledError as exc:
+                    cancellation = exc
+        limit.cancel()
+        if answer.cancelled():
+            log.warning("surreal_cancelled_query_given_up", after_seconds=_CANCELLED_QUERY_SECONDS)
+        # Nobody reads this answer any more, so an error in it goes along.
+        raise cancellation from _error_in(answer)
+
+
+def _error_in(answer: asyncio.Future[bytes]) -> Exception | None:
+    """The error of a finished query, which the engine reports in its answer."""
+    from surrealdb.data.cbor import decode
+
+    if answer.cancelled():
+        return None
+    try:
+        response = decode(answer.result())
+        # A sign-in or a USE has neither: only a query answers with a list.
+        if response.get("error") or isinstance(response.get("result"), list):
+            _checked_query_result(response)
+    except Exception as error:
+        return error
+    return None
+
+
+def _new_sdk_client(url: str) -> SurrealClient:
+    from surrealdb import AsyncEmbeddedSurrealConnection, AsyncSurreal
+
+    from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
+
+    install_compact_cbor()
+    client = AsyncSurreal(url)
+    if isinstance(client, AsyncEmbeddedSurrealConnection):
+        client._db = cast("AsyncEmbeddedDB", _FinishingEngine(client._db))
+    return cast(SurrealClient, client)
+
+
 class _SharedEmbeddedEngine:
     """The one engine every client on a file-backed embedded URL runs through."""
 
@@ -135,12 +209,7 @@ async def _lease_shared_embedded_engine(
     try:
         async with engine.lock:
             if engine.client is None:
-                from surrealdb import AsyncSurreal
-
-                from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
-
-                install_compact_cbor()
-                client = cast(SurrealClient, AsyncSurreal(url))
+                client = _new_sdk_client(url)
                 try:
                     # Open the store once, here, instead of lazily inside
                     # whichever scoped query happens to run first.
@@ -510,16 +579,11 @@ class _PooledConnection:
             if _shares_embedded_engine(self._url):
                 return await self._connect_shared_embedded()
 
-            from surrealdb import AsyncSurreal
-
-            from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
-
-            install_compact_cbor()
             started_at = query_start()
             budget = _connect_timeout_seconds(self._url)
             connect_failure: SurrealConnectError | None = None
             try:
-                client = cast(SurrealClient, AsyncSurreal(self._url))
+                client = _new_sdk_client(self._url)
             except Exception as exc:
                 connect_failure = self._log_connect_error(exc, attempt, started_at, budget)
             if connect_failure is not None:
@@ -1122,7 +1186,11 @@ class DedicatedSurrealClient:
                         connection_retry_count,
                         _loggable(exc, self._url),
                     )
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
+            # A query that failed after its caller left is the cancellation's cause.
+            error = exc.__cause__ if isinstance(exc, asyncio.CancelledError) else exc
+            if error is None:
+                raise
             log_query(
                 query,
                 client_kind=self._client_kind,
@@ -1134,7 +1202,7 @@ class DedicatedSurrealClient:
                 query_label=query_label,
                 query_origin=query_origin,
                 retry_count=connection_retry_count + transaction_retry_count,
-                error=exc,
+                error=error,
                 pool_wait_ms=pool_wait,
             )
             raise
@@ -1185,11 +1253,14 @@ async def _at_boundary[T](url: str, operation: Awaitable[T]) -> T:
     and message. One that quotes a secret piece of the URL, in any spelling,
     anywhere in its chain, is replaced by detach_url_secrets() and raised
     after the handler exits, with no cause or context. Cancellation passes
-    straight through.
+    through without the error that an embedded query gave it for the log.
     """
     failure: Exception | None = None
     try:
         return await operation
+    except asyncio.CancelledError as cancellation:
+        cancellation.__cause__ = None
+        raise
     except Exception as exc:
         failure = detach_url_secrets(exc, url)
         if failure is None:
