@@ -53,6 +53,7 @@ from sibyl.persistence.content_archive import ContentArchiveCapture, capture_con
 from sibyl.persistence.organization_runtime import list_org_ids_with_active_members
 from sibyl_core.backends.archive_store import (
     ArchiveConflict,
+    ArchiveObject,
     ArchiveStore,
     Reservation,
     archive_name as archive_name_for,
@@ -61,6 +62,8 @@ from sibyl_core.backends.archive_store import (
 from sibyl_core.migrate.archive_lineage import seal_lineage
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from sibyl_core.migrate.archive_stream import GraphArchiveCapture
 
 log = structlog.get_logger()
@@ -711,6 +714,51 @@ async def _expired_org_backups(organization_id: UUID, cutoff: datetime) -> list[
             return expired
 
 
+async def _last_good_backups(
+    organization_ids: Iterable[UUID | str], archives: Iterable[ArchiveObject]
+) -> dict[str, UUID]:
+    """The newest completed backup of each organization that is still backed up.
+
+    A record counts only while its archive is stored. An organization that
+    turned its backups off, or has no active member left, isn't in the answer.
+    """
+    stored = {backup_id_of(archive.name) for archive in archives}
+    newest: dict[str, UUID] = {}
+    page_size = 200
+    for org_settings in await list_scheduled_backup_settings(organization_ids):
+        org_id = org_settings.organization_id
+        offset = 0
+        while True:
+            # Newest first
+            page = await list_backup_records(org_id, limit=page_size, offset=offset)
+            good = next(
+                (
+                    record.backup_id
+                    for record in page.backups
+                    if record.status == BackupStatus.COMPLETED.value and record.backup_id in stored
+                ),
+                None,
+            )
+            if good is not None:
+                newest[good] = org_id
+            offset += page_size
+            if good is not None or len(page.backups) < page_size:
+                break
+    return newest
+
+
+def _keep_last_good_backup(backup_id: str, organization_id: UUID) -> None:
+    log.warning(
+        "last_good_backup_kept",
+        organization_id=str(organization_id),
+        backup_id=backup_id,
+        message=(
+            "This backup is older than the retention period and stays, because no newer "
+            "backup of the organization has succeeded. Check why its backups fail."
+        ),
+    )
+
+
 async def cleanup_old_backups(
     ctx: dict[str, Any],  # noqa: ARG001
     organization_id: str | None = None,
@@ -725,6 +773,9 @@ async def cleanup_old_backups(
     scheduled sweep), every archive in the store older than the operator's
     retention is removed, and the record of each is forgotten so no listing
     offers a download that no longer exists.
+
+    The newest good backup of an organization that is backed up on schedule
+    always stays. It is past the retention only when every later one failed.
 
     Args:
         ctx: arq context
@@ -746,7 +797,16 @@ async def cleanup_old_backups(
 
     if organization_id is not None:
         org_uuid = UUID(organization_id)
-        for record in await _expired_org_backups(org_uuid, cutoff):
+        expired_records = await _expired_org_backups(org_uuid, cutoff)
+        last_good = (
+            await _last_good_backups([org_uuid], await asyncio.to_thread(store.archives))
+            if expired_records
+            else {}
+        )
+        for record in expired_records:
+            if record.backup_id in last_good:
+                _keep_last_good_backup(record.backup_id, org_uuid)
+                continue
             try:
                 await asyncio.to_thread(store.delete, archive_name_for(record.backup_id))
                 await delete_backup_record(org_uuid, record.backup_id)
@@ -757,10 +817,23 @@ async def cleanup_old_backups(
             freed_bytes += record.size_bytes
             log.info("backup_deleted", backup_id=record.backup_id, size_bytes=record.size_bytes)
     else:
-        for archive in await asyncio.to_thread(store.archives):
-            if archive.modified >= cutoff:
-                continue
+        archives = await asyncio.to_thread(store.archives)
+        expired = [archive for archive in archives if archive.modified < cutoff]
+        last_good: dict[str, UUID] = {}
+        if expired:
+            try:
+                last_good = await _last_good_backups(
+                    await list_org_ids_with_active_members(), archives
+                )
+            except Exception as e:
+                # Nobody knows which ones are the last, so all of them wait for the next sweep.
+                log.warning("backup_cleanup_postponed", archives=len(expired), error=str(e))
+                expired = []
+        for archive in expired:
             backup_id = backup_id_of(archive.name)
+            if backup_id in last_good:
+                _keep_last_good_backup(backup_id, last_good[backup_id])
+                continue
             try:
                 await asyncio.to_thread(store.delete, archive.name)
                 await forget_backup_record(backup_id)

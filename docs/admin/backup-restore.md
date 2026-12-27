@@ -310,7 +310,8 @@ removed. Until then every backup still includes them, and a backup is never edit
 
 - **API backups** keep them until the archive expires, after `SIBYL_BACKUP_RETENTION_DAYS`. With the
   default of 30 days, the last archive that holds them goes about 60 days after the account was
-  deleted.
+  deleted. If an organization's backups fail for that long, its
+  [last good archive stays](#schedule-api-backups) until a new one succeeds.
 - **Exports, volume snapshots, and copies you keep elsewhere** hold them for as long as you keep the
   files.
 
@@ -336,6 +337,10 @@ without any setup. Three settings change that for the whole server: `SIBYL_BACKU
 `SIBYL_BACKUP_ENABLED`. An organization's owner or admin can opt out under **Settings**,
 **Backups**, with **back up automatically**. The page shows the server's schedule and retention, and
 only the server's settings change them.
+
+The newest good archive of an organization stays past the retention while its later backups fail,
+and the server logs `last_good_backup_kept` each night. It goes after the next successful backup.
+When an organization opts out, or nobody is left in it, all its archives expire.
 
 The archives go to one place that every API and worker process shares: an S3 prefix or a directory.
 In the Helm chart they share the validation receipts volume until you give them
