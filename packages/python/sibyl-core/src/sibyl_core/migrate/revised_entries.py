@@ -25,7 +25,7 @@ from sibyl_core.services.revised_entries import (
     is_entry_of,
     keeps_old_text,
     lacks_passages,
-    rebuild_revised_entry,
+    rebuild_revised_entry_here,
 )
 
 log = structlog.get_logger()
@@ -40,7 +40,7 @@ class ScopeCounts:
     """What was found, or done, for the revised memories of one scope."""
 
     memories: int = 0
-    # Entries that get the new text, and with it new passages and a new vector.
+    # Entries that get the new text, and with it new passages and facts.
     updated: int = 0
     # Entries that have the new text already, but not all of its passages.
     recut: int = 0
@@ -68,8 +68,9 @@ async def update_revised_entries(
     """Give the entries of one organization's revised memories their new text.
 
     A run that is stopped finishes the memory at hand first. One that was
-    killed leaves at most one entry without its passages, and the next run
-    makes them.
+    killed leaves at most one entry without its facts and passages. The next
+    run makes both if passages are missing. A text too short for passages gets
+    its facts at the next correction of its memory.
     """
     organization_id = runtime.client.group_id
     result = RevisedEntriesResult()
@@ -125,5 +126,5 @@ async def _update_entries_of(
     if dry_run:
         return
     for entity in due:
-        if not await rebuild_revised_entry(runtime, entity):
-            raise _UnfinishedError("not every passage of the new text could be written")
+        if not await rebuild_revised_entry_here(runtime, entity):
+            raise _UnfinishedError("not every fact and passage of the new text could be written")

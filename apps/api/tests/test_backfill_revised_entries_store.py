@@ -19,11 +19,16 @@ from typer.testing import CliRunner
 
 from sibyl import embedded
 from sibyl.cli import db as db_cli, migrate as migrate_cli
+from sibyl.coordination import broker as queue
+from sibyl.core_runtime_ports import ApiQueuePort
 from sibyl_core.migrate import revised_entries as backfill
-from sibyl_core.services import memory_lineage
+from sibyl_core.projection.memory import project_memory_entity
+from sibyl_core.services import memory_lineage, revised_entries
+from sibyl_core.services.graph_embedding_sweep import sweep_graph_embeddings
 from tests.test_corrected_memory_store import (
     assert_found,
     edited,
+    episode,
     private_entry,
     private_text,
     revised,
@@ -31,6 +36,7 @@ from tests.test_corrected_memory_store import (
     saved,
     shared,
 )
+from tests.test_edited_entity_embeddings import offline_provider
 from tests.test_routes_net import (
     live_namespace as live_namespace,  # noqa: PLC0414
     org as org,  # noqa: PLC0414
@@ -163,14 +169,14 @@ async def test_a_run_that_is_stopped_finishes_its_memory_and_leaves_the_rest(
     for _ in range(3):
         entry, capture, old = await saved(earlier, "ada", content=f"{LONG}\n\nIt is tamarind.")
         entries[entry] = (await earlier.revise(capture, f"{LONG}\n\nIt is {{word}} now."), old)
-    rebuild = backfill.rebuild_revised_entry
+    rebuild = backfill.rebuild_revised_entry_here
 
     async def interrupted(*arguments: Any) -> bool:
         signal.raise_signal(signal.SIGINT)
         return await rebuild(*arguments)
 
     with monkeypatch.context() as during:
-        during.setattr(backfill, "rebuild_revised_entry", interrupted)
+        during.setattr(backfill, "rebuild_revised_entry_here", interrupted)
         finished, told = await run(earlier, capsys, dry_run=False)
 
     assert not finished
@@ -196,7 +202,7 @@ async def test_a_run_that_was_killed_is_made_up_for_by_the_next_one(
     entry, capture, _ = await saved(earlier, "ada", content=f"{LONG}\n\nIt is tamarind.")
     new = await earlier.revise(capture, f"{LONG}\n\nIt is {{word}} now.")
     with monkeypatch.context() as during:
-        during.setattr(backfill, "rebuild_revised_entry", AsyncMock(side_effect=SystemExit))
+        during.setattr(backfill, "rebuild_revised_entry_here", AsyncMock(side_effect=SystemExit))
         with pytest.raises(SystemExit):
             await run(earlier, capsys, dry_run=False)
     assert await rows_with(earlier, new) == {"decision"}
@@ -212,6 +218,48 @@ async def test_a_run_that_was_killed_is_made_up_for_by_the_next_one(
     assert "Made missing passages for entries: 1" in told
     assert await rows_with(earlier, new) == {"decision", "passage"}
     await assert_found(earlier, entry, new=new, old="tamarind")
+
+
+async def test_an_entry_gets_the_facts_of_its_new_text_and_later_its_vector(
+    earlier: SimpleNamespace, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without Redis, the command has no queue to give a job to, and does what it can itself."""
+    monkeypatch.setattr("sibyl_core.runtime_ports._queue_port", ApiQueuePort())
+    monkeypatch.setattr(queue, "_broker", None)
+    provider = offline_provider()
+    monkeypatch.setattr(revised_entries, "configured_embedding_provider", lambda: provider)
+    graph = earlier.graph
+    text = "Ada Lovelace moved to Berlin with {word} in March."
+    entry, capture = await episode(earlier.member("ada"), text.format(word="tamarind"))
+    await project_memory_entity(
+        entity_manager=graph.entity_manager,
+        relationship_manager=graph.relationship_manager,
+        source=entry,
+        group_id=earlier.id,
+        generate_embeddings=False,
+    )
+    assert "MENTIONS" in await rows_with(earlier, "tamarind")
+    [vector] = await provider.embed_texts([entry.content])
+    await graph.client.execute_query(
+        "UPDATE entity SET name_embedding = $vector, attributes.embedding_metadata = $stamp "
+        "WHERE uuid = $uuid;",
+        uuid=entry.id,
+        vector=vector,
+        stamp=provider.metadata.to_dict(),
+    )
+    new = await earlier.revise(capture, text)
+
+    finished, told = await run(earlier, capsys, dry_run=False)
+
+    assert finished
+    assert "Updated entries: 1." in told
+    assert "MENTIONS" in await rows_with(earlier, new)
+    assert "MENTIONS" not in await rows_with(earlier, "tamarind")
+    assert not (await graph.entity_manager.get(entry.id)).embedding
+
+    await sweep_graph_embeddings(graph, embedding_provider=provider)
+
+    assert (await graph.entity_manager.get(entry.id)).embedding
 
 
 async def test_one_memory_that_fails_does_not_keep_the_others_back(

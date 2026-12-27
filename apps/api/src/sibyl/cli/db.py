@@ -1865,12 +1865,14 @@ async def _update_revised_entries(org_id: str, *, dry_run: bool) -> bool:
         info("Name the key, because without one the command takes the project of your directory")
     if dry_run:
         info(
-            f"Would update entries: {updated:,}. Each gets the new text, new passages and a new "
-            "vector, and loses the links that were drawn from its old text"
+            f"Would update entries: {updated:,}. Each gets the new text, with new passages and "
+            "links, and loses the links that were drawn from its old text"
         )
         info(f"Would make missing passages for entries: {recut:,}")
     else:
         success(f"Updated entries: {updated:,}. Made missing passages for entries: {recut:,}")
+        if updated:
+            info("A running server adds their vectors within about an hour")
     if failed:
         warn(f"Memories that failed: {failed:,}. The reasons are above")
     if not_reached:
@@ -1897,8 +1899,9 @@ def backfill_revised_entries(
     An entry gets the new text when its memory is revised. An entry whose
     memory was revised on an earlier version still has the text from before,
     and stays hidden until the next correction of that memory. This updates
-    all of them at once, in the same way: the new text, its passages and its
-    vector, while the ID, the title and the readers stay.
+    all of them at once, in the same way: the new text, its passages and the
+    facts drawn from it, while the ID, the title and the readers stay. A
+    running server adds the entry's vector, within about an hour.
 
     Copies that were promoted or shared are only counted, because somebody has
     to decide who can read the new text. So are entries that somebody edited or
