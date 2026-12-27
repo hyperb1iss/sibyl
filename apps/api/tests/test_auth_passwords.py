@@ -7,9 +7,7 @@ from sibyl.config import Settings
 def test_password_hash_roundtrip(monkeypatch) -> None:
     monkeypatch.setenv("SIBYL_PASSWORD_PEPPER", "")
     monkeypatch.setenv("SIBYL_PASSWORD_ITERATIONS", "100000")
-    from sibyl import config as config_module
-
-    config_module.settings = Settings(_env_file=None)  # type: ignore[assignment]
+    monkeypatch.setattr("sibyl.config.settings", Settings(_env_file=None))
 
     pw = hash_password("supersecret")
     assert verify_password(
@@ -22,14 +20,12 @@ def test_password_hash_roundtrip(monkeypatch) -> None:
 
 def test_password_pepper_changes_hash(monkeypatch) -> None:
     monkeypatch.setenv("SIBYL_PASSWORD_ITERATIONS", "100000")
-    from sibyl import config as config_module
-
     monkeypatch.setenv("SIBYL_PASSWORD_PEPPER", "pepper1")
-    config_module.settings = Settings(_env_file=None)  # type: ignore[assignment]
+    monkeypatch.setattr("sibyl.config.settings", Settings(_env_file=None))
     pw1 = hash_password("pw", salt=b"\x00" * 16, iterations=100000)
 
     monkeypatch.setenv("SIBYL_PASSWORD_PEPPER", "pepper2")
-    config_module.settings = Settings(_env_file=None)  # type: ignore[assignment]
+    monkeypatch.setattr("sibyl.config.settings", Settings(_env_file=None))
     pw2 = hash_password("pw", salt=b"\x00" * 16, iterations=100000)
 
     assert pw1.hash_hex != pw2.hash_hex

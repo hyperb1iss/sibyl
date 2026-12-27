@@ -470,6 +470,14 @@ jobs:
     if: needs.changes.outputs.run_tests == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # One pytest process keeps one of a runner's four vCPUs busy, so the API
+      # and core suites use all of them. -n logical starts one worker per vCPU.
+      # Plain auto would drop to one per physical core, half of these 2-core
+      # SMT runners, as soon as psutil joined the test env.
+      PARALLEL: >-
+        -n logical --dist worksteal
+        --durations=40 --durations-min=0.05 -o faulthandler_timeout=120
     strategy:
       fail-fast: false
       matrix:
@@ -479,26 +487,19 @@ jobs:
           # The shard is an argument, not PYTEST_ADDOPTS, so that moon never
           # takes one shard's cached result for the other's.
           - suite: api
-            shard: 1/6
-            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
+            shard: 1/4
+            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
           - suite: api
-            shard: 2/6
-            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
+            shard: 2/4
+            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
           - suite: api
-            shard: 3/6
-            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
+            shard: 3/4
+            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
           - suite: api
-            shard: 4/6
-            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
-          - suite: api
-            shard: 5/6
-            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
-          - suite: api
-            shard: 6/6
-            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"
+            shard: 4/4
+            command: moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
           - suite: cli
             command: moon run cli:test-cov
-          # Core is CPU-bound, so each shard uses every runner core through xdist.
           - suite: core
             shard: 1/2
             command: moon run core:test-cov
@@ -595,13 +596,8 @@ jobs:
             exit "$test_status"
           }
           trap cleanup EXIT
-          # -n logical starts one worker per vCPU. Plain auto would drop to
-          # one per physical core, half of these 2-core SMT runners, as soon
-          # as psutil joined the test env.
           /usr/bin/time -v ${{ matrix.command }} -- \
-            -p sibyl_core.pytest_shard --shard "$CORE_SHARD" \
-            -n logical --dist worksteal \
-            --durations=40 --durations-min=0.05 -o faulthandler_timeout=120
+            -p sibyl_core.pytest_shard --shard "$CORE_SHARD" $PARALLEL
 
   tests:
     name: Package Tests
