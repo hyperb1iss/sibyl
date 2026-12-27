@@ -1,8 +1,9 @@
-"""A stored row that is saved again keeps the embedded engine alive.
+"""Writing vectors keeps the embedded engine alive.
 
-The engine aborts the whole process when an insert brings a vector to a row that
-is already stored, every time when it is the first vector of the table. So each
-save runs in a process of its own.
+The engine aborts the whole process after an insert brought a vector to a row
+that is already stored, and after a statement was taken back that had written a
+vector: every time when it is the first vector of the table. So each case runs
+in a process of its own.
 """
 
 from __future__ import annotations
@@ -11,13 +12,19 @@ import asyncio
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import asdict
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
+import anyio
 import pytest
+from surrealdb import AsyncEmbeddedSurrealConnection
 
-from sibyl_core.backends.surreal import SurrealContentClient
+from sibyl_core.backends.surreal import SurrealContentClient, dedicated_client
 from sibyl_core.backends.surreal.content_schema import EMBEDDING_DIM as MEMORY_DIM
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM as ENTRY_DIM
@@ -27,6 +34,7 @@ from sibyl_core.embeddings.providers import (
     EmbeddingMetadata,
     entity_embedding_text,
 )
+from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind, SourceObservation
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.content_models import RawMemory, raw_memory_record
 from sibyl_core.services.content_raw_persistence import replace_raw_memory_records_bulk
@@ -71,8 +79,10 @@ _ENTRY_SAVES = {
 }
 
 
-async def _empty_graph() -> tuple[SurrealGraphClient, EntityManager]:
-    client = SurrealGraphClient(group_id=str(uuid4()), url="memory://")
+async def _empty_graph(
+    url: str = "memory://", group: str | None = None
+) -> tuple[SurrealGraphClient, EntityManager]:
+    client = SurrealGraphClient(group_id=group or str(uuid4()), url=url)
     await prepare_graph_schema(client)
     return client, EntityManager(client, group_id=client.group_id)
 
@@ -154,6 +164,123 @@ async def _cross_two_saves() -> None:
     await client.close()
 
 
+async def _still_writes(client: SurrealGraphClient, stored: int) -> None:
+    """An index that was left broken ends the process at one of the next writes."""
+    manager = EntityManager(client, group_id=client.group_id)
+    vector = _vector(ENTRY_DIM)
+    await _save_one(manager, *(_entry("later", vector, f"later {n}") for n in range(5)))
+    assert len(await client.execute_query("SELECT uuid FROM entity;")) == stored + 5
+    await client.close()
+
+
+def _once_running(words: bytes, act: Callable[[], object]) -> None:
+    """Act as soon as the engine has begun with a statement that has these words."""
+    send = AsyncEmbeddedSurrealConnection._send
+
+    async def noticed(self, message, process, bypass=False):
+        if words in message.WS_CBOR_DESCRIPTOR:
+            AsyncEmbeddedSurrealConnection._send = send
+            # The loop gets there once this task waits for the engine.
+            asyncio.get_running_loop().call_soon(act)
+        return await send(self, message, process, bypass)
+
+    AsyncEmbeddedSurrealConnection._send = noticed
+
+
+async def _cancel_a_save(way: str) -> None:
+    client, manager = await _empty_graph()
+    vector = _vector(ENTRY_DIM)
+    save = manager.create_direct_bulk([_entry("first", vector, str(n)) for n in range(40)])
+    if way == "task":
+        saving = asyncio.create_task(save)
+        _once_running(b"INSERT", saving.cancel)
+        assert isinstance(
+            *await asyncio.gather(saving, return_exceptions=True), asyncio.CancelledError
+        )
+    else:
+        with anyio.CancelScope() as scope:
+            _once_running(b"INSERT", scope.cancel)
+            await save
+        assert scope.cancelled_caught
+    await _still_writes(client, 40)
+
+
+async def _cancel_an_index() -> None:
+    client, manager = await _empty_graph()
+    tables = await client.execute_query("INFO FOR TABLE entity;")
+    [definition] = [index for index in tables["indexes"].values() if "HNSW" in index]
+    name = definition.split()[2]
+    await client.execute_query(f"REMOVE INDEX {name} ON entity;")
+    await _save_in_bulk(manager, *(_entry("first", _vector(ENTRY_DIM), str(n)) for n in range(40)))
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(None) as limit:
+            _once_running(b"DEFINE INDEX", lambda: limit.reschedule(0))
+            await client.execute_query(definition)
+    tables = await client.execute_query("INFO FOR TABLE entity;")
+    assert definition in tables["indexes"].values()
+    # As the next start does it.
+    await client.execute_query(definition.replace("INDEX", "INDEX IF NOT EXISTS", 1))
+    await _still_writes(client, 40)
+
+
+_unfinished: set[asyncio.Task[list[str]]] = set()
+
+
+async def _leave_during_a_save(url: str, group: str) -> None:
+    _, manager = await _empty_graph(url, group)
+    entries = [_entry("first", _vector(ENTRY_DIM), str(n)) for n in range(40)]
+    started = asyncio.Event()
+    _once_running(b"INSERT", started.set)
+    _unfinished.add(asyncio.create_task(manager.create_direct_bulk(entries)))
+    await started.wait()
+
+
+async def _refuse_a_projection() -> None:
+    client, manager = await _empty_graph()
+    group = client.group_id
+    await _save_one(manager, *(_entry("text", entity_id=name) for name in ("parent", "passage")))
+    [state] = await client.execute_query("SELECT * FROM source_states WHERE source_id = 'parent';")
+
+    def association(target: str, source: str) -> dict:
+        observation = SourceObservation(
+            SourceIdentity(group, SourceKind.GRAPH_ENTITY, source),
+            generation=state["generation"],
+            content_sha256="0" * 64,
+            revision=state["revision"],
+            durable=True,
+            incarnation=state["incarnation"],
+        )
+        return {
+            "organization_id": group,
+            "target_kind": "graph_entity",
+            "target_id": target,
+            "body_sha256": "0" * 64,
+            "principal_id": "alice",
+            "authority_ceiling": {},
+            "observations": [asdict(observation)],
+            "active": True,
+        }
+
+    parent = association("parent", "grandparent")
+    for row in (parent, association("passage", "another")):
+        await client.execute_query("CREATE memory_derivations CONTENT $row;", row=row)
+    await client.execute_query("DELETE entity WHERE uuid = 'passage';")
+    [observation] = association("passage", "parent")["observations"]
+    source = SourceIdentity(**observation.pop("source"))
+    passage = _entry("passage", _vector(ENTRY_DIM), "passage").model_copy(
+        update={"entity_type": EntityType.PASSAGE, "metadata": {"source_entity_id": "parent"}}
+    )
+    with pytest.raises(Exception, match="projection association belongs to another source"):
+        await manager.create_direct_bulk(
+            [passage],
+            projection_source=(
+                SimpleNamespace(observation=SourceObservation(source, **observation)),
+                parent,
+            ),
+        )
+    await _still_writes(client, 1)
+
+
 def _capture(text: str, vector: list[float] | None = None, memory_id: str = "memory") -> dict:
     now = datetime.now(UTC)
     return raw_memory_record(
@@ -213,6 +340,41 @@ def test_a_raw_memory_gets_its_first_vector_when_it_is_saved_again() -> None:
     _runs_to_its_end("memory")
 
 
+@pytest.mark.parametrize("way", ["task", "scope"])
+def test_a_save_that_is_cancelled_runs_to_its_end(way: str) -> None:
+    _runs_to_its_end("cancelled", way)
+
+
+def test_an_index_whose_caller_gave_up_is_built_to_its_end() -> None:
+    _runs_to_its_end("index")
+
+
+async def test_a_process_that_ends_during_a_save_finishes_it(tmp_path: Path) -> None:
+    url, group = f"surrealkv://{tmp_path / 'graph'}", str(uuid4())
+    await asyncio.to_thread(_runs_to_its_end, "leaving", url, group)
+
+    client = SurrealGraphClient(group_id=group, url=url)
+    rows = await client.execute_query("SELECT uuid FROM entity;")
+    assert len(rows) == 40
+    await client.close()
+
+
+def test_a_refused_projection_has_not_written_a_vector() -> None:
+    _runs_to_its_end("projection")
+
+
+async def test_a_query_that_never_ends_holds_nobody_up(monkeypatch) -> None:
+    monkeypatch.setattr(dedicated_client, "_CANCELLED_QUERY_SECONDS", 0.2)
+    client, _ = await _empty_graph()
+    began = time.monotonic()
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await client.execute_query("RETURN sleep(20s);")
+    assert await client.execute_query("RETURN 1;") == 1
+    await client.close()
+    assert time.monotonic() - began < 5
+
+
 async def test_an_entry_that_is_there_is_not_inserted_a_second_time() -> None:
     client, manager = await _empty_graph()
     vector = _vector(ENTRY_DIM)
@@ -251,5 +413,13 @@ if __name__ == "__main__":
             asyncio.run(_save_an_entry_again(chosen))
         case ["crossing"]:
             asyncio.run(_cross_two_saves())
+        case ["cancelled", chosen]:
+            asyncio.run(_cancel_a_save(chosen))
+        case ["index"]:
+            asyncio.run(_cancel_an_index())
+        case ["leaving", url, group]:
+            asyncio.run(_leave_during_a_save(url, group))
+        case ["projection"]:
+            asyncio.run(_refuse_a_projection())
         case ["memory"]:
             asyncio.run(_save_a_memory_again())

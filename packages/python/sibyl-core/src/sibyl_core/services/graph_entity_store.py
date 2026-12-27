@@ -1715,15 +1715,19 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
         LET $previous_associations = """
         + previous_associations
         + """;
-        """
-        + upsert
-        + """
+        -- Checked before the write: an embedded engine breaks when it takes back a vector.
         FOR $association IN $associations {
             LET $old = $previous_associations[WHERE target_id=$association.target_id][0];
             IF $old != NONE AND (array::len($old.observations) != 1
                 OR $old.observations[0].source != $association.observations[0].source) {
                 THROW 'projection association belongs to another source';
             };
+        };
+        """
+        + upsert
+        + """
+        FOR $association IN $associations {
+            LET $old = $previous_associations[WHERE target_id=$association.target_id][0];
             LET $was_present = array::len($previous_targets[WHERE uuid=$association.target_id]) > 0;
             IF $was_present AND ($old = NONE
                 OR $old.observations[0].generation != $association.observations[0].generation
