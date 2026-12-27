@@ -1506,13 +1506,6 @@ async def test_inspect_memory_source_returns_metadata_and_visible_content() -> N
         "created_at": promote_created_at,
     }
 
-    async def list_events(**kwargs: object) -> list[dict[str, object]]:
-        if kwargs.get("source_id") == "memory-1":
-            return [promote_event]
-        if kwargs.get("derived_id") == "memory-1":
-            return [remember_event]
-        return []
-
     with (
         patch(
             "sibyl.api.routes.memory_auth.get_raw_memory", AsyncMock(return_value=memory)
@@ -1523,7 +1516,7 @@ async def test_inspect_memory_source_returns_metadata_and_visible_content() -> N
         ) as get_by_source,
         patch(
             "sibyl.api.routes.memory_serialization.list_memory_audit_events",
-            AsyncMock(side_effect=list_events),
+            AsyncMock(return_value=[promote_event, remember_event]),
         ) as audit_events,
         patch("sibyl.api.routes.memory_auth.log_memory_audit_event", AsyncMock()) as audit,
     ):
@@ -1536,7 +1529,11 @@ async def test_inspect_memory_source_returns_metadata_and_visible_content() -> N
 
     get_raw.assert_awaited_once_with(organization_id=str(org.id), memory_id="memory-1")
     get_by_source.assert_not_awaited()
-    assert audit_events.await_count == 4
+    audit_events.assert_awaited_once_with(
+        organization_id=str(org.id),
+        about=["memory-1", "raw_memory:memory-1", "raw_capture:memory-1"],
+        limit=20,
+    )
     assert response.id == "memory-1"
     assert response.source_id == "source-1"
     assert response.project_id == "project_123"

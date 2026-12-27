@@ -66,7 +66,7 @@ _WORD = "|".join(
     [
         *EntityType,
         *(link.lower() for link in RelationshipType),
-        "duplicate_of|finding|guidance|inherit|proj|raw_memory|rel|v2|v3",
+        "duplicate_of|finding|guidance|inherit|proj|raw_capture|raw_memory|rel|v2|v3",
     ]
 )
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -625,23 +625,9 @@ def agent_memory_copy(
     )
 
 
-def _dedupe_audit_rows(rows: list[dict[str, object]], *, limit: int) -> list[dict[str, object]]:
-    seen: set[str] = set()
-    deduped: list[dict[str, object]] = []
-    for row in rows:
-        key = str(row.get("uuid") or row.get("id") or id(row))
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(row)
-    fallback = datetime.min.replace(tzinfo=UTC)
-    deduped.sort(
-        key=lambda row: (
-            row.get("created_at") if isinstance(row.get("created_at"), datetime) else fallback
-        ),
-        reverse=True,
-    )
-    return deduped[:limit]
+def _id_forms(memory: RawMemory) -> list[str]:
+    """How events name a memory: search results and citations put the kind before its ID."""
+    return [memory.id, f"raw_memory:{memory.id}", f"raw_capture:{memory.id}"]
 
 
 async def source_audit_events(
@@ -650,24 +636,10 @@ async def source_audit_events(
     memory: RawMemory,
     limit: int = 20,
 ) -> list[MemoryAuditEventResponse]:
-    rows: list[dict[str, object]] = []
-    # A search result, and so a context pack, puts the kind before the ID.
-    for value in (memory.id, f"raw_memory:{memory.id}"):
-        rows.extend(
-            await list_memory_audit_events(
-                organization_id=organization_id,
-                source_id=value,
-                limit=limit,
-            )
-        )
-        rows.extend(
-            await list_memory_audit_events(
-                organization_id=organization_id,
-                derived_id=value,
-                limit=limit,
-            )
-        )
-    return [audit_event_response(row) for row in _dedupe_audit_rows(rows, limit=limit)]
+    rows = await list_memory_audit_events(
+        organization_id=organization_id, about=_id_forms(memory), limit=limit
+    )
+    return [audit_event_response(row) for row in rows]
 
 
 # The events that make a graph entity from a note. Every other event only names
@@ -718,7 +690,9 @@ def _audit_events_for_visibility(
         event.model_copy(
             update={
                 **withheld,
-                "source_ids": [memory.id for value in event.source_ids if value == memory.id],
+                "source_ids": [
+                    memory.id for value in event.source_ids if value in _id_forms(memory)
+                ],
             }
         )
         for event in events

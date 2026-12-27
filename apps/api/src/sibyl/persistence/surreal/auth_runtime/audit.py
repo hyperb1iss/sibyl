@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from uuid import UUID
 
@@ -286,8 +286,14 @@ async def list_memory_audit_events(
     memory_scope: str | None = None,
     project_id: str | None = None,
     policy_allowed: bool | None = None,
+    about: Sequence[str] = (),
     limit: int = 50,
 ) -> list[SurrealRecord]:
+    """The newest memory events that match.
+
+    ``about`` takes the forms of one memory's ID and finds every event that names
+    it, however old. The other filters look through the newest events only.
+    """
     if action and not action.startswith(_MEMORY_AUDIT_ACTION_PREFIX):
         return []
 
@@ -297,46 +303,26 @@ async def list_memory_audit_events(
         "organization_id": str(organization_id),
         "scan_limit": scan_limit,
     }
+    conditions = ["organization_id = $organization_id"]
     if user_id:
         params["user_id"] = str(user_id)
+        conditions.append("user_id = $user_id")
     if action:
         params["action"] = action
+        conditions.append("action = $action")
     else:
         params["memory_action_prefix"] = _MEMORY_AUDIT_ACTION_PREFIX
         params["memory_action_ceiling"] = _MEMORY_AUDIT_ACTION_CEILING
-
-    if user_id and action:
-        query = (
-            "SELECT * FROM audit_logs "
-            "WHERE organization_id = $organization_id "
-            "AND user_id = $user_id "
-            "AND action = $action "
-            "ORDER BY created_at DESC LIMIT $scan_limit;"
+        conditions.append("action >= $memory_action_prefix AND action < $memory_action_ceiling")
+    if about:
+        params["about"] = list(about)
+        conditions.append(
+            "(details.source_ids CONTAINSANY $about OR details.derived_ids CONTAINSANY $about)"
         )
-    elif user_id:
-        query = (
-            "SELECT * FROM audit_logs "
-            "WHERE organization_id = $organization_id "
-            "AND user_id = $user_id "
-            "AND action >= $memory_action_prefix "
-            "AND action < $memory_action_ceiling "
-            "ORDER BY created_at DESC LIMIT $scan_limit;"
-        )
-    elif action:
-        query = (
-            "SELECT * FROM audit_logs "
-            "WHERE organization_id = $organization_id "
-            "AND action = $action "
-            "ORDER BY created_at DESC LIMIT $scan_limit;"
-        )
-    else:
-        query = (
-            "SELECT * FROM audit_logs "
-            "WHERE organization_id = $organization_id "
-            "AND action >= $memory_action_prefix "
-            "AND action < $memory_action_ceiling "
-            "ORDER BY created_at DESC LIMIT $scan_limit;"
-        )
+    query = (
+        f"SELECT * FROM audit_logs WHERE {' AND '.join(conditions)} "  # noqa: S608
+        "ORDER BY created_at DESC LIMIT $scan_limit;"
+    )
     async with _auth_client_scope() as client:
         repo = _SurrealRepository(client)
         rows = await repo.select_many(query, **params)

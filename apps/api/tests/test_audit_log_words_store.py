@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 
 from sibyl.api.routes import admin as admin_routes
+from sibyl.persistence.auth_runtime import log_memory_audit_event
 from tests.test_routes_net import (
     api_key,
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -314,7 +315,9 @@ async def test_no_filter_confirms_a_word(log: SimpleNamespace, happened: Any) ->
 async def test_no_word_is_stored(log: SimpleNamespace) -> None:
     said = await everything(log)
 
-    stored = str(await log.auth.execute_query("SELECT * FROM audit_logs;"))
+    # A live server keeps the events of the other tests in the same table.
+    own = "SELECT * FROM audit_logs WHERE organization_id = $org;"
+    stored = str(await log.auth.execute_query(own, org=log.id))
 
     assert log.note in stored
     assert [field for field, word in said.items() if word in stored] == []
@@ -373,7 +376,20 @@ async def test_inspect_and_blame_list_the_events_of_a_search_result(log: SimpleN
     pack = await ask(log, "POST", "/context/pack", {"goal": "queue worker"}, user=log.owen)
     found = f"raw_memory:{note['id']}"
     assert found in [item["id"] for part in pack["sections"] for item in part["items"]]
-    await ask(log, "POST", "/memory/cite", {"cited_ids": [found]}, user=log.owen)
+    cited = [note["id"], found, f"raw_capture:{note['id']}"]
+    for form in cited:
+        await ask(log, "POST", "/memory/cite", {"cited_ids": [form]}, user=log.owen)
+    # Older than the newest events that the other filters look through.
+    for _ in range(100):
+        await log_memory_audit_event(
+            action="memory.recall",
+            organization_id=log.id,
+            user_id=log.owen,
+            request=None,
+            policy_allowed=True,
+            policy_reason="private",
+            derived_ids=[str(uuid4())],
+        )
 
     inspected = await ask(log, "GET", f"/memory/inspect/{note['id']}", None, user=log.owen)
     blamed = await ask(log, "GET", f"/memory/blame/{note['id']}", None, user=log.owen)
@@ -381,6 +397,13 @@ async def test_inspect_and_blame_list_the_events_of_a_search_result(log: SimpleN
     for source in (inspected, blamed["source"]):
         actions = {event["action"] for event in source["recent_audit_events"]}
         assert {"memory.remember", "memory.context_pack", "memory.cite"} <= actions
+        assert "memory.recall" not in actions
+        named = [
+            event["source_ids"]
+            for event in source["recent_audit_events"]
+            if event["action"] == "memory.cite"
+        ]
+        assert sorted(named) == sorted([form] for form in cited)
 
 
 async def test_a_refused_key_is_logged_with_the_reason_it_got(log: SimpleNamespace) -> None:
