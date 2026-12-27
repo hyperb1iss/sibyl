@@ -387,18 +387,20 @@ async def test_a_name_comes_from_the_newest_memory(
     assert asked == [[notes[-1]]]
 
 
+@pytest.mark.parametrize("why", ["purged", "archived"])
 async def test_a_name_comes_from_an_older_memory_when_the_newest_are_gone(
-    ways: SimpleNamespace, save: Save, asked: list[list[str]]
+    ways: SimpleNamespace, save: Save, asked: list[list[str]], why: str
 ) -> None:
     title = f"Gate {uuid4().hex}"
     first = await save("ada", title, BOUGHT.format(OLD), kind="episode")
     other = await save("grace", f"Shop {title}", BOUGHT.format(NEW), kind="episode")
     shop = await named_in(ways, first)
-    notes = [f"Note {number}" for number in range(memory_lineage._MEMORIES_ASKED + 2)]
+    notes = [f"Note {number}" for number in range(memory_lineage._MEMORIES_ASKED * 6)]
     blockers = {"a capture": {"revision": 2, "blocking": True}}
     corrected = await many(ways, EntityType.EPISODE, notes, correction_blockers=blockers)
-    purged = await many(ways, EntityType.EPISODE, notes[:1], raw_memory_id=str(uuid4()))
-    await mention(ways, *((memory, shop) for memory in [*corrected, *purged]))
+    gone = {"raw_memory_id": str(uuid4())} if why == "purged" else {"review_state": "archived"}
+    hidden = await many(ways, EntityType.EPISODE, notes, **gone)
+    await mention(ways, *((memory, shop) for memory in [*corrected, *hidden]))
     asked.clear()
 
     await change_it(ways, save, "delete", first)

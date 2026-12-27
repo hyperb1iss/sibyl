@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import chain
 from typing import Any
@@ -54,8 +54,8 @@ from sibyl_core.services.revised_entries import (
 log = structlog.get_logger()
 _PAGE_SIZE = 512
 # One change has at most this many names drawn again, and asks the newest few
-# memories of each. A memory has up to eight names, so only a change to many
-# memories at once can reach that.
+# memories of each first. A memory has up to eight names, so only a change to
+# many memories at once can reach that.
 _NAMES_REDRAWN = 200
 _MEMORIES_ASKED = 3
 
@@ -221,6 +221,44 @@ async def discover_source_correction_descendants(
     return receipt
 
 
+async def _current_memories(
+    client: SurrealGraphClient,
+    organization_id: str,
+    names: Mapping[str, Entity],
+    others: Mapping[str, list[str]],
+) -> dict[str, list[Entity]]:
+    """The newest current memories of its scope, for each of these names that is hidden.
+
+    The first few candidates usually have one. Only a name without any goes on
+    to the older ones, more at a time.
+    """
+    manager = EntityManager(client, group_id=organization_id)
+    found: dict[str, list[Entity]] = {}
+    unchecked, waiting, size = dict(names), dict(others), _MEMORIES_ASKED
+    while waiting:
+        asked = dict.fromkeys(chain.from_iterable(ids[:size] for ids in waiting.values()))
+        entries = await manager.get_many(list(asked), include_embeddings=False)
+        current = await available_capture_projection_rows(
+            organization_id,
+            unchecked | {entry.id: entry for entry in entries},
+            graph_client=client,
+        )
+        for name in waiting.keys() - current.keys():
+            scope = _projection_identity_scope(names[name])
+            found[name] = [
+                current[entry]
+                for entry in waiting[name][:size]
+                if entry in current and _projection_identity_scope(current[entry]) == scope
+            ]
+        waiting = {
+            name: ids[size:]
+            for name, ids in waiting.items()
+            if found.get(name) == [] and ids[size:]
+        }
+        unchecked, size = {}, size * 4
+    return found
+
+
 async def redraw_shared_names(
     client: SurrealGraphClient, organization_id: str, left: Sequence[str]
 ) -> None:
@@ -264,27 +302,14 @@ async def redraw_shared_names(
         )
         others: dict[str, list[str]] = {}
         for link in sorted(mentions, key=lambda link: str(link["created_at"]), reverse=True):
-            asked = others.setdefault(str(link["target_id"]), [])
-            if len(asked) < _MEMORIES_ASKED and not correction_blocked(link):
-                asked.append(str(link["source_id"]))
-        entries = await EntityManager(client, group_id=organization_id).get_many(
-            list(dict.fromkeys(chain.from_iterable(others.values()))), include_embeddings=False
-        )
-        current = await available_capture_projection_rows(
-            organization_id, names | {entry.id: entry for entry in entries}, graph_client=client
-        )
+            if not correction_blocked(link):
+                others.setdefault(str(link["target_id"]), []).append(str(link["source_id"]))
+        able = await _current_memories(client, organization_id, names, others)
         chosen: dict[str, Entity] = {}
-        hidden = names.keys() - current.keys()
         # The names with the fewest memories choose first, and others join them.
-        for name in sorted(hidden, key=lambda name: len(others.get(name, ()))):
-            scope = _projection_identity_scope(names[name])
-            able = [
-                current[entry]
-                for entry in others.get(name, ())
-                if entry in current and _projection_identity_scope(current[entry]) == scope
-            ]
-            if able and chosen.keys().isdisjoint(entry.id for entry in able):
-                chosen[able[0].id] = able[0]
+        for entries in sorted(able.values(), key=len):
+            if entries and chosen.keys().isdisjoint(entry.id for entry in entries):
+                chosen[entries[0].id] = entries[0]
         await queue_projection(organization_id, list(chosen.values()))
     except Exception as exc:
         log.warning("shared_names_not_redrawn", error_type=type(exc).__name__)
