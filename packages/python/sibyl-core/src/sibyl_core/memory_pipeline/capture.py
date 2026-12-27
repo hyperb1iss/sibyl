@@ -85,9 +85,9 @@ class MemoryCaptureResult:
     def stored(self) -> bool:
         """Whether the entry itself is stored, which a stored source doesn't say.
 
-        A stored entry has a revision. Servers up to 1.7.1 never answered with
-        one, and said ``complete`` for an entry that they stored at once, which
-        a caller has to ask for, and ``queued`` for every other.
+        A stored entry has a revision. Servers up to 1.8.0 answer a capture
+        without one. They say ``complete`` for an entry that they stored at
+        once, which a caller has to ask for, and ``queued`` for every other.
         """
         if self.payload.get("revision") is not None:
             return True

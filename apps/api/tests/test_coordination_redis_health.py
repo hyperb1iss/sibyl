@@ -30,9 +30,9 @@ class ArqRedisSurface:
     """Answers the calls a redis.asyncio client answers, for the queues of jobs."""
 
     def __init__(
-        self, *, queued: int = 0, left_by_1_7_1: int = 0, heartbeat: bytes | None = None
+        self, *, queued: int = 0, left_by_1_8_0: int = 0, heartbeat: bytes | None = None
     ) -> None:
-        self.queued = {JOBS_QUEUE: queued, OLD_QUEUE: left_by_1_7_1}
+        self.queued = {JOBS_QUEUE: queued, OLD_QUEUE: left_by_1_8_0}
         self.heartbeat = heartbeat
 
     async def info(self) -> dict[str, object]:
@@ -61,8 +61,8 @@ async def test_reachable_redis_is_healthy_with_its_queue_depth() -> None:
     assert health["worker_healthy"] is False
 
 
-async def test_jobs_that_wait_since_1_7_1_count_as_queued() -> None:
-    health = await _broker_on(ArqRedisSurface(queued=3, left_by_1_7_1=2)).health()
+async def test_jobs_that_wait_since_1_8_0_count_as_queued() -> None:
+    health = await _broker_on(ArqRedisSurface(queued=3, left_by_1_8_0=2)).health()
 
     assert health["queue_depth"] == 5
 

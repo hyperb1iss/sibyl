@@ -707,7 +707,7 @@ async def test_a_save_that_an_older_server_left_in_the_queue(
     kept: str,
     ends: str,
 ) -> None:
-    """Up to 1.7.1 the text was only in the job, so the job stores it, or says that it didn't."""
+    """Up to 1.8.0 the text was only in the job, so the job stores it, or says that it didn't."""
     queued_at = datetime.now(UTC)
 
     def row(text: str, author: str, at: datetime) -> Entity:
@@ -753,8 +753,8 @@ async def test_a_save_that_an_older_server_left_in_the_queue(
         assert "queued" not in str(left_out)
 
 
-class NotesOf171:
-    """What a 1.7.1 server keeps in Redis about a task whose job is not done yet."""
+class NotesOf180:
+    """What a 1.8.0 server keeps in Redis about a task whose job is not done yet."""
 
     def __init__(self, task_id: str, author: str) -> None:
         self.keys = (f"sibyl:pending:{task_id}", f"sibyl:pending_ops:{task_id}")
@@ -804,7 +804,7 @@ async def test_notes_that_an_older_server_put_aside_are_written(
         organization_id=world.id,
         created_by=world.ada,
     )
-    redis = NotesOf171(task.id, world.ada)
+    redis = NotesOf180(task.id, world.ada)
     redis.parked = [
         redis.note(1, "Lane 1 is empty."),
         redis.note(2, "x" * (MAX_ENTITY_CONTENT_CHARS + 1)),
@@ -1008,7 +1008,7 @@ async def test_a_procedure_goes_when_the_last_learnings_have_no_steps(
 
 
 @pytest.mark.parametrize("edited", [False, True])
-async def test_a_procedure_of_1_7_1_goes_unless_a_person_edited_it(
+async def test_a_procedure_of_1_8_0_goes_unless_a_person_edited_it(
     world: SimpleNamespace, workers: Workers, edited: bool
 ) -> None:
     """It doesn't tell what they edited, so it's theirs whatever that was."""

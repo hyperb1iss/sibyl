@@ -595,7 +595,7 @@ kubectl rollout status deployment/sibyl-backend -n sibyl --timeout=10m
 The old pods run beside the new ones for a while. With Redis, the old workers do only what the old
 API gave them. The new workers do that as well, and an old API counts them as its own.
 
-**With Redis, and from 1.7.1 or earlier, an edit can still wait in the queue** when the old API has
+**With Redis, and from 1.8.0 or earlier, an edit can still wait in the queue** when the old API has
 confirmed it. If that entry is changed through the new API meanwhile, the waiting edit comes too
 late. An edit of a task can undo the newer one, and an entry that was deleted meanwhile can come
 back. A save is left out, and the worker's log has the entry's ID in one of these lines:
@@ -615,7 +615,7 @@ To go back to the release before:
 helm rollback sibyl -n sibyl
 ```
 
-**With Redis, and back to 1.7.1 or earlier, [let the queue run empty](#let-the-queue-run-empty)
+**With Redis, and back to 1.8.0 or earlier, [let the queue run empty](#let-the-queue-run-empty)
 first.** A worker of these releases doesn't see the jobs that a later API gave out. The entries that
 people saved are stored, but the links, passages, and vectors that belong to them would be missing,
 and so would crawls, imports, and backups.
@@ -626,7 +626,7 @@ newer one migrated; in that case, restore the backup you took before the upgrade
 
 ### Let the Queue Run Empty
 
-With Redis, run this before you upgrade from 1.7.1 or earlier, or go back to one of these releases:
+With Redis, run this before you upgrade from 1.8.0 or earlier, or go back to one of these releases:
 
 ```bash
 kubectl scale deployment/sibyl-backend -n sibyl --replicas=0

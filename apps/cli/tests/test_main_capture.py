@@ -645,7 +645,7 @@ def test_remember_command_records_links(
 )
 @patch("sibyl_cli.memory.resolve_project_from_cwd", return_value=None)
 @patch("sibyl_cli.memory.get_client")
-def test_remember_says_what_a_server_of_1_7_1_did_with_the_entry(
+def test_remember_says_what_a_server_of_1_8_0_did_with_the_entry(
     mock_get_client: MagicMock,
     _project: MagicMock,
     waits: bool,

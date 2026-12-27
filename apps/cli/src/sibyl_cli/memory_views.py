@@ -107,7 +107,7 @@ def print_memory_capture_result(
     elif (data.get("mutation_receipt") or {}).get("applied"):
         info(f"Saved {kind}: {escape(title)}")
     else:
-        # What a server of 1.7.1 or earlier does with it.
+        # What a server of 1.8.0 or earlier does with it.
         info(f"Queued {kind}: {escape(title)}")
     print_mutation_receipt(data)
     console.print(f"  [dim]ID: {entity_id}[/dim]")

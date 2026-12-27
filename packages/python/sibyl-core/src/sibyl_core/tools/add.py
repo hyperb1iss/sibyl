@@ -1660,7 +1660,7 @@ async def add(
                 job_id = await get_queue_port().enqueue_create_entity(
                     entity_id=stored.id,
                     # The revision says that the row is stored. A worker that
-                    # finds none stores the row itself, as 1.7.1 left it to.
+                    # finds none stores the row itself, as 1.8.0 left it to.
                     entity_data={
                         **entity.model_dump(mode="json"),
                         "id": stored.id,

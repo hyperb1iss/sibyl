@@ -852,7 +852,7 @@ what each guarantee means in S3.
 | `SIBYL_LOCAL_QUEUE_SHUTDOWN_GRACE_SECONDS` | `30`    | With local coordination, how long shutdown waits for running jobs (0-3600) |
 
 When `SIBYL_WORKER_MAX_JOBS` is unset, the limit is twice the number of CPU cores, at least 3 and at
-most the content pool size. While you upgrade from 1.7.1 or earlier with Redis, a worker process can
+most the content pool size. While you upgrade from 1.8.0 or earlier with Redis, a worker process can
 run up to twice as many jobs as the limit, because it works on the older servers' queue as well and
 counts those jobs separately.
 

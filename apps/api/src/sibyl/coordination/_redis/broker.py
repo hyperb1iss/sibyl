@@ -86,7 +86,7 @@ class RedisQueueBroker:
         """Report queue health for admin, jobs and readiness surfaces.
 
         Read from Redis itself: the queue depth is the size of arq's queue, with
-        what servers of 1.7.1 left in theirs, and a worker is healthy while its
+        what servers of 1.8.0 left in theirs, and a worker is healthy while its
         health-check key is live (every arq worker refreshes it as it polls, at
         the interval WorkerSettings sets, and it expires a second after the last
         worker stops refreshing it).

@@ -248,7 +248,7 @@ these:
 ```
 
 The task has changed when the response arrives. `?sync=true` is still accepted and makes no
-difference. Servers up to 1.7.1 queued the update without it, and answered with `applied: false` in
+difference. Servers up to 1.8.0 queued the update without it, and answered with `applied: false` in
 `mutation_receipt`.
 
 This endpoint cannot set `due_date`, `sprint`, `estimated_hours`, `domain`, or `task_order`. The MCP
@@ -361,7 +361,7 @@ project move with it. A note for other readers, such as a private one, stays as 
 }
 ```
 
-`status` is always `null`. Servers up to 1.7.1 sent `pending` for a note they had queued.
+`status` is always `null`. Servers up to 1.8.0 sent `pending` for a note they had queued.
 
 To list a task's notes, 50 unless you say otherwise:
 

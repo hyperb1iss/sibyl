@@ -398,7 +398,7 @@ async def _row_to_derive_from(
     """The stored row a job is about, and whether the job had to store it itself.
 
     ``observed_revision`` says that the request stored the row. Without it, the
-    job was queued by a server of 1.7.1 or earlier, which left that to the job:
+    job was queued by a server of 1.8.0 or earlier, which left that to the job:
     the row is stored now, unless its author has a newer one there already. The
     row is None when it was deleted since the request.
     """
@@ -1385,7 +1385,7 @@ async def update_task(
     add_depends_on: list[str] | None = None,
     remove_depends_on: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Apply a task edit that a server of 1.7.1 or earlier left in the queue.
+    """Apply a task edit that a server of 1.8.0 or earlier left in the queue.
 
     Requests apply their edits themselves, so nothing queues this job.
 

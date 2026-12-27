@@ -163,7 +163,7 @@ def _digest_of_text(entity: Entity) -> str:
 def text_was_edited(procedure: Entity) -> bool:
     """Whether somebody changed the text of a procedure since it was distilled.
 
-    One that a server of 1.7.1 stored doesn't tell, so there any edit counts.
+    One that a server of 1.8.0 stored doesn't tell, so there any edit counts.
     """
     distilled = procedure.metadata.get(_TEXT_AS_DISTILLED)
     if distilled is None:

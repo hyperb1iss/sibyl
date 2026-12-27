@@ -1,6 +1,6 @@
-"""This version and 1.7.1 on one Redis, as during an upgrade or after a rollback.
+"""This version and 1.8.0 on one Redis, as during an upgrade or after a rollback.
 
-A 1.7.1 worker is arq's own on arq's default queue. Runs against a live Redis
+A 1.8.0 worker is arq's own on arq's default queue. Runs against a live Redis
 when SIBYL_LIVE_REDIS_HOST and SIBYL_LIVE_REDIS_PORT name one.
 """
 
@@ -108,17 +108,17 @@ async def _until(reached: Callable[[], Awaitable[Any]]) -> None:
             await asyncio.sleep(0.005)
 
 
-async def test_a_worker_of_1_7_1_gets_no_job_of_this_version(server: RedisQueueBroker) -> None:
+async def test_a_worker_of_1_8_0_gets_no_job_of_this_version(server: RedisQueueBroker) -> None:
     asked = sorted([await ask(server) for ask in ASKS.values()])
 
     assert await done_by_a_worker(server, default_queue_name) == []
     assert await done_by_a_worker(server, WorkerSettings.queue_name) == asked
 
 
-async def test_a_burst_does_all_that_waits_since_1_7_1(
+async def test_a_burst_does_all_that_waits_since_1_8_0(
     server: RedisQueueBroker, old_server: ArqRedis
 ) -> None:
-    """Also what a 1.7.1 worker had scheduled. This one schedules nothing there itself."""
+    """Also what a 1.8.0 worker had scheduled. This one schedules nothing there itself."""
     done: list[str] = []
 
     async def job(ctx: dict[str, Any], *_args: Any) -> None:
@@ -133,7 +133,7 @@ async def test_a_burst_does_all_that_waits_since_1_7_1(
     assert await waiting(old_server) == []
 
 
-async def test_a_1_7_1_server_sees_a_worker_and_gets_its_jobs_done(
+async def test_a_1_8_0_server_sees_a_worker_and_gets_its_jobs_done(
     server: RedisQueueBroker, old_server: ArqRedis
 ) -> None:
     done: list[str] = []
@@ -178,7 +178,7 @@ async def test_the_old_queue_is_read_again_after_redis_was_away(
         await _until(emptied)
 
 
-async def test_jobs_that_a_stopped_worker_leaves_are_done_by_1_7_1_and_none_twice(
+async def test_jobs_that_a_stopped_worker_leaves_are_done_by_1_8_0_and_none_twice(
     server: RedisQueueBroker, old_server: ArqRedis
 ) -> None:
     done: Counter[str] = Counter()
@@ -211,7 +211,7 @@ async def test_a_worker_that_stops_gives_its_job_back_at_once(
 ) -> None:
     """Every other worker leaves a job alone that somebody has claimed, for an hour.
 
-    A 1.7.1 worker also gives up a job that was begun five times, and the entry with it.
+    A 1.8.0 worker also gives up a job that was begun five times, and the entry with it.
     """
     there = asyncio.Event()
 
@@ -268,10 +268,10 @@ async def test_a_job_is_done_however_often_a_worker_was_killed_over_it(
 
 
 @pytest.mark.parametrize("name", ONE_WAITS)
-async def test_a_job_that_waits_since_1_7_1_does_not_stand_in_for_new_work(
+async def test_a_job_that_waits_since_1_8_0_does_not_stand_in_for_new_work(
     server: RedisQueueBroker, old_server: ArqRedis, name: str
 ) -> None:
-    """It works with the texts that it carries, and a 1.7.1 worker may be the one to do it."""
+    """It works with the texts that it carries, and a 1.8.0 worker may be the one to do it."""
     job_id = await ASKS[name](server)
     await old_server.flushdb()
     await old_server.enqueue_job(name, _job_id=job_id)
@@ -284,7 +284,7 @@ async def test_a_job_that_waits_since_1_7_1_does_not_stand_in_for_new_work(
 
 
 @pytest.mark.parametrize("name", ONE_AT_A_TIME)
-async def test_work_that_is_done_once_at_a_time_is_left_to_the_job_that_waits_since_1_7_1(
+async def test_work_that_is_done_once_at_a_time_is_left_to_the_job_that_waits_since_1_8_0(
     server: RedisQueueBroker, old_server: ArqRedis, name: str
 ) -> None:
     job_id = await ASKS[name](server)
@@ -296,7 +296,7 @@ async def test_work_that_is_done_once_at_a_time_is_left_to_the_job_that_waits_si
     assert await waiting(old_server, WorkerSettings.queue_name) == []
 
 
-async def test_a_job_that_waits_since_1_7_1_is_reported_as_queued(
+async def test_a_job_that_waits_since_1_8_0_is_reported_as_queued(
     server: RedisQueueBroker, old_server: ArqRedis
 ) -> None:
     await old_server.enqueue_job("crawl_source", "source-1", _job_id=CRAWL)

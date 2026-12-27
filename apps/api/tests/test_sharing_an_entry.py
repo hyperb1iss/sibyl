@@ -137,7 +137,7 @@ async def test_who_shares_an_entry_shows_nothing_that_they_do_not_send(
 async def test_an_entry_with_an_outdated_description_is_shared_without_it(
     world: SimpleNamespace, workers: Workers
 ) -> None:
-    """A server of 1.7.1 left the description behind when the content was edited."""
+    """A server of 1.8.0 left the description behind when the content was edited."""
     held = await save(world, "?sync=true", {"memory_scope": "private"}, content=OPEN)
     outdated = {"description": HELD["description"]}
     await world.graph.entity_manager.update(held["id"], outdated)

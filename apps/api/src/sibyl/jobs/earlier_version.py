@@ -1,7 +1,7 @@
-"""What servers of 1.7.1 and earlier leave in Redis, and how this version finishes it.
+"""What servers of 1.8.0 and earlier leave in Redis, and how this version finishes it.
 
 Such a server answers a save before anything is stored, and until then its job
-holds the only copy of the entry. These jobs stay in the queue that a 1.7.1
+holds the only copy of the entry. These jobs stay in the queue that a 1.8.0
 worker reads until they are done, whichever version does them, so they are safe
 when an upgrade is taken back and the workers of this version stop.
 
@@ -34,7 +34,7 @@ _TRY_AGAIN_SECONDS = 1.0
 
 PENDING_MARK = "sibyl:pending:"
 PARKED_NOTES = "sibyl:pending_ops:"
-# A 1.7.1 server lets the mark and the notes expire after this time.
+# A 1.8.0 server lets the mark and the notes expire after this time.
 _PARKED_FOR_SECONDS = 300
 _LONGEST_PAUSE_SECONDS = 30
 # arq gives a job up, with the entry in it, after five runs that didn't come to
@@ -48,7 +48,7 @@ class _OldQueueWorker(Worker):
     A worker claims a job for as long as a job may take, an hour. If arq stops
     it before the job has begun, the claim stays, and nobody does the job until
     then. So this one gives those jobs back. It also takes back the count of
-    their runs, because a 1.7.1 worker would give up a job that five stops have
+    their runs, because a 1.8.0 worker would give up a job that five stops have
     interrupted.
     """
 
@@ -78,13 +78,13 @@ class _OldQueueWorker(Worker):
         await super().close()
 
     async def run_cron(self, *_args: Any, **_kwargs: Any) -> None:
-        """Ask for no scheduled job. This worker runs those that 1.7.1 workers ask for."""
+        """Ask for no scheduled job. This worker runs those that 1.8.0 workers ask for."""
 
 
 async def do_jobs_of_earlier_versions(settings: WorkerSettingsType, *, burst: bool = False) -> None:
     """Work on the old queue with the settings of this version's worker, as a second one.
 
-    Its heartbeat also tells a 1.7.1 server that a worker is there. A burst ends
+    Its heartbeat also tells a 1.8.0 server that a worker is there. A burst ends
     when the queue is empty. Otherwise this goes on until it is cancelled, also
     after Redis was away.
     """
