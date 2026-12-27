@@ -36,6 +36,10 @@ class QueuePort(Protocol):
         completion_manifest: Mapping[str, Any] | None = None,
     ) -> str: ...
 
+    async def enqueue_memory_projection(
+        self, *, sources_data: Sequence[Mapping[str, Any]], group_id: str
+    ) -> str: ...
+
     async def enqueue_create_learning_episode(
         self,
         task_data: Mapping[str, Any],

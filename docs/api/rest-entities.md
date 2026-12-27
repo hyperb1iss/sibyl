@@ -313,6 +313,29 @@ manages are left alone. A key named `metadata` inside it answers `422`. A new ti
 up to 200 characters, also as `metadata.title`. A longer one that is stored already can be sent back
 unchanged as `metadata.title`, but not as `name`.
 
+An entity that was made from a memory gets a new `name` or `content` through that memory. Sibyl
+first corrects the memory, as a [`revise`](./rest-memory.md#correct-a-memory) does, and then changes
+the entity. The old title and text stay in the memory's history. The other fields belong to the
+entity alone. Copies of the memory that were promoted or shared are hidden until somebody shares it
+again. If you can read one of them, `warnings` in the response says so, or the `detail` of a `503`.
+
+In these cases only the entity changes. `warnings` in the response then says why, and names the
+memory and who can correct it:
+
+- You may edit the entity, but not correct the memory.
+- The memory has another author or other readers than the entity, before or after the edit. So if
+  you send new words and move the entity in one request, the readers of the old project don't get
+  them.
+- The entity has no title or no text after the edit. An edit of the title alone doesn't change that
+  for an entity whose text was emptied before.
+
+A `503` says that the memory has the new text and the entity could not be written. Search leaves the
+entity out until you send the same request again. While the entity still can't be written, that
+answers `404`, so try once more later.
+
+To hide a password or a key, don't edit it out. `redact` or `delete` the memory, and the
+[capture](#captures) of whoever saved it. Change the password or key either way.
+
 An edit can't change who wrote an entity or who can read it, except by moving it as described below.
 
 Only the entity's author or a `project_maintainer` can take it out of search with an edit, for

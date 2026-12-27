@@ -102,6 +102,18 @@ class TestEpicUpdateMetadata:
         assert call_kwargs.kwargs.get("name") == "New Title"
 
     @patch("sibyl_cli.epic.get_client")
+    def test_update_shows_what_the_server_warns_about(self, mock_get_client: MagicMock) -> None:
+        answer = {"id": "epic_123456789abc", "warnings": ["The memory keeps its title."]}
+        mock_get_client.return_value.update_entity = AsyncMock(return_value=answer)
+
+        from typer.testing import CliRunner
+
+        result = CliRunner().invoke(epic.app, ["update", "epic_123456789abc", "--title", "New"])
+
+        assert result.exit_code == 0
+        assert "The memory keeps its title." in result.output
+
+    @patch("sibyl_cli.epic.get_client")
     def test_update_wraps_status_in_metadata(self, mock_get_client: MagicMock) -> None:
         """Epic update should wrap status in metadata."""
         mock_client = MagicMock()

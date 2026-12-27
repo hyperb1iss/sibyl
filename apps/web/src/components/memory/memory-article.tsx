@@ -108,8 +108,8 @@ function Edit({
       </label>
       {note && (
         <p className="font-semibold">
-          Agents can still recall the words it was saved with. If those were wrong, delete it and
-          save it again.
+          The words it has now stay in its history. If they hold a password, delete it instead, and
+          change the password.
         </p>
       )}
       <div className="flex flex-wrap gap-1">

@@ -10,12 +10,13 @@ import json
 import re
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
 from websockets.exceptions import ConnectionClosedError
 
+from sibyl.api.routes import entity_mutations
 from sibyl.jobs import entities as entity_jobs
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
@@ -368,9 +369,10 @@ async def shared(caller: Caller, capture: str, scope: str = "project") -> dict[s
 
 
 async def edited(caller: Caller, entry: str) -> str:
-    """Edit an entry itself, and return a word of the edit."""
+    """Edit an entry and not its memory, as version 1.7.1 did, and return a word of the edit."""
     word = f"saffron{uuid4().hex[:8]}"
-    answer = await caller.ask("PATCH", f"/entities/{entry}", json={"content": f"It is {word}."})
+    with patch.object(entity_mutations, "_revise_memory", AsyncMock(return_value=[])):
+        answer = await caller.ask("PATCH", f"/entities/{entry}", json={"content": f"It is {word}."})
     assert answer.status_code == 200, answer.text
     return word
 

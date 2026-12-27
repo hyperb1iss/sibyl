@@ -270,9 +270,10 @@ find:
   somebody has to decide who can read it. The command above counts these copies and leaves them as
   they are.
 
-- **An entry that somebody edited or moved before the revise.** It stays as it is, because an edited
-  text is nowhere else. To show the new one to the readers of the memory, share the memory with the
-  scope that it has. The command counts these entries too.
+- **An entry with a text or readers of its own.** Somebody edited it who may not correct the memory,
+  or on version 1.8.0 or earlier, or moved it. It stays as it is, because that text is nowhere else.
+  To show the new one to the readers of the memory, share the memory with the scope that it has. The
+  command counts these entries too.
 
   For both, name the scope and its key. Without the key, `--scope project` means the project that
   your directory is linked to:

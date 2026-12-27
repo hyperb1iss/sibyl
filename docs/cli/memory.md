@@ -132,13 +132,14 @@ Add `--action` and `--reason` to change it:
 | `delete`         | It should leave recall, and its text should be hidden                      |
 | `restore`        | It belongs in recall after all. This does not undo a `revise`              |
 
-After a `revise`, people find the memory by its new text and under the same ID. Two kinds of entries
-stay hidden, and `sibyl correct` tells you when there are any, also with `--preview`:
+After a `revise`, people find the memory by its new text and under the same ID. The names and facts
+that Sibyl drew from the old text leave with it, and new ones are drawn from the new text. Two kinds
+of entries stay hidden, and `sibyl correct` tells you when there are any, also with `--preview`:
 
-- **The memory's own entry, if somebody edited or moved it.** It stays as it is, because an edited
-  text is nowhere else. To show the new one to the readers of the memory, share the memory with the
-  scope that it has. `sibyl correct` prints the complete command, which you can run in any
-  directory.
+- **The memory's own entry, if it has a text or readers of its own.** Somebody edited it who may not
+  correct the memory, or moved it. It stays as it is, because that text is nowhere else. To show the
+  new one to the readers of the memory, share the memory with the scope that it has. `sibyl correct`
+  prints the complete command, which you can run in any directory.
 - **Copies that were promoted or shared.** Sharing the memory again publishes the new text, so you
   decide who can read it, and fill in the scope and the key yourself.
 
@@ -158,7 +159,11 @@ to, and its members would get the text.
 `redact` and `delete` hide the text from recall and from `sibyl show`, and `restore` brings it back.
 Whoever saved the memory with the CLI has a private copy, which they can delete in the web app under
 [captures](../guide/web-app.md#correct-a-memory). The organization's owner can still read the text
-with `sibyl debug query`. If a memory holds a password or a key, change that password or key.
+with `sibyl debug query`.
+
+If a memory holds a password or a key, `redact` or `delete` it, and the private copy as well. A
+`revise` or an edit isn't enough, because the old text stays in the memory's history, which
+`sibyl correct <id>` prints. Change the password or key either way.
 
 :::
 
