@@ -16,6 +16,7 @@ from sibyl_cli.migrate_graph import (
     GraphPlan,
     SourceEdge,
     SourceEntity,
+    _payload,
     _shape,
     build_plan,
     execute_plan,
@@ -460,6 +461,34 @@ def test_rows_scoped_to_an_audience_the_target_lacks_stay_behind() -> None:
     }
     assert _node(plan, "project_note").declares == []
     assert plan.limited(1).left_behind == plan.left_behind
+
+
+def test_a_memory_that_names_no_scope_moves_as_the_projects() -> None:
+    """Old rows carry no scope, and the team server should not have to guess."""
+    unscoped = {"note": "decision", "old_milestone": "milestone", "job": "task", "arc": "epic"}
+    plan = build_plan(
+        [
+            *(_entity(uuid, kind, scope=None) for uuid, kind in unscoped.items()),
+            _entity("secret", "decision", scope=None, contains_sensitive=True),
+        ],
+        [],
+        project=PROJECT,
+        source_user=ALICE,
+    )
+
+    sent = {
+        node.source.uuid: _payload(
+            node, ids={}, target_project_id="project_target", origin_org="o"
+        )[0]["metadata"].get("memory_scope")
+        for node in plan.entities
+    }
+    assert sent == {
+        "note": "project",
+        "old_milestone": "project",
+        "job": None,
+        "arc": None,
+        "secret": "private",
+    }
 
 
 def test_the_category_is_part_of_the_id_so_it_disambiguates_titles() -> None:
@@ -3207,3 +3236,41 @@ async def test_an_adopted_task_whose_team_copy_matches_is_not_listed() -> None:
 
     assert result.failures == [] and result.adopted_statuses == []
     assert not any(call[0] == "PATCH" for call in target.calls)
+
+
+async def test_one_refused_memory_is_named_and_lands_once_its_title_is_free() -> None:
+    """The team server keeps a shared entry's readers, so a private one can't take its title."""
+    ledger = _Ledger()
+
+    class SharedTitle(_Target):
+        shared = True
+
+        async def _request(
+            self, method: str, path: str, json: dict[str, Any] | None = None, *args: Any, **kw: Any
+        ) -> dict[str, Any]:
+            name = (json or {}).get("name")
+            if self.shared and (method, path, name) == ("POST", "/entities", "decision_1"):
+                self.calls.append((method, path, json))
+                raise _ApiError(
+                    409,
+                    error_code="constraint_violation",
+                    message="This title belongs to an entry shared with the project.",
+                )
+            return await super()._request(method, path, json, *args, **kw)
+
+    target = SharedTitle()
+    for created in (3, 0):  # The second run asks once more, and says the same.
+        outcome = await _execute(target, ledger)
+        assert outcome.created == created
+        assert outcome.failures == [
+            "decision decision_1 (decision_1): "
+            "This title belongs to an entry shared with the project."
+        ]
+    assert set(ledger.ids) == {"epic_1", "task_1", "task_2"}
+
+    target.shared = False
+    outcome = await _execute(target, ledger)
+
+    assert (outcome.created, outcome.failures) == (1, [])
+    assert target.posts()["decision_1"]["metadata"]["memory_scope"] == "private"
+    assert ledger.partial == {}

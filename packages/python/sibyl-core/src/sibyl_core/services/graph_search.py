@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -119,46 +120,17 @@ def metadata_str_values(entity: Entity, key: str) -> list[str]:
     return []
 
 
-def new_task_progress() -> dict[str, int]:
+def task_progress(tasks: Iterable[Entity]) -> dict[str, Any]:
+    """How many tasks there are, and how many of them stand where."""
+    counts = Counter(str(metadata_scalar(task, "status") or "").lower() for task in tasks)
+    total, done = counts.total(), counts["done"]
     return {
-        "total_tasks": 0,
-        "completed_tasks": 0,
-        "in_progress_tasks": 0,
-        "blocked_tasks": 0,
-        "in_review_tasks": 0,
-    }
-
-
-def count_task_progress(counters: dict[str, int], task: Entity) -> None:
-    count_task_status(counters, metadata_scalar(task, "status"))
-
-
-def count_task_status(
-    counters: dict[str, int],
-    status: object | None,
-    *,
-    count: int = 1,
-) -> None:
-    if count <= 0:
-        return
-    counters["total_tasks"] += count
-    status_value = str(status or "").lower()
-    if status_value == "done":
-        counters["completed_tasks"] += count
-    elif status_value == "doing":
-        counters["in_progress_tasks"] += count
-    elif status_value == "blocked":
-        counters["blocked_tasks"] += count
-    elif status_value == "review":
-        counters["in_review_tasks"] += count
-
-
-def finalize_task_progress(counters: dict[str, int]) -> dict[str, Any]:
-    total = counters["total_tasks"]
-    completed = counters["completed_tasks"]
-    return {
-        **counters,
-        "completion_pct": round((completed / total * 100) if total > 0 else 0, 1),
+        "total_tasks": total,
+        "completed_tasks": done,
+        "in_progress_tasks": counts["doing"],
+        "blocked_tasks": counts["blocked"],
+        "in_review_tasks": counts["review"],
+        "completion_pct": round((done / total * 100) if total > 0 else 0, 1),
     }
 
 
@@ -212,16 +184,12 @@ def normalize_search_text(value: str) -> str:
 
 __all__ = [
     "bounded_similarity_score",
-    "count_task_progress",
-    "count_task_status",
     "entity_matches_list_filters",
-    "finalize_task_progress",
     "lower_filter_values",
     "lower_sequence_values",
     "merge_ranked_entity_results",
     "metadata_scalar",
     "metadata_str_values",
-    "new_task_progress",
     "normalize_search_text",
     "row_score",
     "task_priority_rank",

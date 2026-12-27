@@ -55,7 +55,12 @@ async def store_dependency_graph(runtime, entities, pairs, *, kind=RelationshipT
 
 
 def task(task_id, **kwargs):
-    return Entity(id=task_id, entity_type=EntityType.TASK, name=task_id, **kwargs)
+    return Entity(
+        id=task_id,
+        entity_type=EntityType.TASK,
+        name=task_id,
+        **{"created_by": "user_a", **kwargs},
+    )
 
 
 async def source_task(runtime, *, scope="private"):
@@ -370,7 +375,12 @@ async def test_graph_reader_drops_edge_changed_during_final_node_loading(monkeyp
             runtime, [task("root"), task("leaf")], [("root", "leaf")], kind=kind
         )
         monkeypatch.setattr(exploration, "get_graph_runtime", AsyncMock(return_value=runtime))
-        kwargs = dict(mode=mode, entity_id="root", organization_id=runtime.client.group_id)
+        kwargs = dict(
+            mode=mode,
+            entity_id="root",
+            organization_id=runtime.client.group_id,
+            principal_id="user_a",
+        )
         baseline = await exploration.explore(**kwargs)
         assert "leaf" in {row.id for row in baseline.entities}
         available = graph_view_availability.available_graph_entities

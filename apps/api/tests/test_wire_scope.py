@@ -34,6 +34,7 @@ from sibyl_core.models.memory_scope import MemoryScope
 ORG_ID = UUID("00000000-0000-0000-0000-000000000111")
 OWNER_ID = UUID("00000000-0000-0000-0000-0000000000aa")
 OUTSIDER_ID = UUID("00000000-0000-0000-0000-0000000000bb")
+PROJECT_ID = "project_shared"
 SECRET_NAME = "Acquisition target is Initech"
 SECRET_TEXT = "board voted 5-2, do not disclose"
 
@@ -82,6 +83,7 @@ class TestTemporalWire:
                     "principal_id": str(OWNER_ID),
                 },
                 "target_attributes": {},
+                "target_project_id": PROJECT_ID,
                 "created_at": None,
                 "expired_at": None,
                 "valid_at": None,
@@ -90,17 +92,48 @@ class TestTemporalWire:
             {
                 "edge_id": "edge-shared",
                 "name": "RELATED_TO",
-                "fact": "public linkage",
+                "fact": "project linkage",
                 "source_id": "episode_shared",
                 "source_name": "Shared episode",
                 "target_id": "episode_other",
                 "target_name": "Other shared",
                 "source_attributes": {},
+                "source_project_id": PROJECT_ID,
                 "target_attributes": {},
+                "target_project_id": PROJECT_ID,
                 "created_at": None,
                 "expired_at": None,
                 "valid_at": None,
                 "invalid_at": None,
+            },
+            # A row whose scope only its column records, and one that names no
+            # audience at all: each is one member's own.
+            {
+                "edge_id": "edge-column-private",
+                "name": "RELATED_TO",
+                "fact": SECRET_TEXT,
+                "source_id": "decision_column",
+                "source_name": SECRET_NAME,
+                "source_attributes": {"principal_id": str(OWNER_ID)},
+                "source_memory_scope": "private",
+                "target_id": "note_unscoped",
+                "target_name": SECRET_NAME,
+                "target_attributes": {},
+                "target_created_by": str(OWNER_ID),
+            },
+            # A project row is gated by its own id.
+            {
+                "edge_id": "edge-hidden-project",
+                "name": "BELONGS_TO",
+                "fact": SECRET_TEXT,
+                "source_id": "episode_shared",
+                "source_name": "Shared episode",
+                "source_attributes": {},
+                "source_project_id": PROJECT_ID,
+                "target_id": "project_hidden",
+                "target_name": SECRET_NAME,
+                "target_entity_type": "project",
+                "target_attributes": {},
             },
         ]
 
@@ -121,7 +154,7 @@ class TestTemporalWire:
             ),
             patch(
                 "sibyl.api.routes.search.list_accessible_project_graph_ids",
-                AsyncMock(return_value=set()),
+                AsyncMock(return_value={PROJECT_ID}),
             ),
             _wire(router, user_id) as client,
         ):
@@ -145,15 +178,15 @@ class TestTemporalWire:
         assert [edge["id"] for edge in response.json()["edges"]] == [
             "edge-private",
             "edge-shared",
+            "edge-column-private",
         ]
 
     def test_endpoint_metadata_never_reaches_the_response(self) -> None:
-        """The bags are projected only to answer the scope question."""
+        """The endpoint fields are projected only to answer the scope question."""
         response = self._request(OWNER_ID)
 
-        assert "source_attributes" not in response.text
-        assert "target_attributes" not in response.text
-        assert "memory_scope" not in response.text
+        for field in ("entity_type", "attributes", "memory_scope", "project_id", "created_by"):
+            assert field not in response.text
 
 
 @pytest.mark.parametrize("user_id", [OUTSIDER_ID, OWNER_ID])
@@ -176,18 +209,20 @@ class TestRagRelatedEntitiesWire:
             description=SECRET_TEXT,
             content=SECRET_TEXT,
             entity_type=SimpleNamespace(value="episode"),
+            created_by=str(OWNER_ID),
             metadata={"memory_scope": "private", "principal_id": str(OWNER_ID)},
         )
-        shared = SimpleNamespace(
-            id="episode_shared",
-            name="Shared episode",
-            description="org visible",
-            content="org visible",
-            entity_type=SimpleNamespace(value="episode"),
+        unscoped = SimpleNamespace(
+            id="note_unscoped",
+            name="Loose note",
+            description="no scope and no project",
+            content="no scope and no project",
+            entity_type=SimpleNamespace(value="note"),
+            created_by=str(OWNER_ID),
             metadata={},
         )
         entity_manager = SimpleNamespace(
-            search=AsyncMock(return_value=[(private, 0.9), (shared, 0.8)])
+            search=AsyncMock(return_value=[(private, 0.9), (unscoped, 0.8)])
         )
 
         with (
@@ -196,7 +231,7 @@ class TestRagRelatedEntitiesWire:
                 AsyncMock(return_value=SimpleNamespace(entity_manager=entity_manager)),
             ),
             patch(
-                "sibyl.api.routes.rag.list_accessible_project_graph_ids",
+                "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
                 AsyncMock(return_value=set()),
             ),
             patch("sibyl.api.routes.rag.get_content_read_session") as session,
@@ -214,14 +249,16 @@ class TestRagRelatedEntitiesWire:
         response = self._request(OUTSIDER_ID)
 
         assert response.status_code == 200
-        assert SECRET_NAME not in response.text
-        assert SECRET_TEXT not in response.text
+        assert response.json()["entities"] == []
 
     def test_owner_still_sees_their_own_entity(self) -> None:
         response = self._request(OWNER_ID)
 
         assert response.status_code == 200
-        assert SECRET_NAME in response.text
+        assert [entity["id"] for entity in response.json()["entities"]] == [
+            "decision_private",
+            "note_unscoped",
+        ]
 
 
 class TestProjectMetricsWire:
@@ -289,6 +326,7 @@ class TestRestrictedApiKeyWire:
                     "principal_id": str(OWNER_ID),
                 },
                 "target_attributes": {},
+                "target_project_id": PROJECT_ID,
                 "created_at": None,
                 "expired_at": None,
                 "valid_at": None,
@@ -324,7 +362,7 @@ class TestRestrictedApiKeyWire:
             ),
             patch(
                 "sibyl.api.routes.search.list_accessible_project_graph_ids",
-                AsyncMock(return_value=set()),
+                AsyncMock(return_value={PROJECT_ID}),
             ),
             TestClient(app, raise_server_exceptions=False) as client,
         ):
@@ -386,6 +424,12 @@ class TestInaccessibleProjectWire:
         )
         adapter = SimpleNamespace(get_connection_counts=AsyncMock(return_value={}))
 
+        def rows_open_to(_org, _ids, *, reader, **_options):
+            return {entity.id: entity for entity in [victim, mine] if reader.may_open(entity)}
+
+        def view_open_to(_org, _ids, _edges, *, reader, **_options):
+            return rows_open_to(_org, _ids, reader=reader), {}
+
         with (
             patch(
                 "sibyl.api.routes.graph.get_entity_graph_runtime",
@@ -393,18 +437,18 @@ class TestInaccessibleProjectWire:
             ),
             patch(
                 "sibyl.api.routes.graph.available_graph_entities",
-                AsyncMock(return_value={entity.id: entity for entity in [victim, mine]}),
+                AsyncMock(side_effect=rows_open_to),
             ),
             patch(
                 "sibyl.api.routes.graph.available_graph_view",
-                AsyncMock(return_value=({entity.id: entity for entity in [victim, mine]}, {})),
+                AsyncMock(side_effect=view_open_to),
             ),
             patch(
                 "sibyl.api.routes.graph.get_graph_query_adapter",
                 AsyncMock(return_value=adapter),
             ),
             patch(
-                "sibyl.api.routes.graph.list_accessible_project_graph_ids",
+                "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
                 AsyncMock(return_value=accessible),
             ),
             _wire(graph_routes.router, OUTSIDER_ID) as client,

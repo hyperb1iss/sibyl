@@ -303,10 +303,10 @@ async def test_promote_raw_captures_promotes_a_private_memory_graph_only(
 
 def test_promotion_scope_stamps_by_scope() -> None:
     org_wide = _raw_memory(memory_scope=MemoryScope.ORGANIZATION)
-    assert raw_promotion._promotion_scope_metadata(org_wide) == {}
+    assert raw_promotion._promotion_scope_metadata(org_wide) == {"memory_scope": "organization"}
 
     public = _raw_memory(memory_scope=MemoryScope.PUBLIC)
-    assert raw_promotion._promotion_scope_metadata(public) == {}
+    assert raw_promotion._promotion_scope_metadata(public) == {"memory_scope": "organization"}
 
     project = _raw_memory(memory_scope=MemoryScope.PROJECT)
     project.scope_key = "project_x"

@@ -6,6 +6,7 @@ import pytest
 
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
+from sibyl_core.services.graph_visibility import ReaderByOneRule
 from sibyl_core.services.memory_correction import apply_memory_correction
 from tests.test_capture_corrections import captured_note
 from tests.test_reflection_identity import content_store as content_store
@@ -208,6 +209,7 @@ async def test_authorized_bound_publication_remains_readable_to_project_member(
         return memory_metadata_read_allowed(
             row.metadata,
             principal_id="user_b",
+            row_author_id=row.created_by,
             private_scope_granted=True,
             accessible_projects={"project_a"},
         )
@@ -219,7 +221,7 @@ async def test_authorized_bound_publication_remains_readable_to_project_member(
         runtime.client.group_id,
         {published.id: published},
         graph_client=runtime.client,
-        source_visible=visible,
+        reader=ReaderByOneRule(visible),
     )
     for action, extra in (("revise", {"revised_content": "New source advice"}), ("restore", {})):
         correction = await apply_memory_correction(
@@ -234,7 +236,7 @@ async def test_authorized_bound_publication_remains_readable_to_project_member(
             runtime.client.group_id,
             {published.id: published},
             graph_client=runtime.client,
-            source_visible=visible,
+            reader=ReaderByOneRule(visible),
         )
 
 

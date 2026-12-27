@@ -107,6 +107,33 @@ async def test_a_dependency_that_is_missing_leaves_an_updated_task_alone(
     assert await _tasks(world) == before
 
 
+@pytest.mark.parametrize("other", ["private to Ada", "deleted", "never there"])
+async def test_a_task_stops_waiting_for_one_that_cannot_be_opened(
+    world: SimpleNamespace, other: str
+) -> None:
+    runtime = await get_task_graph_runtime(world.id)
+    manager, links = runtime.entity_manager, runtime.relationship_manager
+    waited_for = f"task_{uuid4().hex[:12]}"
+    path = f"/api/tasks/{world.task}?sync=true"
+    async with client_for(world, world.grace) as grace:
+        if other != "never there":
+            await _store(world, EntityType.TASK, world.shared, id=waited_for)
+            added = await grace.patch(path, json={"add_depends_on": [waited_for]})
+            assert added.status_code == 200, added.text
+        if other == "private to Ada":
+            hers = {"memory_scope": "private", "principal_id": world.ada}
+            await manager.update(waited_for, hers)
+        if other == "deleted":
+            await manager.delete(waited_for)
+        dropped = await grace.patch(
+            path, json={"remove_depends_on": [waited_for], "priority": "high"}
+        )
+    assert dropped.status_code == 200, dropped.text
+    assert waited_for not in dropped.text
+    assert (await manager.get(world.task)).metadata["priority"] == "high"
+    assert await links.get_for_entity(world.task) == []
+
+
 async def test_an_epic_the_caller_cannot_read_is_a_missing_one(world: SimpleNamespace) -> None:
     before = await _tasks(world)
     private = await _store(
@@ -264,7 +291,7 @@ async def test_a_task_that_moved_away_does_not_hold_its_old_epic_open(
 async def test_a_note_keyed_to_another_project_than_its_task_is_refused(
     world: SimpleNamespace, home: str | None
 ) -> None:
-    task = await _store(world, EntityType.TASK, home and world.shared)
+    task = await _store(world, EntityType.TASK, home and world.shared, created_by=world.owen)
     async with client_for(world, world.owen) as client:
         refused = await client.post(
             "/api/entities",

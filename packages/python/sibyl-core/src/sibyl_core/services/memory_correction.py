@@ -24,6 +24,8 @@ from sibyl_core.models.reflection import (
 )
 from sibyl_core.services import memory_lifecycle
 from sibyl_core.services.graph_cache_invalidation import invalidate_graph_caches
+from sibyl_core.services.graph_read_availability import named_entries
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_contract import MemoryCorrectionPreview, MemoryCorrectionResult
 from sibyl_core.services.memory_lifecycle import _project_correction_to_graph
 from sibyl_core.services.memory_lineage import discover_source_correction_descendants
@@ -230,34 +232,24 @@ def _correction_impact(
     return recall, synthesis
 
 
-async def _visible_correction_derived_ids(
-    *,
-    organization_id: str,
-    source_id: str,
-    entity_ids: Sequence[str],
-    principal_id: str | None,
-    accessible_projects: Iterable[str] | None,
-    accessible_teams: Iterable[str] | None,
-    accessible_delegations: Iterable[str] | None,
-    allowed_memory_scope_keys: Iterable[str] | None,
+async def _named_rows_to_disclose(
+    organization_id: str, entity_ids: Sequence[str], reader: ReaderScope
 ) -> list[str]:
+    """The rows a correction refused to touch that its caller could open.
+
+    The caller chose these IDs, so one that they couldn't open is left out like
+    one that names nothing.
+    """
     if not entity_ids:
         return []
     try:
         runtime = await memory_lifecycle.get_surreal_graph_runtime(organization_id)
+        opened = await named_entries(
+            organization_id, entity_ids, reader, entity_manager=runtime.entity_manager
+        )
     except Exception:
         return []
-    return await memory_lifecycle._readable_correction_targets(
-        runtime,
-        entity_ids=entity_ids,
-        source_id=source_id,
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        log_event="memory_correction_reference_unreadable",
-    )
+    return list(opened)
 
 
 async def preview_memory_correction(
@@ -489,19 +481,18 @@ async def _preview_loaded_memory_correction(
     derived_lookup_complete = False
     try:
         runtime = await memory_lifecycle.get_surreal_graph_runtime(organization_id)
-        lookup_failures: set[str] = set()
         declared_ids = _correction_derived_ids(memory)
-        affected_derived_ids = await memory_lifecycle._readable_correction_targets(
-            runtime,
-            source_id=memory.id,
-            entity_ids=declared_ids,
-            principal_id=principal_id,
+        reader = ReaderScope.granted(
+            principal_id,
             accessible_projects=accessible_projects,
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
-            log_event="memory_correction_preview_declared_unreadable",
-            lookup_failures=lookup_failures,
+        )
+        affected_derived_ids = list(
+            await named_entries(
+                organization_id, declared_ids, reader, entity_manager=runtime.entity_manager
+            )
         )
         targets = await memory_lifecycle._correction_graph_entity_ids(
             runtime,
@@ -515,6 +506,10 @@ async def _preview_loaded_memory_correction(
             maintained_projects=maintained_projects,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
         )
+        # The caller may have written these IDs. One that the correction can't
+        # touch and the caller couldn't open counts as one that isn't there.
+        known_ids = {*affected_derived_ids, *targets.authorized}
+        lookup_failures = set(declared_ids) - known_ids
         descendants = await discover_source_correction_descendants(
             runtime,
             organization_id=organization_id,
@@ -524,7 +519,10 @@ async def _preview_loaded_memory_correction(
         affected_derived_ids = await memory_lifecycle._readable_correction_targets(
             runtime,
             source_id=memory.id,
-            entity_ids=[*descendants.entity_ids, *declared_ids],
+            entity_ids=[
+                *descendants.entity_ids,
+                *(entity_id for entity_id in declared_ids if entity_id in known_ids),
+            ],
             principal_id=principal_id,
             accessible_projects=accessible_projects,
             accessible_teams=accessible_teams,
@@ -821,15 +819,16 @@ async def apply_memory_correction(
         preview=preview,
         updated_memory=saved,
         affected_entity_ids=affected_entity_ids,
-        refused_entity_ids=await _visible_correction_derived_ids(
-            organization_id=organization_id,
-            source_id=memory.id,
-            entity_ids=refused_entity_ids,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+        refused_entity_ids=await _named_rows_to_disclose(
+            organization_id,
+            refused_entity_ids,
+            ReaderScope.granted(
+                principal_id,
+                accessible_projects=accessible_projects,
+                accessible_teams=accessible_teams,
+                accessible_delegations=accessible_delegations,
+                allowed_memory_scope_keys=allowed_memory_scope_keys,
+            ),
         ),
         projection_walk_truncated=projection_walk_truncated,
         affected_raw_memory_ids=propagation.raw_memory_ids,

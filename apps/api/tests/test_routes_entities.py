@@ -47,6 +47,7 @@ def _entity(
         description="",
         content=content,
         metadata=metadata,
+        created_by=READER_ID,
         languages=[],
         tags=[],
         revision=4,
@@ -434,7 +435,7 @@ class TestListEntitiesRoute:
         manager.list_all = AsyncMock(return_value=rows)
         manager.list_by_type = AsyncMock()
         runtime = SimpleNamespace(entity_manager=manager)
-        availability = AsyncMock(side_effect=lambda _org, candidates, **_kw: dict(candidates))
+        availability = AsyncMock(side_effect=lambda _org, candidates, _reader, **_kw: candidates)
 
         with (
             patch(
@@ -445,7 +446,7 @@ class TestListEntitiesRoute:
                 "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
                 AsyncMock(return_value={"proj-1"}),
             ),
-            patch("sibyl.api.routes.entity_reads.available_capture_projection_rows", availability),
+            patch("sibyl.api.routes.entity_reads.rows_for_reader", availability),
         ):
             response = await list_entities(
                 org=org,

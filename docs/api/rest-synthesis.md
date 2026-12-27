@@ -157,13 +157,13 @@ POST /api/synthesis/draft
 
 Takes everything the plan takes, and these:
 
-| Field           | Type     | Default    | Description                                             |
-| --------------- | -------- | ---------- | ------------------------------------------------------- |
-| `output_format` | string   | `markdown` | `markdown` or `json`                                    |
-| `remember`      | boolean  | false      | Save the document as a memory                           |
-| `memory_scope`  | string   | `private`  | Who can read the saved document: `private` or `project` |
-| `scope_key`     | string   | `project`  | Project ID, when `memory_scope` is `project`            |
-| `tags`          | string[] | `[]`       | Tags for the saved document (up to 50)                  |
+| Field           | Type     | Default    | Description                                                     |
+| --------------- | -------- | ---------- | --------------------------------------------------------------- |
+| `output_format` | string   | `markdown` | `markdown` or `json`                                            |
+| `remember`      | boolean  | false      | Save the document as a memory                                   |
+| `memory_scope`  | string   | `private`  | Who can read the saved document: `private`, `project` or `team` |
+| `scope_key`     | string   | `project`  | ID of the project or team. Only a project's can be left out     |
+| `tags`          | string[] | `[]`       | Tags for the saved document (up to 50)                          |
 
 ```json
 {
@@ -201,13 +201,21 @@ Takes everything the plan takes, and these:
 
 The last two fields are `null` when `remember` is false.
 
+Saving takes the same access as [storing a memory](./rest-memory.md#remember-raw-memory) in that
+scope. If you don't have it, you get `403` and nothing is saved.
+
+The document quotes its sources, and it can only cite what you can read. Everybody who can read the
+scope you save it in can read those quotes, also the ones from a source that they can't open.
+
 ## Errors
 
 | Status | Message                              | Cause                                                              |
 | ------ | ------------------------------------ | ------------------------------------------------------------------ |
-| 400    | `missing_scope_key`                  | You asked to save in project scope without a project               |
+| 400    | `missing_scope_key`                  | You asked to save for a project or a team without naming it        |
 | 400    | `Source observation is unavailable.` | You asked to save a document, and there was not one source to cite |
 | 403    | `insufficient_org_role`              | A viewer tried to save a draft                                     |
+| 403    | `api_key_memory_space_denied: ...`   | You asked to save in a scope that the API key can't write to       |
+| 404    | `Project not found: <id>...`         | The `project` does not exist                                       |
 
-A `project` that does not exist is not an error: the document has no sources, and every section is a
-gap. The [general errors](./index.md#errors) apply as well.
+The plan and the handbook answer a wrong `project` the same way. The
+[general errors](./index.md#errors) apply as well.

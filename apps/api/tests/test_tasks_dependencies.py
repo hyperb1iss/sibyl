@@ -8,6 +8,7 @@ import pytest
 
 from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.models.tasks import TaskStatus
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.tasks.dependencies import (
     CycleResult,
     DependencyResult,
@@ -171,6 +172,10 @@ class TestDependencyLogic:
 TEST_ORG_ID = "org_test_123"
 
 
+# Who wrote every task below, and who asks about it.
+READER = ReaderScope(user_id="reader", accessible_projects=None, memory_grants=None)
+
+
 def _make_task(
     task_id: str,
     *,
@@ -182,6 +187,7 @@ def _make_task(
         id=task_id,
         status=status,
         task_order=task_order,
+        created_by=READER.user_id,
         metadata=metadata or {},
     )
 
@@ -607,7 +613,7 @@ class TestDetectDependencyCycles:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID)
+            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.has_cycles is True
         relationship_manager.list_all.assert_awaited_once()
@@ -631,7 +637,7 @@ class TestDetectDependencyCycles:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID)
+            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.has_cycles is False
         assert result.cycles == []
@@ -657,7 +663,7 @@ class TestDetectDependencyCycles:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID)
+            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.has_cycles is True
         assert len(result.cycles) >= 1
@@ -675,7 +681,7 @@ class TestDetectDependencyCycles:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID)
+            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.has_cycles is True
 
@@ -688,7 +694,9 @@ class TestDetectDependencyCycles:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            await detect_dependency_cycles(MagicMock(), TEST_ORG_ID, project_id="proj-123")
+            await detect_dependency_cycles(
+                MagicMock(), TEST_ORG_ID, reader=READER, project_id="proj-123"
+            )
 
         entity_manager.list_by_type.assert_awaited_once_with(
             EntityType.TASK,
@@ -710,7 +718,7 @@ class TestDetectDependencyCycles:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID)
+            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.has_cycles is False
 
@@ -723,7 +731,7 @@ class TestDetectDependencyCycles:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID)
+            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.has_cycles is False
         assert result.cycles == []
@@ -735,7 +743,7 @@ class TestDetectDependencyCycles:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             side_effect=RuntimeError("Connection failed"),
         ):
-            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID)
+            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.has_cycles is False
         assert "failed" in result.message.lower()
@@ -756,7 +764,7 @@ class TestDetectDependencyCycles:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID)
+            result = await detect_dependency_cycles(MagicMock(), TEST_ORG_ID, reader=READER)
 
         # Should only process the valid edge
         assert result.has_cycles is False
@@ -784,7 +792,7 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await suggest_task_order(MagicMock(), TEST_ORG_ID)
+            result = await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.ordered_tasks == ["task-1", "task-2", "task-3"]
         relationship_manager.list_all.assert_awaited_once()
@@ -808,7 +816,7 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await suggest_task_order(MagicMock(), TEST_ORG_ID)
+            result = await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert len(result.ordered_tasks) == 3
         # task-1 should come before task-2
@@ -831,7 +839,7 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await suggest_task_order(MagicMock(), TEST_ORG_ID)
+            result = await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert len(result.ordered_tasks) == 3
         # Highest priority should come first
@@ -856,7 +864,7 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await suggest_task_order(MagicMock(), TEST_ORG_ID)
+            result = await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER)
 
         # task-ok should be ordered, cycle tasks should be unordered
         assert "task-ok" in result.ordered_tasks
@@ -883,6 +891,7 @@ class TestSuggestTaskOrder:
             result = await suggest_task_order(
                 MagicMock(),
                 TEST_ORG_ID,
+                reader=READER,
                 status_filter=[TaskStatus.TODO, TaskStatus.DOING],
             )
 
@@ -899,7 +908,7 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            await suggest_task_order(MagicMock(), TEST_ORG_ID, project_id="proj-123")
+            await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER, project_id="proj-123")
 
         entity_manager.list_by_type.assert_awaited_once_with(
             EntityType.TASK,
@@ -920,7 +929,7 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await suggest_task_order(MagicMock(), TEST_ORG_ID)
+            result = await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert "task-1" in result.ordered_tasks
 
@@ -933,7 +942,7 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await suggest_task_order(MagicMock(), TEST_ORG_ID)
+            result = await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.ordered_tasks == []
         assert result.unordered_tasks == []
@@ -945,7 +954,7 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             side_effect=RuntimeError("Connection failed"),
         ):
-            result = await suggest_task_order(MagicMock(), TEST_ORG_ID)
+            result = await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert result.ordered_tasks == []
         assert "failed" in result.warnings[0].lower()
@@ -967,7 +976,7 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await suggest_task_order(MagicMock(), TEST_ORG_ID)
+            result = await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER)
 
         # Both tasks should be ordered (external dep ignored)
         assert len(result.ordered_tasks) == 2
@@ -986,6 +995,6 @@ class TestSuggestTaskOrder:
             "sibyl_core.tasks.dependencies._get_graph_managers",
             return_value=(entity_manager, relationship_manager),
         ):
-            result = await suggest_task_order(MagicMock(), TEST_ORG_ID)
+            result = await suggest_task_order(MagicMock(), TEST_ORG_ID, reader=READER)
 
         assert len(result.ordered_tasks) == 2

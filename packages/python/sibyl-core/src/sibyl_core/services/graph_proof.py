@@ -60,6 +60,7 @@ from sibyl_core.services.graph_records import (
     entity_from_surreal_row,
     readable_relationship_from_surreal_row,
 )
+from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.services.memory_derivations import observation_from_record
 from sibyl_core.services.memory_source_validation import _stored_source_ids
 from sibyl_core.services.operational_relationships import (
@@ -293,12 +294,12 @@ class ProvenGraph:
     authorities: Mapping[str, Any] = field(default_factory=dict)
     unpublished: frozenset[str] = frozenset()
 
-    def reader_view(self, visible: Callable[[Any], bool]) -> GraphSnapshot:
+    def reader_view(self, reader: GraphRowReader) -> GraphSnapshot:
         """The nodes and edges a reader may see, most recently changed first.
 
-        A row is drawn when it, every row it descends from and every capture
-        it stands on are recallable and visible to this reader. An edge needs
-        both of its nodes drawn as well.
+        A row is drawn when this reader could open it, and every row that it
+        descends from and every capture that it stands on is current and theirs
+        to read. An edge needs both of its nodes drawn as well.
         """
         candidates, dependent = _dependent_rows(self.entities)
         allowed: dict[str, Entity] = {}
@@ -313,7 +314,7 @@ class ProvenGraph:
             # ancestry only for rows without one, and those are judged with it.
             if not (associated and identifier in dependent):
                 legacy[identifier] = row
-            elif graph_metadata_recallable(row.metadata) and visible(row):
+            elif graph_metadata_recallable(row.metadata) and reader.may_open(row):
                 allowed[identifier] = row
         parents: dict[str, set[str] | None] = {}
         for identifier, row in self.entities.items():
@@ -324,12 +325,12 @@ class ProvenGraph:
         allowed.update(
             _capture_available_rows(
                 _legacy_references(
-                    self.organization_id, legacy, parents, self.entities, dependent, visible
+                    self.organization_id, legacy, parents, self.entities, dependent, reader
                 ),
                 legacy,
                 {identifier: sources for identifier, (_, sources) in self.captures.items()},
                 {identifier: memory for identifier, (memory, _) in self.captures.items()},
-                visible,
+                reader,
             )
         )
         entities = [
@@ -343,7 +344,7 @@ class ProvenGraph:
             and edge.source_id in nodes
             and edge.target_id in nodes
             and (edge.operational_source_binding is None or identifier in self.backed_relationships)
-            and visible(edge)
+            and reader.may_open(edge)
         ]
         fingerprint = hashlib.sha256()
         for rows, digests in (

@@ -13,10 +13,8 @@ import structlog
 
 from sibyl_core.auth.memory_policy import (
     EVAL_CONSOLIDATION_METADATA_KEY,
-    memory_metadata_read_allowed,
-    memory_row_project_id,
+    memory_row_names_audience,
     memory_scope_policy_key,
-    private_scope_granted_for,
 )
 from sibyl_core.backends.surreal.fulltext import build_fulltext_terms, fulltext_tokens
 from sibyl_core.embeddings.providers import configured_embedding_provider
@@ -45,12 +43,10 @@ from sibyl_core.models.reflection import memory_lifecycle_from_metadata
 from sibyl_core.retrieval._search_lifecycle import _superseded_candidate_uuids
 from sibyl_core.retrieval.candidates import UNTITLED_RAW_MEMORY, RetrievalCandidate
 from sibyl_core.retrieval.search import build_context_retrieval_plan, context_search
-from sibyl_core.services.eval_publication_guards import (
-    unavailable_publication_ids,
-)
 from sibyl_core.services.graph_entity_store import _CONTENT_MIRRORS_DESCRIPTION_TYPES
-from sibyl_core.services.graph_read_availability import GraphReadMemo
+from sibyl_core.services.graph_read_availability import GraphReadMemo, rows_for_reader
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_expiry import capture_expiry_stamp
 from sibyl_core.services.surreal_content import (
     MemoryScope,
@@ -425,121 +421,13 @@ def _related_source_metadata(entity: Any, relationship: Any, *, seed_id: str) ->
     }
 
 
-def _related_scope_allowed(
-    entity: Any,
-    *,
-    principal_id: str | None,
-    accessible_projects: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None,
-) -> bool:
-    """Neighbors are attached after candidate filtering, so they gate here.
-
-    A one-hop walk off an authorized item can otherwise surface a private
-    memory the reader was never allowed to retrieve directly, and a
-    DERIVED_FROM neighbor carries source content with it.
-    """
-    return memory_metadata_read_allowed(
-        getattr(entity, "metadata", None),
-        principal_id=principal_id,
-        accessible_projects=accessible_projects,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        private_scope_granted=private_scope_granted_for(
-            allowed_memory_scope_keys, principal_id=principal_id
-        ),
-        row_project_id=memory_row_project_id(
-            getattr(entity, "metadata", None),
-            entity_type=getattr(getattr(entity, "entity_type", None), "value", None),
-            entity_id=getattr(entity, "id", None),
-        ),
-    )
-
-
 async def _default_related_items(
-    *,
-    entity_id: str,
-    organization_id: str,
-    accessible_projects: set[str] | None = None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-    principal_id: str | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
-    limit: int = 3,
+    *, entity_id: str, organization_id: str, **reader: Any
 ) -> list[ContextRelatedItem]:
-    runtime = await get_graph_runtime(organization_id)
-    raw_results = await runtime.relationship_manager.get_related_entities(
-        entity_id=entity_id,
-        limit=limit,
+    related = await _default_related_items_batch(
+        entity_ids=[entity_id], organization_id=organization_id, **reader
     )
-    candidate_ids = list(
-        dict.fromkeys(str(entity.id) for entity, _relationship in raw_results if entity.id)
-    )
-    superseded, _edge_count = await _superseded_candidate_uuids(
-        runtime.client,
-        group_id=organization_id,
-        uuids=candidate_ids,
-    )
-
-    unavailable_publications = await unavailable_publication_ids(
-        organization_id,
-        {
-            str(entity.id): getattr(entity, "metadata", None)
-            for entity, _relationship in raw_results
-        },
-    )
-    related: list[ContextRelatedItem] = []
-    for entity, relationship in raw_results:
-        if str(entity.id) in superseded:
-            continue
-        if not _related_scope_allowed(
-            entity,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-        ):
-            continue
-        if accessible_projects is not None:
-            entity_project = _project_id_for(entity)
-            if entity_project is not None and entity_project not in accessible_projects:
-                continue
-
-        # Related items ride along inside an admitted item rather than as
-        # section items of their own, so the admission filter never sees them.
-        # A retired neighbour would otherwise reach the reader as the body of
-        # somebody else's row.
-        if (
-            not graph_metadata_recallable(getattr(entity, "metadata", None))
-            or str(entity.id) in unavailable_publications
-        ):
-            continue
-        related.append(
-            ContextRelatedItem(
-                id=str(entity.id),
-                source_revision=getattr(entity, "observed_revision", None),
-                type=str(entity.entity_type.value),
-                name=str(entity.name),
-                relationship=str(relationship.relationship_type.value),
-                direction="outgoing" if relationship.source_id == entity_id else "incoming",
-                content=_related_source_content(
-                    entity,
-                    relationship,
-                    seed_id=entity_id,
-                ),
-                metadata=_related_source_metadata(
-                    entity,
-                    relationship,
-                    seed_id=entity_id,
-                ),
-            )
-        )
-        if len(related) >= limit:
-            break
-    return related
+    return related.get(entity_id, [])
 
 
 def _relationship_value(value: Any) -> str:
@@ -578,64 +466,44 @@ async def _default_related_items_batch(
             )
             for entity_id in ids
         }
-    candidate_ids = list(
-        dict.fromkeys(
-            str(entity.id)
-            for raw_results in raw_by_seed.values()
-            for entity, _relationship in raw_results
-            if entity.id
-        )
-    )
+    neighbours = {
+        str(entity.id): entity
+        for raw_results in raw_by_seed.values()
+        for entity, _relationship in raw_results
+        if entity.id
+    }
     # The two checks read different tables for the same neighbours; the memo
     # already holds a verdict for every neighbour the pack admitted as an item.
-    (superseded, _edge_count), unavailable_publications = await asyncio.gather(
+    # Related items ride inside an admitted item, so its own checks never see
+    # them.
+    (superseded, _edge_count), readable = await asyncio.gather(
         _superseded_candidate_uuids(
             runtime.client,
             group_id=organization_id,
-            uuids=candidate_ids,
+            uuids=list(neighbours),
             memo=read_memo,
         ),
-        read_memo.unavailable_publication_ids(
+        rows_for_reader(
             organization_id,
-            {
-                str(entity.id): getattr(entity, "metadata", None)
-                for results in raw_by_seed.values()
-                for entity, _relationship in results
-            },
-            load=unavailable_publication_ids,
+            neighbours.values(),
+            ReaderScope(
+                user_id=principal_id,
+                accessible_projects=accessible_projects,
+                memory_grants=allowed_memory_scope_keys,
+                accessible_teams=accessible_teams,
+                accessible_delegations=accessible_delegations,
+            ),
+            graph_client=runtime.client,
+            memo=read_memo,
         ),
     )
+    current = {str(entity.id) for entity in readable}
     related_by_seed: dict[str, list[ContextRelatedItem]] = {}
     for seed_id, raw_results in raw_by_seed.items():
         related: list[ContextRelatedItem] = []
         for entity, relationship in raw_results:
-            if str(entity.id) in superseded:
+            if str(entity.id) in superseded or str(entity.id) not in current:
                 continue
-            if not _related_scope_allowed(
-                entity,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-            ):
-                continue
-            if accessible_projects is not None:
-                entity_project = _project_id_for(entity)
-                if entity_project is not None and entity_project not in accessible_projects:
-                    continue
-
-            # The same gate the singular lane runs, for the same reason: related
-            # items ride inside an admitted item, so the admission filter never
-            # sees them. `compile_context` picks this batch lane whenever the
-            # default related function is in play, which makes it the lane
-            # production actually reads through.
-            if (
-                not graph_metadata_recallable(getattr(entity, "metadata", None))
-                or str(entity.id) in unavailable_publications
-            ):
-                continue
-
             source_id = str(getattr(relationship, "source_id", ""))
             support_content = _related_source_content(
                 entity,
@@ -753,6 +621,9 @@ def _lean_item_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     deadline = lean.get("expires_at")
     if deadline is not None and str(deadline) <= capture_expiry_stamp(datetime.now(UTC)):
         del lean["expires_at"]
+    if not memory_row_names_audience(lean) and metadata.get("created_by"):
+        # Such a row is its writer's own, so the same gates need the writer.
+        lean["created_by"] = metadata["created_by"]
     return lean
 
 
@@ -892,7 +763,6 @@ async def _drop_retired_items(
     unavailable = await read_memo.unavailable_publication_ids(
         organization_id,
         {item.id: item.metadata for section in sections for item in section.items},
-        load=unavailable_publication_ids,
     )
     kept: list[ContextSection] = []
     for section in sections:
@@ -998,6 +868,8 @@ def context_item_source_id(item: ContextItem) -> str:
 
 
 def context_item_project_id(item: ContextItem) -> str | None:
+    if item.type == "project":
+        return item.id
     quality = getattr(item, "quality", item.metadata.get("quality", {}))
     return (
         _quality_value(quality, "project_id")
@@ -1396,22 +1268,19 @@ async def _default_active_work(
     # Membership in the project authorizes the section, not every row inside
     # it: a privately scoped task sitting in an accessible project reaches the
     # pack carrying its description text unless the row is checked too.
-    return [
-        _item_from_active_entity(entity)
-        for entity in entities
-        if memory_metadata_read_allowed(
-            getattr(entity, "metadata", None),
-            principal_id=principal_id,
+    readable = await rows_for_reader(
+        organization_id,
+        entities,
+        ReaderScope(
+            user_id=principal_id,
             accessible_projects=accessible_projects,
+            memory_grants=allowed_memory_scope_keys,
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            private_scope_granted=private_scope_granted_for(
-                allowed_memory_scope_keys, principal_id=principal_id
-            ),
-            row_project_id=memory_row_project_id(getattr(entity, "metadata", None)),
-        )
-    ]
+        ),
+        graph_client=runtime.client,
+    )
+    return [_item_from_active_entity(entity) for entity in readable]
 
 
 def _active_work_for_goal(
@@ -1539,6 +1408,7 @@ async def _empty_raw_memory_recall(**_kwargs: Any) -> list[Any]:
 async def compile_context(
     goal: str,
     *,
+    allowed_memory_scope_keys: set[str] | None,
     retrieval_query: str | None = None,
     intent: str | ContextIntent = ContextIntent.BUILD,
     layer: str | ContextLayer = ContextLayer.RECALL,
@@ -1558,7 +1428,6 @@ async def compile_context(
     related_fn: RelatedFn = _default_related_items,
     raw_memory_recall_fn: RawMemoryRecallFn = recall_raw_memory,
     active_work_fn: ActiveWorkFn | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
     record_exposure: bool = True,
     knn_type_overfetch: int = 0,
     naive_retrieval: bool = False,
@@ -1572,6 +1441,10 @@ async def compile_context(
 
     `include_documents=False` keeps both native and fallback retrieval on the
     graph, excluding raw content memory as well as imported documents.
+
+    `allowed_memory_scope_keys` is what the reader's key is held to, and None is a
+    reader without such limits. It has no default, because a call that forgot it
+    would build the pack as if the key had none.
     """
 
     goal = goal.strip()

@@ -69,7 +69,8 @@ def wire_capture_stack(
     """Point the entity route, the graph writer and the correction at one store.
 
     ``teams`` is what the auth store answers for the caller's team memberships,
-    which is where every route resolves team grants from.
+    which is where every route resolves team grants from. The caller is in no
+    project. Neither question reaches an auth store, since these stacks have none.
     """
     group_id = str(organization.id)
     runtime = GraphRuntime(
@@ -97,6 +98,10 @@ def wire_capture_stack(
     monkeypatch.setattr(
         "sibyl.api.routes.memory_auth.list_accessible_team_scope_keys",
         AsyncMock(return_value=set(teams or ())),
+    )
+    monkeypatch.setattr(
+        "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
+        AsyncMock(return_value=set()),
     )
     return CaptureStack(organization=organization, runtime=runtime)
 

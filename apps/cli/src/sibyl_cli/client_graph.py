@@ -57,6 +57,7 @@ class ClientGraphMixin:
         sync: bool = False,
         skip_conflicts: bool = False,
         retrieval_keys: list[str] | None = None,
+        scope_from_default: bool = False,
     ) -> dict[str, Any]:
         """Create a new entity.
 
@@ -64,6 +65,8 @@ class ClientGraphMixin:
             sync: If True, wait for entity creation to complete (slower but
                   entity is immediately available for operations like task start).
             retrieval_keys: Exact-match identifiers this entity answers to.
+            scope_from_default: The scope in the metadata is a default that nobody
+                  chose, so it doesn't open an entity that is private by now.
         """
         data: dict[str, Any] = {
             "name": name,
@@ -87,8 +90,12 @@ class ClientGraphMixin:
         if retrieval_keys:
             data["retrieval_keys"] = retrieval_keys
 
-        params = {"sync": "true"} if sync else None
-        return await self._request("POST", "/entities", json=data, params=params)
+        params = {
+            flag: "true"
+            for flag, given in (("sync", sync), ("scope_from_default", scope_from_default))
+            if given
+        }
+        return await self._request("POST", "/entities", json=data, params=params or None)
 
     async def update_entity(
         self,

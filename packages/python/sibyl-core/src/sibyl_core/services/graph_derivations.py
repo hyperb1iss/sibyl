@@ -25,6 +25,9 @@ from sibyl_core.services.source_observations import SourceUnavailableError, grap
 # The planner unions point lookups for an IN list up to this size; one more
 # id and it scans the table. Each batch is one round trip of that shape.
 _VERDICT_BATCH_SIZE = 32
+# What a source raises that was loaded and is withdrawn or malformed. Any other
+# error means that it wasn't loaded.
+_BAD_RECORD = (AttributeError, LookupError, TypeError, ValueError)
 _VERDICT_SNAPSHOT_QUERY = """RETURN {
     RETURN {
         associations: (SELECT * FROM memory_derivations WHERE organization_id=$org
@@ -187,11 +190,14 @@ async def graph_publication_verdicts(
     *,
     client: SurrealGraphClient | None,
     read: GraphReadValidation,
+    strict: bool = False,
 ) -> dict[str, bool | None]:
     """Distinguish legacy ancestry from current protected publication proof.
 
     None means no stored association requires authority expansion. A present
-    association must verify even when this reader can read every source.
+    association must verify even when this reader can read every source. One
+    whose sources couldn't be loaded is unproven, unless ``strict`` asks to be
+    told about that.
     """
     return await _graph_derivation_verdicts(
         organization_id,
@@ -199,6 +205,7 @@ async def graph_publication_verdicts(
         client=client,
         read=read,
         expected_publications=rows,
+        strict=strict,
     )
 
 
@@ -210,6 +217,7 @@ async def _graph_derivation_verdicts(
     client: SurrealGraphClient | None = None,
     read: GraphReadValidation | None = None,
     expected_publications: Mapping[str, Any] | None = None,
+    strict: bool = False,
 ) -> dict[str, bool | None]:
     if not ids:
         return {}
@@ -313,8 +321,8 @@ async def _graph_derivation_verdicts(
                 read=read,
                 proof_inputs=inputs,
             )
-        except Exception:
-            if expected_publications is None:
+        except Exception as error:
+            if expected_publications is None or (strict and not isinstance(error, _BAD_RECORD)):
                 raise
             return False
         return current

@@ -432,8 +432,7 @@ async def test_create_entity_replays_saved_idempotent_response() -> None:
     org = MagicMock()
     org.id = uuid4()
 
-    ctx = MagicMock()
-    ctx.user.id = uuid4()
+    ctx = stub_auth_context(user_id=uuid4())
 
     entity = EntityCreate(
         name="Replay memory",
@@ -493,8 +492,7 @@ async def test_regular_entity_create_does_not_archive_raw_capture() -> None:
     org = MagicMock()
     org.id = uuid4()
 
-    ctx = MagicMock()
-    ctx.user.id = uuid4()
+    ctx = stub_auth_context(user_id=uuid4())
 
     entity = EntityCreate(
         name="Normal entity",
@@ -536,8 +534,7 @@ async def test_remember_capture_creates_raw_archive_record(monkeypatch: pytest.M
     org = MagicMock()
     org.id = uuid4()
 
-    ctx = MagicMock()
-    ctx.user.id = uuid4()
+    ctx = stub_auth_context(user_id=uuid4())
 
     entity = EntityCreate(
         name="Architecture decision",
@@ -637,7 +634,7 @@ async def test_remember_sidecar_is_filed_under_the_verified_project(
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)),
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", verify_project),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", verify_project),
         patch("sibyl.api.routes.entity_captures.save_raw_capture_record", save_capture),
         patch(
             "sibyl.api.routes.memory_auth.list_accessible_team_scope_keys",

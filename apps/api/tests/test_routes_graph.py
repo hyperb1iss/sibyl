@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from sibyl.api.routes import graph as graph_routes
 from sibyl.api.schemas import SubgraphRequest
 from sibyl.auth.context import AuthContext
-from sibyl_core.models.entities import EntityType, RelationshipType
+from sibyl_core.models.entities import EntityType, Relationship, RelationshipType
 from tests.harness.auth import stub_auth_context
 
 
@@ -23,9 +23,13 @@ def _ctx() -> AuthContext:
     return stub_auth_context()
 
 
+# The reader every route below answers, and the writer of its unscoped rows.
+READER = str(_ctx().user.id)
+
+
 def _accessible_projects(*project_ids: str):
     return patch(
-        "sibyl.api.routes.graph.list_accessible_project_graph_ids",
+        "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
         AsyncMock(return_value=set(project_ids)),
     )
 
@@ -38,7 +42,7 @@ def stored_graph_rows(monkeypatch):
     in the graph availability and community source-retirement controls.
     """
 
-    async def available(org, ids, *, source_visible=None, **_read_options):
+    async def available(org, ids, *, reader, **_read_options):
         runtime = await graph_routes.get_entity_graph_runtime(org)
         manager = runtime.entity_manager
         if hasattr(manager, "get_many"):
@@ -47,16 +51,16 @@ def stored_graph_rows(monkeypatch):
             rows = [await manager.get(identity) for identity in ids]
         else:
             rows = manager.list_all.return_value
-        return {row.id: row for row in rows if row is not None and row.id in ids}
+        return {
+            row.id: row
+            for row in rows
+            if row is not None and row.id in ids and reader.may_open(row)
+        }
 
     monkeypatch.setattr(graph_routes, "available_graph_entities", available)
 
-    async def current_entities(runtime, org, ids, **reader):
-        from functools import partial
-
-        visible = partial(graph_routes._graph_entity_visible, **reader)
-        current = await available(org, ids, source_visible=visible)
-        return {identifier: row for identifier, row in current.items() if visible(row)}
+    async def current_entities(runtime, org, ids, *, reader):
+        return await available(org, ids, reader=reader)
 
     monkeypatch.setattr(graph_routes, "_current_entities", current_entities)
 
@@ -66,8 +70,8 @@ def stored_graph_rows(monkeypatch):
     original_current_relationships = graph_routes._current_relationships
     monkeypatch.setattr(graph_routes, "_current_relationships", current_relationships)
 
-    async def current_view(runtime, org, ids, relationships, **reader):
-        current = await current_entities(runtime, org, ids, **reader)
+    async def current_view(runtime, org, ids, relationships, *, reader):
+        current = await current_entities(runtime, org, ids, reader=reader)
         return current, relationships
 
     monkeypatch.setattr(graph_routes, "_current_view", current_view)
@@ -80,7 +84,7 @@ class TestGraphRoutes:
         self, monkeypatch, stored_graph_rows
     ) -> None:
         relationships = [
-            SimpleNamespace(
+            Relationship(
                 id=identity,
                 source_id="task-1",
                 target_id="project-1",
@@ -94,8 +98,8 @@ class TestGraphRoutes:
             entity_manager=SimpleNamespace(
                 get_many=AsyncMock(
                     return_value=[
-                        SimpleNamespace(id="task-1", metadata={}),
-                        SimpleNamespace(id="project-1", metadata={}),
+                        SimpleNamespace(id="task-1", created_by=READER, metadata={}),
+                        SimpleNamespace(id="project-1", created_by=READER, metadata={}),
                     ]
                 )
             ),
@@ -120,16 +124,26 @@ class TestGraphRoutes:
             entity_manager=SimpleNamespace(
                 list_all=AsyncMock(
                     return_value=[
-                        SimpleNamespace(id="task-1"),
-                        SimpleNamespace(id="project-1"),
+                        SimpleNamespace(id="task-1", created_by=READER),
+                        SimpleNamespace(id="project-1", created_by=READER),
                     ]
                 )
             ),
             relationship_manager=SimpleNamespace(
                 list_all=AsyncMock(
                     return_value=[
-                        SimpleNamespace(source_id="task-1", target_id="project-1"),
-                        SimpleNamespace(source_id="task-1", target_id="missing"),
+                        Relationship(
+                            id="to-project-1",
+                            source_id="task-1",
+                            target_id="project-1",
+                            relationship_type=RelationshipType.BELONGS_TO,
+                        ),
+                        Relationship(
+                            id="to-missing",
+                            source_id="task-1",
+                            target_id="missing",
+                            relationship_type=RelationshipType.BELONGS_TO,
+                        ),
                     ]
                 )
             ),
@@ -163,6 +177,7 @@ class TestGraphRoutes:
                         SimpleNamespace(
                             id="task-1",
                             entity_type=EntityType.TASK,
+                            created_by=READER,
                             name="Task One",
                             description="Center node",
                         )
@@ -199,7 +214,7 @@ class TestGraphRoutes:
             offset=0,
             include_archived=True,
         )
-        adapter.get_connection_counts.assert_awaited_once_with(["task-1"], entity_visible=ANY)
+        adapter.get_connection_counts.assert_awaited_once_with(["task-1"], reader=ANY)
 
     @pytest.mark.asyncio
     async def test_get_all_edges_uses_entity_graph_runtime(self) -> None:
@@ -207,7 +222,7 @@ class TestGraphRoutes:
             relationship_manager=SimpleNamespace(
                 list_all=AsyncMock(
                     return_value=[
-                        SimpleNamespace(
+                        Relationship(
                             id="rel-1",
                             source_id="task-1",
                             target_id="project-1",
@@ -219,8 +234,8 @@ class TestGraphRoutes:
             entity_manager=SimpleNamespace(
                 get_many=AsyncMock(
                     return_value=[
-                        SimpleNamespace(id="task-1", metadata={}),
-                        SimpleNamespace(id="project-1", metadata={}),
+                        SimpleNamespace(id="task-1", created_by=READER, metadata={}),
+                        SimpleNamespace(id="project-1", created_by=READER, metadata={}),
                     ]
                 )
             ),
@@ -255,6 +270,7 @@ class TestGraphRoutes:
         center = SimpleNamespace(
             id="task-1",
             entity_type=EntityType.TASK,
+            created_by=READER,
             name="Task One",
             description="Center node",
         )
@@ -264,7 +280,7 @@ class TestGraphRoutes:
             name="Project One",
             description="Related node",
         )
-        relationship = SimpleNamespace(
+        relationship = Relationship(
             id="rel-1",
             source_id="task-1",
             target_id="project-1",
@@ -318,6 +334,7 @@ class TestGraphRoutes:
                         SimpleNamespace(
                             id="task-1",
                             entity_type=EntityType.TASK,
+                            created_by=READER,
                             name="Task One",
                         ),
                         SimpleNamespace(
@@ -332,7 +349,7 @@ class TestGraphRoutes:
         adapter = SimpleNamespace(
             list_relationships_for_entities=AsyncMock(
                 return_value=[
-                    SimpleNamespace(
+                    Relationship(
                         id="rel-1",
                         source_id="task-1",
                         target_id="project-1",
@@ -380,7 +397,7 @@ class TestGraphRoutes:
         self, monkeypatch, stored_graph_rows, live_count
     ) -> None:
         def relationship(identity, **metadata):
-            return SimpleNamespace(
+            return Relationship(
                 id=identity,
                 source_id="task-1",
                 target_id="project-1",
@@ -398,7 +415,9 @@ class TestGraphRoutes:
             entity_manager=SimpleNamespace(
                 list_all=AsyncMock(
                     return_value=[
-                        SimpleNamespace(id="task-1", entity_type=EntityType.TASK, name="Task"),
+                        SimpleNamespace(
+                            id="task-1", entity_type=EntityType.TASK, name="Task", created_by=READER
+                        ),
                         SimpleNamespace(
                             id="project-1", entity_type=EntityType.PROJECT, name="Project"
                         ),
@@ -502,6 +521,7 @@ class TestGraphRoutes:
             entity_type=EntityType.EPISODE,
             name="Shared episode",
             description="org visible",
+            created_by=READER,
             metadata={},
         )
         runtime = SimpleNamespace(
@@ -543,18 +563,18 @@ class TestGraphRoutes:
             id="decision_private",
             metadata={"memory_scope": "private", "principal_id": "victim"},
         )
-        shared = SimpleNamespace(id="episode_shared", metadata={})
+        shared = SimpleNamespace(id="episode_shared", created_by=READER, metadata={})
         runtime = SimpleNamespace(
             relationship_manager=SimpleNamespace(
                 list_all=AsyncMock(
                     return_value=[
-                        SimpleNamespace(
+                        Relationship(
                             id="rel-1",
                             source_id="decision_private",
                             target_id="episode_shared",
                             relationship_type=RelationshipType.RELATED_TO,
                         ),
-                        SimpleNamespace(
+                        Relationship(
                             id="rel-2",
                             source_id="episode_shared",
                             target_id="episode_shared",
@@ -626,6 +646,7 @@ class TestGraphRoutes:
             entity_type=EntityType.TASK,
             name="Center",
             description="Center node",
+            created_by=READER,
             metadata={},
         )
         private = SimpleNamespace(
@@ -635,7 +656,7 @@ class TestGraphRoutes:
             description="secret rationale",
             metadata={"memory_scope": "private", "principal_id": "victim"},
         )
-        relationship = SimpleNamespace(
+        relationship = Relationship(
             id="rel-1",
             source_id="task-1",
             target_id="decision_private",

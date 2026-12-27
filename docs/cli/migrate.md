@@ -39,7 +39,8 @@ stays behind, and so does an item other than a memory that has an end date.
 
 **Your private records stay private** on the team server. `--share-private` shows them to everyone
 in the project. Records flagged as holding a credential always arrive private, and those of a team
-or an agent stay behind like the rest.
+or an agent stay behind like the rest. An old memory without a scope arrives shared with the
+project, whose members can already read it on your server.
 
 A moved item can get a new ID, and its creation time is the time of the migration. The original ID
 and times are kept in its metadata.
@@ -80,6 +81,8 @@ server by their ID there, as long as they still exist on yours.
 
 If a teammate already has an epic or milestone with the same name, your tasks join it. Your
 migration updates your own memories that have the same title there, and never replaces a teammate's.
+A private memory can't take the title of an entry that others read. The run skips it, goes on, and
+names it at the end. Give it another title and run the command again.
 
 ## Undo
 

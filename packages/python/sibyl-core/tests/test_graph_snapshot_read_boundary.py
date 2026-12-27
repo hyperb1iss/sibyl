@@ -4,7 +4,7 @@ from functools import partial
 
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import graph_view_availability
-from sibyl_core.services.graph_visibility import graph_row_read_allowed
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_correction import apply_memory_correction
 from tests.test_capture_corrections import captured_note
 from tests.test_reflection_identity import content_store as content_store
@@ -15,21 +15,21 @@ async def test_view_rechecks_source_after_relationship_validation(
     runtime, content_store, monkeypatch
 ):
     memory, parent = await captured_note(runtime, monkeypatch)
-    ordinary = Entity(id="snapshot-ordinary", name="Resource", entity_type=EntityType.NOTE)
-    await runtime.entity_manager.create_direct(ordinary, generate_embedding=False)
-    visible = partial(
-        graph_row_read_allowed,
-        principal_id="user_a",
-        accessible_projects=set(),
-        allowed_memory_scope_keys=None,
+    ordinary = Entity(
+        id="snapshot-ordinary",
+        name="Resource",
+        entity_type=EntityType.NOTE,
+        created_by="user_a",
     )
+    await runtime.entity_manager.create_direct(ordinary, generate_embedding=False)
+    reader = ReaderScope(user_id="user_a", accessible_projects=set(), memory_grants=None)
     view = partial(
         graph_view_availability.available_graph_view,
         runtime.client.group_id,
         [parent.id, ordinary.id],
         {},
         runtime=runtime,
-        source_visible=visible,
+        reader=reader,
     )
     baseline, _ = await view()
     assert set(baseline) == {parent.id, ordinary.id}

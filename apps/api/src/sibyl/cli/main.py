@@ -9,7 +9,6 @@ For client commands (task, search, add, etc.), use the `sibyl` CLI.
 import asyncio
 import contextlib
 import os
-from importlib.metadata import PackageNotFoundError, version as pkg_version
 from pathlib import Path
 from typing import Annotated
 
@@ -21,6 +20,7 @@ from sibyl.cli.common import (
     NEON_CYAN,
     console,
     create_panel,
+    get_version,
     info,
 )
 
@@ -44,15 +44,6 @@ app.add_typer(bootstrap_app, name="bootstrap")
 app.add_typer(export_app, name="export")
 app.add_typer(generate_app, name="generate")
 app.add_typer(migrate_app, name="migrate")
-
-
-def get_version() -> str:
-    try:
-        return pkg_version("sibyld")
-    except PackageNotFoundError:
-        from sibyl import __version__
-
-        return __version__
 
 
 def version_callback(value: bool) -> None:
@@ -120,33 +111,30 @@ def serve(
         error("--embedded cannot be combined with --reload")
         raise typer.Exit(1)
 
-    embedded_data_dir: Path | None = None
-    embedded_lock = None
     if embedded:
-        embedded_data_dir = _configure_embedded_environment()
-        from sibyl.embedded import EmbeddedSurrealLock
-
-        embedded_lock = EmbeddedSurrealLock(embedded_data_dir)
+        _configure_embedded_environment()
 
     from sibyl.config import settings
+    from sibyl.embedded import EmbeddedStoreInUseError, embedded_store_lock
 
     # Use settings defaults if not specified
     host = host or settings.server_host
     port = port or settings.server_port
 
-    if reload:
-        _serve_with_reload(host, port)
-        return
-
-    from sibyl.main import run_server
-
     try:
-        if embedded_lock is None:
+        with embedded_store_lock(settings.resolved_surreal_url) as embedded_folder:
+            if embedded_folder is not None:
+                console.print(f"[{NEON_CYAN}]Embedded SurrealDB:[/{NEON_CYAN}] {embedded_folder}")
+            if reload:
+                _serve_with_reload(host, port)
+                return
+
+            from sibyl.main import run_server
+
             run_server(host=host, port=port)
-        else:
-            with embedded_lock:
-                console.print(f"[{NEON_CYAN}]Embedded SurrealDB:[/{NEON_CYAN}] {embedded_data_dir}")
-                run_server(host=host, port=port)
+    except EmbeddedStoreInUseError as refused:
+        error(str(refused))
+        raise typer.Exit(1) from None
     except KeyboardInterrupt:
         console.print(f"\n[{NEON_CYAN}]Shutting down...[/{NEON_CYAN}]")
 

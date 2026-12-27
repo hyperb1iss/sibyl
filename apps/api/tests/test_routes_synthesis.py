@@ -60,6 +60,7 @@ async def materialization_source():
                 entity_type=EntityType.ARTIFACT,
                 name="Context artifact",
                 content="Authorized graph text enters the materialized pack.",
+                created_by=_ctx().user_id,
             )
         ],
     ):
@@ -103,7 +104,7 @@ async def _fake_context_pack(**kwargs: Any) -> ContextPack:
                             project_id=kwargs.get("project"),
                             updated_at="2026-05-14T12:00:00Z",
                         ),
-                        metadata={"source_id": "source:context"},
+                        metadata={"source_id": "source:context", "created_by": _ctx().user_id},
                     )
                 ],
             )

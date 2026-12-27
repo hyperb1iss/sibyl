@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import structlog
@@ -31,6 +31,7 @@ from sibyl_core.services.graph_records import (
     relationship_from_surreal_row,
 )
 from sibyl_core.services.graph_runtime import GraphRuntime
+from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.services.memory_derivations import observation_from_record
 from sibyl_core.services.operational_relationships import _snapshot
 from sibyl_core.services.source_observations import graph_evidence
@@ -168,7 +169,7 @@ async def available_graph_view(
     relationships: Mapping[str, Relationship],
     *,
     runtime: GraphRuntime,
-    source_visible: Callable[[Any], bool] | None = None,
+    reader: GraphRowReader | None = None,
 ) -> tuple[dict[str, Entity], dict[str, Relationship]]:
     """Return both maps after one bounded, read-only final comparison.
 
@@ -185,7 +186,7 @@ async def available_graph_view(
         entity_ids,
         runtime=runtime,
         read=read,
-        source_visible=source_visible,
+        reader=reader,
         include_embeddings=False,
     )
     current_edges = await available_graph_relationships(

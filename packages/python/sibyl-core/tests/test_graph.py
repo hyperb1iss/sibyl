@@ -4630,36 +4630,41 @@ async def test_graph_writes_entities_and_relationships() -> None:
             "task_native_archived",
         }
 
-        progress = await entity_manager.get_epic_progress("epic_native")
-        assert progress["total_tasks"] == 3
-        assert progress["completed_tasks"] == 1
-        assert progress["in_progress_tasks"] == 1
-        assert progress["completion_pct"] == 33.3
-
-        epics = await entity_manager.list_by_type(
-            EntityType.EPIC,
-            project_id="project_native",
-            enrich_epic_progress=True,
+        epics = await entity_manager.list_by_type(EntityType.EPIC, project_id="project_native")
+        progress = await entity_manager.epic_progress(
+            [epic.id for epic in epics], readable=AsyncMock(side_effect=lambda rows: rows)
         )
-        epics_by_id = {epic.id: epic for epic in epics}
-        assert epics_by_id["epic_native"].metadata["total_tasks"] == 3
-        assert epics_by_id["epic_native"].metadata["completed_tasks"] == 1
-        assert epics_by_id["epic_native"].metadata["in_progress_tasks"] == 1
-        assert epics_by_id["epic_native"].metadata["completion_pct"] == 33.3
-        assert epics_by_id["epic_native_two"].metadata["total_tasks"] == 3
-        assert epics_by_id["epic_native_two"].metadata["completed_tasks"] == 0
-        assert epics_by_id["epic_native_two"].metadata["blocked_tasks"] == 1
-        assert epics_by_id["epic_native_two"].metadata["in_review_tasks"] == 1
-        assert epics_by_id["epic_native_two"].metadata["completion_pct"] == 0.0
-        assert epics_by_id["epic_native_empty"].metadata["total_tasks"] == 0
-        assert epics_by_id["epic_native_empty"].metadata["completed_tasks"] == 0
-        assert epics_by_id["epic_native_empty"].metadata["completion_pct"] == 0
+        assert progress["epic_native"] == {
+            "total_tasks": 3,
+            "completed_tasks": 1,
+            "in_progress_tasks": 1,
+            "blocked_tasks": 0,
+            "in_review_tasks": 0,
+            "completion_pct": 33.3,
+        }
+        assert progress["epic_native_two"] == {
+            "total_tasks": 3,
+            "completed_tasks": 0,
+            "in_progress_tasks": 0,
+            "blocked_tasks": 1,
+            "in_review_tasks": 1,
+            "completion_pct": 0,
+        }
+        assert set(progress["epic_native_empty"].values()) == {0}
+
+        async def all_but_the_done_one(rows):
+            return [row for row in rows if row.id != "task_native_done"]
+
+        progress = await entity_manager.epic_progress(
+            ["epic_native"], readable=all_but_the_done_one
+        )
+        assert progress["epic_native"]["total_tasks"] == 2
+        assert progress["epic_native"]["completed_tasks"] == 0
 
         planning_epics = await entity_manager.list_by_type(
             EntityType.EPIC,
             project_id="project_native",
             status="planning",
-            enrich_epic_progress=True,
         )
         assert [epic.id for epic in planning_epics] == ["epic_native"]
 

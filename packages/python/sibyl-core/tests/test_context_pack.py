@@ -147,6 +147,7 @@ async def test_compile_context_groups_build_context_by_agent_facets(
         domain="agent-memory",
         project="sibyl",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.intent == ContextIntent.BUILD
@@ -182,6 +183,7 @@ async def test_compile_context_preserves_goal_with_separate_retrieval_query(
         organization_id="org-123",
         project="sibyl",
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.goal == "Which button opens the shipment form? Please answer in a list."
@@ -241,6 +243,7 @@ async def test_compile_context_accounts_for_exposed_items(
             project="project-123",
             organization_id="org-123",
             principal_id="user-123",
+            allowed_memory_scope_keys=None,
         )
         assert await drain_pending_exposure_stamps() == 1
 
@@ -288,6 +291,7 @@ async def test_compile_context_can_disable_exposure_recording(
         intent="decide",
         organization_id="org-123",
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
 
     assert [item.id for item in pack.items] == ["decision-1"]
@@ -319,6 +323,7 @@ async def test_compile_context_supports_review_intent(
         "review the patch",
         intent="review",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.intent == ContextIntent.REVIEW
@@ -373,6 +378,7 @@ async def test_compile_context_learn_balances_operational_facets(
         intent="learn",
         organization_id="org-123",
         limit=5,
+        allowed_memory_scope_keys=None,
     )
 
     assert [section.facet for section in pack.sections] == [
@@ -419,6 +425,7 @@ async def test_compile_context_fills_facet_overflow_by_global_relevance(
         intent="learn",
         organization_id="org-123",
         limit=10,
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.total_items == 10
@@ -443,6 +450,7 @@ async def test_compile_context_batches_native_facet_searches(
         "parallelize context facets",
         intent="build",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.total_items == 0
@@ -471,6 +479,7 @@ async def test_compile_context_falls_back_when_batched_native_search_fails(
         intent="build",
         organization_id="org-123",
         search_fn=fallback_search,
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.total_items == 1
@@ -504,6 +513,7 @@ async def test_compile_context_can_keep_native_and_degraded_retrieval_graph_only
         search_fn=fallback_search,
         raw_memory_recall_fn=forbidden_raw_recall,
         include_documents=False,
+        allowed_memory_scope_keys=None,
     )
 
     assert len(native_calls) == 1
@@ -587,6 +597,7 @@ async def test_compile_context_defaults_to_native_retrieval_mode(
         organization_id="org-123",
         search_fn=unexpected_search,
         audit=True,
+        allowed_memory_scope_keys=None,
     )
 
     assert [item.id for item in pack.items] == ["decision-native"]
@@ -682,6 +693,7 @@ async def test_compile_context_wake_layer_caps_items_and_skips_related(
         limit=50,
         include_related=True,
         related_fn=fake_related,
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.layer == ContextLayer.WAKE
@@ -712,6 +724,7 @@ async def test_compile_context_supports_non_software_ideation_domains(
         intent="ideate",
         domain="flow arts",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.intent == ContextIntent.IDEATE
@@ -746,6 +759,7 @@ async def test_compile_context_filters_synthetic_relationship_claims(
         intent="plan",
         domain="sibyl",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     assert [item.id for item in pack.items] == ["claim-1"]
@@ -769,6 +783,7 @@ async def test_compile_context_dedupes_results_across_facets(
         "ship faster",
         intent="plan",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.total_items == 1
@@ -812,6 +827,7 @@ async def test_compile_context_can_attach_one_hop_related_items(
         limit=1,
         include_related=True,
         related_fn=fake_related,
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.items[0].related[0].id == "plan-1"
@@ -880,6 +896,7 @@ async def test_compile_context_batches_default_related_items(
             include_related=True,
             principal_id="reader-1",
             accessible_projects={"project-1"},
+            allowed_memory_scope_keys=None,
         )
 
     relationship_manager.get_related_entities_batch.assert_awaited_once_with(
@@ -938,12 +955,18 @@ async def test_compile_context_filters_related_project_entities_by_own_id(
 
     monkeypatch.setattr(context_module, "context_search", fake_native_context_search)
 
-    def entity(entity_id: str, entity_type: str, project_id: str | None = None) -> SimpleNamespace:
+    def entity(
+        entity_id: str,
+        entity_type: str,
+        project_id: str | None = None,
+        created_by: str | None = None,
+    ) -> SimpleNamespace:
         metadata = {"project_id": project_id} if project_id else {}
         return SimpleNamespace(
             id=entity_id,
             entity_type=SimpleNamespace(value=entity_type),
             name=entity_id,
+            created_by=created_by,
             metadata=metadata,
         )
 
@@ -960,7 +983,14 @@ async def test_compile_context_filters_related_project_entities_by_own_id(
                 (entity("task-hidden", "task", "project-hidden"), relationship("task-hidden")),
                 (entity("project-hidden", "project"), relationship("project-hidden")),
                 (entity("project-visible", "project"), relationship("project-visible")),
-                (entity("pattern-unassigned", "pattern"), relationship("pattern-unassigned")),
+                (
+                    entity("pattern-own", "pattern", created_by="user-123"),
+                    relationship("pattern-own"),
+                ),
+                (
+                    entity("pattern-other", "pattern", created_by="user-other"),
+                    relationship("pattern-other"),
+                ),
             ]
         )
     )
@@ -974,16 +1004,18 @@ async def test_compile_context_filters_related_project_entities_by_own_id(
             "ship trust",
             intent="decide",
             organization_id="org-123",
+            principal_id="user-123",
             accessible_projects={"project-visible"},
             limit=1,
             include_related=True,
             related_limit=5,
+            allowed_memory_scope_keys=None,
         )
 
     assert pack.items[0].related is not None
     assert [item.id for item in pack.items[0].related] == [
         "project-visible",
-        "pattern-unassigned",
+        "pattern-own",
     ]
 
 
@@ -1022,6 +1054,7 @@ async def test_compile_context_adds_compact_quality_metadata_from_search_result(
         intent="research",
         organization_id="org-123",
         limit=1,
+        allowed_memory_scope_keys=None,
     )
 
     quality = pack.items[0].quality
@@ -1052,6 +1085,7 @@ async def test_compile_context_falls_back_to_graph_id_for_source_metadata(
         intent="decide",
         organization_id="org-123",
         limit=1,
+        allowed_memory_scope_keys=None,
     )
 
     item = pack.items[0]
@@ -1124,6 +1158,7 @@ async def test_compile_context_native_ranks_agent_diary_by_relevance(
         organization_id="org-123",
         limit=8,
         raw_memory_recall_fn=fake_raw_recall,
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.sections[0].facet == ContextFacet.RECENT_MEMORY
@@ -1187,10 +1222,10 @@ def test_context_item_metadata_helpers_fall_back_to_metadata() -> None:
 @pytest.mark.asyncio
 async def test_compile_context_requires_goal_and_org() -> None:
     with pytest.raises(ValueError, match="goal is required"):
-        await compile_context("", organization_id="org-123")
+        await compile_context("", organization_id="org-123", allowed_memory_scope_keys=None)
 
     with pytest.raises(ValueError, match="organization_id is required"):
-        await compile_context("ship faster")
+        await compile_context("ship faster", allowed_memory_scope_keys=None)
 
 
 @pytest.mark.asyncio
@@ -1251,6 +1286,7 @@ async def async_compile_context_for_serialization(monkeypatch: pytest.MonkeyPatc
         intent="build",
         organization_id="org-123",
         limit=1,
+        allowed_memory_scope_keys=None,
     )
 
 
@@ -1277,6 +1313,7 @@ async def test_compile_context_routes_done_tasks_to_prior_art(
         "ship retrieval",
         intent="build",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     by_facet = {section.facet: section for section in pack.sections}
@@ -1307,6 +1344,7 @@ async def test_prior_art_items_promote_learnings_to_content(
         "ship retrieval",
         intent="build",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     item = pack.items[0]
@@ -1330,6 +1368,7 @@ async def test_compile_context_drops_done_tasks_without_prior_art_facet(
         "learn from memory",
         intent="learn",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     assert all(item.id != "task-done" for item in pack.items)
@@ -1350,6 +1389,7 @@ async def test_compile_context_statusless_work_items_stay_active(
         "ship retrieval",
         intent="build",
         organization_id="org-123",
+        allowed_memory_scope_keys=None,
     )
 
     assert pack.items[0].facet == ContextFacet.ACTIVE_WORK
@@ -1402,6 +1442,7 @@ async def test_compile_context_direct_active_lookup_leads_active_work(
         project="project-1",
         organization_id="org-123",
         active_work_fn=fake_active_work,
+        allowed_memory_scope_keys=None,
     )
 
     active = next(s for s in pack.sections if s.facet == ContextFacet.ACTIVE_WORK)
@@ -1520,6 +1561,7 @@ async def test_compile_context_serves_in_flight_tasks_the_goal_is_about(
         project="project-1",
         organization_id="org-123",
         active_work_fn=in_flight,
+        allowed_memory_scope_keys=None,
     )
 
     served = [i.id for s in pack.sections if s.facet == ContextFacet.ACTIVE_WORK for i in s.items]
@@ -1593,6 +1635,7 @@ async def test_compile_context_active_lookup_failure_degrades_gracefully(
         project="project-1",
         organization_id="org-123",
         active_work_fn=broken_active_work,
+        allowed_memory_scope_keys=None,
     )
 
     assert [item.id for item in pack.items] == ["task-1"]
@@ -1604,6 +1647,7 @@ _NOISY_METADATA = {
     "tags": ["surreal"],
     "priority": "high",
     "updated_at": "2026-05-12T08:04:21Z",
+    "project_id": "project-1",
     "metadata": '{"nested": "double-serialized copy"}',
     "retrieval_signals": ["node_vector"],
     "retrieval_ranks": {"node_vector": 1},
@@ -1636,7 +1680,9 @@ async def test_pack_items_trim_retrieval_plumbing_by_default(
     }
     monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
 
-    pack = await compile_context("ship faster", intent="build", organization_id="org-123")
+    pack = await compile_context(
+        "ship faster", intent="build", organization_id="org-123", allowed_memory_scope_keys=None
+    )
 
     item = pack.items[0]
     kept = set(item.metadata)
@@ -1670,6 +1716,42 @@ async def test_pack_items_trim_retrieval_plumbing_by_default(
 
 
 @pytest.mark.asyncio
+async def test_a_packed_row_without_an_audience_keeps_its_writer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A synthesized section asks the read rule again, and that row's audience is its writer."""
+    from sibyl_core.services.synthesis import _context_item_allowed_for_render
+
+    responses = {
+        ContextFacet.ACTIVE_WORK: [
+            _result("note-1", "note", "Note", metadata={"created_by": "user-123"}),
+        ],
+    }
+    monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
+    pack = await compile_context(
+        "ship faster",
+        intent="build",
+        organization_id="org-123",
+        principal_id="user-123",
+        allowed_memory_scope_keys=None,
+    )
+
+    readers = {
+        reader
+        for reader in ("user-123", "user-other")
+        if _context_item_allowed_for_render(
+            metadata=pack.items[0].metadata,
+            project_id=None,
+            principal_id=reader,
+            accessible_projects=set(),
+            allowed_memory_scope_keys=None,
+        )
+    }
+
+    assert readers == {"user-123"}
+
+
+@pytest.mark.asyncio
 async def test_pack_items_keep_full_metadata_in_audit_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1685,6 +1767,7 @@ async def test_pack_items_keep_full_metadata_in_audit_mode(
         intent="build",
         organization_id="org-123",
         audit=True,
+        allowed_memory_scope_keys=None,
     )
 
     item = pack.items[0]
@@ -1819,7 +1902,9 @@ async def test_lineage_dedup_drops_procedure_mirrors_of_tasks(
     }
     monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
 
-    pack = await compile_context("ship retrieval", intent="build", organization_id="org-123")
+    pack = await compile_context(
+        "ship retrieval", intent="build", organization_id="org-123", allowed_memory_scope_keys=None
+    )
 
     ids = [item.id for item in pack.items]
     assert "task-1" in ids
@@ -1846,7 +1931,12 @@ async def test_lineage_dedup_prefers_decision_over_raw_memory(
     }
     monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
 
-    pack = await compile_context("continue rc work", intent="build", organization_id="org-123")
+    pack = await compile_context(
+        "continue rc work",
+        intent="build",
+        organization_id="org-123",
+        allowed_memory_scope_keys=None,
+    )
 
     ids = [item.id for item in pack.items]
     assert "decision-1" in ids
@@ -1865,7 +1955,9 @@ async def test_lineage_dedup_collapses_same_name_duplicates(
     }
     monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
 
-    pack = await compile_context("debug recall", intent="learn", organization_id="org-123")
+    pack = await compile_context(
+        "debug recall", intent="learn", organization_id="org-123", allowed_memory_scope_keys=None
+    )
 
     matching = [item for item in pack.items if item.name == "Raw saves refresh embeddings"]
     assert len(matching) == 1
@@ -1897,7 +1989,9 @@ async def test_lineage_dedup_keeps_items_whose_name_says_nothing(
     }
     monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
 
-    pack = await compile_context("debug recall", intent="learn", organization_id="org-123")
+    pack = await compile_context(
+        "debug recall", intent="learn", organization_id="org-123", allowed_memory_scope_keys=None
+    )
 
     assert {item.id for item in pack.items} == {f"{entity_type}:{index}" for index in range(3)}
 
@@ -1915,7 +2009,9 @@ async def test_lineage_dedup_still_folds_a_claim_into_its_capture(
     }
     monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
 
-    pack = await compile_context("debug recall", intent="learn", organization_id="org-123")
+    pack = await compile_context(
+        "debug recall", intent="learn", organization_id="org-123", allowed_memory_scope_keys=None
+    )
 
     assert [item.id for item in pack.items] == ["claim_1"]
 
@@ -1977,6 +2073,7 @@ async def test_pack_stays_full_when_captures_and_their_episodes_both_qualify(
                 "entity_type": entity_type,
                 "content": f"{name}: the pool ran dry under load.",
                 "group_id": "org-123",
+                "created_by": "user-123",
                 "attributes": {},
             },
             signal=RetrievalSignal.NODE_FULLTEXT,
@@ -2005,6 +2102,7 @@ async def test_pack_stays_full_when_captures_and_their_episodes_both_qualify(
         limit=limit,
         raw_memory_recall_fn=fake_raw_recall,
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
 
     names = [item.name for item in pack.items]
@@ -2051,6 +2149,7 @@ async def test_naive_pack_stays_full_when_same_lineage_rows_both_qualify(
                 "entity_type": entity_type,
                 "content": f"{name}: drain the pool before deploy.",
                 "group_id": "org-123",
+                "created_by": "user-123",
                 "attributes": {},
             },
             signal=RetrievalSignal.NODE_FULLTEXT,
@@ -2093,6 +2192,7 @@ async def test_naive_pack_stays_full_when_same_lineage_rows_both_qualify(
         limit=limit,
         naive_retrieval=True,
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
 
     names = [item.name for item in pack.items]
@@ -2377,7 +2477,9 @@ async def test_pack_items_never_serve_a_memory_description(
         context_module, "context_search", _facet_native_search(_description_leak_responses())
     )
 
-    pack = await compile_context("ship", intent="decide", organization_id="org-123")
+    pack = await compile_context(
+        "ship", intent="decide", organization_id="org-123", allowed_memory_scope_keys=None
+    )
 
     by_id = {item.id: item for item in pack.items}
     assert set(by_id) >= {"passage-1", "decision-prefix", "decision-summary"}
@@ -2401,7 +2503,13 @@ async def test_audit_packs_still_carry_the_description(
         context_module, "context_search", _facet_native_search(_description_leak_responses())
     )
 
-    pack = await compile_context("ship", intent="decide", organization_id="org-123", audit=True)
+    pack = await compile_context(
+        "ship",
+        intent="decide",
+        organization_id="org-123",
+        audit=True,
+        allowed_memory_scope_keys=None,
+    )
 
     by_id = {item.id: item for item in pack.items}
     assert by_id["passage-1"].metadata["description"] == GOAL_CARRY
@@ -2453,6 +2561,7 @@ async def test_an_edited_work_item_still_serves_its_live_description(
         intent="build",
         organization_id="org-123",
         active_work_fn=AsyncMock(return_value=[]),
+        allowed_memory_scope_keys=None,
     )
 
     by_id = {item.id: item for item in pack.items}
@@ -2511,7 +2620,9 @@ async def test_completed_epics_route_to_prior_art(
     }
     monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
 
-    pack = await compile_context("ship retrieval", intent="build", organization_id="org-123")
+    pack = await compile_context(
+        "ship retrieval", intent="build", organization_id="org-123", allowed_memory_scope_keys=None
+    )
 
     by_facet = {item.id: item.facet for item in pack.items}
     assert by_facet["epic-done"] == ContextFacet.PRIOR_ART
@@ -2542,7 +2653,9 @@ async def test_lean_metadata_keeps_policy_gate_fields(
     }
     monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
 
-    pack = await compile_context("recall private", intent="learn", organization_id="org-123")
+    pack = await compile_context(
+        "recall private", intent="learn", organization_id="org-123", allowed_memory_scope_keys=None
+    )
 
     metadata = pack.items[0].metadata
     assert metadata["memory_scope"] == "private"
@@ -2588,7 +2701,9 @@ async def test_lineage_dedup_keeps_in_flight_task_over_same_named_decision(
     }
     monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
 
-    pack = await compile_context("ship retrieval", intent="build", organization_id="org-123")
+    pack = await compile_context(
+        "ship retrieval", intent="build", organization_id="org-123", allowed_memory_scope_keys=None
+    )
 
     ids = [item.id for item in pack.items]
     assert "task-doing" in ids
@@ -2653,9 +2768,10 @@ def test_markdown_skips_memory_line_when_content_equals_name() -> None:
     assert "Memory:" not in markdown
 
 
-def _neighbor(entity_id: str, metadata: dict[str, Any]) -> Any:
+def _neighbor(entity_id: str, metadata: dict[str, Any], created_by: str | None = None) -> Any:
     return SimpleNamespace(
         id=entity_id,
+        created_by=created_by,
         entity_type=SimpleNamespace(value="decision"),
         name="Neighbor decision",
         content="derived support content",
@@ -2713,14 +2829,16 @@ async def test_default_related_items_batch_drops_a_private_neighbor() -> None:
         "decision_private",
         {"memory_scope": "private", "principal_id": "victim"},
     )
-    shared_neighbor = _neighbor("decision_shared", {})
+    unscoped_neighbor = _neighbor("decision_unscoped", {}, created_by="victim")
+    own_neighbor = _neighbor("decision_own", {}, created_by="attacker")
     runtime = SimpleNamespace(
         relationship_manager=SimpleNamespace(
             get_related_entities_batch=AsyncMock(
                 return_value={
                     "session_seed": [
                         (private_neighbor, _edge("session_seed", "decision_private")),
-                        (shared_neighbor, _edge("session_seed", "decision_shared")),
+                        (unscoped_neighbor, _edge("session_seed", "decision_unscoped")),
+                        (own_neighbor, _edge("session_seed", "decision_own")),
                     ]
                 }
             )
@@ -2739,7 +2857,7 @@ async def test_default_related_items_batch_drops_a_private_neighbor() -> None:
             principal_id="attacker",
         )
 
-    assert [item.id for item in related["session_seed"]] == ["decision_shared"]
+    assert [item.id for item in related["session_seed"]] == ["decision_own"]
 
 
 @pytest.mark.asyncio
@@ -2766,6 +2884,7 @@ async def test_compile_context_hands_the_reader_identity_to_related_lookup(
         include_related=True,
         related_fn=fake_related,
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
 
     assert related_calls

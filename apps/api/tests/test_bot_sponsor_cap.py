@@ -334,6 +334,7 @@ def test_a_bot_and_its_sponsor_never_read_each_other_s_private_memory(
         memory_metadata_read_allowed(
             metadata,
             principal_id=str(reader),
+            row_author_id=None,
             private_scope_granted=True,
             accessible_projects=frozenset({OWN}),
         )

@@ -29,6 +29,7 @@ from sibyl.persistence.content_runtime import get_content_read_session, save_doc
 from sibyl_core.ai.errors import LLMError
 from sibyl_core.ai.llm import Extractor, LLMSurface, llm_budget_context
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.projection import retire_entity_passages, should_project_passages
 from sibyl_core.services.content_client import value_batches
 
@@ -642,6 +643,7 @@ class GraphIntegrationService:
             organization_id=self.organization_id,
             metadata={
                 "created_by": "crawler_graph_integration",
+                "memory_scope": MemoryScope.ORGANIZATION.value,
                 "title": title or None,
                 "url": url or None,
             },
@@ -685,6 +687,7 @@ class GraphIntegrationService:
                 organization_id=self.organization_id,
                 metadata={
                     "created_by": "crawler_graph_integration",
+                    "memory_scope": MemoryScope.ORGANIZATION.value,
                     "extracted_type": extracted.entity_type,
                     "source_url": extracted.source_url,
                 },

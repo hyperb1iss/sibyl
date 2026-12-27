@@ -37,6 +37,7 @@ async def publish(runtime, plan):
         writable_projects={"project_a"},
         accessible_teams=set(),
         accessible_delegations=set(),
+        allowed_memory_scope_keys=None,
     )
 
 
@@ -150,6 +151,7 @@ async def test_shared_graph_validates_publisher_ancestry_without_private_reader_
     assert memory_metadata_read_allowed(
         target.metadata,
         principal_id="user_b",
+        row_author_id=target.created_by,
         private_scope_granted=True,
         accessible_projects={"project_a"},
         row_project_id="project_a",
@@ -288,6 +290,7 @@ async def test_graph_target_scope_change_after_discovery_retires_same_content(
     assert memory_metadata_read_allowed(
         target.metadata,
         principal_id="user_b",
+        row_author_id=target.created_by,
         private_scope_granted=True,
         accessible_projects={"project_a"},
         row_project_id="project_a",

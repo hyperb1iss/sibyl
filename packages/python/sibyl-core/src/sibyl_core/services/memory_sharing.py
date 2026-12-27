@@ -309,6 +309,7 @@ async def share_memory(
                 writable_projects=writable_projects,
                 accessible_teams=accessible_teams,
                 accessible_delegations=accessible_delegations,
+                allowed_memory_scope_keys=allowed_memory_scope_keys,
             )
         )
 
@@ -683,6 +684,7 @@ async def _apply_share_plan(
     writable_projects: Iterable[str] | None = None,
     accessible_teams: Iterable[str] | None,
     accessible_delegations: Iterable[str] | None,
+    allowed_memory_scope_keys: Iterable[str] | None,
 ) -> ReflectionPromotionResult:
     accessible_projects = (
         frozenset(accessible_projects) if accessible_projects is not None else None
@@ -700,6 +702,7 @@ async def _apply_share_plan(
         writable_projects=writable_projects,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
         memory_scope=plan.target_scope,
         scope_key=plan.target_scope_key,
         link_source_entity=False,

@@ -20,7 +20,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from sibyl.api.routes import graph as graph_routes
+from sibyl.api.routes import entity_policy, graph as graph_routes
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     get_auth_context,
@@ -157,7 +157,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
         ]
 
     monkeypatch.setattr(graph_routes, "get_entity_graph_runtime", runtime)
-    monkeypatch.setattr(graph_routes, "list_accessible_project_graph_ids", projects)
+    monkeypatch.setattr(entity_policy, "list_accessible_project_graph_ids", projects)
     monkeypatch.setattr(graph_routes.organization_runtime, "list_org_members", members)
     monkeypatch.setattr(snapshots, "refresh_proven_graph", world.refresh)
     snapshots.GRAPH_PROOF_CACHE.clear()
@@ -274,11 +274,19 @@ def test_naming_someone_elses_project_opens_nothing(world: World) -> None:
     assert named.json() == world.get().json()
 
 
-def test_an_unscoped_item_without_a_project_is_open_to_the_organization(world: World) -> None:
-    world.items = [_item("loose", EntityType.NOTE, created_by=BEN)]
+def test_an_unscoped_item_without_a_project_is_on_its_writers_map_only(world: World) -> None:
+    world.items = [
+        _item("loose", EntityType.NOTE, created_by=BEN),
+        _item("nobodys", EntityType.NOTE),
+    ]
+    world.links = [_link("between", "loose", "nobodys")]
 
     assert world.reader == ADA
-    assert _rows(world.get().json())["loose"]["person"] == "Ben"
+    assert _rows(world.get().json()) == {}
+    world.reader = BEN
+    bens = world.get().json()
+    assert {name: row["person"] for name, row in _rows(bens).items()} == {"loose": "Ben"}
+    assert _links(bens) == []
 
 
 def test_stats_count_the_view_the_map_was_drawn_from(world: World) -> None:

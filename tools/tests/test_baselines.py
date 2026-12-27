@@ -7,12 +7,14 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from mcp import ClientSession
 from mcp_types import CallToolResult, TextContent
 from tools.baselines.capture import build_mcp_cases
 from tools.baselines.common import (
     _raw_memory_matches_seed,
+    ensure_rest_seed,
     read_jsonl,
     resolve_placeholders,
     resolve_pointer,
@@ -214,6 +216,26 @@ def test_write_manifest_omits_auth_without_runtime_token(tmp_path: Path) -> None
     manifest = json.loads(path.read_text(encoding="utf-8"))
 
     assert "auth" not in manifest
+
+
+@pytest.mark.asyncio
+async def test_the_seeded_episode_is_the_projects_and_not_private() -> None:
+    created: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search":
+            return httpx.Response(200, json={"results": []})
+        created.append(json.loads(request.content)["metadata"])
+        return httpx.Response(201, json={"id": "episode-1"})
+
+    async with httpx.AsyncClient(
+        base_url="http://api.test", transport=httpx.MockTransport(respond)
+    ) as client:
+        await ensure_rest_seed(client, "token", project_id="project-1")
+
+    assert [(row["memory_scope"], row["project_id"]) for row in created] == [
+        ("project", "project-1")
+    ]
 
 
 def test_raw_memory_seed_match_requires_repair_terms() -> None:

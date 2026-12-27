@@ -3,21 +3,19 @@
 import asyncio
 import types
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from datetime import datetime
-from functools import partial
 from typing import Any
 
 import structlog
 from fastapi import HTTPException, Request
 
 from sibyl.api.routes import memory_auth
+from sibyl.api.routes.entity_serialization import written_memory_scope
 from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.memory_targets import (
     RelatedTargetNotFoundError,
-    RelationshipReaderScope,
     validate_relationship_targets,
 )
 from sibyl.persistence.auth_runtime import (
@@ -32,19 +30,14 @@ from sibyl_core.auth.memory_policy import (
     MemoryScope,
     authorize_memory_correction,
     authorize_memory_read,
-    memory_metadata_read_allowed,
     private_scope_granted_for,
     stated_project_id,
 )
-from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
-from sibyl_core.models.entities import EntityType, Relationship, RelationshipType
-from sibyl_core.models.relations import (
-    SUPPRESSING_RELATIONSHIP_TYPES,
-    parse_relation_declarations,
-)
-from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
-from sibyl_core.services.memory import declared_suppression_allowed
+from sibyl_core.models.entities import EntityType, Relationship
+from sibyl_core.models.relations import parse_relation_declarations
+from sibyl_core.services.graph_read_availability import named_entries, rows_for_reader
+from sibyl_core.services.graph_visibility import ReaderScope, graph_row_only_reader
 
 log = structlog.get_logger()
 
@@ -198,84 +191,16 @@ def entity_read_project_id(entity: Any) -> str | None:
     return _entity_project_id(entity)
 
 
-def entity_visible_to_projects(entity: Any, accessible_projects: set[str]) -> bool:
-    project_id = entity_read_project_id(entity)
-    return project_id is None or project_id in accessible_projects
-
-
-def entity_visible_to_reader(
-    entity: Any,
-    *,
-    reader_user_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-) -> bool:
-    if not graph_metadata_recallable(getattr(entity, "metadata", None)):
-        return False
-    # Reading a row here and finding it through search are the same question,
-    # so they answer to one implementation. A local copy handled only project
-    # and private and served every other scope to the whole organization.
-    return memory_metadata_read_allowed(
-        getattr(entity, "metadata", None),
-        principal_id=reader_user_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-        private_scope_granted=private_scope_granted_for(
-            allowed_memory_scope_keys, principal_id=reader_user_id
-        ),
-        row_project_id=entity_read_project_id(entity),
-    )
-
-
-def related_entity_visible(
-    entity: Any,
-    *,
-    reader_user_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-) -> bool:
-    """Both constraints a neighbour has to clear before its name is returned.
-
-    Project membership and memory scope are orthogonal: a work item is
-    addressed by its project and carries no scope, while a private memory
-    carries a scope and no project. Checking either one alone lets the other
-    kind through, and a neighbour summary carries the entity's name.
-    """
-    return entity_visible_to_projects(entity, accessible_projects) and entity_visible_to_reader(
-        entity,
-        reader_user_id=reader_user_id,
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-    )
-
-
-def private_row_narrowing(
-    *, reader_user_id: str | None, allowed_memory_scope_keys: set[str] | None
-) -> dict[str, Any]:
+def private_row_narrowing(reader: ReaderScope) -> dict[str, Any]:
     """Which private rows a listing statement can leave out for this reader."""
-    if reader_user_id is not None and private_scope_granted_for(
-        allowed_memory_scope_keys, principal_id=reader_user_id
+    if reader.user_id is not None and private_scope_granted_for(
+        reader.memory_grants, principal_id=reader.user_id
     ):
-        return {"private_memory_owner": reader_user_id}
+        return {"private_memory_owner": reader.user_id}
     return {"exclude_private_memory": True}
 
 
-def reader_row_narrowing(
-    *,
-    reader_user_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-) -> dict[str, Any]:
+def reader_row_narrowing(reader: ReaderScope) -> dict[str, Any]:
     """Which rows a listing statement can leave out for this reader.
 
     The shared audiences come from the read rule itself, asked about a row that
@@ -283,27 +208,20 @@ def reader_row_narrowing(
     the rule would have let through.
     """
     memberships = {
-        MemoryScope.PROJECT: accessible_projects,
-        MemoryScope.TEAM: accessible_teams,
-        MemoryScope.DELEGATED: accessible_delegations,
+        MemoryScope.PROJECT: reader.accessible_projects,
+        MemoryScope.TEAM: reader.accessible_teams,
+        MemoryScope.DELEGATED: reader.accessible_delegations,
     }
     return {
-        **private_row_narrowing(
-            reader_user_id=reader_user_id, allowed_memory_scope_keys=allowed_memory_scope_keys
-        ),
+        **private_row_narrowing(reader),
         "shared_audiences": [
             (scope.value, scope_key)
             for scope, scope_keys in memberships.items()
             for scope_key in sorted(scope_keys or ())
-            if entity_visible_to_reader(
+            if reader.can_read(
                 types.SimpleNamespace(
                     metadata={"memory_scope": scope.value, "scope_key": scope_key}
-                ),
-                reader_user_id=reader_user_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
+                )
             )
         ],
     }
@@ -353,15 +271,26 @@ async def resolve_entity_list_project_filter(
     return effective_project_ids, sorted(accessible_projects), True
 
 
+def reader_of(ctx: AuthContext, accessible_projects: set[str]) -> ReaderScope:
+    """The caller as a reader of graph rows, with the projects that are open to them."""
+    return ReaderScope(
+        user_id=reader_user_id(ctx),
+        accessible_projects=accessible_projects,
+        memory_grants=reader_memory_grants(ctx),
+        accessible_teams=frozenset(ctx.accessible_teams),
+        accessible_delegations=frozenset(ctx.accessible_delegations),
+    )
+
+
+async def reader_scope(ctx: AuthContext) -> ReaderScope:
+    return reader_of(ctx, await accessible_project_ids_for_read(ctx))
+
+
 def reader_filter(ctx: AuthContext, accessible_projects: set[str]) -> Callable[[Any], bool]:
     """The read rule for graph rows, bound to one caller."""
-    return partial(
-        entity_visible_to_reader,
-        reader_user_id=reader_user_id(ctx),
-        accessible_projects=accessible_projects,
-        allowed_memory_scope_keys=reader_memory_grants(ctx),
-        accessible_teams=set(ctx.accessible_teams),
-        accessible_delegations=set(ctx.accessible_delegations),
+    scope = reader_of(ctx, accessible_projects)
+    return lambda entity: (
+        graph_metadata_recallable(getattr(entity, "metadata", None)) and scope.can_read(entity)
     )
 
 
@@ -370,48 +299,40 @@ async def verify_epic(
 ) -> None:
     """Confirm that a row of ``project_id`` may be filed under an epic.
 
-    An epic the caller may not read gets the 404 of a missing one: naming the
+    An epic the caller couldn't open gets the 404 of a missing one: naming the
     project it lives in would say that it exists. A 400 is for a row the
-    caller can read, but that such a row cannot belong to.
+    caller can open, but that such a row cannot belong to.
     """
-    missing = HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
-    try:
-        epic = await entity_manager.get(epic_id)
-    except (EntityNotFoundError, KeyError) as exc:
-        raise missing from exc
-    if epic is None or not related_entity_visible(
-        epic,
-        reader_user_id=reader_user_id(ctx),
-        accessible_projects=await accessible_project_ids_for_read(ctx),
-        allowed_memory_scope_keys=reader_memory_grants(ctx),
-        accessible_teams=set(ctx.accessible_teams),
-        accessible_delegations=set(ctx.accessible_delegations),
-    ):
-        raise missing
-    if refusal := epic_refusal(epic, epic_id, project_id):
+    found = await named_entries(
+        str(ctx.organization_id), [epic_id], await reader_scope(ctx), entity_manager=entity_manager
+    )
+    if epic_id not in found:
+        raise HTTPException(status_code=404, detail=f"Epic not found: {epic_id}")
+    if refusal := epic_refusal(found[epic_id], epic_id, project_id):
         raise HTTPException(status_code=400, detail=refusal)
 
 
-async def require_entity_scope_visible(
-    ctx: AuthContext,
-    entity: Any,
-    *,
-    project_id: str | None,
+async def _require_scope_visible(
+    ctx: AuthContext, entity: Any, *, project_id: str | None, missing: HTTPException
 ) -> set[str]:
+    """The projects open to a caller who could open the entry, its own one among them."""
     accessible_projects = await accessible_project_ids_for_read(ctx)
     if project_id is not None:
         accessible_projects.add(project_id)
-    visible = reader_filter(ctx, accessible_projects)
-    if not visible(entity):
-        raise HTTPException(status_code=404, detail="Entity not found")
-    if entity.id not in await available_capture_projection_rows(
-        str(ctx.organization_id), {entity.id: entity}, source_visible=visible
-    ):
-        raise HTTPException(status_code=404, detail="Entity not found")
+    reader = reader_of(ctx, accessible_projects)
+    if not await rows_for_reader(str(ctx.organization_id), [entity], reader):
+        raise missing
     return accessible_projects
 
 
-async def require_entity_read_access(ctx: AuthContext, entity: Any) -> set[str]:
+async def require_entity_read_access(
+    ctx: AuthContext, entity: Any, *, missing: HTTPException | None = None
+) -> set[str]:
+    """Let only those through who may open a stored entry, and return their projects.
+
+    A project that is closed to the caller refuses with 403. Whatever else
+    keeps them from the entry answers ``missing``, as an ID that names nothing.
+    """
     project_id = entity_read_project_id(entity)
     if project_id is not None:
         await verify_entity_project_access(
@@ -420,120 +341,121 @@ async def require_entity_read_access(ctx: AuthContext, entity: Any) -> set[str]:
             project_id,
             required_role=ProjectRole.VIEWER,
         )
-    return await require_entity_scope_visible(ctx, entity, project_id=project_id)
-
-
-async def declared_bulk_relationships(
-    source_id: str,
-    related_to: list[str] | None,
-    *,
-    entity_manager: Any,
-    principal_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    now: datetime,
-) -> list[Relationship]:
-    """Build a bulk entry's edges, honoring and authorizing declared predicates.
-
-    Bulk mints its own edges rather than routing through `add()`, so it repeats
-    the same authorization: an edge retrieval demotes on cannot be aimed at a
-    memory this caller cannot read. A refusal downgrades that edge to
-    RELATED_TO rather than failing the batch.
-    """
-    relationships: list[Relationship] = []
-    for declaration in parse_relation_declarations(related_to):
-        relationship_type = declaration.relationship_type
-        declared = declaration.declared
-        if declared and relationship_type in SUPPRESSING_RELATIONSHIP_TYPES:
-            allowed = await declared_suppression_allowed(
-                entity_manager=entity_manager,
-                target_id=declaration.target_id,
-                principal_id=principal_id,
-                accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-            )
-            if not allowed:
-                relationship_type = RelationshipType.RELATED_TO
-                declared = False
-        metadata: dict[str, Any] = {"created_at": now.isoformat()}
-        if declared:
-            metadata["agent_declared"] = True
-        relationships.append(
-            Relationship(
-                id=f"rel_{source_id}_{relationship_type.value.lower()}_{declaration.target_id}",
-                source_id=source_id,
-                target_id=declaration.target_id,
-                relationship_type=relationship_type,
-                metadata=metadata,
-            )
-        )
-    return relationships
-
-
-@dataclass(frozen=True, slots=True)
-class ReaderScope:
-    """One snapshot of what a caller may read, taken before anything is written.
-
-    Resolving membership per entry let a mid-request change make sibling order
-    matter, and re-resolving after persistence meant an auth-store failure
-    could raise with rows already in the graph.
-    """
-
-    user_id: str | None
-    accessible_projects: set[str]
-    memory_grants: set[str] | None
-
-
-async def reader_scope(ctx: AuthContext) -> ReaderScope:
-    return ReaderScope(
-        user_id=reader_user_id(ctx),
-        accessible_projects=await accessible_project_ids_for_read(ctx),
-        memory_grants=reader_memory_grants(ctx),
+    return await _require_scope_visible(
+        ctx,
+        entity,
+        project_id=project_id,
+        missing=missing or HTTPException(status_code=404, detail=f"Entity not found: {entity.id}"),
     )
 
 
+async def require_entity_access[T](
+    ctx: AuthContext,
+    entity: T | None,
+    *,
+    required_role: ProjectRole,
+    missing: HTTPException,
+    project_id: str | None = None,
+) -> T:
+    """The entry that the ID in a request found, once the caller may act on it.
+
+    Every route that changes an entry, puts something on it or makes another
+    one wait for it asks this about the ID. An entry that the caller couldn't
+    open is ``missing``, like an ID that names nothing. This is asked before
+    the role in its project, because a refusal for want of a role would say
+    that the entry is there. An entry they could open, but for its project,
+    is refused with 403.
+
+    ``project_id`` is for an entry that names no project of its own but
+    belongs to one that does, as a note to its task.
+    """
+    if entity is None:
+        raise missing
+    project_id = entity_read_project_id(entity) or project_id
+    await _require_scope_visible(ctx, entity, project_id=project_id, missing=missing)
+    await verify_entity_project_access(
+        None,
+        ctx,
+        project_id,
+        required_role=required_role,
+        # An entry whose project has no record can be opened, but not changed.
+        require_existing_project=required_role is not ProjectRole.VIEWER,
+        only_reader=graph_row_only_reader(entity),
+    )
+    return entity
+
+
+def declared_bulk_relationships(
+    source_id: str, related_to: list[str] | None, *, now: datetime
+) -> list[Relationship]:
+    """Build an entry's edges with the predicates it declared.
+
+    For routes that mint their own edges rather than going through `add()`,
+    once `validate_related_to_targets_for_write` has let every target through.
+    """
+    return [
+        Relationship(
+            id=(
+                f"rel_{source_id}_{declaration.relationship_type.value.lower()}"
+                f"_{declaration.target_id}"
+            ),
+            source_id=source_id,
+            target_id=declaration.target_id,
+            relationship_type=declaration.relationship_type,
+            metadata={
+                "created_at": now.isoformat(),
+                **({"agent_declared": True} if declaration.declared else {}),
+            },
+        )
+        for declaration in parse_relation_declarations(related_to)
+    ]
+
+
 # Declared scopes a graph write keys to the project the request verified. A
-# private row drops the key when it is stamped, and an undeclared row has none.
+# private row drops the key when it is stamped, and an unscoped row has none.
 _PROJECT_KEYED_SCOPES = frozenset({"private", "project"})
 
 
 async def authorized_graph_scope_key(
     ctx: AuthContext,
     *,
+    entity_type: EntityType,
     metadata: Mapping[str, Any] | None,
     verified_project_id: str | None,
     surface: str,
     request: Request | None = None,
 ) -> str | None:
-    """The scope key a graph write is stamped with, once its declared scope passes.
+    """The scope key a graph write is stamped with, once its audience passes.
 
-    Undeclared, private and project writes key to the project the request
+    What a row gets for a scope is settled first, so a write that names no
+    audience is held to the same rule as one that says private.
+
+    Unscoped, private and project writes key to the project the request
     already verified, so a payload never addresses a row at a project its
     writer has not proved access to. A project write that names another project
     as its key is refused, because keying it to the verified one would show the
     row to readers its writer did not choose. An API key bound to memory spaces
-    proves the declared space too, because the project check knows nothing of
-    those. Every other declared scope names its own audience: it is authorized
-    exactly as ``POST /memory/raw`` authorizes it, and the key it names is
-    stamped only after that passes. A refused scope raises before anything is
-    written.
+    proves the space too, because the project check knows nothing of those.
+    Every other scope names its own audience: it is authorized exactly as
+    ``POST /memory/raw`` authorizes it, and the key it names is stamped only
+    after that passes. A refused scope raises before anything is written.
     """
     fields = metadata or {}
-    declared = fields.get("memory_scope")
-    declared_key = fields.get("scope_key")
-    project_keyed = isinstance(declared, str) and declared in _PROJECT_KEYED_SCOPES
-    if declared is None or project_keyed:
+    scope = written_memory_scope(fields, entity_type=entity_type)
+    scope_key = fields.get("scope_key")
+    project_keyed = isinstance(scope, str) and scope in _PROJECT_KEYED_SCOPES
+    if scope is None or project_keyed:
         memory_auth.refuse_project_scope_key_mismatch(
-            memory_scope=declared, scope_key=declared_key, project_id=verified_project_id
+            memory_scope=scope, scope_key=scope_key, project_id=verified_project_id
         )
-        if declared is None or ctx.api_key_memory_scope_keys is None:
+        if scope is None or ctx.api_key_memory_scope_keys is None:
             return verified_project_id
-        declared_key = verified_project_id if declared == "project" else None
+        scope_key = verified_project_id if scope == "project" else None
     decision = await memory_auth.authorize_memory_policy(
         ctx=ctx,
         action=MemoryPolicyAction.WRITE,
-        memory_scope=str(declared),
-        scope_key=str(declared_key) if declared_key not in (None, "") else None,
+        memory_scope=str(scope),
+        scope_key=str(scope_key) if scope_key not in (None, "") else None,
         surface=surface,
         request=request,
         project_id=verified_project_id,
@@ -543,31 +465,29 @@ async def authorized_graph_scope_key(
 
 async def validate_related_to_targets_for_write(
     *,
+    organization_id: str,
     entity_manager: Any,
     related_to: list[str] | None,
     scope: ReaderScope,
 ) -> None:
-    """Resolve every link target and refuse the ones this caller cannot read.
+    """Resolve every link target and refuse the ones this caller couldn't open.
 
-    A target the caller cannot see answers exactly like a target that does not
-    exist: same status, same message. Distinguishing them turns the link
+    A target the caller couldn't open answers exactly like a target that does
+    not exist: same status, same message. Distinguishing them turns the link
     parameter into an existence oracle over other principals' private
     memories, since ids are guessable and a 404 would confirm absence.
 
-    Reading a row is the whole requirement. Naming an entity as an edge target
+    Opening a row is the whole requirement. Naming an entity as an edge target
     does not mutate it, so demanding write authority over it refused a member
     who can retrieve a project's decisions from ever saying one was superseded,
     which is exactly the person best placed to say it.
     """
     try:
         await validate_relationship_targets(
+            organization_id=organization_id,
             entity_manager=entity_manager,
             related_to=related_to,
-            scope=RelationshipReaderScope.from_values(
-                user_id=scope.user_id,
-                accessible_projects=scope.accessible_projects,
-                memory_grants=scope.memory_grants,
-            ),
+            reader=scope,
         )
     except RelatedTargetNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -597,11 +517,7 @@ def entity_matches_list_filters(
     project_ids: list[str] | None,
     real_project_ids: list[str],
     has_unassigned: bool,
-    reader_user_id: str | None,
-    accessible_projects: set[str],
-    allowed_memory_scope_keys: set[str] | None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
+    reader: ReaderScope,
     language: str | None,
     category: str | None,
     search: str | None,
@@ -617,14 +533,7 @@ def entity_matches_list_filters(
     ):
         return False
 
-    if not entity_visible_to_reader(
-        entity,
-        reader_user_id=reader_user_id,
-        allowed_memory_scope_keys=allowed_memory_scope_keys,
-        accessible_teams=accessible_teams,
-        accessible_delegations=accessible_delegations,
-        accessible_projects=accessible_projects,
-    ):
+    if not reader.may_open(entity):
         return False
 
     if language:

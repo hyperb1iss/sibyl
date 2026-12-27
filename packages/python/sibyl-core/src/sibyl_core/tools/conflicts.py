@@ -15,12 +15,9 @@ from typing import TYPE_CHECKING, Literal
 
 import structlog
 
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
+from sibyl_core.services.graph_read_availability import rows_for_reader
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.tools.responses import ConflictWarning
 
 if TYPE_CHECKING:
@@ -48,12 +45,12 @@ async def find_similar_entities(
     content: str,
     organization_id: str,
     *,
+    allowed_memory_scope_keys: set[str] | None,
     entity_types: list[str] | None = None,
     limit: int = 5,
     min_score: float = CONFLICT_THRESHOLD,
     principal_id: str | None = None,
     accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
 ) -> list[tuple[str, str, str, float]]:
     """Find existing entities semantically similar to the new content.
 
@@ -91,30 +88,25 @@ async def find_similar_entities(
             limit=limit * 2,  # Fetch extra for filtering
         )
 
-        similar: list[tuple[str, str, str, float]] = []
-        for entity, score in results:
-            if score < min_score:
-                continue
-            # A conflict warning quotes the matched row's name and the first
-            # 200 characters of its body, so a duplicate check against a
-            # private memory would read it back to whoever triggered it.
-            if not memory_metadata_read_allowed(
-                getattr(entity, "metadata", None),
-                principal_id=principal_id,
+        scores = {entity.id: score for entity, score in results if score >= min_score}
+        # A conflict warning quotes the matched row's name and the first 200
+        # characters of its body, so a duplicate check against a private
+        # memory would read it back to whoever triggered it.
+        readable = await rows_for_reader(
+            organization_id,
+            [entity for entity, _score in results if entity.id in scores],
+            ReaderScope(
+                user_id=principal_id,
                 accessible_projects=accessible_projects,
-                allowed_memory_scope_keys=allowed_memory_scope_keys,
-                private_scope_granted=private_scope_granted_for(
-                    allowed_memory_scope_keys, principal_id=principal_id
-                ),
-                row_project_id=memory_row_project_id(
-                    getattr(entity, "metadata", None),
-                    entity_type=getattr(getattr(entity, "entity_type", None), "value", None),
-                    entity_id=getattr(entity, "id", None),
-                ),
-            ):
-                continue
+                memory_grants=allowed_memory_scope_keys,
+            ),
+            graph_client=runtime.client,
+        )
+
+        similar: list[tuple[str, str, str, float]] = []
+        for entity in readable:
             content_preview = (entity.content or entity.description or "")[:200]
-            similar.append((entity.id, entity.name, content_preview, score))
+            similar.append((entity.id, entity.name, content_preview, scores[entity.id]))
 
         # Sort by score and limit
         similar.sort(key=lambda x: x[3], reverse=True)
@@ -247,13 +239,13 @@ async def detect_conflicts(
     content: str,
     organization_id: str,
     *,
+    allowed_memory_scope_keys: set[str] | None,
     entity_types: list[str] | None = None,
     exclude_id: str | None = None,
     max_conflicts: int = 3,
     min_similarity: float = CONFLICT_THRESHOLD,
     principal_id: str | None = None,
     accessible_projects: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
 ) -> list[ConflictWarning]:
     """Detect potential conflicts before adding new knowledge.
 
@@ -364,6 +356,7 @@ async def detect_conflicts_with_llm(
             title=title,
             content=content,
             organization_id=organization_id,
+            allowed_memory_scope_keys=None,
             limit=5,
         )
 
@@ -404,6 +397,7 @@ Respond in JSON format:
             title=title,
             content=content,
             organization_id=organization_id,
+            allowed_memory_scope_keys=None,
             max_conflicts=3,
         )
     except Exception as e:

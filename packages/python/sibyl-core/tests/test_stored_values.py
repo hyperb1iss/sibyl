@@ -22,6 +22,7 @@ from sibyl_core.services.graph_records import (
     entity_from_surreal_row,
     metadata_with_its_copy,
 )
+from sibyl_core.services.graph_visibility import graph_row_only_reader
 from sibyl_core.services.graph_write_authority import row_project
 from sibyl_core.tasks.manager import TaskManager
 from sibyl_core.tools import helpers, traverse
@@ -137,7 +138,12 @@ async def test_only_tasks_have_the_limit(manager: EntityManager, kind: EntityTyp
 @pytest.mark.parametrize("value", [[], {}, False, 0, 5, ["project"], b"project"])
 @pytest.mark.parametrize("kind", ["task", "epic", "note"])
 def test_a_project_that_is_no_text_is_nobodys_to_every_reader(kind: str, value: object) -> None:
-    row = {"uuid": "row", "entity_type": kind, "attributes": {"project_id": value}}
+    row = {
+        "uuid": "row",
+        "entity_type": kind,
+        "created_by": "ada",
+        "attributes": {"project_id": value},
+    }
     entity = entity_from_surreal_row(row)
     readings = {
         row_project(entity),
@@ -147,11 +153,18 @@ def test_a_project_that_is_no_text_is_nobodys_to_every_reader(kind: str, value: 
         memory_row_project_id(row["attributes"]),
     }
     assert readings == {UNREADABLE_PROJECT_ID}
-    for metadata in (entity.metadata, row["attributes"]):
+    # Not even its writer's: that would take it for a row that has no project.
+    assert graph_row_only_reader(entity) is None
+    for metadata in (
+        entity.metadata,
+        row["attributes"],
+        {**entity.metadata, "memory_scope": "organization"},
+    ):
         for stated in (None, UNREADABLE_PROJECT_ID):
             assert not memory_metadata_read_allowed(
                 metadata,
                 principal_id="ada",
+                row_author_id="ada",
                 private_scope_granted=True,
                 accessible_projects={UNREADABLE_PROJECT_ID, str(value)},
                 row_project_id=stated,
@@ -168,6 +181,7 @@ def test_a_private_row_stays_its_owners_whatever_its_project_is() -> None:
         reader: memory_metadata_read_allowed(
             entity_from_surreal_row(row).metadata,
             principal_id=reader,
+            row_author_id=None,
             private_scope_granted=True,
             accessible_projects=set(),
         )
@@ -188,13 +202,17 @@ def test_a_private_row_stays_its_owners_whatever_its_project_is() -> None:
         ({"memory_scope": "private", "principal_id": "ada"}, {"project_id": "team"}, set()),
         ({"project_id": "team"}, {}, set()),
         ({"project_id": "team"}, {"project_id": "team"}, {"ada", "grace"}),
-        ({}, {}, {"ada", "grace", "stranger"}),
+        ({}, {}, {"ada"}),
         # These name nobody, as in a copy that can be read.
-        ({"project_id": None, "memory_scope": None}, {}, {"ada", "grace", "stranger"}),
-        ({"project_id": "", "memory_scope": ""}, {}, {"ada", "grace", "stranger"}),
-        ({"note": "project_id"}, {}, {"ada", "grace", "stranger"}),
+        ({"project_id": None, "memory_scope": None}, {}, {"ada"}),
+        ({"project_id": "", "memory_scope": ""}, {}, {"ada"}),
+        ({"note": "project_id"}, {}, {"ada"}),
         ({"project_id": None, "memory_scope": "private"}, {}, set()),
         ({"project_id": 5}, {}, set()),
+        ({"principal_id": "grace"}, {"memory_scope": "private"}, set()),
+        ({"principal_id": "grace"}, {"memory_scope": "private", "principal_id": "ada"}, {"ada"}),
+        ({"created_by": "grace"}, {"project_id": "team"}, {"ada", "grace"}),
+        ({"created_by": "grace"}, {"created_by": "ada"}, {"ada"}),
     ],
 )
 def test_a_snapshot_that_cannot_be_read_opens_nothing(
@@ -215,6 +233,7 @@ def test_a_snapshot_that_cannot_be_read_opens_nothing(
             for reader, theirs in projects.items()
             if memory_metadata_read_allowed(
                 {key: value for key, value in metadata.items() if key != "metadata"},
+                row_author_id="ada",
                 principal_id=reader,
                 private_scope_granted=True,
                 accessible_projects=theirs,

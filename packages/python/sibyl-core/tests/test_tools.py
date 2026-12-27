@@ -101,6 +101,9 @@ class MockEntity:
     assignees: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # The person these tests read as. A row naming no scope and no project is
+    # readable by its writer alone.
+    created_by: str | None = "user-123"
 
 
 class MockEnum:
@@ -952,12 +955,14 @@ class TestSearchTool:
             default_response = await search(
                 query="evidence",
                 organization_id="org_123",
+                principal_id="user-123",
                 include_documents=False,
                 record_exposure=False,
             )
             expanded_response = await search(
                 query="evidence",
                 organization_id="org_123",
+                principal_id="user-123",
                 include_documents=False,
                 content_max_chars=700,
                 include_retrieval_diagnostics=True,
@@ -1160,7 +1165,7 @@ class TestSearchTool:
             "category": None,
             "status": None,
             "project": None,
-            "principal_id": None,
+            "principal_id": "user-123",
             "allowed_memory_scope_keys": None,
             "source": None,
             "assignee": None,
@@ -1264,6 +1269,8 @@ class TestSearchTool:
             response = await search_module.search(
                 query="temporal claim",
                 organization_id="org_123",
+                principal_id="user-123",
+                include_raw_memory=False,
                 include_documents=False,
                 as_of="2025-03-01T00:00:00+00:00",
             )
@@ -1782,6 +1789,7 @@ class TestSearchTool:
                 types=["pattern"],
                 language="python",
                 organization_id="org_123",
+                principal_id="user-123",
                 include_documents=False,
                 limit=1,
             )
@@ -2314,6 +2322,8 @@ class TestSearchTool:
             response = await search_module.search(
                 query="fallback pattern",
                 organization_id="org_123",
+                principal_id="user-123",
+                include_raw_memory=False,
                 include_documents=False,
             )
 
@@ -2352,6 +2362,8 @@ class TestSearchTool:
             response = await search_module.search(
                 query="unmatched title",
                 organization_id="org_123",
+                principal_id="user-123",
+                include_raw_memory=False,
                 include_documents=False,
             )
 
@@ -2488,6 +2500,7 @@ class TestSearchTool:
                 query="Searchable E2E e2e-1234",
                 types=["pattern"],
                 organization_id="org_123",
+                principal_id="user-123",
                 include_documents=False,
             )
 
@@ -2529,6 +2542,7 @@ class TestSearchTool:
                 query="error handling",
                 types=["guide"],
                 organization_id="org_123",
+                principal_id="user-123",
                 include_documents=False,
             )
 
@@ -2573,6 +2587,7 @@ class TestSearchTool:
                 query="Searchable E2E e2e-1234",
                 types=["pattern"],
                 organization_id="org_123",
+                principal_id="user-123",
                 include_documents=False,
             )
 
@@ -2622,6 +2637,8 @@ class TestSearchTool:
             response = await search(
                 query="task notification bzzmrxv82 tool toolu_01s1pyuhrut1ljdyhxcbuxzk",
                 organization_id="org_123",
+                principal_id="user-123",
+                include_raw_memory=False,
                 include_documents=False,
             )
 
@@ -2677,6 +2694,7 @@ class TestSearchTool:
                 query=query,
                 types=["pattern"],
                 organization_id="org_123",
+                principal_id="user-123",
                 include_documents=False,
             )
 
@@ -2785,6 +2803,8 @@ class TestSearchTool:
             response = await search(
                 query="graph",
                 organization_id="org_123",
+                principal_id="user-123",
+                include_raw_memory=False,
                 include_documents=True,
                 limit=5,
             )
@@ -3210,6 +3230,7 @@ class TestExploreTool:
                 types=["episode"],
                 accessible_projects=set(),
                 organization_id="org_123",
+                principal_id="user-123",
             )
 
         assert response.total == 1
@@ -3372,6 +3393,7 @@ class TestExploreTool:
                 entity_id="task_visible",
                 accessible_projects={"project_visible"},
                 organization_id="org_123",
+                principal_id="user-123",
             )
 
         assert [entity.id for entity in response.entities] == (
@@ -4305,6 +4327,7 @@ class TestAddTool:
                     memory_scope=None,
                     scope_key=None,
                     project=None,
+                    can_read=lambda _row: True,
                 )
             )
 
@@ -4692,6 +4715,7 @@ async def test_synthesis_plan_tool_materializes_section_sources(
         Entity(
             id="task:synthesis",
             entity_type=EntityType.TASK,
+            metadata={"project_id": "project-sibyl"},
             name="Build synthesis",
             content="D4 exposes synthesis through CLI and MCP.",
         )
@@ -4737,6 +4761,7 @@ async def test_synthesis_draft_tool_can_remember_artifact(synthesis_runtime, mon
         Entity(
             id="task:synthesis",
             entity_type=EntityType.TASK,
+            metadata={"project_id": "project-sibyl"},
             name="Build synthesis",
             content="D4 exposes synthesis through CLI and MCP.",
         )

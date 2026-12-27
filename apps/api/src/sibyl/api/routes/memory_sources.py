@@ -17,6 +17,7 @@ from sibyl.api.idempotency import (
     serialize_idempotent_request,
 )
 from sibyl.api.routes import memory_auth, memory_serialization as serialization
+from sibyl.api.routes.ingestion import own_source_import
 from sibyl.api.schemas import (
     AgentMemoryListResponse,
     MemoryCorrectionRequest,
@@ -28,7 +29,6 @@ from sibyl.api.schemas import (
 from sibyl.api.stored_text import readable_body
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
-from sibyl.jobs.source_imports import get_source_import_status
 from sibyl.services.memory_correction_disclosure import filter_correction_disclosure
 from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
 from sibyl_core.auth.memory_policy import (
@@ -84,15 +84,8 @@ async def get_memory_source_import_status(
     ctx: AuthContext = Depends(get_auth_context),
 ) -> SourceImportStatusResponse:
     """Get source-safe import progress from the memory surface."""
-    principal_id = ctx.user_id
-    if not principal_id:
-        raise HTTPException(status_code=401, detail="Not authenticated")
     try:
-        payload = await get_source_import_status(
-            import_id,
-            organization_id=str(org.id),
-            principal_id=principal_id,
-        )
+        payload = await own_source_import(import_id, org=org, ctx=ctx)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="source_import_not_found") from exc
     except PermissionError as exc:

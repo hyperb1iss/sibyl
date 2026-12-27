@@ -32,7 +32,7 @@ from sibyl_core.services.graph_proof import (
     ProvenGraph,
     refresh_proven_graph,
 )
-from sibyl_core.services.graph_visibility import graph_row_read_allowed
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.surreal_content import remember_raw_memory
@@ -68,8 +68,14 @@ def author_access(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def view(graph: ProvenGraph, **reader: Any) -> GraphSnapshot:
-    scope = {**READER, "allowed_memory_scope_keys": None, **reader}
-    return graph.reader_view(partial(graph_row_read_allowed, **scope))
+    who = {**READER, **reader}
+    return graph.reader_view(
+        ReaderScope(
+            user_id=who["principal_id"],
+            accessible_projects=who["accessible_projects"],
+            memory_grants=None,
+        )
+    )
 
 
 def drawn(snapshot: GraphSnapshot) -> tuple[set[str], set[str]]:
@@ -515,11 +521,9 @@ async def test_a_view_lists_the_rows_most_recently_changed_first(runtime, conten
         " attributes.principal_id = 'user_b' WHERE uuid = 'newest';"
     )
     held = await refresh_proven_graph(graph.client, ProvenGraph(graph.organization_id))
-    view = held.reader_view(
-        partial(graph_row_read_allowed, allowed_memory_scope_keys=None, **READER)
-    )
-    assert [row.id for row in view.entities][:3] == ["newer", "older", "oldest"]
-    assert "newest" not in view.entity_by_id
+    shown = view(held)
+    assert [row.id for row in shown.entities][:3] == ["newer", "older", "oldest"]
+    assert "newest" not in shown.entity_by_id
 
 
 async def test_first_load_leaves_out_what_was_hidden_while_it_ran(

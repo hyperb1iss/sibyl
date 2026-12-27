@@ -669,10 +669,24 @@ def restore_db(
         except Exception as e:
             exit_on_db_error(f"Restore failed: {e}", e)
 
+        await warn_of_waiting_rows(org_id)
         if not result.success:
             raise typer.Exit(code=1)
 
     _restore()
+
+
+async def warn_of_waiting_rows(org_id: str) -> None:
+    """Say how many restored memories name no reader, and what finds them one."""
+    from sibyl.services.scope_backfill_notice import scope_backfill_notice
+
+    try:
+        notice = await scope_backfill_notice(org_id)
+    except Exception as exc:
+        warn(f"Memories that name no reader could not be counted: {exc}")
+        return
+    if notice is not None:
+        warn(notice)
 
 
 async def _plane_schema_version(client: Any, *, name: str) -> int:

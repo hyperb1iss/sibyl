@@ -98,16 +98,27 @@ async def _by_its_author(manager: EntityManager, land: Land, patch: pytest.Monke
         return result
 
     patch.setattr(graph_write_authority, "execute_graph_transaction", land_after_the_read)
-    await manager.create_direct_authorized(_note(), principal_id="ada", project_id=None)
+    await manager.create_direct_authorized(
+        _note(), principal_id="ada", project_id=None, can_read=lambda _row: True
+    )
 
 
 async def _by_the_scope_backfill(manager: EntityManager, land: Land, _: pytest.MonkeyPatch) -> None:
-    async def scope_of(_: str) -> tuple[str, str | None, str | None]:
-        await land()
-        return "private", None, "ada"
+    class Captures:
+        async def audience(self, raw_memory_id: str) -> tuple[str, str | None, str | None]:
+            await land()
+            return "private", None, "ada"
+
+        async def writer(self, entity_id: str) -> str | None:
+            return None
 
     result = await backfill_entity_scope_in_org(
-        manager._client, group_id=GROUP, raw_scope_lookup=scope_of, dry_run=False
+        manager._client,
+        group_id=GROUP,
+        captures=Captures(),
+        members={"ada"},
+        bots=(),
+        dry_run=False,
     )
     assert result.stamped == 1
 
@@ -140,7 +151,9 @@ async def test_a_rewrite_keeps_counts_that_only_an_old_snapshot_has(
     )
     without_counts = _note()
     del without_counts.metadata["total_tasks"]
-    await manager.create_direct_authorized(without_counts, principal_id="ada", project_id=None)
+    await manager.create_direct_authorized(
+        without_counts, principal_id="ada", project_id=None, can_read=lambda _row: True
+    )
     attributes = (await _row(manager))["attributes"]
     assert (attributes["total_tasks"], attributes.get("metadata")) == (4, None)
 

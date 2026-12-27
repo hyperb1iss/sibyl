@@ -241,6 +241,7 @@ async def write_memory_capture(
             retrieval_keys=list(capture.retrieval_keys)
             if capture.retrieval_keys is not None
             else None,
+            scope_from_default=capture.memory_scope is None,
         )
 
     service = MemoryCaptureService(

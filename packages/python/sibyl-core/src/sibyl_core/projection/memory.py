@@ -12,6 +12,7 @@ from typing import Any
 
 import structlog
 
+from sibyl_core.auth.memory_policy import memory_row_names_audience
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
@@ -1370,7 +1371,10 @@ def _inherited_scope_metadata(source: Entity) -> dict[str, object]:
 
 def _projection_allowed(source: Entity) -> bool:
     metadata = dict(source.metadata or {})
-    memory_scope = str(metadata.get("memory_scope") or "org").strip().lower()
+    # A memory with neither a scope nor a project is its writer's own.
+    if not memory_row_names_audience(metadata):
+        return False
+    memory_scope = str(metadata.get("memory_scope") or "").strip().lower()
     return memory_scope not in {"private", "delegated"}
 
 

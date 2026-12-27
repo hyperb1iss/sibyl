@@ -847,19 +847,13 @@ class TaskWorkflowEngine:
                 {
                     "status": EpicStatus.COMPLETED,
                     "completed_date": datetime.now(UTC),
-                    "total_tasks": total,
-                    "completed_tasks": terminal,
                 },
             )
             return True
 
-        # Update progress stats even if not complete: bookkeeping, not an edit
+        # A task of it moved, which is bookkeeping and not an edit.
         await self._entity_manager.write_bookkeeping(
-            epic_id,
-            {
-                "total_tasks": total,
-                "completed_tasks": terminal,
-            },
+            epic_id, {"last_activity_at": datetime.now(UTC).isoformat()}
         )
         return False
 

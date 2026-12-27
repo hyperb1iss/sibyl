@@ -174,6 +174,7 @@ async def execute_search_request(
             project=project_filter,
             **({"project_ids": request.project_ids} if request.project_ids is not None else {}),
             accessible_projects=accessible_projects,
+            readable_projects=effective_projects,
             accessible_teams=set(ctx.accessible_teams),
             accessible_delegations=set(ctx.accessible_delegations),
             source=request.source,
@@ -328,7 +329,11 @@ async def explore(
             )
             accessible_filter = {request.project}
         else:
-            accessible_filter = await list_accessible_project_graph_ids(ctx)
+            accessible_filter = set()
+        if request.mode == "list" or not accessible_filter:
+            # `project_ids` picks the rows of a list. What its reader can open is
+            # another question: an epic can have tasks in several projects.
+            accessible_filter |= await list_accessible_project_graph_ids(ctx)
 
         result = await core_explore(
             mode=request.mode,
@@ -351,6 +356,8 @@ async def explore(
             limit=request.limit,
             offset=request.offset,
             organization_id=group_id,
+            accessible_teams=set(ctx.accessible_teams),
+            accessible_delegations=set(ctx.accessible_delegations),
             principal_id=getattr(ctx, "user_id", None),
             allowed_memory_scope_keys=(
                 set(explore_scope_keys) if explore_scope_keys is not None else None
@@ -456,6 +463,8 @@ async def expand_neighbors(
             types=request.types,
             principal_id=getattr(ctx, "user_id", None),
             accessible_projects=accessible_projects,
+            accessible_teams=set(ctx.accessible_teams),
+            accessible_delegations=set(ctx.accessible_delegations),
             allowed_memory_scope_keys=(set(scope_keys) if scope_keys is not None else None),
         )
         response = ExpandNeighborsResponse(**asdict(result))
@@ -517,6 +526,8 @@ async def fetch_slice(
             content_max_chars=request.content_max_chars,
             principal_id=getattr(ctx, "user_id", None),
             accessible_projects=accessible_projects,
+            accessible_teams=set(ctx.accessible_teams),
+            accessible_delegations=set(ctx.accessible_delegations),
             allowed_memory_scope_keys=(set(scope_keys) if scope_keys is not None else None),
         )
         response = FetchSliceResponse(**asdict(result))
@@ -600,6 +611,8 @@ async def temporal_query(
         organization_id=group_id,
         principal_id=str(getattr(getattr(ctx, "user", None), "id", None) or "") or None,
         accessible_projects=accessible_projects,
+        accessible_teams=set(ctx.accessible_teams),
+        accessible_delegations=set(ctx.accessible_delegations),
         allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
     )
 

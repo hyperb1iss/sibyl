@@ -31,7 +31,7 @@ from sibyl.persistence.auth_runtime import (
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.memory_scope import MemoryScope
-from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
+from sibyl_core.services.graph_read_availability import rows_for_reader
 from sibyl_core.services.net import (
     MAX_BODY_CHARS,
     NetMessageRecord,
@@ -115,28 +115,10 @@ def assigned_channels(assignees: object) -> list[str]:
     return channels
 
 
-def _may_read(ctx: AuthContext, projects: set[str], task: Any) -> bool:
-    """Whether ``ctx``, who can open these projects, may read a task's row."""
-    return policy.entity_visible_to_projects(task, projects) and policy.reader_filter(
-        ctx, projects
-    )(task)
-
-
 async def _open_to(ctx: AuthContext, projects: set[str], tasks: Iterable[Any]) -> set[str]:
-    """The IDs of the tasks that ``ctx`` can open, by the two checks that a task's page makes.
-
-    ``ctx`` may read the row, and the capture that it was made from, if there
-    is one, hasn't been taken back since. The capture can be filed under
-    another project than the task, which is why only the row has to be in one
-    of ``projects``.
-    """
-    return set(
-        await available_capture_projection_rows(
-            str(ctx.organization_id),
-            {task.id: task for task in tasks if policy.entity_visible_to_projects(task, projects)},
-            source_visible=policy.reader_filter(ctx, projects),
-        )
-    )
+    """The IDs of the tasks that ``ctx``, with these projects open to them, could open."""
+    rows = await rows_for_reader(str(ctx.organization_id), tasks, policy.reader_of(ctx, projects))
+    return {task.id for task in rows}
 
 
 def _newcomer(organization_id: str) -> AuthContext:
@@ -234,9 +216,7 @@ async def assignment_warnings(organization_id: str, row: Any, assignees: object)
                     f"Nobody reads {channel}, so nobody hears about this task there. "
                     "Check the name."
                 )
-            elif not _may_read(
-                addressee, await policy.accessible_project_ids_for_read(addressee), row
-            ):
+            elif not (await policy.reader_scope(addressee)).may_open(row):
                 warnings.append(cannot_open(channel, row))
     except Exception as exc:
         log.warning("task_assignment_check_failed", error=str(exc))

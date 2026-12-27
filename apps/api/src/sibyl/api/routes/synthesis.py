@@ -23,7 +23,6 @@ from sibyl.auth.dependencies import get_auth_context, get_current_organization, 
 from sibyl.auth.errors import ProjectAccessDeniedError
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
 from sibyl_core.auth import AuthOrganization, OrganizationRole, ProjectRole
-from sibyl_core.auth.memory_policy import authorize_memory_write
 from sibyl_core.models.synthesis import SynthesisRequest, SynthesisRun, SynthesisSectionRequest
 from sibyl_core.services import synthesis as synthesis_service
 from sibyl_core.services.handbook import handbook_synthesis_request, render_handbook_markdown
@@ -35,11 +34,6 @@ _READ_ROLES = (
     OrganizationRole.ADMIN,
     OrganizationRole.MEMBER,
     OrganizationRole.VIEWER,
-)
-_WRITE_ROLES = (
-    OrganizationRole.OWNER,
-    OrganizationRole.ADMIN,
-    OrganizationRole.MEMBER,
 )
 
 router = APIRouter(
@@ -107,6 +101,8 @@ async def _planned_materialized_run(
     run = await synthesis_service.plan_synthesis(
         core_request,
         organization_id=str(org.id),
+        principal_id=ctx.user_id,
+        allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
         accessible_projects=accessible_projects,
         search_fn=synthesis_service.default_search,
         related_fn=synthesis_service.default_related_sources,
@@ -126,33 +122,19 @@ async def _planned_materialized_run(
 async def _authorize_synthesis_artifact_write(
     *,
     request: SynthesisDraftRequest,
+    http_request: Request,
     ctx: AuthContext,
 ) -> str | None:
-    if getattr(ctx, "org_role", None) not in _WRITE_ROLES:
-        raise HTTPException(status_code=403, detail="insufficient_org_role")
     scope_key = request.scope_key
-    accessible_projects: set[str] | None = None
     if request.memory_scope == "project":
         scope_key = scope_key or request.project
-        if not scope_key:
-            raise HTTPException(status_code=400, detail="missing_scope_key")
-        await verify_entity_project_access(
-            None,
-            ctx,
-            scope_key,
-            required_role=ProjectRole.CONTRIBUTOR,
-            require_existing_project=True,
-        )
-        accessible_projects = {scope_key}
-    decision = authorize_memory_write(
-        principal_id=ctx.user_id,
+    await memory_auth.authorize_memory_capture(
+        ctx=ctx,
         memory_scope=request.memory_scope,
         scope_key=scope_key,
-        accessible_projects=accessible_projects,
+        surface="synthesis_draft",
+        request=http_request,
     )
-    if not decision.allowed:
-        status_code = 400 if decision.reason == "missing_scope_key" else 403
-        raise HTTPException(status_code=status_code, detail=decision.reason)
     return scope_key
 
 
@@ -245,7 +227,9 @@ async def draft_synthesis_route(
             "content_session": None,
         }
         if request.remember:
-            scope_key = await _authorize_synthesis_artifact_write(request=request, ctx=ctx)
+            scope_key = await _authorize_synthesis_artifact_write(
+                request=request, http_request=http_request, ctx=ctx
+            )
             replayed = await replay_idempotent_response(
                 http_request, response_model=SynthesisDraftResponse, **receipt
             )

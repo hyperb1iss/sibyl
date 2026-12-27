@@ -4,12 +4,9 @@ from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any
 
-from sibyl_core.auth.memory_policy import (
-    memory_metadata_read_allowed,
-    memory_row_project_id,
-    private_scope_granted_for,
-)
 from sibyl_core.services.graph import get_surreal_graph_runtime
+from sibyl_core.services.graph_read_availability import named_entries
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.surreal_content import get_raw_memory
 
@@ -31,6 +28,13 @@ async def filter_correction_disclosure(
     """
     allowed_memory_scope_keys = (
         None if allowed_memory_scope_keys is None else frozenset(allowed_memory_scope_keys)
+    )
+    reader = ReaderScope.granted(
+        principal_id,
+        accessible_projects=accessible_projects,
+        accessible_teams=accessible_teams,
+        accessible_delegations=None,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
     )
     result = deepcopy(payload)
     decisions: dict[tuple[str, str], bool] = {}
@@ -57,22 +61,21 @@ async def filter_correction_disclosure(
                 if runtime is None:
                     runtime = await get_surreal_graph_runtime(organization_id)
                 row = await runtime.entity_manager.get(identifier)
-                if row is not None:
-                    allowed = memory_metadata_read_allowed(
-                        row.metadata,
-                        row_project_id=memory_row_project_id(
-                            row.metadata,
-                            entity_type=str(getattr(row, "entity_type", "") or ""),
-                            entity_id=str(getattr(row, "id", "") or ""),
-                        ),
-                        principal_id=principal_id,
-                        accessible_projects=accessible_projects,
-                        accessible_teams=accessible_teams,
-                        private_scope_granted=private_scope_granted_for(
-                            allowed_memory_scope_keys, principal_id=principal_id
-                        ),
-                        allowed_memory_scope_keys=allowed_memory_scope_keys,
+                # The correction may have retired this row itself, so this
+                # asks who its readers are, not whether it can be opened now.
+                allowed = row is not None and reader.can_read(row)
+            elif kind == "refused":
+                if runtime is None:
+                    runtime = await get_surreal_graph_runtime(organization_id)
+                # The caller named this row and nothing was done to it.
+                allowed = bool(
+                    await named_entries(
+                        organization_id,
+                        [identifier],
+                        reader,
+                        entity_manager=runtime.entity_manager,
                     )
+                )
         except Exception:
             # An unavailable row cannot authorize disclosure; the mutation
             # receipt still describes the original completed operation.
@@ -84,7 +87,7 @@ async def filter_correction_disclosure(
     if isinstance(impact, dict):
         for field, kind in (
             ("graph_entity_ids", "entity"),
-            ("refused_entity_ids", "entity"),
+            ("refused_entity_ids", "refused"),
             ("derived_raw_memory_ids", "raw_captures"),
         ):
             if isinstance(impact.get(field), list):

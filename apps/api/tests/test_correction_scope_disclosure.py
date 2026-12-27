@@ -39,11 +39,8 @@ def correction_disclosure_rows(monkeypatch):
         side_effect=lambda **kwargs: {"root": root, "private": private}.get(kwargs["memory_id"])
     )
     graph = AsyncMock(
-        return_value=SimpleNamespace(
-            metadata={
-                "memory_scope": "private",
-                "principal_id": "owner",
-            }
+        side_effect=lambda entity_id: SimpleNamespace(
+            id=entity_id, metadata={"memory_scope": "private", "principal_id": "owner"}
         )
     )
     monkeypatch.setattr(disclosure, "get_raw_memory", raw)
@@ -593,15 +590,16 @@ async def test_correction_mcp_checks_actual_project_role(monkeypatch, contributo
     )
     monkeypatch.setattr(management, "verify_entity_project_access", check)
     if contributor:
-        await management._require_correction_project_write(ctx, "project-a")
+        await management._require_project_write(ctx, "project-a")
     else:
         with pytest.raises(ValueError, match="project_write_not_allowed"):
-            await management._require_correction_project_write(ctx, "project-a")
+            await management._require_project_write(ctx, "project-a")
     check.assert_awaited_once_with(
         ctx=resolved,
         entity_project_id="project-a",
         required_role=ProjectRole.CONTRIBUTOR,
         require_existing_project=True,
+        only_reader=None,
     )
 
 
@@ -615,7 +613,7 @@ async def test_correction_mcp_entry_rejects_readable_project_without_write_role(
         management.mcp_context, "get_accessible_projects", AsyncMock(return_value={"project-a"})
     )
     role = AsyncMock(side_effect=ValueError("project_write_not_allowed"))
-    monkeypatch.setattr(management, "_require_correction_project_write", role)
+    monkeypatch.setattr(management, "_require_project_write", role)
     with pytest.raises(ValueError, match="project_write_not_allowed"):
         await management._authorize_mcp_manage_action(
             ctx=ctx, action="correct_memory", entity_id=root.id
@@ -630,7 +628,7 @@ async def test_correction_mcp_project_binding_is_checked_before_role_lookup(monk
     resolve = AsyncMock()
     monkeypatch.setattr(management, "resolve_auth_context", resolve)
     with pytest.raises(ValueError, match="project_write_not_allowed"):
-        await management._require_correction_project_write(ctx, "project-a")
+        await management._require_project_write(ctx, "project-a")
     resolve.assert_not_awaited()
 
 

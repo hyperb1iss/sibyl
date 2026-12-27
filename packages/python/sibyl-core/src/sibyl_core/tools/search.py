@@ -35,6 +35,7 @@ from sibyl_core.retrieval.temporal import parse_temporal_datetime
 from sibyl_core.services import document_search as document_search_service
 from sibyl_core.services.graph_read_availability import GraphReadMemo
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.surreal_content import (
     MemoryScope,
@@ -497,6 +498,7 @@ def _matches_memory_scope_policy(
     return memory_metadata_read_allowed(
         metadata,
         principal_id=principal_id,
+        row_author_id=getattr(entity, "created_by", None),
         accessible_projects=effective_projects,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
@@ -737,6 +739,7 @@ async def search(
     status: str | None = None,
     project: str | None = None,
     accessible_projects: set[str] | None = None,
+    readable_projects: set[str] | None = None,
     accessible_teams: set[str] | None = None,
     accessible_delegations: set[str] | None = None,
     source: str | None = None,
@@ -798,6 +801,10 @@ async def search(
         category: Filter by category/domain (authentication, database, api, etc.).
         status: Filter tasks by workflow status (backlog, todo, doing, etc.).
         project: Filter by project_id for tasks.
+        accessible_projects: Projects whose entries may be found.
+        readable_projects: Every project the reader can open, when
+               accessible_projects holds only those that were asked for. An
+               entry that was moved here was still made from a memory there.
         source: Filter graph entities by source_id.
         source_id: Filter documents by source UUID.
         source_name: Filter documents by source name (partial match).
@@ -1114,6 +1121,19 @@ async def search(
                     accessible_delegations=accessible_delegations,
                 )
 
+            reader_projects = (
+                readable_projects if readable_projects is not None else accessible_projects
+            )
+            if reader_projects is None and project:
+                reader_projects = {project}
+            reader = ReaderScope(
+                user_id=principal_id,
+                accessible_projects=reader_projects,
+                memory_grants=allowed_memory_scope_keys,
+                accessible_teams=accessible_teams,
+                accessible_delegations=accessible_delegations,
+            )
+
             # Perform search - try enhanced hybrid first, then fall back to
             # the entity manager's direct search path.
             raw_results: list[tuple[Any, float]] = []
@@ -1151,6 +1171,7 @@ async def search(
                             include_metadata=include_retrieval_diagnostics,
                             group_id=organization_id,
                             result_filter=graph_result_allowed,
+                            reader=reader,
                             read_memo=read_memo,
                         ),
                         timeout_seconds=TIMEOUTS["search"],
@@ -1305,6 +1326,7 @@ async def search(
                 raw_results,
                 client=client,
                 group_id=organization_id,
+                reader=reader,
                 read_memo=read_memo,
             )
             graph_retrieval_metadata["final_lifecycle_gate"] = final_lifecycle_gate[

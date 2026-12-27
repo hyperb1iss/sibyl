@@ -506,7 +506,9 @@ async def test_document_import_refuses_a_key_outside_the_project_memory_space() 
 
     # The same refusal a direct REST write gets from this key.
     assert exc.value.status_code == 403
-    assert exc.value.detail == "api_key_memory_space_denied"
+    assert exc.value.detail == (
+        'api_key_memory_space_denied: this API key writes only to project "project_456"'
+    )
     start.assert_not_awaited()
     enqueue.assert_not_awaited()
     assert audit.await_args.kwargs["policy_reason"] == "api_key_memory_space_denied"
@@ -589,7 +591,7 @@ async def test_resume_source_import_route_enqueues_drain_without_inline_batch() 
         "scope_key": None,
     }
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
-    ctx = SimpleNamespace(user_id="user-1")
+    ctx = SimpleNamespace(user_id="user-1", api_key_memory_scope_keys=None)
 
     with (
         patch(
@@ -669,7 +671,7 @@ async def test_list_document_collections_route_returns_accessible_collections() 
         },
     )
     org = SimpleNamespace(id=org_id)
-    ctx = SimpleNamespace(user_id="user-1")
+    ctx = SimpleNamespace(user_id="user-1", api_key_memory_scope_keys=None)
 
     with (
         patch(

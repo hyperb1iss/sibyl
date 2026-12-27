@@ -226,6 +226,7 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
             status=status,
             project=project,
             accessible_projects=accessible_projects,
+            readable_projects=await mcp_context.get_accessible_projects(ctx),
             accessible_teams=set(ctx.accessible_teams),
             accessible_delegations=set(ctx.accessible_delegations),
             source=source,

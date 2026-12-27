@@ -63,6 +63,10 @@ async def native_authority(tmp_path):
         await root.close()
 
 
+def anyone(_row):
+    return True
+
+
 def entity(org, owner="alice", project="project", **metadata):
     return Entity(
         id="same-title",
@@ -80,10 +84,10 @@ def entity(org, owner="alice", project="project", **metadata):
 async def test_authorized_create_returns_exact_revision_and_allows_own_rewrite(native_authority):
     _, manager, org = native_authority
     first = await manager.create_direct_authorized(
-        entity(org), principal_id="alice", project_id="project"
+        entity(org), principal_id="alice", project_id="project", can_read=anyone
     )
     second = await manager.create_direct_authorized(
-        entity(org, custom="kept"), principal_id="alice", project_id="project"
+        entity(org, custom="kept"), principal_id="alice", project_id="project", can_read=anyone
     )
     assert first.revision == 1 and second.revision == 2
     assert second.metadata["custom"] == "kept"
@@ -97,9 +101,32 @@ async def test_authorized_create_refuses_foreign_owner_or_project(native_authori
     await manager.create_direct(entity(org), generate_embedding=False)
     with pytest.raises(ValueError, match="another owner or project"):
         await manager.create_direct_authorized(
-            entity(org, owner, project), principal_id=owner, project_id=project
+            entity(org, owner, project),
+            principal_id=owner,
+            project_id=project,
+            can_read=anyone,
         )
     stored = await manager.get("same-title")
+    assert stored.content == "alice body" and stored.revision == 1
+
+
+@pytest.mark.asyncio
+async def test_authorized_create_refuses_a_row_its_caller_cannot_read(native_authority):
+    _, manager, org = native_authority
+    hidden = entity(org).model_copy(update={"created_by": None, "metadata": {}})
+    await manager.create_direct(hidden, generate_embedding=False)
+    asked = []
+
+    def nobody(row):
+        asked.append(row.id)
+        return False
+
+    with pytest.raises(ValueError, match="another owner"):
+        await manager.create_direct_authorized(
+            entity(org, "bob", None), principal_id="bob", project_id=None, can_read=nobody
+        )
+    stored = await manager.get("same-title")
+    assert asked == ["same-title"]
     assert stored.content == "alice body" and stored.revision == 1
 
 
@@ -117,12 +144,12 @@ async def test_authorized_create_preserves_legacy_private_owner_before_any_heal(
     before = await client.execute_query("SELECT * FROM entity WHERE uuid=$uuid;", uuid=legacy.id)
     with pytest.raises(ValueError, match="another owner"):
         await manager.create_direct_authorized(
-            entity(org, "bob"), principal_id="bob", project_id="project"
+            entity(org, "bob"), principal_id="bob", project_id="project", can_read=anyone
         )
     after = await client.execute_query("SELECT * FROM entity WHERE uuid=$uuid;", uuid=legacy.id)
     assert before == after
     written = await manager.create_direct_authorized(
-        entity(org, "alice"), principal_id="alice", project_id="project"
+        entity(org, "alice"), principal_id="alice", project_id="project", can_read=anyone
     )
     assert written.metadata["custom"] == "legacy"
     assert "metadata" not in written.metadata
@@ -149,7 +176,10 @@ async def test_two_first_authors_cannot_overwrite_each_other(native_authority, m
     results = await asyncio.gather(
         *(
             manager.create_direct_authorized(
-                entity(org, owner), principal_id=owner, project_id="project"
+                entity(org, owner),
+                principal_id=owner,
+                project_id="project",
+                can_read=anyone,
             )
             for owner in ("alice", "bob")
         ),
@@ -179,7 +209,7 @@ async def test_authorized_snapshot_refuses_an_intervening_edit(native_authority,
     monkeypatch.setattr(authority, "execute_graph_transaction", edit_after_read)
     with pytest.raises(Exception, match="changed write authority"):
         await manager.create_direct_authorized(
-            entity(org), principal_id="alice", project_id="project"
+            entity(org), principal_id="alice", project_id="project", can_read=anyone
         )
     assert [await manager.get("same-title")] == edited
 
@@ -203,7 +233,7 @@ async def test_authorized_rewrite_lands_beside_a_write_that_edits_nothing(
 
     monkeypatch.setattr(authority, "execute_graph_transaction", write_after_read)
     rewritten = await manager.create_direct_authorized(
-        entity(org, custom="kept"), principal_id="alice", project_id="project"
+        entity(org, custom="kept"), principal_id="alice", project_id="project", can_read=anyone
     )
     assert rewritten.revision == 2 and rewritten.metadata["custom"] == "kept"
     [after] = await graph.execute_query("SELECT * FROM entity;")
@@ -230,7 +260,9 @@ async def test_authorized_rewrite_folds_a_legacy_snapshot_under_what_landed(
         return result
 
     monkeypatch.setattr(authority, "execute_graph_transaction", activity_after_read)
-    await manager.create_direct_authorized(entity(org), principal_id="alice", project_id="project")
+    await manager.create_direct_authorized(
+        entity(org), principal_id="alice", project_id="project", can_read=anyone
+    )
     [row] = await graph.execute_query("SELECT * FROM entity;")
     assert (row["attributes"]["custom"], row["attributes"]["total_tasks"]) == ("legacy", 3)
     assert row["attributes"].get("metadata") is None

@@ -96,6 +96,10 @@ async def _locked_entity(*_args, **_kwargs):
     yield "lock-token"
 
 
+def _nothing_stored() -> SimpleNamespace:
+    return SimpleNamespace(get=AsyncMock(side_effect=KeyError("not stored")))
+
+
 @pytest.mark.asyncio
 async def test_create_project_routes_through_runtime_project_record() -> None:
     org = _org()
@@ -106,13 +110,7 @@ async def test_create_project_routes_through_runtime_project_record() -> None:
         entity_type=EntityType.PROJECT,
     )
     add_result = SimpleNamespace(success=True, id="project_new", message="ok")
-    runtime = SimpleNamespace(
-        entity_manager=SimpleNamespace(
-            get=AsyncMock(
-                return_value=_project_entity(name=entity.name, description=entity.description)
-            )
-        )
-    )
+    runtime = SimpleNamespace(entity_manager=_nothing_stored())
 
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)),
@@ -136,7 +134,6 @@ async def test_create_project_routes_through_runtime_project_record() -> None:
         )
 
     assert response.id == "project_new"
-    runtime.entity_manager.get.assert_not_awaited()
     create_project.assert_awaited_once_with(
         organization_id=org.id,
         owner_user_id=ctx.user.id,
@@ -170,7 +167,7 @@ async def test_create_entity_can_defer_embeddings_to_background_backfill() -> No
             }
         },
     )
-    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=AsyncMock()))
+    runtime = SimpleNamespace(entity_manager=_nothing_stored())
 
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,
@@ -206,7 +203,7 @@ async def test_create_entity_never_echoes_a_client_embedding_stamp() -> None:
         metadata={"embedding_metadata": {"provider": "forged"}, "kept": "yes"},
     )
     add_result = SimpleNamespace(success=True, id="note_new", message="queued")
-    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=AsyncMock()))
+    runtime = SimpleNamespace(entity_manager=_nothing_stored())
 
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,
@@ -241,7 +238,7 @@ async def test_create_entity_forwards_declared_retrieval_keys() -> None:
         retrieval_keys=["ERR_CONN_RESET_0x7f31", "connection reset by peer"],
     )
     add_result = SimpleNamespace(success=True, id="note_new", message="ok")
-    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=AsyncMock()))
+    runtime = SimpleNamespace(entity_manager=_nothing_stored())
 
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,
@@ -348,7 +345,7 @@ async def test_create_entity_broadcast_carries_no_memory_content() -> None:
         message="ok",
         background_jobs=None,
     )
-    runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=AsyncMock()))
+    runtime = SimpleNamespace(entity_manager=_nothing_stored())
     broadcast = AsyncMock()
 
     with (
@@ -494,7 +491,14 @@ async def test_create_entities_bulk_can_defer_embeddings_to_backfill_job() -> No
     )
     entity_manager = SimpleNamespace(
         create_direct_bulk=AsyncMock(return_value=["session_one"]),
-        get=AsyncMock(return_value=SimpleNamespace(created_by=str(ctx.user.id), metadata={})),
+        get=AsyncMock(
+            return_value=SimpleNamespace(
+                id="pattern_existing",
+                entity_type=EntityType.SESSION,
+                created_by=ctx.user_id,
+                metadata={},
+            )
+        ),
     )
     relationship_manager = SimpleNamespace(
         create_direct_bulk=AsyncMock(return_value=["rel_session_one_related_to_pattern_existing"]),
@@ -550,6 +554,11 @@ async def test_create_entities_bulk_can_defer_embeddings_to_backfill_job() -> No
     assert jobs["queued_relationships"] == 1
 
 
+def _open_to_the_caller() -> AsyncMock:
+    """The access check, for a caller who may act on every entry."""
+    return AsyncMock(side_effect=lambda _ctx, entity, **_: entity)
+
+
 @pytest.mark.asyncio
 async def test_requeue_entity_background_jobs_uses_persisted_entities() -> None:
     org = _org()
@@ -579,13 +588,8 @@ async def test_requeue_entity_background_jobs_uses_persisted_entities() -> None:
             AsyncMock(return_value=runtime),
         ),
         patch(
-            "sibyl.api.routes.entity_bulk.verify_entity_project_access",
-            AsyncMock(),
-        ) as verify_access,
-        patch(
-            "sibyl.api.routes.entity_policy.require_entity_read_access",
-            AsyncMock(return_value={"project_shared"}),
-        ) as require_read_access,
+            "sibyl.api.routes.entity_policy.require_entity_access", _open_to_the_caller()
+        ) as access,
         patch(
             "sibyl.api.routes.entity_bulk.extract_projected_memory_entities",
             MagicMock(return_value=[{"entity_type": "fact"}]),
@@ -606,17 +610,11 @@ async def test_requeue_entity_background_jobs_uses_persisted_entities() -> None:
             ),
             org=org,
             ctx=ctx,
-            content_session="session",
         )
 
-    verify_access.assert_awaited_once_with(
-        "session",
-        ctx,
-        "project_shared",
-        required_role=ProjectRole.CONTRIBUTOR,
-        require_existing_project=True,
-    )
-    require_read_access.assert_awaited_once_with(ctx, entity)
+    access.assert_awaited_once()
+    assert access.await_args.args == (ctx, entity)
+    assert access.await_args.kwargs["required_role"] == ProjectRole.CONTRIBUTOR
     embedding_payload, embedding_group = enqueue_embeddings.await_args.args
     assert embedding_group == str(org.id)
     assert embedding_payload[0]["id"] == entity.id
@@ -699,14 +697,7 @@ async def test_requeue_operational_embedding_job_restores_manifest_completion() 
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch(
-            "sibyl.api.routes.entity_bulk.verify_entity_project_access",
-            AsyncMock(),
-        ),
-        patch(
-            "sibyl.api.routes.entity_policy.require_entity_read_access",
-            AsyncMock(return_value={"project_shared"}),
-        ),
+        patch("sibyl.api.routes.entity_policy.require_entity_access", _open_to_the_caller()),
         patch(
             "sibyl.jobs.queue.enqueue_entity_embedding_backfill",
             AsyncMock(return_value="embed-restored"),
@@ -719,7 +710,6 @@ async def test_requeue_operational_embedding_job_restores_manifest_completion() 
             ),
             org=org,
             ctx=ctx,
-            content_session="session",
         )
 
     embedding_payload, embedding_group = enqueue_embeddings.await_args.args
@@ -778,14 +768,7 @@ async def test_requeue_completed_operational_manifest_is_idempotent(coverage: st
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch(
-            "sibyl.api.routes.entity_bulk.verify_entity_project_access",
-            AsyncMock(),
-        ),
-        patch(
-            "sibyl.api.routes.entity_policy.require_entity_read_access",
-            AsyncMock(return_value={"project_shared"}),
-        ),
+        patch("sibyl.api.routes.entity_policy.require_entity_access", _open_to_the_caller()),
         patch(
             "sibyl.jobs.queue.enqueue_entity_embedding_backfill",
             AsyncMock(return_value="repair-job"),
@@ -798,7 +781,6 @@ async def test_requeue_completed_operational_manifest_is_idempotent(coverage: st
             ),
             org=org,
             ctx=ctx,
-            content_session="session",
         )
 
     if coverage == "complete":
@@ -839,10 +821,7 @@ async def test_requeue_operational_manifest_requires_itself_in_inventory() -> No
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch(
-            "sibyl.api.routes.entity_policy.require_entity_read_access",
-            AsyncMock(return_value=set()),
-        ),
+        patch("sibyl.api.routes.entity_policy.require_entity_access", _open_to_the_caller()),
         pytest.raises(
             HTTPException, match="recoverable operational embedding manifest"
         ) as exc_info,
@@ -854,7 +833,6 @@ async def test_requeue_operational_manifest_requires_itself_in_inventory() -> No
             ),
             org=_org(),
             ctx=_ctx(),
-            content_session="session",
         )
 
     assert exc_info.value.status_code == 409
@@ -884,7 +862,7 @@ async def test_requeue_operational_manifest_hides_unreadable_metadata() -> None:
             AsyncMock(return_value=runtime),
         ),
         patch(
-            "sibyl.api.routes.entity_policy.require_entity_read_access",
+            "sibyl.api.routes.entity_policy.require_entity_access",
             AsyncMock(side_effect=HTTPException(status_code=404, detail="Entity not found")),
         ),
         pytest.raises(HTTPException) as exc_info,
@@ -896,7 +874,6 @@ async def test_requeue_operational_manifest_hides_unreadable_metadata() -> None:
             ),
             org=_org(),
             ctx=_ctx(),
-            content_session="session",
         )
 
     assert exc_info.value.status_code == 404
@@ -948,14 +925,7 @@ async def test_requeue_operational_embedding_job_resolves_large_manifest_invento
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch(
-            "sibyl.api.routes.entity_bulk.verify_entity_project_access",
-            AsyncMock(),
-        ),
-        patch(
-            "sibyl.api.routes.entity_policy.require_entity_read_access",
-            AsyncMock(return_value={"project_shared"}),
-        ),
+        patch("sibyl.api.routes.entity_policy.require_entity_access", _open_to_the_caller()),
         patch(
             "sibyl.jobs.queue.enqueue_entity_embedding_backfill",
             AsyncMock(return_value="embed-restored"),
@@ -968,7 +938,6 @@ async def test_requeue_operational_embedding_job_resolves_large_manifest_invento
             ),
             org=org,
             ctx=ctx,
-            content_session="session",
         )
 
     assert response.manifest_id == manifest.id
@@ -1021,14 +990,7 @@ async def test_requeue_operational_embedding_job_requires_exact_inventory() -> N
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch(
-            "sibyl.api.routes.entity_bulk.verify_entity_project_access",
-            AsyncMock(),
-        ),
-        patch(
-            "sibyl.api.routes.entity_policy.require_entity_read_access",
-            AsyncMock(return_value={"project_shared"}),
-        ),
+        patch("sibyl.api.routes.entity_policy.require_entity_access", _open_to_the_caller()),
         patch(
             "sibyl.jobs.queue.enqueue_entity_embedding_backfill",
             AsyncMock(),
@@ -1042,7 +1004,6 @@ async def test_requeue_operational_embedding_job_requires_exact_inventory() -> N
             ),
             org=org,
             ctx=ctx,
-            content_session="session",
         )
 
     assert exc_info.value.status_code == 409
@@ -1068,7 +1029,7 @@ async def test_requeue_entity_background_jobs_hides_unreadable_entities() -> Non
             AsyncMock(return_value=runtime),
         ),
         patch(
-            "sibyl.api.routes.entity_policy.require_entity_read_access",
+            "sibyl.api.routes.entity_policy.require_entity_access",
             AsyncMock(side_effect=HTTPException(status_code=404, detail="Entity not found")),
         ),
         patch(
@@ -1084,7 +1045,6 @@ async def test_requeue_entity_background_jobs_hides_unreadable_entities() -> Non
             ),
             org=_org(),
             ctx=_ctx(),
-            content_session="session",
         )
 
     assert exc_info.value.status_code == 404
@@ -1111,7 +1071,6 @@ async def test_requeue_entity_background_jobs_returns_not_found_for_deleted_enti
             ),
             org=_org(),
             ctx=_ctx(),
-            content_session="session",
         )
 
     assert exc_info.value.status_code == 404
@@ -1374,10 +1333,7 @@ async def test_requeue_entity_background_jobs_recovers_memory_extraction() -> No
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch(
-            "sibyl.api.routes.entity_policy.require_entity_read_access",
-            AsyncMock(return_value=set()),
-        ),
+        patch("sibyl.api.routes.entity_policy.require_entity_access", _open_to_the_caller()),
         patch(
             "sibyl.jobs.memory_extraction.enqueue_memory_extraction_batches",
             AsyncMock(return_value=enqueue_result),
@@ -1390,7 +1346,6 @@ async def test_requeue_entity_background_jobs_recovers_memory_extraction() -> No
             ),
             org=org,
             ctx=ctx,
-            content_session="session",
         )
 
     payload, group_id = enqueue_extraction.await_args.args
@@ -1459,7 +1414,7 @@ async def test_create_entity_verifies_metadata_project_id_before_add() -> None:
 
     with (
         patch("sibyl_core.tools.core.add", add),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", verify_access),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", verify_access),
         pytest.raises(ProjectAccessDeniedError),
     ):
         await create_entity(
@@ -1501,7 +1456,7 @@ async def test_update_project_routes_through_runtime_project_record() -> None:
             AsyncMock(return_value=runtime),
         ),
         patch(
-            "sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()
+            "sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()
         ) as verify_access,
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
@@ -1529,6 +1484,7 @@ async def test_update_project_routes_through_runtime_project_record() -> None:
         "project_new",
         required_role=ProjectRole.CONTRIBUTOR,
         require_existing_project=True,
+        only_reader=None,
     )
     update_project.assert_awaited_once_with(
         organization_id=org.id,
@@ -1558,7 +1514,7 @@ async def test_delete_project_routes_through_runtime_project_record() -> None:
             AsyncMock(return_value=runtime),
         ),
         patch(
-            "sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()
+            "sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()
         ) as verify_access,
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
@@ -1575,7 +1531,6 @@ async def test_delete_project_routes_through_runtime_project_record() -> None:
             request=_request(),
             org=org,
             ctx=ctx,
-            content_session=None,
         )
 
     verify_access.assert_awaited_once_with(
@@ -1584,6 +1539,7 @@ async def test_delete_project_routes_through_runtime_project_record() -> None:
         "project_new",
         required_role=ProjectRole.MAINTAINER,
         require_existing_project=True,
+        only_reader=None,
     )
     delete_project.assert_awaited_once_with(
         organization_id=org.id,
@@ -1627,7 +1583,7 @@ async def test_delete_entity_keeps_the_parent_when_a_span_cannot_be_retired() ->
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
             AsyncMock(return_value={"project_new"}),
@@ -1644,7 +1600,6 @@ async def test_delete_entity_keeps_the_parent_when_a_span_cannot_be_retired() ->
             request=_request(),
             org=org,
             ctx=ctx,
-            content_session=None,
         )
 
     assert raised.value.status_code == 500
@@ -1681,7 +1636,7 @@ async def test_create_entity_binds_scoped_metadata_to_authenticated_principal() 
     add_mock = AsyncMock(return_value=add_result)
 
     with (
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch("sibyl_core.tools.core.add", add_mock),
         patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
@@ -1705,7 +1660,13 @@ async def test_create_entity_binds_scoped_metadata_to_authenticated_principal() 
 @pytest.mark.asyncio
 async def test_create_entity_drops_scope_principal_without_authenticated_user() -> None:
     org = _org()
-    ctx = SimpleNamespace(user=None, api_key_memory_scope_keys=None)
+    ctx = SimpleNamespace(
+        user=None,
+        organization=None,
+        api_key_memory_scope_keys=None,
+        accessible_teams=frozenset(),
+        accessible_delegations=frozenset(),
+    )
     entity = EntityCreate(
         name="Private capture",
         content="Capture this.",
@@ -1720,7 +1681,7 @@ async def test_create_entity_drops_scope_principal_without_authenticated_user() 
     add_mock = AsyncMock(return_value=add_result)
 
     with (
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch("sibyl_core.tools.core.add", add_mock),
         patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
@@ -1767,7 +1728,7 @@ async def test_create_entity_sanitizes_raw_capture_scope_metadata() -> None:
     add_result = SimpleNamespace(success=True, id="decision_1", message="ok")
 
     with (
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)),
         patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
@@ -1819,7 +1780,7 @@ async def test_create_entity_drops_project_scope_key_without_a_verified_project(
     verify_access = AsyncMock()
 
     with (
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", verify_access),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", verify_access),
         patch("sibyl_core.tools.core.add", add_mock),
         patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
@@ -1859,7 +1820,7 @@ async def test_create_entity_refuses_a_scope_key_for_another_project() -> None:
     add_mock = AsyncMock()
 
     with (
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch("sibyl_core.tools.core.add", add_mock),
         patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
         pytest.raises(HTTPException) as refused,
@@ -1904,9 +1865,12 @@ async def _create_with_scope(
 ) -> None:
     with (
         _writer_teams(teams),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch("sibyl_core.tools.core.add", add_mock),
-        patch("sibyl.api.routes.entity_policy.get_entity_graph_runtime", AsyncMock()),
+        patch(
+            "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
+            AsyncMock(return_value=SimpleNamespace(entity_manager=_nothing_stored())),
+        ),
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.log_audit_event", AsyncMock()),
         patch("sibyl.api.routes.entity_captures.archive_raw_capture", archive),
@@ -1972,6 +1936,7 @@ async def test_create_entity_keys_a_team_memory_to_the_team_its_author_belongs_t
         return memory_metadata_read_allowed(
             stored,
             principal_id=principal,
+            row_author_id=None,
             private_scope_granted=True,
             accessible_projects=projects,
             accessible_teams=teams,
@@ -2053,7 +2018,9 @@ async def test_create_entity_holds_a_key_to_its_memory_spaces(scope: str, grante
         assert stored.get("scope_key") == ("project_cwd" if scope == "project" else None)
     else:
         assert exc.value.status_code == 403
-        assert exc.value.detail == "api_key_memory_space_denied"
+        assert exc.value.detail == (
+            'api_key_memory_space_denied: this API key writes only to team "other"'
+        )
         add_mock.assert_not_awaited()
 
 
@@ -2069,7 +2036,9 @@ async def test_create_entity_refuses_a_team_the_api_key_was_not_granted() -> Non
         )
 
     assert exc.value.status_code == 403
-    assert exc.value.detail == "api_key_memory_space_denied"
+    assert exc.value.detail == (
+        'api_key_memory_space_denied: this API key writes only to project "project_cwd"'
+    )
     add_mock.assert_not_awaited()
 
 
@@ -2236,6 +2205,57 @@ def test_bulk_create_binds_scoped_metadata_to_the_authenticated_principal() -> N
     assert "scope_key" not in built.metadata
 
 
+_UNDECLARED_WRITES = [
+    pytest.param(EntityType.DECISION, {}, "private", id="memory"),
+    pytest.param(EntityType.DECISION, {"project_id": ""}, "private", id="blank-project"),
+    pytest.param(EntityType.DECISION, {"project_id": "project_a"}, None, id="project-memory"),
+    pytest.param(EntityType.TASK, {}, None, id="task"),
+    pytest.param(EntityType.PROJECT, {}, None, id="project"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("entity_type", "metadata", "stored_scope"), _UNDECLARED_WRITES)
+async def test_create_entity_keeps_a_memory_that_names_no_audience_to_its_writer(
+    entity_type: EntityType, metadata: dict[str, Any], stored_scope: str | None
+) -> None:
+    ctx = _ctx()
+    add_mock = _added()
+
+    await _create_with_scope(
+        EntityCreate(
+            name="No audience named", content="Mine.", entity_type=entity_type, metadata=metadata
+        ),
+        ctx=ctx,
+        teams=set(),
+        add_mock=add_mock,
+        archive=AsyncMock(),
+    )
+
+    written = add_mock.await_args.kwargs
+    assert written["memory_scope"] == stored_scope
+    assert written["metadata"].get("memory_scope") == stored_scope
+    assert written["metadata"].get("principal_id") == (str(ctx.user.id) if stored_scope else None)
+
+
+@pytest.mark.parametrize(("entity_type", "metadata", "stored_scope"), _UNDECLARED_WRITES)
+def test_bulk_create_keeps_a_memory_that_names_no_audience_to_its_writer(
+    entity_type: EntityType, metadata: dict[str, Any], stored_scope: str | None
+) -> None:
+    built = entity_from_bulk_create(
+        EntityCreate(
+            name="No audience named", content="Mine.", entity_type=entity_type, metadata=metadata
+        ),
+        group_id=str(_org().id),
+        now=datetime.now(UTC),
+        principal_id="author",
+        authorized_scope_key=metadata.get("project_id") or None,
+    )
+
+    assert built.metadata.get("memory_scope") == stored_scope
+    assert built.metadata.get("principal_id") == ("author" if stored_scope else None)
+
+
 def test_bulk_create_drops_a_scope_key_the_request_never_verified() -> None:
     entity = EntityCreate(
         name="Planted session",
@@ -2355,7 +2375,7 @@ async def test_update_entity_refuses_a_private_row_owned_by_another_principal() 
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
             AsyncMock(return_value=set()),
@@ -2396,7 +2416,7 @@ async def test_update_entity_keeps_owner_metadata_out_of_the_caller_merge() -> N
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
             AsyncMock(return_value=set()),
@@ -2453,7 +2473,7 @@ async def _patch_task(existing: Entity, metadata: dict[str, object]) -> dict:
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
             AsyncMock(return_value={"project_mine"}),
@@ -2562,7 +2582,7 @@ async def test_update_entity_refuses_a_project_row_keyed_outside_accessible_proj
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
             AsyncMock(return_value={"project_mine"}),
@@ -2602,7 +2622,7 @@ async def test_delete_entity_refuses_a_private_row_owned_by_another_principal() 
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
             AsyncMock(return_value=set()),
@@ -2615,7 +2635,6 @@ async def test_delete_entity_refuses_a_private_row_owned_by_another_principal() 
             request=_request(),
             org=org,
             ctx=ctx,
-            content_session=None,
         )
 
     assert excinfo.value.status_code == 404
@@ -2630,15 +2649,19 @@ def test_project_screen_gates_a_note_carrying_only_a_project() -> None:
     """
     from types import SimpleNamespace
 
-    from sibyl.api.routes.entity_policy import entity_visible_to_projects
+    from sibyl_core.services.graph_visibility import ReaderScope
 
     note = SimpleNamespace(
         entity_type=SimpleNamespace(value="note"),
         metadata={"project_id": "proj-secret"},
     )
 
-    assert not entity_visible_to_projects(note, set())
-    assert entity_visible_to_projects(note, {"proj-secret"})
+    def may_open(projects: set[str]) -> bool:
+        reader = ReaderScope(user_id="reader", accessible_projects=projects, memory_grants=None)
+        return reader.may_open(note)
+
+    assert not may_open(set())
+    assert may_open({"proj-secret"})
 
 
 # =============================================================================
@@ -2680,7 +2703,7 @@ def _update_patches(runtime: SimpleNamespace, *, passages: int = 0):
                 "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
                 AsyncMock(return_value=runtime),
             ),
-            patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+            patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
             patch(
                 "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
                 AsyncMock(return_value=set()),
@@ -2716,7 +2739,7 @@ async def test_create_entity_forwards_agent_structure_to_the_writer() -> None:
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
         patch(
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
-            AsyncMock(return_value=SimpleNamespace(entity_manager=SimpleNamespace())),
+            AsyncMock(return_value=SimpleNamespace(entity_manager=_nothing_stored())),
         ),
     ):
         response = await create_entity(
@@ -2751,7 +2774,7 @@ async def test_create_entity_refuses_a_plan_that_does_not_tile_the_body() -> Non
     with (
         patch(
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
-            AsyncMock(return_value=SimpleNamespace(entity_manager=SimpleNamespace())),
+            AsyncMock(return_value=SimpleNamespace(entity_manager=_nothing_stored())),
         ),
         pytest.raises(HTTPException) as excinfo,
     ):
@@ -3163,7 +3186,11 @@ async def _move(
     """Patch the row's project and return the metadata that was stored."""
     from sibyl.auth.authorization import ProjectAuthorizationError
 
-    async def verify(_session, _ctx, project_id, **required) -> None:
+    async def verify(
+        _session, _ctx, project_id, *, only_reader: str | None = None, **required
+    ) -> None:
+        # Being the one who can read a row is no way into another project.
+        assert only_reader is None or project_id == existing.metadata["project_id"]
         assert required == {
             "required_role": ProjectRole.CONTRIBUTOR,
             "require_existing_project": True,
@@ -3184,7 +3211,7 @@ async def _move(
     )
     with (
         _update_patches(runtime),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", verify),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", verify),
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
             AsyncMock(return_value={"project_mine"}),
@@ -3291,7 +3318,7 @@ async def _store_note(route: str, *, may_write: bool, **readers: object) -> Asyn
             AsyncMock(return_value=SimpleNamespace(get_entity=AsyncMock(return_value=task))),
         ),
         patch("sibyl.api.routes.tasks.verify_entity_project_access", verify),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", verify),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", verify),
         patch("sibyl.api.routes.entity_bulk.verify_entity_project_access", verify),
         patch("sibyl_core.tools.core.add", add),
         patch(
@@ -3517,7 +3544,6 @@ async def test_delete_entity_refuses_a_raw_memory_reference_with_a_4xx() -> None
             request=_request(),
             org=_org(),
             ctx=_ctx(),
-            content_session=None,
         )
 
     assert excinfo.value.status_code == 422
@@ -3547,7 +3573,6 @@ async def test_delete_entity_answers_a_missing_id_with_404_not_500() -> None:
             request=_request(),
             org=_org(),
             ctx=_ctx(),
-            content_session=None,
         )
 
     assert excinfo.value.status_code == 404
@@ -3627,7 +3652,6 @@ async def test_delete_entity_refuses_an_uppercase_raw_memory_prefix() -> None:
             request=_request(),
             org=_org(),
             ctx=_ctx(),
-            content_session=None,
         )
 
     assert excinfo.value.status_code == 422
@@ -3664,7 +3688,9 @@ async def test_create_entities_bulk_never_replaces_another_members_row() -> None
     )
     plain_id = _generate_id("decision", "Shared title", "general")
     someone_elses = SimpleNamespace(
-        metadata={"principal_id": "user-someone-else"}, created_by="user-someone-else"
+        entity_type=EntityType.DECISION,
+        metadata={"principal_id": "user-someone-else"},
+        created_by="user-someone-else",
     )
 
     async def get(entity_id: str) -> Any:
@@ -3770,8 +3796,8 @@ async def _delete_with_guard(
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", access),
-        patch("sibyl.api.routes.entity_policy.require_entity_scope_visible", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", access),
+        patch("sibyl.api.routes.entity_policy._require_scope_visible", AsyncMock()),
         patch(
             "sibyl.api.routes.entity_mutations.retire_entity_passages",
             AsyncMock(
@@ -3787,7 +3813,6 @@ async def _delete_with_guard(
             request=_request(),
             org=_org(),
             ctx=ctx,
-            content_session=None,
             expected_revision=expected_revision,
             if_unshared=if_unshared,
         )
@@ -3964,16 +3989,13 @@ async def _deletable(existing: Any, ctx: Any, revision: int, linked: list[Any], 
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch(
-            "sibyl.api.routes.entity_mutations.verify_entity_project_access", access or AsyncMock()
-        ),
-        patch("sibyl.api.routes.entity_policy.require_entity_scope_visible", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", access or AsyncMock()),
+        patch("sibyl.api.routes.entity_policy._require_scope_visible", AsyncMock()),
     ):
         return await check_entity_deletable(
             entity_id=existing.id,
             org=_org(),
             ctx=ctx,
-            content_session=None,
             expected_revision=revision,
         )
 
@@ -4021,26 +4043,25 @@ async def test_rows_this_one_links_to_do_not_make_it_shared() -> None:
 
 @pytest.mark.parametrize("sync", [True, False])
 @pytest.mark.asyncio
-async def test_a_synchronous_create_refuses_a_missing_epic(sync: bool) -> None:
+async def test_a_create_refuses_a_missing_epic(sync: bool) -> None:
     entity = EntityCreate(
         name="Filed under nothing",
         content="c",
         entity_type=EntityType.TASK,
         metadata={"project_id": "project-1", "epic_id": "epic-gone"},
     )
-    add_result = SimpleNamespace(success=True, id="task_new", message="queued")
     runtime = SimpleNamespace(entity_manager=SimpleNamespace(get=AsyncMock(return_value=None)))
 
     with (
-        patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,
+        patch("sibyl_core.tools.core.add", AsyncMock()) as add,
         patch(
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
-        patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
+        pytest.raises(HTTPException) as refused,
     ):
-        call = create_entity(
+        await create_entity(
             request=_request(),
             entity=entity,
             org=_org(),
@@ -4048,14 +4069,9 @@ async def test_a_synchronous_create_refuses_a_missing_epic(sync: bool) -> None:
             content_session=None,
             sync=sync,
         )
-        if sync:
-            with pytest.raises(HTTPException) as excinfo:
-                await call
-            assert excinfo.value.status_code == 404
-        else:
-            await call
 
-    assert add.await_count == (0 if sync else 1)
+    assert refused.value.status_code == 404
+    add.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -4071,7 +4087,7 @@ async def test_a_synchronous_create_refuses_an_epic_of_another_project() -> None
             "sibyl.api.routes.entity_policy.get_entity_graph_runtime",
             AsyncMock(return_value=runtime),
         ),
-        patch("sibyl.api.routes.entity_mutations.verify_entity_project_access", AsyncMock()),
+        patch("sibyl.api.routes.entity_policy.verify_entity_project_access", AsyncMock()),
         patch(
             "sibyl.api.routes.entity_policy.list_accessible_project_graph_ids",
             AsyncMock(return_value={"project-1", "project-2"}),

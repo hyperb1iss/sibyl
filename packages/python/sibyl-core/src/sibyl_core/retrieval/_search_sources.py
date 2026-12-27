@@ -9,7 +9,7 @@ from typing import Any, cast
 
 import structlog
 
-from sibyl_core.auth.memory_policy import memory_scope_policy_key
+from sibyl_core.auth.memory_policy import METADATA_COPY_KEY, memory_scope_policy_key
 from sibyl_core.backends.surreal.fulltext import (
     build_fulltext_terms,
     build_match_disjunction,
@@ -1143,11 +1143,13 @@ def _node_project_clause(search_filter: SearchFilter) -> tuple[str, dict[str, An
 
     A row addressed to a project, by its column, its bag, or a project row's own
     id, is read when the plan authorizes that project. A project-less row has no
-    project to narrow by, so it is read when the read rule could admit it: a
-    legacy unscoped row, the reader's own private row, or a row keyed to one of
-    the reader's projects, teams or delegations. Narrowing by project alone hid
-    all of them from every reader holding a project, while a reader holding none
-    got no narrowing and saw them.
+    project to narrow by, so it is read when the read rule could admit it: the
+    reader's own private row, a row they wrote that carries no scope, a row
+    keyed to one of their projects, teams or delegations, a page kept for the
+    whole organization, or a row from before Sibyl 1.3 that may name its readers
+    in a copy of its metadata, which only the gate can read. Narrowing by
+    project alone hid all of them from every reader holding a project, while a
+    reader holding none got no narrowing and saw them.
 
     Everything else stays out of the pool, another member's private row above
     all, so it can neither take a lane slot from a readable row nor depend on
@@ -1155,8 +1157,19 @@ def _node_project_clause(search_filter: SearchFilter) -> tuple[str, dict[str, An
     only has to never drop a row it would admit.
     """
     params: dict[str, Any] = {"project_ids": list(search_filter.project_ids)}
-    readable = [f"(attributes.memory_scope IN {_ABSENT} AND memory_scope IN {_ABSENT})"]
+    scopeless = f"attributes.memory_scope IN {_ABSENT} AND memory_scope IN {_ABSENT}"
+    readable = [
+        _row_scope_is(f"= '{MemoryScope.ORGANIZATION.value}'"),
+        f"(attributes.{METADATA_COPY_KEY} NOT IN {_ABSENT} AND {scopeless})",
+    ]
     if search_filter.projectless_owner:
+        # An unscoped row belongs to its writer: the column, or the bag when the
+        # column is empty, the same fallback Entity.created_by takes.
+        readable.append(
+            "((created_by = $projectless_owner"
+            f" OR (created_by IN {_BLANK} AND attributes.created_by = $projectless_owner))"
+            f" AND {scopeless})"
+        )
         # A private row's owner is principal_id, or scope_key when that is
         # empty, the same fallback memory_metadata_read_allowed takes.
         private = _row_scope_is(f"= '{MemoryScope.PRIVATE.value}'")
@@ -1172,15 +1185,17 @@ def _node_project_clause(search_filter: SearchFilter) -> tuple[str, dict[str, An
         params["keyed_memory_scopes"] = list(_KEYED_MEMORY_SCOPES)
         params["projectless_scope_keys"] = list(search_filter.projectless_scope_keys)
     project_row = EntityType.PROJECT.value
-    clause = (
-        "(project_id IN $project_ids"
-        " OR attributes.project_id IN $project_ids"
-        f" OR (uuid IN $project_ids AND entity_type = '{project_row}')"
-        f" OR (project_id IN {_BLANK} AND attributes.project_id IN {_BLANK}"
+    admitted = [
+        "project_id IN $project_ids",
+        "attributes.project_id IN $project_ids",
+        f"(uuid IN $project_ids AND entity_type = '{project_row}')",
+    ]
+    admitted.append(
+        f"(project_id IN {_BLANK} AND attributes.project_id IN {_BLANK}"
         f" AND entity_type != '{project_row}'"
-        f" AND ({' OR '.join(readable)})))"
+        f" AND ({' OR '.join(readable)}))"
     )
-    return clause, params
+    return f"({' OR '.join(admitted)})", params
 
 
 def _edge_filter_clause(

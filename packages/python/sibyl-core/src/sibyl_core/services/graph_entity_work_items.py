@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from typing import Any
 
+from sibyl_core.auth.memory_policy import METADATA_COPY_KEY
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import Epic
 from sibyl_core.services.graph_common import normalize_graph_records as normalize_records
@@ -18,16 +19,24 @@ from sibyl_core.services.graph_records import (
     _surreal_indexed_field_missing,
     entity_type_literal,
 )
-from sibyl_core.services.graph_search import count_task_status as _count_task_status
 from sibyl_core.services.graph_search import (
     entity_matches_list_filters as _entity_matches_list_filters,
 )
-from sibyl_core.services.graph_search import finalize_task_progress as _finalize_task_progress
 from sibyl_core.services.graph_search import lower_filter_values as _lower_filter_values
 from sibyl_core.services.graph_search import lower_sequence_values as _lower_sequence_values
 from sibyl_core.services.graph_search import metadata_scalar as _metadata_scalar
-from sibyl_core.services.graph_search import new_task_progress as _new_task_progress
 from sibyl_core.services.graph_search import task_priority_rank as _task_priority_rank
+from sibyl_core.services.graph_search import task_progress as _task_progress
+
+# A row with neither a scope nor a project is its writer's own. A project's own
+# row carries neither and is read through its id. A row from before Sibyl 1.3 may
+# name them in a copy of its metadata, which only the row-level rule can read.
+_NAMES_NO_AUDIENCE = (
+    "(entity_type != 'project'"
+    " AND (attributes.memory_scope ?? memory_scope) IN [NONE, NULL]"
+    " AND project_id IN [NONE, NULL, ''] AND attributes.project_id IN [NONE, NULL, '']"
+    f" AND attributes.{METADATA_COPY_KEY} IN [NONE, NULL])"
+)
 
 
 def _private_memory_clauses(
@@ -46,13 +55,19 @@ def _private_memory_clauses(
     stamped, as in that rule. A private row with neither is left for it.
     """
     if exclude_private_memory:
-        return ["(attributes.memory_scope ?? memory_scope) != 'private'"]
+        return [
+            "(attributes.memory_scope ?? memory_scope) != 'private'",
+            f"NOT {_NAMES_NO_AUDIENCE}",
+        ]
     if private_memory_owner is not None:
         params["private_memory_owner"] = private_memory_owner
         return [
             "NOT ((attributes.memory_scope ?? memory_scope) = 'private'"
             " AND (attributes.principal_id ?: attributes.scope_key) != NONE"
-            " AND (attributes.principal_id ?: attributes.scope_key) != $private_memory_owner)"
+            " AND (attributes.principal_id ?: attributes.scope_key) != $private_memory_owner)",
+            f"NOT ({_NAMES_NO_AUDIENCE}"
+            " AND created_by != $private_memory_owner"
+            " AND attributes.created_by != $private_memory_owner)",
         ]
     return []
 
@@ -89,8 +104,8 @@ def _summary_rows(value: object) -> list[Mapping[str, Any]]:
     return [row for row in value if isinstance(row, Mapping)]
 
 
-# Takes rows by id and returns the ones a reader may see.
-RowsReadable = Callable[[Mapping[str, Entity]], Awaitable[Mapping[str, Entity]]]
+# The rows out of these that a reader may see.
+RowsReadable = Callable[[Sequence[Entity]], Awaitable[Sequence[Entity]]]
 
 # Status is read as the entity reader reads it (attributes over the column)
 # where it is displayed or grouped, and as the plain column where it selects
@@ -149,7 +164,6 @@ class _EntityWorkItemManager(_EntitySearchManager):
         project_id: str,
         status: str | None = None,
         limit: int = 50,
-        enrich_progress: bool = False,
         exclude_private_memory: bool = False,
         private_memory_owner: str | None = None,
         shared_audiences: Collection[Sequence[str]] | None = None,
@@ -159,15 +173,44 @@ class _EntityWorkItemManager(_EntitySearchManager):
             project_id=project_id,
             status=status,
             limit=limit,
-            enrich_epic_progress=enrich_progress,
             exclude_private_memory=exclude_private_memory,
             private_memory_owner=private_memory_owner,
             shared_audiences=shared_audiences,
         )
 
-    async def get_epic_progress(self, epic_id: str) -> dict[str, Any]:
-        progress = await self._epic_progress_map({epic_id})
-        return progress[epic_id]
+    async def epic_progress(
+        self, epic_ids: Collection[str], *, readable: RowsReadable
+    ) -> dict[str, dict[str, Any]]:
+        """How far each epic's tasks are, counting the ones that ``readable`` returns."""
+        epics = sorted(set(epic_ids))
+        if not epics:
+            return {}
+        # One equality per epic binds the (entity_type, parent_task_id, ...)
+        # compound index exactly. An `IN` list over the epics made the planner
+        # walk every task of the type. Values that older rows kept only in
+        # attributes were promoted into parent_task_id by migrations 7 and 36.
+        statements = [
+            f"SELECT {_SUMMARY_TASK_FIELDS} FROM entity WHERE group_id = $group_id"
+            f" AND entity_type = 'task' AND parent_task_id = $epic_{index};"
+            for index in range(len(epics))
+        ]
+        results = await self._client.execute_query_batch(
+            "\n".join(statements),
+            group_id=self._group_id,
+            **{f"epic_{index}": epic_id for index, epic_id in enumerate(epics)},
+        )
+        if not isinstance(results, list) or len(results) != len(statements):
+            raise RuntimeError("epic progress returned an unexpected statement set")
+        tasks = {
+            epic_id: _summary_tasks(normalize_records(result))
+            for epic_id, result in zip(epics, results, strict=True)
+        }
+        named = [task for of_epic in tasks.values() for task in of_epic]
+        counted = {task.id for task in await readable(named)} if named else set()
+        return {
+            epic_id: _task_progress(task for task in of_epic if task.id in counted)
+            for epic_id, of_epic in tasks.items()
+        }
 
     async def list_subtasks(
         self,
@@ -224,10 +267,11 @@ class _EntityWorkItemManager(_EntitySearchManager):
         and reduce the rows in Python; the hub project paid 1,150 rows over
         three restarted pages to fill five slots.
 
-        A task or an epic is named only when ``readable`` returns it. The other
-        reader arguments narrow the statements as in ``list_by_type``, so that
-        rows the reader may not see take no slot from ones they may. Counts and
-        epic progress cover every task, whoever asks.
+        A task or an epic is named, and a task counted for its epic, only when
+        ``readable`` returns it. The other reader arguments narrow the
+        statements as in ``list_by_type``, so that rows the reader may not see
+        take no slot from ones they may. The project's own counts cover every
+        task, whoever asks.
         """
         params: dict[str, object] = {}
         selects = _project_summary_selects(
@@ -267,13 +311,12 @@ class _EntityWorkItemManager(_EntitySearchManager):
         listed_epics = await self.list_epics_for_project(
             project_id,
             limit=epic_limit,
-            enrich_progress=False,
             exclude_private_memory=exclude_private_memory,
             private_memory_owner=private_memory_owner,
             shared_audiences=shared_audiences,
         )
         named = [task for tasks in buckets.values() for task in tasks] + listed_epics
-        shown = await readable({entity.id: entity for entity in named}) if named else {}
+        shown = {entity.id for entity in await readable(named)} if named else set()
 
         def task_infos(*names: str) -> list[dict[str, Any]]:
             """The buckets' tasks in order, each once."""
@@ -296,10 +339,8 @@ class _EntityWorkItemManager(_EntitySearchManager):
 
         epics: list[dict[str, Any]] = []
         shown_epics = [epic for epic in listed_epics if epic.id in shown]
-        epic_progress = (
-            await self._epic_progress_map({epic.id for epic in shown_epics}, project_id=project_id)
-            if shown_epics
-            else {}
+        epic_progress = await self.epic_progress(
+            {epic.id for epic in shown_epics}, readable=readable
         )
         for epic in shown_epics:
             progress = epic_progress.get(epic.id, {})
@@ -396,7 +437,6 @@ class _EntityWorkItemManager(_EntitySearchManager):
         feature: str | None = None,
         tags: Sequence[str] | None = None,
         include_archived: bool = False,
-        enrich_epic_progress: bool = False,
         include_content: bool = True,
         exact_window: bool = False,
         exclude_private_memory: bool = False,
@@ -506,8 +546,6 @@ class _EntityWorkItemManager(_EntitySearchManager):
                 )
             )
             entities = [_entity_from_row(row) for row in rows]
-            if entity_type == EntityType.EPIC and enrich_epic_progress:
-                return await self._with_epic_progress(entities, project_id=project_id)
             return entities
 
         while len(entities) < target_count:
@@ -563,8 +601,6 @@ class _EntityWorkItemManager(_EntitySearchManager):
         else:
             entities = entities[: max(int(limit), 1)]
 
-        if entity_type == EntityType.EPIC and enrich_epic_progress:
-            return await self._with_epic_progress(entities, project_id=project_id)
         return entities
 
     async def list_all(
@@ -745,74 +781,3 @@ class _EntityWorkItemManager(_EntitySearchManager):
             if isinstance(tag_list, list):
                 tags.update(tag.lower() for tag in tag_list if isinstance(tag, str) and tag)
         return sorted(tags)
-
-    async def _with_epic_progress(
-        self, epics: list[Entity], *, project_id: str | None = None
-    ) -> list[Entity]:
-        progress_by_epic = await self._epic_progress_map(
-            {epic.id for epic in epics},
-            project_id=project_id,
-        )
-        enriched: list[Entity] = []
-        for epic in epics:
-            progress = progress_by_epic.get(epic.id, _finalize_task_progress(_new_task_progress()))
-            enriched.append(
-                epic.model_copy(
-                    update={
-                        "metadata": {
-                            **(epic.metadata or {}),
-                            "total_tasks": progress.get("total_tasks", 0),
-                            "completed_tasks": progress.get("completed_tasks", 0),
-                            "in_progress_tasks": progress.get("in_progress_tasks", 0),
-                            "blocked_tasks": progress.get("blocked_tasks", 0),
-                            "in_review_tasks": progress.get("in_review_tasks", 0),
-                            "completion_pct": progress.get("completion_pct", 0.0),
-                        }
-                    }
-                )
-            )
-        return enriched
-
-    async def _epic_progress_map(
-        self,
-        epic_ids: set[str],
-        *,
-        project_id: str | None = None,
-    ) -> dict[str, dict[str, Any]]:
-        progress = {epic_id: _new_task_progress() for epic_id in epic_ids}
-        if not progress:
-            return {}
-
-        epic_id_list = sorted(epic_ids)
-        # One equality per epic binds the (entity_type, parent_task_id, ...)
-        # compound index exactly. An `IN` list over the epics made the planner
-        # walk every task of the type, and hinting the single-column parent
-        # index turned the grouped read into a table scan. Values that older
-        # rows kept only in attributes were promoted into parent_task_id by
-        # migrations 7 and 36, so no attribute-level read remains.
-        project_clause = " AND project_id = $project_id" if project_id is not None else ""
-        statements = [
-            "SELECT status, count() AS task_count FROM entity "
-            "WHERE group_id = $group_id AND entity_type = 'task' "
-            f"AND parent_task_id = $epic_{index}{project_clause} GROUP BY status;"
-            for index in range(len(epic_id_list))
-        ]
-        params: dict[str, Any] = {
-            "group_id": self._group_id,
-            **{f"epic_{index}": epic_id for index, epic_id in enumerate(epic_id_list)},
-        }
-        if project_id is not None:
-            params["project_id"] = project_id
-        results = await self._client.execute_query_batch("\n".join(statements), **params)
-        if not isinstance(results, list) or len(results) != len(statements):
-            raise RuntimeError("epic progress returned an unexpected statement set")
-        for epic_id, result in zip(epic_id_list, results, strict=True):
-            counters = progress[epic_id]
-            for row in normalize_records(result):
-                _count_task_status(
-                    counters, row.get("status"), count=_int_value(row.get("task_count"))
-                )
-
-        return {
-            epic_id: _finalize_task_progress(counters) for epic_id, counters in progress.items()
-        }

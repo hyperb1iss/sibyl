@@ -9,6 +9,7 @@ import pytest
 
 from sibyl_core.models.tasks import TaskStatus
 from sibyl_core.runtime_ports import install_audit_port, install_queue_port, reset_runtime_ports
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.tasks.dependencies import CycleResult
 from sibyl_core.tools.manage import (
     ALL_ACTIONS,
@@ -729,19 +730,12 @@ class TestAnalysisActions:
     async def test_prioritize_sorts_by_priority(self) -> None:
         """prioritize action should sort tasks by priority."""
         mock_tasks = [
-            MagicMock(
-                id="t1", name="Low Task", metadata={"priority": "low", "project_id": "proj_123"}
-            ),
-            MagicMock(
-                id="t2",
-                name="High Task",
-                metadata={"priority": "high", "project_id": "proj_123"},
-            ),
-            MagicMock(
-                id="t3",
-                name="Critical Task",
-                metadata={"priority": "critical", "project_id": "proj_123"},
-            ),
+            SimpleNamespace(
+                id=identifier,
+                name=f"{priority} task",
+                metadata={"priority": priority, "project_id": "proj_123"},
+            )
+            for identifier, priority in (("t1", "low"), ("t2", "high"), ("t3", "critical"))
         ]
 
         with (
@@ -810,9 +804,9 @@ class TestAnalysisActions:
                 project_id="proj_123",
                 entity_manager=entity_manager_cls.return_value,
                 relationship_manager=relationship_manager_cls.return_value,
-                principal_id="reader-1",
-                accessible_projects={"proj_123"},
-                allowed_memory_scope_keys=None,
+                reader=ReaderScope(
+                    user_id="reader-1", accessible_projects={"proj_123"}, memory_grants=None
+                ),
             )
 
 

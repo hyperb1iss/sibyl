@@ -476,6 +476,46 @@ def test_remember_command_uses_full_memory_pipeline_with_active_task_link(
     mock_resolve_project_from_cwd.assert_called_once_with()
 
 
+@patch("sibyl_cli.memory.resolve_project_from_cwd", return_value="project_123")
+@patch("sibyl_cli.memory.get_client")
+@pytest.mark.parametrize(
+    ("given", "piped", "answer", "shown"),
+    [
+        (["Thirty days."], None, (409, "constraint_violation"), False),
+        (["-"], "Thirty days.\n", (409, "constraint_violation"), True),
+        ([], "Thirty days.", (409, "constraint_violation"), True),
+        ([], "Thirty days.", (403, "project_access_denied"), True),
+        ([], "Thirty days.", (422, None), True),
+        # The queue keeps these, and sends them again.
+        ([], "Thirty days.", (503, None), False),
+        ([], "Thirty days.", (None, None), False),
+    ],
+)
+def test_remember_gives_refused_text_back_when_it_was_piped(
+    mock_get_client: MagicMock,
+    mock_resolve_project_from_cwd: MagicMock,
+    given: list[str],
+    piped: str | None,
+    answer: tuple[int | None, str | None],
+    shown: bool,
+) -> None:
+    """Nothing was saved, and a pipe can't be read again."""
+    client = _mock_capture_client()
+    message, (status, code) = "This can't be saved.", answer
+    client.remember_raw_memory.side_effect = SibylClientError(
+        message, status_code=status, detail=message, error_code=code
+    )
+    mock_get_client.return_value = _FakeClientContext(client)
+
+    result = CliRunner().invoke(app, ["remember", "Session length", *given], input=piped)
+
+    assert result.exit_code == 1
+    printed = " ".join(_strip_ansi(result.stderr).split())
+    assert message in printed
+    assert ("Your text, to save it again: Thirty days." in printed) is shown
+    client.create_entity.assert_not_called()
+
+
 @patch("sibyl_cli.memory.get_client")
 def test_remember_command_rejects_symlink_content_file(
     mock_get_client: MagicMock,
@@ -579,6 +619,7 @@ def test_remember_command_records_links(
         sync=False,
         skip_conflicts=False,
         retrieval_keys=None,
+        scope_from_default=True,
     )
     mock_client.explore.assert_awaited_once_with(
         mode="list",
@@ -733,6 +774,7 @@ def test_remember_command_reads_body_from_stdin(
         sync=False,
         skip_conflicts=False,
         retrieval_keys=None,
+        scope_from_default=True,
     )
     mock_client.explore.assert_not_called()
     mock_resolve_project_from_cwd.assert_called_once_with()

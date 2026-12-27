@@ -15,6 +15,7 @@ from sibyl.api.routes.entity_mutations import create_entity
 from sibyl.api.schemas import EntityCreate
 from sibyl_core.models.entities import EntityType
 from sibyl_core.observability import TelemetryRegistry
+from tests.harness.auth import stub_auth_context
 
 
 def test_http_exception_envelope_redacts_cross_tenant_ids() -> None:
@@ -145,7 +146,7 @@ def test_unhandled_exception_envelope_hides_raw_details() -> None:
 @pytest.mark.asyncio
 async def test_create_entity_duplicate_uses_constraint_envelope() -> None:
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
-    ctx = SimpleNamespace(user=SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222")))
+    ctx = stub_auth_context()
     request = MagicMock()
     request.headers = {}
     request.cookies = {}
@@ -183,7 +184,7 @@ async def test_create_entity_duplicate_uses_constraint_envelope() -> None:
 @pytest.mark.asyncio
 async def test_create_entity_forwards_skip_conflicts() -> None:
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
-    ctx = SimpleNamespace(user=SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222")))
+    ctx = stub_auth_context()
     request = MagicMock()
     request.headers = {}
     request.cookies = {}

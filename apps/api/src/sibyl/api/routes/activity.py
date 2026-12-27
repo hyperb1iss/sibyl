@@ -21,7 +21,6 @@ import asyncio
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
 from typing import Annotated
 from uuid import UUID
 
@@ -53,8 +52,8 @@ from sibyl_core.auth import AuthOrganization
 from sibyl_core.auth.memory_policy import private_scope_granted_for
 from sibyl_core.memory_pipeline.lifecycle import raw_memory_lifecycle_recallable
 from sibyl_core.models.entities import Entity
-from sibyl_core.services.graph_capture_availability import available_capture_projection_rows
 from sibyl_core.services.graph_entity_work_items import _private_memory_clauses
+from sibyl_core.services.graph_read_availability import rows_for_reader
 from sibyl_core.services.graph_records import _ENTITY_LIST_FIELDS, entity_from_surreal_row
 
 log = structlog.get_logger()
@@ -124,6 +123,16 @@ class ReaderScope:
     accessible_teams: set[str]
     accessible_delegations: set[str]
     project_filter: frozenset[str] | None
+
+    @property
+    def graph_reader(self) -> policy.ReaderScope:
+        return policy.ReaderScope(
+            user_id=self.user_id,
+            accessible_projects=self.graph_projects,
+            memory_grants=self.memory_grants,
+            accessible_teams=self.accessible_teams,
+            accessible_delegations=self.accessible_delegations,
+        )
 
     @property
     def private_granted(self) -> bool:
@@ -228,11 +237,7 @@ def readable_entities(
             project_ids=scope.project_ids,
             real_project_ids=scope.real_project_ids,
             has_unassigned=scope.has_unassigned,
-            reader_user_id=scope.user_id,
-            accessible_projects=scope.graph_projects,
-            allowed_memory_scope_keys=scope.memory_grants,
-            accessible_teams=scope.accessible_teams,
-            accessible_delegations=scope.accessible_delegations,
+            reader=scope.graph_reader,
             language=None,
             category=None,
             search=None,
@@ -353,22 +358,11 @@ async def build_team_activity(
         asyncio.to_thread(readable_entities, graph_rows, scope),
         asyncio.to_thread(readable_captures, raw_rows, scope, ctx),
     )
-    # A row projected from a capture is readable only while that capture is:
-    # the same source verdict the entity list applies after its own filters.
-    available = await available_capture_projection_rows(
-        group_id,
-        entities,
-        source_visible=partial(
-            policy.entity_visible_to_reader,
-            reader_user_id=scope.user_id,
-            accessible_projects=scope.graph_projects,
-            allowed_memory_scope_keys=scope.memory_grants,
-            accessible_teams=scope.accessible_teams,
-            accessible_delegations=scope.accessible_delegations,
-        ),
-    )
+    # The decoded rows are the ones that the entity list would look at. Whether
+    # the caller could open them is asked for both in the same place.
+    available = await rows_for_reader(group_id, entities.values(), scope.graph_reader)
     events = await asyncio.to_thread(
-        activity_events, available.values(), captures, window=window, members=members
+        activity_events, available, captures, window=window, members=members
     )
     log.debug(
         "team_activity_built",

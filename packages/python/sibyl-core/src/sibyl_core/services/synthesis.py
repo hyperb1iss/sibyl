@@ -7,7 +7,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import asdict, replace
-from typing import Any
+from typing import Any, Protocol
 
 from sibyl_core.errors import ValidationError
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
@@ -37,9 +37,22 @@ from sibyl_core.tools.responses import ExploreResponse, SearchResponse, SearchRe
 
 SynthesisSearchFn = Callable[..., Awaitable[SearchResponse]]
 SynthesisRelatedFn = Callable[..., Awaitable[list[SynthesisSourceReference]]]
-SynthesisContextFn = Callable[..., Awaitable[ContextPack]]
 SynthesisRememberFn = Callable[..., Awaitable[Any]]
 SynthesisSourceLoader = Callable[..., Awaitable[SourceSnapshot]]
+
+
+class SynthesisContextFn(Protocol):
+    """Builds the pack that a section cites from.
+
+    ``allowed_memory_scope_keys`` is what the caller's key is held to, and None is
+    a caller without such limits. It has no default, so that no call leaves it out
+    by accident.
+    """
+
+    def __call__(
+        self, *, allowed_memory_scope_keys: set[str] | None, **kwargs: Any
+    ) -> Awaitable[ContextPack]: ...
+
 
 SECTION_TEMPLATES: dict[SynthesisOutputType, list[tuple[str, str]]] = {
     SynthesisOutputType.DOCUMENTATION: [
@@ -163,6 +176,8 @@ async def default_related_sources(
     *,
     entity_id: str,
     organization_id: str,
+    principal_id: str | None,
+    allowed_memory_scope_keys: set[str] | None,
     accessible_projects: set[str] | None = None,
     limit: int = 5,
 ) -> list[SynthesisSourceReference]:
@@ -172,17 +187,21 @@ async def default_related_sources(
         mode="related",
         entity_id=entity_id,
         organization_id=organization_id,
+        principal_id=principal_id,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
         accessible_projects=accessible_projects,
         limit=limit,
     )
     return _sources_from_explore(response)
 
 
-async def default_context_pack(**kwargs: Any) -> ContextPack:
+async def default_context_pack(
+    *, allowed_memory_scope_keys: set[str] | None, **kwargs: Any
+) -> ContextPack:
     from sibyl_core.tools.context import compile_context
 
     kwargs.setdefault("record_exposure", False)
-    return await compile_context(**kwargs)
+    return await compile_context(allowed_memory_scope_keys=allowed_memory_scope_keys, **kwargs)
 
 
 async def default_remember_artifact(**kwargs: Any) -> Any:
@@ -360,6 +379,8 @@ async def _search_sources(
     *,
     query: str,
     organization_id: str,
+    principal_id: str | None,
+    allowed_memory_scope_keys: set[str] | None,
     project: str | None,
     domain: str | None,
     accessible_projects: set[str] | None,
@@ -383,6 +404,8 @@ async def _search_sources(
             project=project,
             accessible_projects=accessible_projects,
             organization_id=organization_id,
+            principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             limit=limit,
             include_content=True,
         )
@@ -394,6 +417,8 @@ async def _neighborhood_sources(
     *,
     entity_ids: list[str],
     organization_id: str,
+    principal_id: str | None,
+    allowed_memory_scope_keys: set[str] | None,
     accessible_projects: set[str] | None,
     related_fn: SynthesisRelatedFn,
 ) -> list[SynthesisSourceReference]:
@@ -402,6 +427,8 @@ async def _neighborhood_sources(
         related = await related_fn(
             entity_id=entity_id,
             organization_id=organization_id,
+            principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             accessible_projects=accessible_projects,
             limit=5,
         )
@@ -555,7 +582,7 @@ def _context_item_allowed_for_render(
     project_id: str | None,
     principal_id: str | None,
     accessible_projects: set[str] | None,
-    allowed_memory_scope_keys: set[str] | None = None,
+    allowed_memory_scope_keys: set[str] | None,
 ) -> bool:
     """Whether a synthesized section may render this item.
 
@@ -571,6 +598,7 @@ def _context_item_allowed_for_render(
     return memory_metadata_read_allowed(
         metadata,
         principal_id=principal_id,
+        row_author_id=str(metadata.get("created_by") or "") or None,
         project_id=project_id,
         accessible_projects=accessible_projects,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
@@ -626,6 +654,7 @@ async def materialize_synthesis_section_packs(
             project=run.request.project,
             accessible_projects=accessible_projects,
             principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             organization_id=organization_id,
             limit=8,
             include_related=True,
@@ -1093,6 +1122,9 @@ async def remember_synthesis_artifact(
         else json.dumps(artifact.json_payload, indent=2, sort_keys=True)
     )
     source_id = remembered_artifact_source_id(artifact.artifact_id)
+    # The document is read back once it is stored. The caller was allowed to write
+    # in its scope, which can be another one than those that the run read.
+    own_scope = {scope_key} if scope_key else set()
     memory = await remember_fn(
         organization_id=organization_id,
         principal_id=principal_id,
@@ -1126,8 +1158,9 @@ async def remember_synthesis_artifact(
         capture_surface="synthesis_artifact",
         entity_type="artifact",
         source_observations=observations,
-        accessible_projects=authority.projects,
-        accessible_teams=authority.teams,
+        accessible_projects=authority.projects
+        | (own_scope if memory_scope == "project" else set()),
+        accessible_teams=authority.teams | (own_scope if memory_scope == "team" else set()),
         accessible_delegations=authority.delegations,
         allowed_memory_scope_keys=authority.scope_keys,
     )
@@ -1142,6 +1175,8 @@ async def plan_synthesis(
     request: SynthesisRequest,
     *,
     organization_id: str,
+    principal_id: str | None,
+    allowed_memory_scope_keys: set[str] | None,
     accessible_projects: set[str] | None = None,
     search_fn: SynthesisSearchFn = default_search,
     related_fn: SynthesisRelatedFn = default_related_sources,
@@ -1187,6 +1222,8 @@ async def plan_synthesis(
         await _search_sources(
             query=base_query,
             organization_id=organization_id,
+            principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             project=request.project,
             domain=request.domain,
             accessible_projects=accessible_projects,
@@ -1197,6 +1234,8 @@ async def plan_synthesis(
         await _neighborhood_sources(
             entity_ids=[source.id for source in explicit_sources],
             organization_id=organization_id,
+            principal_id=principal_id,
+            allowed_memory_scope_keys=allowed_memory_scope_keys,
             accessible_projects=accessible_projects,
             related_fn=related_fn,
         )

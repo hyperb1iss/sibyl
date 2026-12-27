@@ -186,6 +186,7 @@ async def _seed_graph(org_id: str) -> None:
                     entity_type=kind,
                     name=f"{kind.value} in {project}",
                     content="telescope",
+                    created_by=str(OWNER),
                     metadata={"project_id": project, "status": "todo"} if project else {},
                 )
             )

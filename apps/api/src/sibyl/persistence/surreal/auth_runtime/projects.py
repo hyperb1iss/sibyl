@@ -1289,6 +1289,14 @@ def _is_service_principal(ctx) -> bool:
     return getattr(getattr(ctx, "user", None), "kind", None) == PrincipalKind.SERVICE
 
 
+def _is_org_viewer(ctx) -> bool:
+    """Whether the caller writes nowhere: a viewer, or a bot whose sponsor is one."""
+    return "viewer" in {
+        _role_value(ctx.org_role),
+        _role_value(getattr(ctx, "sponsor_org_role", None)),
+    }
+
+
 def _sponsor_reads_grants(ctx) -> bool:
     """Whether a bot's cap needs its sponsor's project grants read.
 
@@ -1643,7 +1651,16 @@ async def verify_entity_project_access(
     entity_project_id: str | None,
     required_role: ProjectRole,
     require_existing_project: bool = False,
+    only_reader: str | None = None,
 ):
+    """Hold a caller to the role that an entity's project, or its having none, asks for.
+
+    ``only_reader`` is the one person who may read the entity, when there is
+    one. What nobody else can see is that person's to change and delete, so
+    they need no more than they do to read it, and no role helps anyone else.
+    An organization's viewer still writes nothing, and a bound key still
+    writes only inside its projects.
+    """
     if ctx.organization is None:
         from sibyl.auth.authorization import ProjectAuthorizationError
 
@@ -1667,11 +1684,22 @@ async def verify_entity_project_access(
         if entity_project_id is not None
         else required_role != ProjectRole.VIEWER
     ):
-        # Work without a project stays readable, but changing it is an
-        # administrator's job, and a bound key does no administration.
+        # Work without a project stays readable, but a bound key changes
+        # nothing outside its projects, not even its owner's private rows.
         from sibyl.auth.authorization import ApiKeyProjectScopeError
 
         raise ApiKeyProjectScopeError
+    if only_reader is not None:
+        if only_reader != str(ctx.user.id):
+            from sibyl.auth.authorization import ProjectAuthorizationError
+
+            raise ProjectAuthorizationError(
+                project_id=entity_project_id or "unassigned",
+                required_role=required_role,
+                actual_role=None,
+            )
+        if not _is_org_viewer(ctx):
+            required_role, require_existing_project = ProjectRole.VIEWER, False
     if entity_project_id is None:
         if _role_value(ctx.org_role) in _ORG_ADMIN_ROLE_VALUES:
             return ProjectRole.OWNER
@@ -1778,13 +1806,7 @@ def _effective_project_role_from_records(
     )
     if sponsor_role is None:
         return None
-    # An org viewer writes nowhere, so neither does a bot that is one, or
-    # whose sponsor is one.
-    ceiling = (
-        ProjectRole.VIEWER
-        if "viewer" in {_role_value(ctx.org_role), _role_value(sponsor_org_role)}
-        else BOT_PROJECT_ROLE_CEILING
-    )
+    ceiling = ProjectRole.VIEWER if _is_org_viewer(ctx) else BOT_PROJECT_ROLE_CEILING
     return min(role, sponsor_role, ceiling, key=_PROJECT_ROLE_LEVELS.__getitem__)
 
 

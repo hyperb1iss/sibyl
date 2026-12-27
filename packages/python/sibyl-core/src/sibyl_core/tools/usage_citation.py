@@ -10,7 +10,9 @@ from typing import Any
 
 import structlog
 
+from sibyl_core.services.graph_read_availability import rows_for_reader
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.surreal_content import (
     get_raw_memory,
@@ -23,7 +25,6 @@ from sibyl_core.services.usage import (
     MemoryUsageStamp,
     record_memory_usage,
 )
-from sibyl_core.tools.helpers import memory_scope_guard
 
 log = structlog.get_logger()
 
@@ -112,13 +113,12 @@ async def record_cited_item_usages(
             ).allowed
         )
 
-    entity_readable = memory_scope_guard(
-        principal_id=principal_id,
+    reader = ReaderScope(
+        user_id=principal_id,
         accessible_projects=projects,
+        memory_grants=grants,
         accessible_teams=teams,
         accessible_delegations=delegations,
-        allowed_memory_scope_keys=grants,
-        surface="citation",
     )
 
     stamped_targets: set[tuple[MemoryUsageItemKind, str]] = set()
@@ -181,7 +181,10 @@ async def record_cited_item_usages(
                     rows = await runtime.entity_manager.get_many(
                         [target.item_id for target in graph_targets]
                     )
-                    readable_ids = {row.id for row in rows if entity_readable(row)}
+                    readable = await rows_for_reader(
+                        str(organization_id), rows, reader, graph_client=runtime.client
+                    )
+                    readable_ids = {row.id for row in readable}
                     stamped_targets.update(
                         await _record_target_citations(
                             content_client,

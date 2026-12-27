@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Set
+from collections.abc import Mapping, Set
 from contextlib import AsyncExitStack
 from dataclasses import replace
 from typing import Any
@@ -26,9 +26,31 @@ from sibyl_core.models.entities import Entity
 from sibyl_core.services import content_client, content_models
 from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_read_validation import entity_evidence_values
+from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.services.memory_source_validation import _stored_source_ids
 
 log = structlog.get_logger()
+
+
+class SourceLookupError(RuntimeError):
+    """What a graph row was made from couldn't be looked up, so nobody knows who may read it."""
+
+
+_LOOKED_UP = {
+    "graph_capture_lifecycle_lookup_failed": "raw captures",
+    "graph_parent_lookup_failed": "the memories that others were taken from",
+    "graph_publication_proof_failed": "the records of what rows were made from",
+}
+
+
+def _lookup_failed(event: str, error: Exception, *, strict: bool, **dependents: int) -> None:
+    """Log a lookup that failed, and pass it on to a caller that can't go on without it."""
+    if isinstance(error, SourceLookupError):
+        raise error
+    log.warning(event, **dependents, error_type=type(error).__name__)
+    if strict:
+        reason = f"{type(error).__name__}: {error}"
+        raise SourceLookupError(f"looking up {_LOOKED_UP[event]} failed ({reason})") from error
 
 
 def _capture_ids(metadata: Mapping[str, object]) -> set[str]:
@@ -59,19 +81,39 @@ def _capture_ids(metadata: Mapping[str, object]) -> set[str]:
     return ids
 
 
+def origin_of(row: Any) -> dict[str, Any]:
+    """The metadata that gives a row made from ``row``'s text the same origin.
+
+    Without it that text would be open to people who can't open the row it was
+    taken from, and would stay when the captures behind it are taken back.
+    """
+    metadata = getattr(row, "metadata", None) or {}
+    origin = {
+        "raw_source_ids": sorted(_capture_ids(metadata)),
+        SOURCE_BINDINGS_KEY: dict(metadata.get(SOURCE_BINDINGS_KEY) or {}),
+        "parent_entity_id": next(iter(_parent_ids(row)), None),
+    }
+    return {key: value for key, value in origin.items() if value}
+
+
 async def available_capture_projection_rows[T](
     organization_id: str,
     rows: Mapping[str, T],
     *,
     graph_client=None,
-    source_visible: Callable[[Any], bool] | None = None,
+    reader: GraphRowReader | None = None,
     read=None,
+    strict: bool = False,
 ) -> dict[str, T]:
     """Apply current source verdicts virtually without updating rows or bindings.
 
     Canonical capture IDs are exact identities, never source grouping keys.
     Batch loads share roots across rows and walk retained capture ancestry.
     Lookup failures exclude dependent rows while unrelated rows remain readable.
+    With ``strict`` they raise SourceLookupError instead, for a caller that
+    takes a row's absence as a fact about the row.
+    A ``reader`` gets the rows that they could open: what a row was made from
+    has to be theirs to read, and its own project has to be open to them too.
     Source bindings describe observed content, never audience authority.
     Audience expansion requires a verified protected publication association.
     """
@@ -85,6 +127,7 @@ async def available_capture_projection_rows[T](
             {identifier: candidates[identifier] for identifier in dependent_ids},
             graph_client=graph_client,
             read=read,
+            strict=strict,
         )
         if dependent_ids
         else {}
@@ -94,7 +137,7 @@ async def available_capture_projection_rows[T](
         for identifier, row in candidates.items()
         if verdicts.get(identifier) is True
         and graph_metadata_recallable(getattr(row, "metadata", None))
-        and (source_visible is None or source_visible(row))
+        and (reader is None or reader.may_open(row))
     }
     # Protected publications use their typed durable observations. Legacy
     # metadata supplies ancestry only when no protected association exists.
@@ -109,6 +152,7 @@ async def available_capture_projection_rows[T](
         graph_client,
         refresh_ids=dependent_ids & legacy_rows.keys(),
         read=read,
+        strict=strict,
     )
     references: dict[str, set[str]] = await compute_rows(
         len(legacy_rows),
@@ -118,7 +162,7 @@ async def available_capture_projection_rows[T](
         parents,
         graph_rows,
         dependent_ids,
-        source_visible,
+        reader,
     )
     if read is not None:
         for identifier, roots in references.items():
@@ -168,10 +212,11 @@ async def available_capture_projection_rows[T](
                                 raise RuntimeError(error)
                             records = content_client.normalize_records(result)
                     except Exception as exc:
-                        log.warning(
+                        _lookup_failed(
                             "graph_capture_lifecycle_lookup_failed",
+                            exc,
+                            strict=strict,
                             dependent_capture_count=len(batch),
-                            error_type=type(exc).__name__,
                         )
                         continue
                     for record in records:
@@ -201,10 +246,11 @@ async def available_capture_projection_rows[T](
                         except (TypeError, ValueError):
                             continue
         except Exception as exc:
-            log.warning(
+            _lookup_failed(
                 "graph_capture_lifecycle_lookup_failed",
+                exc,
+                strict=strict,
                 dependent_capture_count=len(requested),
-                error_type=type(exc).__name__,
             )
         frontier = set().union(*(dependencies.get(key, set()) for key in requested))
     available.update(
@@ -215,7 +261,7 @@ async def available_capture_projection_rows[T](
             legacy_rows,
             dependencies,
             captures,
-            source_visible,
+            reader,
         )
     )
     return available
@@ -251,7 +297,7 @@ def _legacy_references(
     parents: Mapping[str, set[str] | None],
     graph_rows: Mapping[str, Any],
     dependent_ids: Set[str],
-    source_visible: Callable[[Any], bool] | None,
+    reader: GraphRowReader | None,
 ) -> dict[str, set[str]]:
     """The capture roots each legacy row's graph ancestry stands on.
 
@@ -265,9 +311,15 @@ def _legacy_references(
         if ancestor not in usable:
             row = graph_rows[ancestor]
             usable[ancestor] = graph_metadata_recallable(getattr(row, "metadata", None)) and (
-                source_visible is None or source_visible(row)
+                reader is None or reader.can_read(row)
             )
         return usable[ancestor]
+
+    def openable(identifier: str) -> bool:
+        row = graph_rows[identifier]
+        return graph_metadata_recallable(getattr(row, "metadata", None)) and (
+            reader is None or reader.may_open(row)
+        )
 
     references: dict[str, set[str]] = {}
     for identifier in legacy_rows:
@@ -275,10 +327,12 @@ def _legacy_references(
             roots: set[str] = set()
             for ancestor in _ancestry(identifier, parents, graph_rows):
                 row = graph_rows[ancestor]
-                if (
-                    ancestor != identifier
-                    and getattr(row, "organization_id", None) != organization_id
-                ) or not readable(ancestor):
+                if not (
+                    openable(identifier)
+                    if ancestor == identifier
+                    else getattr(row, "organization_id", None) == organization_id
+                    and readable(ancestor)
+                ):
                     raise ValueError("graph source is unavailable")
                 roots.update(_capture_ids(getattr(row, "metadata", None) or {}))
             if identifier in dependent_ids and not roots and not parents.get(identifier):
@@ -294,7 +348,7 @@ def _capture_available_rows(
     legacy_rows: Mapping[str, Any],
     dependencies: Mapping[str, set[str]],
     captures: Mapping[str, content_models.RawMemory | None],
-    source_visible: Callable[[Any], bool] | None,
+    reader: GraphRowReader | None,
 ) -> dict[str, Any]:
     """The legacy rows whose every capture root is current and readable."""
     available: dict[str, Any] = {}
@@ -306,7 +360,10 @@ def _capture_available_rows(
                 memory = captures.get(root)
                 if memory is None or memory.deleted_at is not None:
                     raise ValueError("capture ancestry is unavailable")
-                if source_visible is not None and not source_visible(_capture_policy_row(memory)):
+                source = _capture_policy_row(memory)
+                if reader is not None and not (
+                    graph_metadata_recallable(source.metadata) and reader.can_read(source)
+                ):
                     raise ValueError("capture source is unreadable")
                 event = correction_event(
                     memory,
@@ -324,7 +381,7 @@ def _capture_available_rows(
     return available
 
 
-async def _publication_verdicts(organization_id, rows, *, graph_client, read):
+async def _publication_verdicts(organization_id, rows, *, graph_client, read, strict=False):
     from sibyl_core.services.graph_derivations import graph_publication_verdicts
     from sibyl_core.services.graph_read_validation import GraphReadValidation
 
@@ -345,19 +402,22 @@ async def _publication_verdicts(organization_id, rows, *, graph_client, read):
                         {identifier: rows[identifier] for identifier in batch},
                         client=graph_client,
                         read=read,
+                        strict=strict,
                     )
                 )
             except Exception as exc:
-                log.warning(
+                _lookup_failed(
                     "graph_publication_proof_failed",
+                    exc,
+                    strict=strict,
                     dependent_publication_count=len(batch),
-                    error_type=type(exc).__name__,
                 )
     except Exception as exc:
-        log.warning(
+        _lookup_failed(
             "graph_publication_proof_failed",
+            exc,
+            strict=strict,
             dependent_publication_count=len(rows),
-            error_type=type(exc).__name__,
         )
     return verdicts
 
@@ -394,7 +454,9 @@ def _parent_ids(row: Any) -> set[str]:
     return ids
 
 
-async def _graph_ancestry(organization_id, rows, graph_client, *, refresh_ids, read=None):
+async def _graph_ancestry(
+    organization_id, rows, graph_client, *, refresh_ids, read=None, strict=False
+):
     from sibyl_core.backends.surreal.records import normalize_records
     from sibyl_core.services.graph_records import entity_from_surreal_row
 
@@ -451,16 +513,18 @@ async def _graph_ancestry(organization_id, rows, graph_client, *, refresh_ids, r
                         ):
                             current[parent.id] = parent
                 except Exception as exc:
-                    log.warning(
+                    _lookup_failed(
                         "graph_parent_lookup_failed",
+                        exc,
+                        strict=strict,
                         dependent_parent_count=len(batch),
-                        error_type=type(exc).__name__,
                     )
         except Exception as exc:
-            log.warning(
+            _lookup_failed(
                 "graph_parent_lookup_failed",
+                exc,
+                strict=strict,
                 dependent_parent_count=len(requested),
-                error_type=type(exc).__name__,
             )
         frontier = requested
     if read is not None:

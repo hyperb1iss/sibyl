@@ -1,7 +1,7 @@
 """Canonical mutations ownership for entity routes."""
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from functools import partial
@@ -13,16 +13,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.errors import (
-    constraint_violation,
     entity_locked,
     revision_conflict,
     safe_error_payload,
     sanitize_error_text,
+    title_taken,
     unprocessable_entity,
 )
 from sibyl.api.event_types import WSEvent
 from sibyl.api.idempotency import (
     idempotency_key,
+    release_refused_request,
     replay_idempotent_response,
     save_idempotent_response,
     serialize_idempotent_request,
@@ -34,7 +35,7 @@ from sibyl.api.routes import (
     entity_serialization as serialization,
 )
 from sibyl.api.routes.task_notices import assignment_warnings, row_in_flight
-from sibyl.api.routes.tasks import address_task_note
+from sibyl.api.routes.tasks import address_task_note, verify_named_tasks
 from sibyl.api.schemas import (
     EntityCreate,
     EntityResponse,
@@ -42,7 +43,7 @@ from sibyl.api.schemas import (
 )
 from sibyl.api.stored_text import readable_body
 from sibyl.api.websocket import broadcast_event
-from sibyl.auth.authorization import verify_entity_project_access
+from sibyl.auth.authorization import may_change_row
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     bot_forbidden,
@@ -59,10 +60,13 @@ from sibyl.persistence.auth_runtime import (
 from sibyl.persistence.content_runtime import (
     get_content_read_session_dependency,
 )
+from sibyl.persistence.row_owners import resolve_row_owners
 from sibyl_core.auth import AuthOrganization, ProjectRole
 from sibyl_core.auth.memory_policy import (
     MEMORY_OWNER_METADATA_KEYS,
     SERVER_OWNED_METADATA_KEYS,
+    memory_row_names_audience,
+    memory_row_only_reader,
 )
 from sibyl_core.errors import (
     EntityCreationError,
@@ -83,10 +87,12 @@ from sibyl_core.projection import (
 )
 from sibyl_core.services.bookkeeping import UNREQUESTED_ENTITY_FIELDS, requested_metadata
 from sibyl_core.services.graph_entity_store import entity_as_updated
+from sibyl_core.services.graph_visibility import graph_row_only_reader
 from sibyl_core.services.graph_write_authority import row_author, row_project
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
-from sibyl_core.tools.add import stored_description
+from sibyl_core.tools.add import ChangeCheck, row_a_save_edits, stored_description
+from sibyl_core.tools.helpers import ScopeGuard
 
 log = structlog.get_logger()
 
@@ -209,18 +215,13 @@ def _resolved_update_structure(
     return resolved
 
 
-def _raise_unless_created(result: Any, entity: EntityCreate) -> None:
+async def _raise_unless_created(result: Any, entity: EntityCreate, request: Request) -> None:
     if result.success and result.id:
         return
-    if result.failure == "name_taken":
-        raise constraint_violation(
-            "duplicate entity name in scope",
-            remediation="Use a different title or update the existing entity.",
-            details={
-                "field": "name",
-                "entity_type": entity.entity_type.value,
-            },
-        )
+    if result.failure in {"name_taken", "name_shared"}:
+        await release_refused_request(request)
+        shared = result.message if result.failure == "name_shared" else None
+        raise title_taken(entity.entity_type.value, shared=shared)
     message = str(result.message or "Entity creation failed")
     if result.failure == "not_found":
         raise HTTPException(status_code=404, detail=message)
@@ -229,6 +230,42 @@ def _raise_unless_created(result: Any, entity: EntityCreate) -> None:
     # Whether the row landed is not known. A 5xx keeps the caller's copy, and
     # sending it again with the same idempotency key writes the same row.
     raise EntityCreationError(message)
+
+
+async def _scope_under_a_title(
+    entity: EntityCreate,
+    metadata: dict[str, Any],
+    scope_key: str | None,
+    *,
+    entity_manager: Any,
+    project: str | None,
+    principal_id: str | None,
+    can_read: ScopeGuard,
+    may_change: ChangeCheck,
+    from_default: bool,
+) -> tuple[dict[str, Any], str | None]:
+    """The metadata and scope key of a save, once the entry with its title is known.
+
+    A save that names no scope leaves the entry the readers it has. A default,
+    which nobody chose, doesn't open a private entry either. Over a shared entry
+    the default stands, and add() refuses it when it leaves out any reader.
+    """
+    names_scope = metadata.get("memory_scope") is not None
+    if names_scope and not from_default:
+        return metadata, scope_key
+    edited = await row_a_save_edits(
+        entity_manager,
+        title=entity.name,
+        entity_type=entity.entity_type.value,
+        category=entity.category,
+        project=project,
+        principal_id=principal_id,
+        can_read=can_read,
+        may_change=may_change,
+    )
+    if edited is None or (names_scope and graph_row_only_reader(edited) is None):
+        return metadata, scope_key
+    return serialization.keep_scope(metadata, edited, scope_key)
 
 
 async def _write_capture_backed_entity(
@@ -242,7 +279,7 @@ async def _write_capture_backed_entity(
     request_metadata: dict[str, Any],
     response_metadata: dict[str, Any],
     verified_project_id: str | None,
-    idempotency_key: str | None,
+    request: Request,
     write: Callable[..., Awaitable[Any]],
 ) -> Any:
     """Write the graph row, and for a capture its sidecar and its capture link.
@@ -266,7 +303,7 @@ async def _write_capture_backed_entity(
             graph_metadata=response_metadata,
             row_content=content,
             archives_capture=archives_capture,
-            idempotency_key=idempotency_key,
+            idempotency_key=idempotency_key(request),
         )
         if claimed_raw_memory_id
         else None
@@ -274,7 +311,7 @@ async def _write_capture_backed_entity(
     written = False
     try:
         result = await write(capture_provenance=binding.provenance if binding else None)
-        _raise_unless_created(result, entity)
+        await _raise_unless_created(result, entity, request)
         written = True
         if archives_capture:
             await captures.archive_raw_capture(
@@ -330,6 +367,10 @@ async def create_entity(
     replay_interrupted: bool = Query(
         default=True, description="Allow re-execution when an earlier receipt is incomplete"
     ),
+    scope_from_default: bool = Query(
+        default=False,
+        description="The named scope is a default, so an existing private entity stays private",
+    ),
 ) -> EntityResponse:
     """Create a new entity.
 
@@ -360,7 +401,7 @@ async def create_entity(
     depends_on = entity.metadata.get("depends_on") if entity.metadata else None
     verified_project_id = str(project) if project else None
     if project:
-        await verify_entity_project_access(
+        await policy.verify_entity_project_access(
             content_session,
             ctx,
             project,
@@ -369,6 +410,7 @@ async def create_entity(
         )
     authorized_scope_key = await policy.authorized_graph_scope_key(
         ctx,
+        entity_type=entity.entity_type,
         metadata=entity.metadata,
         verified_project_id=verified_project_id,
         surface="entities_create",
@@ -391,6 +433,8 @@ async def create_entity(
         idempotency_payload["query"]["protect_ownership"] = True
     if replay_interrupted is False:
         idempotency_payload["query"]["replay_interrupted"] = False
+    if scope_from_default is True:
+        idempotency_payload["query"]["scope_from_default"] = True
 
     if ctx.user is not None:
         replayed = await replay_idempotent_response(
@@ -410,24 +454,45 @@ async def create_entity(
     # Target resolution runs only on the live path. A retry whose target was
     # deleted or whose access was revoked since the first call must still
     # return the response that first call stored, not a fresh 404.
-    reader_scope = await policy.reader_scope(ctx) if entity.related_to else None
-    if reader_scope is not None:
-        await policy.validate_related_to_targets_for_write(
-            entity_manager=runtime.entity_manager,
-            related_to=entity.related_to,
-            scope=reader_scope,
-        )
+    reader_scope = await policy.reader_scope(ctx)
+    await policy.validate_related_to_targets_for_write(
+        organization_id=group_id,
+        entity_manager=runtime.entity_manager,
+        related_to=entity.related_to,
+        scope=reader_scope,
+    )
+    await _verify_named_work(
+        # Only a task waits for others and has a parent.
+        entity.metadata if entity.entity_type == EntityType.TASK else {"epic_id": epic},
+        project_id=project,
+        org=org,
+        ctx=ctx,
+        entity_manager=runtime.entity_manager,
+    )
 
     authorized_principal_id = str(ctx.user.id) if ctx.user is not None else None
-    declared_memory_scope = request_metadata.get("memory_scope")
+    may_change = partial(may_change_row, ctx)
+    request_metadata, authorized_scope_key = await _scope_under_a_title(
+        entity,
+        request_metadata,
+        authorized_scope_key,
+        entity_manager=runtime.entity_manager,
+        project=verified_project_id,
+        principal_id=authorized_principal_id,
+        can_read=reader_scope.can_read,
+        may_change=may_change,
+        from_default=scope_from_default is True,
+    )
     merged_metadata: dict[str, Any] = {
         **serialization.scoped_graph_metadata(
             request_metadata,
+            entity_type=entity.entity_type,
             principal_id=authorized_principal_id,
             authorized_scope_key=authorized_scope_key,
         ),
         "organization_id": group_id,
     }
+    stored_memory_scope = merged_metadata.get("memory_scope")
 
     # Projects are always sync (foundational - tasks depend on them existing)
     # Other entities can be async unless caller explicitly requests sync
@@ -435,9 +500,6 @@ async def create_entity(
     # which response shape it returns, so both have to agree: a pending response
     # would drop the rehearsal receipt the caller asked for.
     is_sync = entity.entity_type.value == "project" or sync or bool(entity.probes)
-    if epic and is_sync:
-        # Refuse to file a row under an epic that is not there.
-        await policy.verify_epic(ctx, runtime.entity_manager, epic, project)
 
     result = await _write_capture_backed_entity(
         content_session,
@@ -449,7 +511,7 @@ async def create_entity(
         request_metadata=request_metadata,
         response_metadata=merged_metadata,
         verified_project_id=verified_project_id,
-        idempotency_key=idempotency_key(request),
+        request=request,
         write=partial(
             _add_with_structure,
             title=entity.name,
@@ -473,11 +535,14 @@ async def create_entity(
             protect_ownership=protect_ownership is True,
             skip_conflicts=entity.skip_conflicts,
             generate_embeddings=not entity.defer_embeddings,
-            memory_scope=str(declared_memory_scope) if declared_memory_scope is not None else None,
+            memory_scope=str(stored_memory_scope) if stored_memory_scope is not None else None,
             scope_key=authorized_scope_key,
             principal_id=authorized_principal_id,
-            accessible_projects=reader_scope.accessible_projects if reader_scope else None,
-            allowed_memory_scope_keys=reader_scope.memory_grants if reader_scope else None,
+            accessible_projects=reader_scope.accessible_projects,
+            allowed_memory_scope_keys=reader_scope.memory_grants,
+            accessible_teams=reader_scope.accessible_teams,
+            accessible_delegations=reader_scope.accessible_delegations,
+            may_change=may_change,
             retrieval_keys=entity.retrieval_keys,
             spans=[span.model_dump(exclude_none=True) for span in entity.spans]
             if entity.spans is not None
@@ -492,9 +557,8 @@ async def create_entity(
         row_in_flight(entity.entity_type, merged_metadata, authorized_principal_id),
         assignees,
     )
-    result_background_jobs = getattr(result, "background_jobs", {})
-    if not isinstance(result_background_jobs, dict):
-        result_background_jobs = {}
+    jobs = getattr(result, "background_jobs", None)
+    result_background_jobs = jobs if isinstance(jobs, dict) else {}
 
     # For async creation, return immediately with pending response.
     # Entity creation continues in the native background job path.
@@ -630,30 +694,51 @@ def _refuse_raw_memory_reference(entity_id: str) -> None:
         )
 
 
-async def _existing_entity_or_404(entity_manager: Any, entity_id: str) -> Any:
-    """Load an entity, answering a missing one with a 404 instead of a 500.
-
-    EntityManager.get raises KeyError for an unknown id, so a falsy check alone
-    never fired and the route's catch-all turned every miss into a 500.
-    """
-    try:
-        existing = await entity_manager.get(entity_id)
-    except KeyError:
-        existing = None
-    if not existing:
-        raise HTTPException(
-            status_code=404,
-            detail=safe_error_payload(
-                error="not_found",
-                message=f"Entity not found: {entity_id}",
-                remediation=_correct_hint(
-                    "If {id} is a raw memory ID, change it with 'sibyl correct {id}', "
-                    "not the entity routes.",
-                    entity_id,
-                ),
+def _entity_not_found(entity_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail=safe_error_payload(
+            error="not_found",
+            message=f"Entity not found: {entity_id}",
+            remediation=_correct_hint(
+                "If {id} is a raw memory ID, change it with 'sibyl correct {id}', "
+                "not the entity routes.",
+                entity_id,
             ),
-        )
-    return existing
+        ),
+    )
+
+
+async def _stored_entity(entity_manager: Any, entity_id: str) -> Any | None:
+    """The entity with this ID, or None. EntityManager.get raises for an unknown one."""
+    try:
+        return await entity_manager.get(entity_id)
+    except KeyError:
+        return None
+
+
+async def _verify_named_work(
+    metadata: Mapping[str, Any],
+    *,
+    project_id: str | None,
+    org: AuthOrganization,
+    ctx: AuthContext,
+    entity_manager: Any,
+) -> None:
+    """Hold the tasks and the epic that a task's metadata names to the rules of the tasks routes.
+
+    What isn't text names nothing, and is refused for that when the row is built.
+    """
+    waits_for, parent_id = metadata.get("depends_on"), metadata.get("parent_task_id")
+    names = waits_for if isinstance(waits_for, list | tuple) else ()
+    await verify_named_tasks(
+        [name for name in names if isinstance(name, str)],
+        parent_id if isinstance(parent_id, str) else None,
+        org,
+        ctx,
+    )
+    if (epic_id := metadata.get("epic_id")) and isinstance(epic_id, str):
+        await policy.verify_epic(ctx, entity_manager, epic_id, project_id)
 
 
 def _patchable_metadata(existing: Any, patch: dict[str, Any]) -> dict[str, Any]:
@@ -677,6 +762,8 @@ async def _authorize_move(
 
     Naming another project moves the row, so the destination takes what the
     current project already took: contributor there, inside the key's projects.
+    Taking a row out of every project is an administrator's job, unless only
+    the caller could read it there.
     A project memory is read through its scope key, which moves with it. Left
     behind, one project would edit the row and another would read it.
     """
@@ -685,17 +772,35 @@ async def _authorize_move(
     destination = str(metadata["project_id"] or "") or None
     if destination == row_project(existing):
         return {}
-    await verify_entity_project_access(
+    await policy.verify_entity_project_access(
         content_session,
         ctx,
         destination,
         required_role=ProjectRole.CONTRIBUTOR,
         require_existing_project=True,
+        only_reader=None if destination else graph_row_only_reader(existing),
     )
     moved: dict[str, Any] = {"project_id": destination}
+    outside = {**(existing.metadata or {}), **moved}
+    if not memory_row_names_audience(outside):
+        # Outside every project it has one reader. When that is a program or
+        # somebody who isn't here any more, whoever moves it has to be the one.
+        reader = memory_row_only_reader(outside, row_author_id=existing.created_by)
+        if reader not in (await resolve_row_owners(str(ctx.organization_id))).members:
+            reader = str(ctx.user.id)
+            moved |= {"memory_scope": "private", "principal_id": reader}
+        if reader == str(ctx.user.id):
+            await policy.authorized_graph_scope_key(
+                ctx,
+                entity_type=existing.entity_type,
+                metadata={"memory_scope": "private"},
+                verified_project_id=None,
+                surface="entities_move",
+            )
     if destination and (existing.metadata or {}).get("memory_scope") == "project":
         moved["scope_key"] = await policy.authorized_graph_scope_key(
             ctx,
+            entity_type=existing.entity_type,
             metadata={"memory_scope": "project"},
             verified_project_id=destination,
             surface="entities_move",
@@ -773,9 +878,8 @@ async def _require_edit_access(
     *,
     moved: dict[str, Any],
     entity_manager: Any,
+    org: AuthOrganization,
     ctx: AuthContext,
-    content_session: Any,
-    project_id: str | None,
 ) -> None:
     """Refuse an edit whose result its caller may not bring about.
 
@@ -791,16 +895,21 @@ async def _require_edit_access(
         )
     author = ctx.user is not None and row_author(existing) == str(ctx.user.id)
     if not author and not graph_metadata_recallable(edited.metadata):
-        await _require_delete_access(
-            existing, ctx=ctx, content_session=content_session, project_id=project_id
+        await _require_delete_access(existing.id, existing, ctx=ctx)
+    if existing.entity_type == EntityType.TASK:
+        stored = existing.metadata or {}
+        named = {
+            key: value
+            for key in ("epic_id", "parent_task_id", "depends_on")
+            if (value := edited.metadata.get(key)) != stored.get(key)
+        }
+        await _verify_named_work(
+            named,
+            project_id=row_project(edited),
+            org=org,
+            ctx=ctx,
+            entity_manager=entity_manager,
         )
-    epic_id = edited.metadata.get("epic_id")
-    if (
-        existing.entity_type == EntityType.TASK
-        and epic_id
-        and epic_id != existing.metadata.get("epic_id")
-    ):
-        await policy.verify_epic(ctx, entity_manager, str(epic_id), row_project(edited))
 
 
 # How often an edit is decided when somebody else keeps changing its row.
@@ -854,21 +963,12 @@ async def _update_entity(
 
             runtime = await policy.get_entity_graph_runtime(group_id)
 
-            existing = await _existing_entity_or_404(runtime.entity_manager, entity_id)
-
-            # Verify project access for entities with project_id
-            project_id = policy.entity_read_project_id(existing)
-            await verify_entity_project_access(
-                content_session,
+            existing = await policy.require_entity_access(
                 ctx,
-                project_id,
+                await _stored_entity(runtime.entity_manager, entity_id),
                 required_role=ProjectRole.CONTRIBUTOR,
-                require_existing_project=True,
+                missing=_entity_not_found(entity_id),
             )
-            # Project contribution says nothing about a private memory, and the
-            # response echoes the stored content back, so an update has to clear
-            # the same gate a read does.
-            await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
 
             # Build update dict with only provided fields
             update_data: dict[str, Any] = {"updated_at": datetime.now(UTC)}
@@ -915,14 +1015,13 @@ async def _update_entity(
                 update_data,
                 moved=moved,
                 entity_manager=runtime.entity_manager,
+                org=org,
                 ctx=ctx,
-                content_session=content_session,
-                project_id=project_id,
             )
 
             # Perform update
             updated = await runtime.entity_manager.update(
-                entity_id, update_data, expected_revision=existing.observed_revision
+                entity_id, update_data, expected_row=existing
             )
             if not updated:
                 raise HTTPException(status_code=500, detail="Update failed")
@@ -1104,27 +1203,20 @@ async def _shared_reason(runtime: Any, existing: Any) -> str | None:
 
 
 async def _require_delete_access(
-    existing: Any,
-    *,
-    ctx: AuthContext,
-    content_session: Any,
-    project_id: str | None,
-) -> None:
-    await verify_entity_project_access(
-        content_session,
-        ctx,
-        project_id,
-        required_role=ProjectRole.MAINTAINER,
-        require_existing_project=True,
-    )
+    entity_id: str, existing: Any | None, *, ctx: AuthContext, project_id: str | None = None
+) -> Any:
     # A project maintainer role does not extend over a co-member's private
     # memory, so deletion clears the same gate a read does.
-    await policy.require_entity_scope_visible(ctx, existing, project_id=project_id)
+    return await policy.require_entity_access(
+        ctx,
+        existing,
+        required_role=ProjectRole.MAINTAINER,
+        missing=_entity_not_found(entity_id),
+        project_id=project_id,
+    )
 
 
-async def _deletable_notes(
-    runtime: Any, existing: Any, *, ctx: AuthContext, content_session: Any
-) -> list[Any]:
+async def _deletable_notes(runtime: Any, existing: Any, *, ctx: AuthContext) -> list[Any]:
     """The notes on a task that go with it: all but those the caller may not delete.
 
     A note that names no project of its own is held to the project of its task.
@@ -1135,12 +1227,7 @@ async def _deletable_notes(
     notes: list[Any] = []
     for note in await runtime.entity_manager.get_notes_for_task(existing.id):
         try:
-            await _require_delete_access(
-                note,
-                ctx=ctx,
-                content_session=content_session,
-                project_id=policy.entity_read_project_id(note) or task_project_id,
-            )
+            await _require_delete_access(note.id, note, ctx=ctx, project_id=task_project_id)
         except HTTPException as exc:
             log.info(
                 "entity_delete_kept_note",
@@ -1154,22 +1241,9 @@ async def _deletable_notes(
 
 
 async def _check_delete(
-    runtime: Any,
-    existing: Any,
-    *,
-    ctx: AuthContext,
-    content_session: Any,
-    expected_revision: int | None,
-    if_unshared: bool,
+    runtime: Any, existing: Any, *, expected_revision: int | None, if_unshared: bool
 ) -> None:
-    """Raise unless the caller may delete this row under the conditions they named."""
-    await _require_delete_access(
-        existing,
-        ctx=ctx,
-        content_session=content_session,
-        project_id=policy.entity_read_project_id(existing),
-    )
-
+    """Raise unless the row may go under the conditions that a permitted caller named."""
     # Only a caller allowed to delete the row learns its revision.
     current_revision = getattr(existing, "revision", None)
     if expected_revision is not None and current_revision != expected_revision:
@@ -1191,7 +1265,6 @@ async def check_entity_deletable(
     entity_id: str,
     org: AuthOrganization = Depends(get_current_organization),
     ctx: AuthContext = Depends(get_auth_context),
-    content_session: Any = Depends(get_content_read_session_dependency),
     expected_revision: int = Query(ge=1, description="The revision the delete would name."),
 ) -> dict[str, Any]:
     """Whether a guarded, unshared delete at this revision would go through, without deleting.
@@ -1203,15 +1276,12 @@ async def check_entity_deletable(
     """
     _refuse_raw_memory_reference(entity_id)
     runtime = await policy.get_entity_graph_runtime(str(org.id))
-    existing = await _existing_entity_or_404(runtime.entity_manager, entity_id)
+    existing = await _require_delete_access(
+        entity_id, await _stored_entity(runtime.entity_manager, entity_id), ctx=ctx
+    )
     try:
         await _check_delete(
-            runtime,
-            existing,
-            ctx=ctx,
-            content_session=content_session,
-            expected_revision=expected_revision,
-            if_unshared=True,
+            runtime, existing, expected_revision=expected_revision, if_unshared=True
         )
         answer: dict[str, Any] = {"deletable": True}
     except HTTPException as exc:
@@ -1222,7 +1292,7 @@ async def check_entity_deletable(
             "error": exc.detail.get("error"),
             "reason": exc.detail.get("message"),
         }
-    notes = await _deletable_notes(runtime, existing, ctx=ctx, content_session=content_session)
+    notes = await _deletable_notes(runtime, existing, ctx=ctx)
     return {**answer, "notes": len(notes)}
 
 
@@ -1236,7 +1306,6 @@ async def delete_entity(
     request: Request,
     org: AuthOrganization = Depends(get_current_organization),
     ctx: AuthContext = Depends(get_auth_context),
-    content_session: Any = Depends(get_content_read_session_dependency),
     expected_revision: int | None = Query(
         default=None,
         ge=1,
@@ -1264,20 +1333,18 @@ async def delete_entity(
 
             runtime = await policy.get_entity_graph_runtime(group_id)
 
-            existing = await _existing_entity_or_404(runtime.entity_manager, entity_id)
+            existing = await _require_delete_access(
+                entity_id, await _stored_entity(runtime.entity_manager, entity_id), ctx=ctx
+            )
             # A direct call (not through FastAPI) passes the Query markers themselves.
             await _check_delete(
                 runtime,
                 existing,
-                ctx=ctx,
-                content_session=content_session,
                 expected_revision=expected_revision if type(expected_revision) is int else None,
                 if_unshared=if_unshared is True,
             )
 
-            notes = await _deletable_notes(
-                runtime, existing, ctx=ctx, content_session=content_session
-            )
+            notes = await _deletable_notes(runtime, existing, ctx=ctx)
             # A task can have hundreds of notes, and few are long enough for passages.
             long_notes = [note.id for note in notes if should_project_passages(note)]
 
@@ -1322,9 +1389,7 @@ async def delete_entity(
 
             # A note can join its task until the task is gone, and a passage its note
             # until the note is. Neither can from here on.
-            late = await _deletable_notes(
-                runtime, existing, ctx=ctx, content_session=content_session
-            )
+            late = await _deletable_notes(runtime, existing, ctx=ctx)
             leftovers = [note.id for note in late] + [
                 passage_id
                 for note in [*notes, *late]

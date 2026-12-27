@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.tools.helpers import (
     MAX_CONTENT_LENGTH,
     MAX_TITLE_LENGTH,
@@ -23,6 +24,8 @@ from sibyl_core.tools.helpers import (
     auto_tag_task,
 )
 from sibyl_core.utils.resilience import timeout, with_timeout
+
+READER = ReaderScope(user_id="reader", accessible_projects=None, memory_grants=None)
 
 
 # =============================================================================
@@ -412,7 +415,9 @@ class TestCycleResult:
 
 
 def _make_task(*, task_id: str, status: str = "todo", task_order: int = 0) -> SimpleNamespace:
-    return SimpleNamespace(id=task_id, status=status, task_order=task_order, metadata={})
+    return SimpleNamespace(
+        id=task_id, status=status, task_order=task_order, created_by="reader", metadata={}
+    )
 
 
 def _make_relationship(source_id: str, target_id: str) -> SimpleNamespace:
@@ -627,6 +632,7 @@ class TestDetectDependencyCycles:
             result = await detect_dependency_cycles(
                 client=AsyncMock(),
                 organization_id="org_1",
+                reader=READER,
             )
 
         assert result.has_cycles is False
@@ -657,6 +663,7 @@ class TestDetectDependencyCycles:
             result = await detect_dependency_cycles(
                 client=AsyncMock(),
                 organization_id="org_1",
+                reader=READER,
             )
 
         assert result.has_cycles is True
@@ -674,6 +681,7 @@ class TestDetectDependencyCycles:
             result = await detect_dependency_cycles(
                 client=AsyncMock(),
                 organization_id="org_1",
+                reader=READER,
             )
 
         assert result.has_cycles is False
@@ -707,6 +715,7 @@ class TestSuggestTaskOrder:
             result = await suggest_task_order(
                 client=AsyncMock(),
                 organization_id="org_1",
+                reader=READER,
             )
 
         # A should come before B, B before C
@@ -739,6 +748,7 @@ class TestSuggestTaskOrder:
             result = await suggest_task_order(
                 client=AsyncMock(),
                 organization_id="org_1",
+                reader=READER,
             )
 
         # All tasks should be unordered due to cycle
@@ -757,6 +767,7 @@ class TestSuggestTaskOrder:
             result = await suggest_task_order(
                 client=AsyncMock(),
                 organization_id="org_1",
+                reader=READER,
             )
 
         assert result.ordered_tasks == []
@@ -782,6 +793,7 @@ class TestSuggestTaskOrder:
             result = await suggest_task_order(
                 client=AsyncMock(),
                 organization_id="org_1",
+                reader=READER,
             )
 
         # All tasks should be ordered (no cycles)
@@ -809,6 +821,7 @@ class TestSuggestTaskOrder:
             result = await suggest_task_order(
                 client=AsyncMock(),
                 organization_id="org_1",
+                reader=READER,
             )
 
         assert len(result.ordered_tasks) == 502

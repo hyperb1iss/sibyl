@@ -15,7 +15,7 @@ from sibyl.api.schemas import (
     ReflectionPromotionRequest,
 )
 from sibyl.auth.api_key_common import api_key_memory_scope_key
-from sibyl.auth.authorization import verify_entity_project_access
+from sibyl.auth.authorization import verify_api_key_project_scope, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.persistence.auth_runtime import (
     get_project_default_memory_scope,
@@ -247,6 +247,20 @@ def api_key_memory_scope_allowed(
     return scope_key_id in allowed_scope_keys
 
 
+async def verify_key_reaches_memory(
+    ctx: AuthContext, *, memory_scope: str, scope_key: str | None
+) -> None:
+    """Refuse an API key that is held to other projects or other memory spaces.
+
+    For what a person may see whatever they can read, like an import that they
+    started. Whether it is theirs is for the caller to ask.
+    """
+    if memory_scope == "project":
+        await verify_api_key_project_scope(ctx, scope_key)
+    if not api_key_memory_scope_allowed(ctx, memory_scope=memory_scope, scope_key=scope_key):
+        raise HTTPException(status_code=403, detail="api_key_memory_space_denied")
+
+
 def _api_key_memory_scope_denial(
     *,
     action: MemoryPolicyAction,
@@ -324,6 +338,39 @@ async def authorize_memory_policy(
     )
 
 
+def verify_role_writes_memory(ctx: AuthContext) -> None:
+    """Refuse a viewer what changes a memory: storing one, or citing it."""
+    if ctx.org_role not in _WRITE_ROLES:
+        raise HTTPException(status_code=403, detail="insufficient_org_role")
+
+
+async def authorize_memory_capture(
+    *,
+    ctx: AuthContext,
+    memory_scope: str,
+    scope_key: str | None,
+    surface: str,
+    request: Request | None = None,
+    project_id: str | None = None,
+) -> MemoryPolicyDecision:
+    """Hold a caller to what storing a memory in a scope takes, before it is stored.
+
+    ``POST /memory/raw`` asks this, and so does every other route that stores a
+    memory for its caller, whatever else the route does.
+    """
+    verify_role_writes_memory(ctx)
+    await authorize_project_scope_write(ctx=ctx, memory_scope=memory_scope, scope_key=scope_key)
+    return await authorize_memory_policy(
+        ctx=ctx,
+        action=MemoryPolicyAction.WRITE,
+        memory_scope=memory_scope,
+        scope_key=scope_key,
+        surface=surface,
+        request=request,
+        project_id=project_id,
+    )
+
+
 async def enforce_memory_policy_decision(
     *,
     ctx: AuthContext,
@@ -378,11 +425,20 @@ async def enforce_memory_policy_decision(
             policy_reason=deny_decision.reason,
             details={"policy_action": deny_decision.action.value},
         )
-        raise HTTPException(
-            status_code=_policy_http_status(deny_decision.reason),
-            detail=deny_decision.reason,
-        )
+        detail = deny_decision.reason
+        if decision.action is MemoryPolicyAction.WRITE:
+            detail = f"{detail}: {_scopes_a_key_writes(ctx)}"
+        raise HTTPException(status_code=_policy_http_status(deny_decision.reason), detail=detail)
     return decision
+
+
+def _scopes_a_key_writes(ctx: AuthContext) -> str:
+    """What a refused write tells the caller to name instead."""
+    spaces = [granted.partition("\x1f") for granted in sorted(ctx.api_key_memory_scope_keys or ())]
+    names = [scope if scope == "private" else f'{scope} "{key}"' for scope, _, key in spaces]
+    if not names:
+        return "this API key has no memory space left to write to"
+    return f"this API key writes only to {', '.join(names)}"
 
 
 async def authorize_project_filter(
@@ -500,6 +556,7 @@ async def inspect_content_policy(
     ctx: AuthContext,
     memory: RawMemory,
 ) -> MemoryPolicyDecision:
+    """Whether the caller may read a memory's text, with the limits of their key."""
     project_id = serialization.memory_project_id(memory)
     accessible_projects = await project_accessible_for_policy(
         ctx=ctx,
@@ -530,6 +587,15 @@ async def inspect_content_policy(
             allowed=False,
             reason="principal_mismatch",
             memory_scope=memory.memory_scope,
+            scope_key=memory.scope_key,
+            policy_context=policy_context,
+        )
+    if decision.allowed and not api_key_memory_scope_allowed(
+        ctx, memory_scope=memory.memory_scope.value, scope_key=memory.scope_key
+    ):
+        decision = _api_key_memory_scope_denial(
+            action=decision.action,
+            memory_scope=memory.memory_scope.value,
             scope_key=memory.scope_key,
             policy_context=policy_context,
         )

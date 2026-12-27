@@ -36,7 +36,8 @@ a gap means.
 - **`--from`** lets the search use a document you saved before, which it otherwise skips. It takes
   the ID that `--save` prints.
 - **`--save`** also stores the result, private unless you add `--scope`. `--scope project` needs a
-  linked project or `--project`.
+  linked project or `--project`. Everybody in the project can then read what the document quotes,
+  also from your private memories.
 - **`--strict`** exits with code 1 when there is a gap.
 
 ## Files for agents: `sibyl export memory` {#export}

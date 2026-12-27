@@ -15,6 +15,8 @@ from pydantic import ValidationError
 from sibyl_core.auth.memory_policy import (
     METADATA_COPY_KEY,
     UNREADABLE_PROJECT_ID,
+    memory_row_names_audience,
+    memory_row_only_reader,
     memory_row_scope_metadata,
 )
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
@@ -31,6 +33,7 @@ from sibyl_core.models.entities import (
     Relationship,
     RelationshipType,
 )
+from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.tasks import (
     Task,
     TaskComplexity,
@@ -139,9 +142,11 @@ _SNAPSHOT_SHADOWED_METADATA_KEYS = frozenset(
 )
 
 
+_AUDIENCE_KEYS = ("memory_scope", "project_id")
+_PERSON_KEYS = ("principal_id", "scope_key", "created_by")
 # The key in a text that isn't JSON, with a value other than null or empty text.
-_AUDIENCE_IN_TEXT = {
-    key: re.compile(rf'"{key}"\s*:(?!\s*(?:null\b|""))') for key in ("memory_scope", "project_id")
+_IN_TEXT = {
+    key: re.compile(rf'"{key}"\s*:(?!\s*(?:null\b|""))') for key in (*_AUDIENCE_KEYS, *_PERSON_KEYS)
 }
 
 
@@ -166,16 +171,19 @@ def _merged_with_copy(attributes: Mapping[str, object], copy: object) -> dict[st
 def _close_if_unreadable(metadata: dict[str, object], copy: object) -> None:
     """Show a row to nobody if only a copy that can't be read says who may read it.
 
-    Without what the copy says, the row would look open.
+    Without what the copy says, the row would look open, or be somebody else's.
     """
-    if (
-        isinstance(copy, str)
-        and parsed_json(copy) is None
-        and any(
-            metadata.get(key) is None and named.search(copy)
-            for key, named in _AUDIENCE_IN_TEXT.items()
-        )
+    if not isinstance(copy, str) or parsed_json(copy) is not None:
+        return
+    needed = [key for key in _AUDIENCE_KEYS if metadata.get(key) is None]
+    for_one_person = metadata.get("memory_scope") == MemoryScope.PRIVATE.value or (
+        not memory_row_names_audience(metadata)
+    )
+    if for_one_person and not memory_row_only_reader(
+        metadata, row_author_id=_optional_text(metadata.get("created_by"))
     ):
+        needed += _PERSON_KEYS
+    if any(_IN_TEXT[key].search(copy) for key in needed):
         metadata["project_id"] = UNREADABLE_PROJECT_ID
 
 
@@ -263,6 +271,11 @@ def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
     normalized_row = {str(key): value for key, value in row.items()}
     attributes = _row_attributes(normalized_row)
     metadata = entity_metadata_from_surreal_row(normalized_row)
+    entity_type = _entity_type_from_row(normalized_row, attributes=attributes)
+    if entity_type is EntityType.EPIC:
+        # These covered every task. `epic_progress` counts for each reader.
+        metadata.pop("total_tasks", None)
+        metadata.pop("completed_tasks", None)
     entity_id = _entity_id_from_row(normalized_row)
     name = _first_text(normalized_row.get("name"), normalized_row.get("title"), entity_id)
     identity = metadata.get("reflection_identity")
@@ -281,7 +294,7 @@ def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
     ) or datetime.now(UTC)
     entity = Entity(
         id=entity_id,
-        entity_type=_entity_type_from_row(normalized_row, attributes=attributes),
+        entity_type=entity_type,
         name=name,
         description=_first_text(
             normalized_row.get("description"),
@@ -324,7 +337,22 @@ def entity_from_surreal_row(row: Mapping[str, object]) -> Entity:
     entity.observed_revision = (
         observed_revision if type(observed_revision) is int and observed_revision > 0 else None
     )
+    entity.observed_record = normalized_row.get("record_id") or normalized_row.get("id")
     return entity
+
+
+def observed_row(entity: Entity) -> dict[str, object]:
+    """Which stored row an entity was read from, and at which revision."""
+    return {"record": entity.observed_record, "revision": entity.revision}
+
+
+def still_as_read(observed: str) -> str:
+    """The condition that a row is still the one that `observed_row` names in `observed`.
+
+    An id comes from the title. So a memory that was deleted and saved again has
+    the id of the old one and starts at revision 1 as well, but its record is new.
+    """
+    return f"id = {observed}.record AND (revision ?? 1) = {observed}.revision"
 
 
 def _entity_from_row(row: SurrealRecord) -> Entity:

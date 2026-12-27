@@ -21,6 +21,7 @@ from sibyl_core.memory_pipeline.lifecycle import (
     graph_metadata_recallable,
 )
 from sibyl_core.memory_pipeline.source_lifecycle import (
+    CORRECTION_BLOCKERS_KEY,
     SOURCE_BINDINGS_KEY,
     SOURCE_VALIDATION_PENDING_KEY,
     declared_source_ids,
@@ -33,6 +34,8 @@ from sibyl_core.models.reflection import (
     reflection_findings_from_metadata,
 )
 from sibyl_core.services.graph import get_surreal_graph_runtime, normalize_records
+from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_contract import MemoryCorrectionPreview
 from sibyl_core.services.memory_lineage import CorrectionPropagation, propagate_source_correction
 from sibyl_core.services.memory_policy import (
@@ -41,10 +44,10 @@ from sibyl_core.services.memory_policy import (
     _metadata_dict_values,
     _metadata_str,
     _metadata_str_values,
+    _promoted_entity_owner_id,
     _promoted_entity_retirement_allowed,
     _raw_memory_retirement_allowed,
     raw_memory_source_fingerprint,
-    suppression_target_visible,
 )
 from sibyl_core.services.surreal_content import (
     RawMemory,
@@ -269,6 +272,8 @@ async def _correction_graph_entity_ids(
 
     writable_projects = tuple(writable_projects or ())
     maintained_projects = tuple(maintained_projects or ())
+    if accessible_projects is not None:
+        accessible_projects = frozenset(accessible_projects)
     rows: list[dict[str, Any]] = []
     cursor = ""
     while True:
@@ -317,6 +322,13 @@ async def _correction_graph_entity_ids(
     # row that exists but is denied must therefore be reported identically: any
     # difference between the two turns a guessed id into an existence probe for
     # rows outside this principal's scope.
+    reader = ReaderScope.granted(
+        principal_id,
+        accessible_projects=accessible_projects,
+        accessible_teams=accessible_teams,
+        accessible_delegations=accessible_delegations,
+        allowed_memory_scope_keys=allowed_memory_scope_keys,
+    )
     refused: list[str] = []
     authorized: list[str] = list(projected)
     for entity_id in dict.fromkeys(declared):
@@ -324,25 +336,31 @@ async def _correction_graph_entity_ids(
         error_type = None
         try:
             target = await runtime.entity_manager.get(entity_id)
-            # A row that lists this capture as its source is one the lineage
-            # walk retires whoever promoted it. Any other row is only the
-            # caller's claim, and answers to the correction rule in its own right.
-            allowed = target is not None and (
-                _lists_source(target.metadata, memory.id)
-                or _promoted_entity_retirement_allowed(
+            if target is not None:
+                # A row that lists this capture as its source is one the lineage
+                # walk retires whoever promoted it. Any other row is only the
+                # caller's claim, and answers to the correction rule in its own
+                # right.
+                sourced = _lists_source(target.metadata, memory.id)
+                allowed = sourced or _promoted_entity_retirement_allowed(
                     entity=target,
                     principal_id=principal_id,
                     writable_projects=writable_projects,
                     maintained_projects=maintained_projects,
                 )
-            )
-            if allowed and allowed_memory_scope_keys is not None:
-                allowed = suppression_target_visible(
-                    target,
-                    principal_id=principal_id,
-                    accessible_projects=accessible_projects,
-                    allowed_memory_scope_keys=allowed_memory_scope_keys,
-                )
+                # Naming a row takes being able to open it, except for one that
+                # this capture retired, which can come back, and for what the
+                # caller wrote, which may be too damaged to open.
+                owner_id = _promoted_entity_owner_id(target, target.metadata)
+                if (
+                    sourced
+                    or memory.id in (target.metadata.get(CORRECTION_BLOCKERS_KEY) or {})
+                    or (owner_id == principal_id and allowed_memory_scope_keys is None)
+                ):
+                    readable = allowed_memory_scope_keys is None or reader.can_read(target)
+                else:
+                    readable = await rows_for_reader(str(organization_id), [target], reader)
+                allowed = allowed and bool(readable)
         except Exception as exc:
             # One row nobody can decide on is refused by itself. It must not
             # keep the rows around it in recall.
@@ -423,6 +441,7 @@ async def _readable_correction_targets(
         if not memory_metadata_read_allowed(
             row_metadata,
             principal_id=principal_id,
+            row_author_id=getattr(row, "created_by", None),
             private_scope_granted=private_scope_granted_for(
                 allowed_memory_scope_keys, principal_id=principal_id
             ),
@@ -859,7 +878,11 @@ async def _invalidate_promoted_entity_targets(
             replacement_entity_id=replacement_entity_id,
             replacement_source_ids=replacement_source_ids,
         )
-        await runtime.entity_manager.update(entity_id, {"metadata": metadata})
+        # A value sent back as it was read would undo a move made since.
+        changed = {
+            key: value for key, value in metadata.items() if target.metadata.get(key) != value
+        }
+        await runtime.entity_manager.update(entity_id, {"metadata": changed})
         updated.append(entity_id)
     return updated
 

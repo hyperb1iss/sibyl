@@ -648,7 +648,9 @@ async def test_remember_raw_denies_disallowed_api_key_memory_space() -> None:
         )
 
     assert exc.value.status_code == 403
-    assert exc.value.detail == "api_key_memory_space_denied"
+    assert exc.value.detail == (
+        'api_key_memory_space_denied: this API key writes only to project "project_allowed"'
+    )
     remember.assert_not_awaited()
     audit.assert_awaited_once()
     assert audit.await_args.kwargs["policy_reason"] == "api_key_memory_space_denied"

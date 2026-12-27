@@ -125,11 +125,14 @@ interface SynthesisDraftInput {
   // Only here
   output_format?: "markdown" | "json"; // Default "markdown"
   remember?: boolean; // Save the document as a memory (default false)
-  memory_scope?: "private" | "project"; // Who can read it (default "private")
-  scope_key?: string; // Project ID for project scope. Default is `project`
+  memory_scope?: "private" | "project" | "team"; // Who can read it (default "private")
+  scope_key?: string; // ID of the project or team. Default for a project is `project`
   tags?: string[]; // Tags for the saved document
 }
 ```
+
+A saved document quotes its sources, and everybody who can read its scope can read those quotes,
+also the ones from a source that they can't open.
 
 ### Output Types
 
@@ -188,8 +191,8 @@ Each gap names its section and a `reason`. One section can have several:
 
 Saving needs permission to write. Viewers can plan, draft, and verify, but not save.
 
-| [Reason](./index.md#errors-over-mcp) | What to do                                                        |
-| ------------------------------------ | ----------------------------------------------------------------- |
-| `Project access denied: <id>`        | Use a project you can access                                      |
-| `missing_scope_key`                  | You asked to save in project scope. Give `project` or `scope_key` |
-| `Source observation is unavailable.` | There was not one source to cite, so nothing can be saved         |
+| [Reason](./index.md#errors-over-mcp) | What to do                                                  |
+| ------------------------------------ | ----------------------------------------------------------- |
+| `Project access denied: <id>`        | Use a project you can access                                |
+| `missing_scope_key`                  | Name the project or the team to save it for, in `scope_key` |
+| `Source observation is unavailable.` | There was not one source to cite, so nothing can be saved   |

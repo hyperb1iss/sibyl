@@ -322,10 +322,8 @@ def _chunk_strategy(memory: RawMemory) -> ChunkStrategy:
     return ChunkStrategy.SEMANTIC
 
 
-# Org-wide audiences read through the absent-scope contract: the graph read
-# path admits private/project/team/delegated stamps and denies everything
-# else, so an organization or public row is readable BECAUSE it is unstamped.
-# Stamping one would revoke every reader it has.
+# Captures whose author chose everyone. No caller can write one today, but old
+# ones are still stored.
 _ORG_WIDE_MEMORY_SCOPES = frozenset({MemoryScope.ORGANIZATION, MemoryScope.PUBLIC})
 
 
@@ -341,10 +339,11 @@ def _promotion_scope_metadata(memory: RawMemory) -> dict[str, object]:
     capture already proved it may live at this scope, and promotion's whole
     contract is to preserve that audience rather than re-derive it.
 
-    Org-wide captures return no stamps on purpose (see the frozenset above).
+    A capture for the whole organization or the public is kept for the
+    organization, because a graph row that says ``public`` is read by nobody.
     """
     if not _memory_scope_restricted(memory):
-        return {}
+        return {"memory_scope": MemoryScope.ORGANIZATION.value}
     stamps: dict[str, object] = {"memory_scope": memory.memory_scope.value}
     if memory.principal_id:
         stamps["principal_id"] = memory.principal_id
@@ -718,10 +717,7 @@ def _memory_extraction_source_payload(
         "document_id": str(document.id),
         "capture_surface": memory.capture_surface,
         # The extraction projection inherits these onto every entity it mints,
-        # so the stamps here decide who may read the extracted knowledge. An
-        # org-wide capture stays unstamped: an inherited "organization" stamp
-        # would be denied by the read path, which admits only
-        # private/project/team/delegated and reads org-wide as absence.
+        # so the stamps here decide who may read the extracted knowledge.
         **_promotion_scope_metadata(memory),
     }
     return {

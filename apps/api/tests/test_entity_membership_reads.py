@@ -57,7 +57,8 @@ async def membership_entities(public_membership_runtime, request, monkeypatch):
             id=anchor_id,
             entity_type=EntityType.NOTE,
             name="scopeproof ordinary resource",
-            content="Independent organization resource",
+            content="Independent project resource",
+            metadata={"project_id": runtime.project},
         ),
     ]
     await graph.entity_manager.create_direct_bulk(rows)

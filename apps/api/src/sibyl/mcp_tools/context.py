@@ -243,6 +243,17 @@ def authorize_scope(ctx: McpContext, *, write: bool) -> None:
     raise ToolRefusedError(insufficient_mcp_scope_message(scopes, write=write))
 
 
+def refuse_bound_key(ctx: McpContext, action: str) -> None:
+    """Refuse an API key narrowed to projects or memory spaces, as REST does.
+
+    Raises:
+        ToolRefusedError: If the key is narrowed. ``action`` says what was refused.
+    """
+    if ctx.api_key_project_ids is None and ctx.api_key_memory_space_ids is None:
+        return
+    raise ToolRefusedError(f"{action} needs a session or an unrestricted API key.")
+
+
 async def require_context(*, write: bool = False) -> McpContext:
     """Require full MCP context including user_id.
 

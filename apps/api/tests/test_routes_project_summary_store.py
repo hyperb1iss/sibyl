@@ -225,7 +225,10 @@ async def test_a_session_starts_with_the_tasks_its_key_may_open(page: SimpleName
     for audience in page.audiences:
         await add(page, EntityType.TASK, audience)
 
-    for reader, readable in (("ada", ["ada", "everyone"]), ("limited key", ["everyone"])):
+    for reader, readable in (
+        ("ada", ["ada", "everyone", "team"]),
+        ("limited key", ["everyone"]),
+    ):
         bundle = await answer(page, reader, "/session/bundle", memory_limit=0)
         assert audiences(bundle["tasks"]) == readable, reader
         assert ("for ada" in str(bundle)) is ("ada" in readable)

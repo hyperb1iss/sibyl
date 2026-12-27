@@ -2380,6 +2380,11 @@ _API_IDEMPOTENCY_COMPLETE_QUERY = (
 )
 
 
+_API_IDEMPOTENCY_RELEASE_QUERY = (
+    "DELETE api_idempotency_records WHERE uuid = $uuid AND organization_id = $organization_id;"
+)
+
+
 async def reserve_api_idempotency_record(
     _session: object,
     *,
@@ -2418,6 +2423,21 @@ async def complete_api_idempotency_record(
             response_body=dict(record.response_body),
         )
     return _api_idempotency_from_record(rows[0]) if rows else None
+
+
+async def release_api_idempotency_record(
+    _session: object,
+    *,
+    record: ApiIdempotencyRecord,
+) -> None:
+    """Drop a reservation, so that the next request may claim its scope."""
+    async with surreal_content_client() as client:
+        await _select_many(
+            client,
+            _API_IDEMPOTENCY_RELEASE_QUERY,
+            uuid=str(record.id),
+            organization_id=str(record.organization_id),
+        )
 
 
 async def _load_document_entity_chunk(

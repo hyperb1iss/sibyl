@@ -44,7 +44,11 @@ def _session(
     entity_id: str = "session_source",
     metadata: dict[str, object] | None = None,
 ) -> Entity:
-    merged_metadata = {"valid_at": "2026/01/03 12:00", **(metadata or {})}
+    merged_metadata = {
+        "valid_at": "2026/01/03 12:00",
+        "project_id": "project_a",
+        **(metadata or {}),
+    }
     return Entity(
         id=entity_id,
         entity_type=EntityType.SESSION,
@@ -458,7 +462,8 @@ async def test_project_extracted_memory_entities_resolves_hnsw_duplicate_target(
     query, params = client.calls[0]
     assert query.count("name_embedding <|") == 1
     assert "attributes.memory_scope = NONE" in query
-    assert "attributes.project_id = NONE" in query
+    assert "attributes.project_id = $" in query
+    assert "project_a" in params.values()
     assert params["seed_embedding_0"] == [1.0, 0.0]
 
     relationships = relationship_manager.create_bulk.await_args.args[0]
@@ -706,10 +711,21 @@ async def test_project_extracted_memory_entities_inherits_private_scope_binding(
 
 
 @pytest.mark.asyncio
-async def test_project_memory_entities_skips_private_scope() -> None:
+@pytest.mark.parametrize(
+    "audience",
+    [
+        {"memory_scope": "private", "principal_id": "user-1"},
+        {"memory_scope": "private", "principal_id": "user-1", "project_id": None},
+        {"project_id": None},
+    ],
+    ids=["private-in-project", "private", "no-audience"],
+)
+async def test_project_memory_entities_skips_a_memory_that_is_one_persons_own(
+    audience: dict[str, object],
+) -> None:
     source = _session(
         "My private notes mention Samsung TV purchase details.",
-        metadata={"memory_scope": "private", "principal_id": "user-1"},
+        metadata=audience,
     )
     entity_manager = SimpleNamespace(
         create_direct_bulk=AsyncMock(

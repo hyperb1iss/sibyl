@@ -221,6 +221,7 @@ async def _served_ids(runtime: _Runtime, goal: str) -> set[str]:
         raw_memory_recall_fn=_no_raw_memories,
         active_work_fn=_no_active_work,
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
     return {item.id for section in pack.sections for item in section.items}
 

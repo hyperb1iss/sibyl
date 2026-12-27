@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from sibyl.api.routes import memory_auth, resolve as resolve_route
+from sibyl.api.routes import entity_policy, memory_auth, resolve as resolve_route
 from sibyl.auth.context import AuthContext
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
@@ -63,7 +63,7 @@ async def test_resolve_id_prefix_filters_inaccessible_project_matches(
         return {"project-visible"}
 
     monkeypatch.setattr(resolve_route, "execute_surreal_graph_query", fake_execute)
-    monkeypatch.setattr(resolve_route, "list_accessible_project_graph_ids", fake_accessible)
+    monkeypatch.setattr(entity_policy, "list_accessible_project_graph_ids", fake_accessible)
 
     response = await resolve_route.resolve_id_prefix(
         "task_",
@@ -100,18 +100,40 @@ async def test_resolve_id_prefix_hides_a_co_members_private_memory(
                 "attributes": {"memory_scope": "private", "principal_id": "victim"},
             },
             {
+                "uuid": "decision_column12345",
+                "entity_type": "episode",
+                "name": "Acquisition target has a column scope",
+                "memory_scope": "private",
+                "attributes": {"principal_id": "victim"},
+            },
+            {
+                "uuid": "note_unscoped123456",
+                "entity_type": "note",
+                "name": "Acquisition target in a loose note",
+                "created_by": "victim",
+                "attributes": {"created_by": ctx.user_id},
+            },
+            {
+                "uuid": "note_mine1234567890",
+                "entity_type": "note",
+                "name": "My loose note",
+                "created_by": ctx.user_id,
+                "attributes": {},
+            },
+            {
                 "uuid": "episode_shared12345",
                 "entity_type": "episode",
                 "name": "Shared episode",
+                "project_id": "project-visible",
                 "attributes": {},
             },
         ]
 
     async def fake_accessible(_: AuthContext) -> set[str]:
-        return set()
+        return {"project-visible"}
 
     monkeypatch.setattr(resolve_route, "execute_surreal_graph_query", fake_execute)
-    monkeypatch.setattr(resolve_route, "list_accessible_project_graph_ids", fake_accessible)
+    monkeypatch.setattr(entity_policy, "list_accessible_project_graph_ids", fake_accessible)
 
     response = await resolve_route.resolve_id_prefix(
         "de",
@@ -121,7 +143,10 @@ async def test_resolve_id_prefix_hides_a_co_members_private_memory(
         limit=20,
     )
 
-    assert [match.id for match in response.matches] == ["episode_shared12345"]
+    assert [match.id for match in response.matches] == [
+        "note_mine1234567890",
+        "episode_shared12345",
+    ]
     assert "Acquisition target" not in str(response.matches)
 
 
@@ -149,7 +174,7 @@ async def test_resolve_id_prefix_serves_the_owner_their_private_memory(
         return set()
 
     monkeypatch.setattr(resolve_route, "execute_surreal_graph_query", fake_execute)
-    monkeypatch.setattr(resolve_route, "list_accessible_project_graph_ids", fake_accessible)
+    monkeypatch.setattr(entity_policy, "list_accessible_project_graph_ids", fake_accessible)
 
     response = await resolve_route.resolve_id_prefix(
         "de",
@@ -261,11 +286,11 @@ async def test_resolve_raw_memory_prefix_filters_api_key_memory_scope_matches(
         assert limit == 20
         return memories
 
-    async def fake_policy(*, ctx: AuthContext, memory: RawMemory) -> SimpleNamespace:
-        return SimpleNamespace(allowed=True)
+    async def both_projects(ctx: AuthContext) -> set[str]:
+        return {"project-visible", "project-hidden"}
 
     monkeypatch.setattr(resolve_route, "resolve_raw_memory_prefix", fake_resolve_raw)
-    monkeypatch.setattr(memory_auth, "inspect_content_policy", fake_policy)
+    monkeypatch.setattr(memory_auth, "list_accessible_project_graph_ids", both_projects)
 
     response = await resolve_route.resolve_id_prefix(
         "memory",

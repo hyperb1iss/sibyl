@@ -36,6 +36,7 @@ from sibyl_core.auth import ProjectRole
 from sibyl_core.auth.memory_policy import MemoryPolicyDecision
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
+from sibyl_core.services.graph_visibility import graph_row_only_reader
 from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.surreal_content import (
     MemoryScope,
@@ -75,52 +76,39 @@ def _target_not_found(entity_id: str) -> ToolRefusedError:
 
 
 async def _readable_target(ctx: mcp_context.McpContext, entity_id: str) -> Any:
-    """The row a manage action names, once the caller is known to be able to read it.
+    """The row a manage action names, once the caller is known to be able to open it.
 
     The rule is the one every read tool applies, and it runs before any write
     check, whose refusal would tell the caller about a row it cannot see.
     """
-    from sibyl_core.services.graph import get_surreal_graph_runtime
-    from sibyl_core.tools.helpers import memory_scope_guard
-
-    runtime = await get_surreal_graph_runtime(ctx.org_id)
-    try:
-        entity = await runtime.entity_manager.get(entity_id)
-    except (EntityNotFoundError, KeyError):
-        entity = None
-    grants = ctx.api_key_memory_scope_keys
-    readable = memory_scope_guard(
-        principal_id=ctx.user_id,
-        accessible_projects=await mcp_context.get_accessible_projects(ctx),
-        accessible_teams=set(ctx.accessible_teams),
-        accessible_delegations=set(ctx.accessible_delegations),
-        allowed_memory_scope_keys=set(grants) if grants is not None else None,
-        surface="manage",
-    )
-    if entity is None or not readable(entity):
+    found = await mcp_policy.entries_for_caller(ctx, [entity_id])
+    if entity_id not in found:
         raise _target_not_found(entity_id)
-    return entity
+    return found[entity_id]
 
 
 def _write_scope(entity: Any) -> tuple[str, str | None]:
     """The scope a manage action needs to write: the row's project, or its own scope.
 
-    A private row answers to its owner wherever it lives. Any other row in a
-    project is changed by that project's contributors, as it is over REST.
+    A row with one reader answers to that person wherever it lives. Any other
+    row in a project is changed by that project's contributors, as it is over
+    REST.
     """
     from sibyl_core.tools.helpers import _project_id_for_policy
 
+    if graph_row_only_reader(entity) is not None:
+        return MemoryScope.PRIVATE.value, None
     memory_scope = str(entity.metadata.get("memory_scope") or "")
     project_id = _project_id_for_policy(entity)
-    if memory_scope == MemoryScope.PRIVATE.value:
-        return memory_scope, None
     if memory_scope and not project_id:
         return memory_scope, entity.metadata.get("scope_key")
     return MemoryScope.PROJECT.value, project_id
 
 
-async def _require_correction_project_write(ctx: mcp_context.McpContext, project_id: str) -> None:
-    """Resolve the real project role before treating visibility as write authority."""
+async def _require_project_write(
+    ctx: mcp_context.McpContext, project_id: str | None, *, only_reader: str | None = None
+) -> None:
+    """Hold the caller to the rule REST applies, before treating visibility as write authority."""
     if ctx.api_key_project_ids is not None and project_id not in ctx.api_key_project_ids:
         raise ToolRefusedError("project_write_not_allowed")
     auth_ctx = await resolve_auth_context(
@@ -132,6 +120,7 @@ async def _require_correction_project_write(ctx: mcp_context.McpContext, project
             entity_project_id=project_id,
             required_role=ProjectRole.CONTRIBUTOR,
             require_existing_project=True,
+            only_reader=only_reader,
         )
     except ProjectAuthorizationError as exc:
         raise ToolRefusedError("project_write_not_allowed") from exc
@@ -143,9 +132,11 @@ async def _authorize_mcp_manage_action(
     action: str,
     entity_id: str | None,
 ) -> MemoryPolicyDecision | None:
+    from sibyl_core.tools.helpers import _project_id_for_policy
     from sibyl_core.tools.manage import ANALYSIS_ACTIONS
 
     normalized_action = action.lower().strip()
+    write = normalized_action not in ANALYSIS_ACTIONS
     if normalized_action == "correct_memory":
         if not entity_id:
             return None
@@ -179,21 +170,17 @@ async def _authorize_mcp_manage_action(
         ).allowed:
             raise _target_not_found(entity_id)
         if memory.memory_scope is MemoryScope.PROJECT and memory.scope_key:
-            await _require_correction_project_write(ctx, memory.scope_key)
+            await _require_project_write(ctx, memory.scope_key)
         return await mcp_policy.authorize_memory_request(
             ctx=ctx,
-            write=normalized_action not in ANALYSIS_ACTIONS,
+            write=write,
             memory_scope=memory.memory_scope.value,
             scope_key=memory.scope_key,
             surface="mcp_manage_correct_memory",
             accessible_teams=accessible_teams,
         )
-    if normalized_action in MCP_SOURCE_CHANGE_ACTIONS and (
-        ctx.api_key_project_ids is not None or ctx.api_key_memory_space_ids is not None
-    ):
-        raise ToolRefusedError(
-            "Changing documentation sources needs a session or an unrestricted API key."
-        )
+    if normalized_action in MCP_SOURCE_CHANGE_ACTIONS:
+        mcp_context.refuse_bound_key(ctx, "Changing documentation sources")
     if normalized_action in MCP_PROJECT_ID_POLICY_ACTIONS:
         memory_scope, scope_key = MemoryScope.PROJECT.value, entity_id
     elif normalized_action in MCP_ENTITY_PROJECT_POLICY_ACTIONS:
@@ -208,12 +195,17 @@ async def _authorize_mcp_manage_action(
         if not normalized_action.endswith("_epic") and target.entity_type not in kinds:
             raise ToolRefusedError(f"Entity is not a task: {entity_id}")
         memory_scope, scope_key = _write_scope(target)
+        only_reader = graph_row_only_reader(target)
+        if write and only_reader is not None:
+            await _require_project_write(
+                ctx, _project_id_for_policy(target), only_reader=only_reader
+            )
     else:
         return None
 
     return await mcp_policy.authorize_memory_request(
         ctx=ctx,
-        write=normalized_action not in ANALYSIS_ACTIONS,
+        write=write,
         memory_scope=memory_scope,
         scope_key=scope_key,
         surface="mcp_manage",
@@ -722,6 +714,8 @@ async def _manage_mcp_action(
             organization_id=ctx.org_id,
             principal_id=ctx.user_id,
             accessible_projects=accessible_projects,
+            accessible_teams=set(ctx.accessible_teams),
+            accessible_delegations=set(ctx.accessible_delegations),
             allowed_memory_scope_keys=(
                 set(ctx.api_key_memory_scope_keys)
                 if ctx.api_key_memory_scope_keys is not None

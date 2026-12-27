@@ -142,6 +142,7 @@ async def _pack(
         raw_memory_recall_fn=_no_raw_memories,
         active_work_fn=active_work_fn,
         record_exposure=False,
+        allowed_memory_scope_keys=None,
     )
 
 

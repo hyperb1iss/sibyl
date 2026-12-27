@@ -411,6 +411,7 @@ async def _seed_corpus(client: SurrealGraphClient, provider: Any, *, group_id: s
                     blend * query_value + (1.0 - blend) * document_value
                     for query_value, document_value in zip(query_embedding, embedding, strict=True)
                 ],
+                "created_by": PRINCIPAL_ID,
                 # Vector lanes score only rows stamped with the query's model.
                 "attributes": {"embedding_metadata": provider.metadata.to_dict()},
                 "created_at": datetime.now(UTC),
@@ -712,8 +713,9 @@ async def test_naive_arm_filters_retired_rows_before_fusion(
 ) -> None:
     from sibyl_core.retrieval.candidates import VectorCandidateFetch
 
-    current = _candidate("current")
-    retired = _candidate("retired", metadata={"lifecycle_state": "superseded"})
+    own = {"created_by": PRINCIPAL_ID}
+    current = _candidate("current", metadata=own)
+    retired = _candidate("retired", metadata={**own, "lifecycle_state": "superseded"})
 
     class Client:
         async def execute_query(self, _query: str, **_kwargs: object) -> list[object]:
@@ -1120,6 +1122,7 @@ async def test_a_failed_arm_raises_instead_of_serving_machine_results(
             search_fn=machine_search,
             record_exposure=False,
             include_related=False,
+            allowed_memory_scope_keys=None,
         )
 
     assert machine_calls == []
@@ -1151,6 +1154,7 @@ async def test_the_machine_still_falls_back_when_the_arm_is_not_selected(
         search_fn=machine_search,
         record_exposure=False,
         include_related=False,
+        allowed_memory_scope_keys=None,
     )
 
     assert len(machine_calls) == 1
@@ -1187,6 +1191,7 @@ async def test_the_arm_suppresses_active_work_enrichment(
         active_work_fn=active_work,
         record_exposure=False,
         include_related=False,
+        allowed_memory_scope_keys=None,
     )
     assert active_calls == []
 
@@ -1200,6 +1205,7 @@ async def test_the_arm_suppresses_active_work_enrichment(
         active_work_fn=active_work,
         record_exposure=False,
         include_related=False,
+        allowed_memory_scope_keys=None,
     )
     # The machine still enriches, so the suppression above is the arm's doing
     # rather than a request shape that never reached the lookup.

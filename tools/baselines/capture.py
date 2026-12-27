@@ -473,8 +473,10 @@ async def amain() -> int:
             password=args.password,
         )
         token = str(auth_payload["access_token"])
-        rest_seed = await ensure_rest_seed(api_client, token)
         graph_fixture = await ensure_graph_fixture(api_client, token)
+        rest_seed = await ensure_rest_seed(
+            api_client, token, project_id=graph_fixture["project"]["id"]
+        )
 
     write_jsonl(output_dir / "auth_smoke.jsonl", build_auth_cases(args.email))
     write_jsonl(output_dir / "rest_smoke.jsonl", build_rest_cases())

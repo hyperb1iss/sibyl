@@ -232,6 +232,7 @@ class TestFindSimilarEntities:
                 title="New Entity",
                 content="New content",
                 organization_id="org_123",
+                allowed_memory_scope_keys=None,
             )
             assert results == []
 
@@ -268,6 +269,7 @@ class TestFindSimilarEntities:
                 content="New content",
                 organization_id="org_123",
                 min_score=CONFLICT_THRESHOLD,
+                allowed_memory_scope_keys=None,
             )
             assert results == []
 
@@ -280,6 +282,7 @@ class TestFindSimilarEntities:
             entity_type=EntityType.EPISODE,
             description="Similar content here",
             content="Similar content here",
+            created_by="user_a",
         )
 
         mock_entity_manager = AsyncMock()
@@ -303,6 +306,8 @@ class TestFindSimilarEntities:
                 title="New Entity",
                 content="New content",
                 organization_id="org_123",
+                principal_id="user_a",
+                allowed_memory_scope_keys=None,
             )
             assert len(results) == 1
             assert results[0][0] == "entity_1"
@@ -324,6 +329,7 @@ class TestDetectConflicts:
                 title="Unique Knowledge",
                 content="Completely unique content.",
                 organization_id="org_123",
+                allowed_memory_scope_keys=None,
             )
             assert warnings == []
 
@@ -342,6 +348,7 @@ class TestDetectConflicts:
                 title="Same Title",
                 content="Same content",
                 organization_id="org_123",
+                allowed_memory_scope_keys=None,
             )
             assert len(warnings) == 1
             assert warnings[0].conflict_type == "duplicate"
@@ -364,6 +371,7 @@ class TestDetectConflicts:
                 content="My content",
                 organization_id="org_123",
                 exclude_id="entity_self",
+                allowed_memory_scope_keys=None,
             )
             # Should only have the other entity
             assert len(warnings) == 1
@@ -397,6 +405,7 @@ class TestDetectConflicts:
                 title="Test",
                 content="Test content you should do this",
                 organization_id="org_123",
+                allowed_memory_scope_keys=None,
             )
 
             assert len(warnings) == 3
@@ -427,6 +436,7 @@ class TestDetectConflicts:
                 content="Test content",
                 organization_id="org_123",
                 max_conflicts=2,
+                allowed_memory_scope_keys=None,
             )
             assert len(warnings) == 2
 
