@@ -1,11 +1,18 @@
 """MCP server construction and resource registration."""
 
+from pathlib import Path
+
+from mcp.extensions.skills.server import Skills
 from mcp.server import MCPServer
 
 import sibyl.mcp_tools.context as mcp_context
 from sibyl.config import settings
 from sibyl.mcp_tools.boundary import SibylMCPServer
 from sibyl.mcp_tools.registration import register_tools
+
+# The one skill that clients can load over MCP. It is for agents that have these
+# tools and no shell, so it names tools and parameters, never a command.
+SKILL_DIR = Path(__file__).parent / "mcp_tools" / "skills" / "sibyl-tools"
 
 
 def create_mcp_server() -> MCPServer:
@@ -52,6 +59,7 @@ def create_mcp_server() -> MCPServer:
         auth=auth_settings,
         auth_server_provider=auth_server_provider,
         token_verifier=token_verifier,
+        extensions=[Skills(SKILL_DIR)],
     )
 
     if auth_server_provider is not None:

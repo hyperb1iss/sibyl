@@ -29,6 +29,7 @@ async def test_mcp_server_serves_modern_and_legacy_clients(mode: str) -> None:
     assert {resource.uri for resource in resources.resources} == {
         "sibyl://health",
         "sibyl://stats",
+        "skill://sibyl-tools/SKILL.md",
     }
 
 
@@ -246,6 +247,7 @@ async def test_clients_need_no_replica_affinity(monkeypatch: pytest.MonkeyPatch,
     assert {resource.uri for resource in resources.resources} == {
         "sibyl://health",
         "sibyl://stats",
+        "skill://sibyl-tools/SKILL.md",
     }
     assert again.tools == tools.tools
     assert balancer.served[0] > 0

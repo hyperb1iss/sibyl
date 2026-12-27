@@ -36,7 +36,8 @@ dependencies = [
     "sibyl-core[bedrock,embeddings,graph,llm,s3]==1.8.0",
     # Core Framework
     "fastapi>=0.168.3",
-    "mcp>=2.4.0,<3",
+    # The skills helpers are provisional: a 2.x minor release may change them.
+    "mcp[skills]>=2.4.0,<2.5",
     "starlette>=1.4.1",
     "uvicorn[standard]>=0.58.0",
     # Settings (NoDecode needs 2.7)

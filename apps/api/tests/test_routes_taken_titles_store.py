@@ -122,6 +122,7 @@ async def mcp_remember(
         kind=entity_type.value,
         domain=None,
         project=metadata.get("project_id"),
+        memory_scope=metadata.get("memory_scope"),
         tags=None,
         related_to=None,
         active_task=False,
@@ -449,7 +450,7 @@ async def test_saving_a_title_again_leaves_the_readers_of_its_entry(
     readers = await opened_by(world, entry)
     assert ("ada" in readers, len(readers) > 1) == (True, audience != "private")
     if write in OVER_MCP and project_default == "private" and audience != "private":
-        # Nobody chose to show this text to others, and the tools take no scope.
+        # Nobody chose to show this text to others.
         before = await as_stored(world, entry), await captured(world)
         with pytest.raises(SharedEntryError, match="Use another title for a new entry"):
             await write(world, **place)
@@ -494,7 +495,8 @@ async def test_the_answer_names_the_readers_that_the_entry_has(
             "organization",
             "unnamed",
         ],
-    )
+    ),
+    every(write=[mcp_remember], audience=["project", "delegated", "organization", "unnamed"]),
 )
 async def test_a_narrower_scope_is_refused_under_the_title_of_a_shared_entry(
     world: SimpleNamespace, write: Write, audience: str
@@ -506,9 +508,9 @@ async def test_a_narrower_scope_is_refused_under_the_title_of_a_shared_entry(
 
     # Naming the scope of the others is refused as well, so it is no way on.
     change = {
-        "team": f"`--scope team --scope-key {scope.get('scope_key')}`",
-        "project": "`--scope project`",
-        "unnamed": "`--scope project`",
+        "team": f"`team` and the scope key `{scope.get('scope_key')}`",
+        "project": "`project`",
+        "unnamed": "`project`",
     }.get(audience)
     shared_with = {
         "unnamed": "project",
@@ -516,13 +518,15 @@ async def test_a_narrower_scope_is_refused_under_the_title_of_a_shared_entry(
         "delegated": "memory space",
     }.get(audience, audience)
 
-    with pytest.raises(AssertionError) as refused:
+    with pytest.raises((AssertionError, SharedEntryError)) as refused:
         await write(world, **place, memory_scope="private")
 
     assert f"entry shared with the {shared_with}. " in str(refused.value)
     assert "Use another title for a new entry" in str(refused.value)
-    assert ("--scope" in str(refused.value)) == (change is not None)
-    assert change is None or f"or {change} to change that one" in str(refused.value)
+    assert ("to change that one" in str(refused.value)) == (change is not None)
+    assert change is None or f"or save with the scope {change} to change that one" in str(
+        refused.value
+    )
     assert await as_stored(world, entry) == before
 
 
@@ -540,7 +544,11 @@ async def test_another_team_is_not_a_wider_scope(world: SimpleNamespace, write: 
 
 
 @each_case(
-    every(write=OVER_REST, audience=["private", "project", "unnamed"], asked=["project"]),
+    every(
+        write=[*OVER_REST, mcp_remember],
+        audience=["private", "project", "unnamed"],
+        asked=["project"],
+    ),
     every(write=OVER_REST, audience=["team"], asked=["team"]),
 )
 async def test_an_entry_is_saved_again_with_the_same_readers_or_more(

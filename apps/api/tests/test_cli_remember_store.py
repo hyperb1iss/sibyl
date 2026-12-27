@@ -207,7 +207,7 @@ async def test_a_save_without_a_scope_has_the_readers_of_its_entry(
     # Nobody chose to show this text to the readers of that entry, or the
     # request for the entry could not name them.
     assert saved.exit_code == 1, saved.output
-    assert ("--scope" in saved.stderr) is nameable
+    assert ("save with the scope" in " ".join(saved.stderr.split())) is nameable
     assert "Use another title for a new entry" in " ".join(saved.output.split())
     assert await as_stored(world, row) == before
     assert (await stored_texts(world, MINE), pending_writes.pending_write_count()) == (0, 0)

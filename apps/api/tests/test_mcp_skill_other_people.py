@@ -1,0 +1,576 @@
+"""What the server's skill says about other people, seen from their accounts.
+
+A person can show a memory to everybody, or take it away from everybody, and
+that person's own client never tells. So other members of the organization look
+here, over MCP, at a daemon that runs as it does for people. When a test fails,
+the skill tells agents something that the server no longer does.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx2 as httpx
+import pytest
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+from sibyl.server import SKILL_DIR
+from tests.harness.embedded_daemon import embedded_daemon, expect
+
+pytest.importorskip("surrealdb")
+
+SKILL = " ".join((SKILL_DIR / "SKILL.md").read_text().split())
+_PASSWORD = "correct-horse-battery-staple-42"
+
+
+class RefusedError(Exception):
+    """The tool answered with an error."""
+
+
+@dataclass
+class Person:
+    """One account's MCP client."""
+
+    client: Client
+    project: str = ""
+
+    async def call(self, tool: str, **arguments: Any) -> dict[str, Any]:
+        answer = await self.client.call_tool(tool, arguments)
+        text = "\n".join(getattr(part, "text", "") for part in answer.content)
+        if answer.is_error:
+            raise RefusedError(text)
+        told = json.loads(text)
+        if tool in {"remember", "add"} and told["success"]:
+            await self._opens(told["id"])
+        return told
+
+    async def _opens(self, entity_id: str) -> None:
+        """Wait until the background job has stored what was saved."""
+        deadline = time.monotonic() + 30
+        while True:
+            with suppress(RefusedError):
+                await self.call("fetch_slice", entity_id=entity_id)
+                return
+            assert time.monotonic() < deadline, f"{entity_id} was never stored"
+            await asyncio.sleep(0.25)
+
+    async def remember(self, title: str, content: str, **more: Any) -> dict[str, Any]:
+        return await self.call(
+            "remember", title=title, content=content, kind="decision", project=self.project, **more
+        )
+
+    async def correct(self, memory: dict[str, Any], action: str, **data: Any) -> None:
+        answer = await self.call(
+            "manage",
+            action="correct_memory",
+            entity_id=memory["raw_memory_id"],
+            data={"action": action, "reason": "It changed.", **data},
+        )
+        if not answer["success"]:
+            raise RefusedError(answer["message"])
+
+    async def context(self, about: str) -> str:
+        """Every text that `context` hands over."""
+        pack = await self.call("context", goal=about, project=self.project)
+        return "\n".join(item["content"] for part in pack["sections"] for item in part["items"])
+
+    async def search(self, words: str) -> str:
+        found = await self.call(
+            "search", query=words, project=self.project, limit=50, content_max_chars=2000
+        )
+        texts = "\n".join(result["content"] for result in found["results"])
+        return texts.replace("<mark>", "").replace("</mark>", "")
+
+    async def finds(self, about: str, text: str) -> None:
+        """Wait until the background jobs have made the text readable."""
+        deadline = time.monotonic() + 30
+        while text not in await self.context(about):
+            assert time.monotonic() < deadline, f"{text!r} never came up for {about!r}"
+            await asyncio.sleep(0.25)
+
+
+@dataclass
+class Shop:
+    """A server where Ada owns the organization.
+
+    Ben and Dana are ordinary members. Cem is one too, and may write in the
+    project.
+    """
+
+    api: httpx.Client
+    log: Path
+    project: str
+    tokens: dict[str, str]
+    ids: dict[str, str]
+
+    @asynccontextmanager
+    async def people(self) -> AsyncIterator[tuple[Person, Person]]:
+        async with self.person("ada") as ada, self.person("ben") as ben:
+            yield ada, ben
+
+    @asynccontextmanager
+    async def person(self, name: str) -> AsyncIterator[Person]:
+        url = str(self.api.base_url).replace("/api/", "/mcp")
+        headers = {"Authorization": f"Bearer {self.tokens[name]}"}
+        async with (
+            httpx.AsyncClient(headers=headers, timeout=60) as http_client,
+            Client(streamable_http_client(url, http_client=http_client)) as client,
+        ):
+            yield Person(client, self.project)
+
+    def as_ada(self, method: str, path: str, body: dict[str, Any]) -> Any:
+        headers = {"Authorization": f"Bearer {self.tokens['ada']}"}
+        response = self.api.request(method, path, json=body, headers=headers)
+        return expect(response, 200, self.log).json()
+
+    def new_memories_are(self, scope: str) -> None:
+        self.as_ada("PATCH", f"/projects/{self.project}/settings", {"default_memory_scope": scope})
+
+
+def _account(name: str, **more: str) -> dict[str, str]:
+    return {"email": f"{name}@example.com", "password": _PASSWORD, "name": name, **more}
+
+
+@pytest.fixture(scope="module")
+def shop(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Shop]:
+    home = tmp_path_factory.mktemp("home")
+    log = home / "sibyld.log"
+    with embedded_daemon(home, log) as url, httpx.Client(base_url=url, timeout=60) as api:
+
+        def signup(name: str, **more: str) -> dict[str, Any]:
+            # Without cookies, which would sign the next person in as this one.
+            response = httpx.post(f"{url}/auth/local/signup", json=_account(name, **more))
+            return expect(response, 201, log).json()
+
+        ada = signup("ada")
+        shop = Shop(api, log, "", {"ada": ada["access_token"]}, {"ada": ada["user"]["id"]})
+        for name in ("ben", "cem", "dana"):
+            invitation = shop.as_ada(
+                "POST",
+                f"/orgs/{ada['organization']['slug']}/invitations",
+                {"email": f"{name}@example.com", "role": "member"},
+            )["invitation"]
+            member = signup(name, invite_token=invitation["accept_url"].split("/")[-2])
+            assert member["organization"]["id"] == ada["organization"]["id"]
+            shop.tokens[name] = member["access_token"]
+            shop.ids[name] = member["user"]["id"]
+
+        async def add_project() -> str:
+            async with shop.people() as (ada_, _ben):
+                added = await ada_.call(
+                    "add", entity_type="project", title="Bookshop", content="Sells used books"
+                )
+                return added["id"]
+
+        shop.project = asyncio.run(add_project())
+        shop.as_ada("POST", f"/projects/{shop.project}/members", {"user_id": shop.ids["cem"]})
+        yield shop
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting", ["private", "project"])
+@pytest.mark.parametrize("named", ["private", "project", None])
+async def test_the_call_decides_who_reads_the_memory(
+    shop: Shop, setting: str, named: str | None
+) -> None:
+    text = f"Named {named} where new memories are {setting}."
+    readers = {} if named is None else {"memory_scope": named}
+    async with shop.people() as (ada, ben):
+        shop.new_memories_are(setting)
+        saved = await ada.remember(f"Appointment {named} {setting}", text, **readers)
+        assert saved["memory_scope"] == (named or setting)
+        assert (saved["scope_resolution"] is None) == (named is not None)
+
+        await ada.finds(f"Appointment {named} {setting}", text)
+
+        found = await ben.context(f"Appointment {named} {setting}")
+        found += await ben.search(f"Appointment {named} {setting}")
+    assert (text in found) == (saved["memory_scope"] == "project")
+    assert "Always pass `memory_scope`. Without it the project's setting decides" in SKILL
+    assert "- `private`: for this person alone, and whenever they did not say." in SKILL
+    assert "Only this account finds it" in SKILL
+    assert "- `project`: for the team. Every member of the organization can read it" in SKILL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("wrong", "right"), [("project", "private"), ("private", "project")])
+async def test_a_memory_with_the_wrong_readers_is_deleted_and_saved_again(
+    shop: Shop, wrong: str, right: str
+) -> None:
+    title = f"Dentist, {right}"
+    async with shop.people() as (ada, ben):
+        first = await ada.remember(title, "Friday at nine.", memory_scope=wrong)
+        await (ada if wrong == "private" else ben).finds(title, "Friday at nine.")
+
+        await ada.correct(first, "delete")
+        saved = await ada.remember(title, "Friday at nine, again.", memory_scope=right)
+
+        assert saved["memory_scope"] == right
+        await ada.finds(title, "Friday at nine, again.")
+        found = await ben.context(title) + await ben.search(title)
+    assert ("Friday at nine" in found) == (right == "project")
+    assert "If it is wrong, `delete` the memory and save it again" in SKILL
+
+
+@pytest.mark.asyncio
+async def test_search_has_the_id_for_a_correction_and_context_does_not(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        saved = await ada.remember("Key to the cellar", "Ada has it.", memory_scope="project")
+        await ada.finds("Key to the cellar", "Ada has it.")
+
+        pack = await ada.call("context", goal="Key to the cellar", project=ada.project)
+        found = await ada.call("search", query="Key to the cellar", project=ada.project)
+
+    entries = [item for part in pack["sections"] for item in part["items"]]
+    (entry,) = [item for item in entries if item["id"] == saved["id"]]
+    (result,) = [result for result in found["results"] if result["id"] == saved["id"]]
+    assert "raw_memory_id" not in entry["metadata"]
+    assert result["metadata"]["raw_memory_id"] == saved["raw_memory_id"]
+    assert "`context` leaves it out for IDs such as `decision_...`" in SKILL
+
+
+@pytest.mark.asyncio
+async def test_a_memory_saved_with_add_has_the_projects_readers_and_no_way_back(
+    shop: Shop,
+) -> None:
+    shop.new_memories_are("project")
+    async with shop.people() as (ada, ben):
+        entry = await ada.call(
+            "add",
+            entity_type="decision",
+            title="Flour from the mill",
+            content="We buy flour from the mill.",
+            project=ada.project,
+        )
+        assert "raw_memory_id" not in entry
+        await ben.finds("Flour from the mill", "We buy flour from the mill.")
+
+        with pytest.raises(RefusedError, match="not found"):
+            await ada.correct({"raw_memory_id": entry["id"]}, "delete")
+    assert "A memory saved with it cannot be corrected, and you cannot choose its readers." in SKILL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting", ["private", "project"])
+async def test_a_private_memory_is_refused_under_the_title_of_ones_own_shared_one(
+    shop: Shop, setting: str
+) -> None:
+    async with shop.people() as (ada, ben):
+        shared = await ada.remember(f"Closing time, {setting}", "Six.", memory_scope="project")
+        await ada.finds(f"Closing time, {setting}", "Six.")
+        shop.new_memories_are(setting)
+
+        refusal = "title belongs to an entry shared with the project.*save with the scope `project`"
+        with pytest.raises(RefusedError, match=refusal):
+            await ada.remember(f"Closing time, {setting}", "Seven.", memory_scope="private")
+
+        assert "Seven." not in await ada.context(f"Closing time, {setting}")
+
+        bens = await ben.remember(f"Closing time, {setting}", "Eight.", memory_scope="private")
+        assert bens["memory_scope"] == "private"
+        assert bens["id"] != shared["id"]
+        await ben.finds(f"Closing time, {setting}", "Eight.")
+        assert "Eight." not in await ada.context(f"Closing time, {setting}")
+        await ada.finds(f"Closing time, {setting}", "Six.")
+    assert "**This title belongs to an entry shared with others:** use another title." in SKILL
+
+
+@pytest.mark.asyncio
+async def test_a_retry_that_names_other_readers_is_a_different_request(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        request = {"title": "Cash box", "content": "Count it at six.", "idempotency_key": "cash"}
+        saved = await ada.remember(**request, memory_scope="private")
+        again = await ada.remember(**request, memory_scope="private")
+        assert again["raw_memory_id"] == saved["raw_memory_id"]
+
+        with pytest.raises(RefusedError, match="already used for a different request"):
+            await ada.remember(**request, memory_scope="project")
+
+
+@pytest.mark.asyncio
+async def test_a_teams_memory_is_for_its_members_and_those_who_run_the_organization(
+    shop: Shop,
+) -> None:
+    text = "The oven is ours until noon."
+    team = shop.as_ada("POST", "/teams", {"name": "Bakers"})
+    for name in ("ben", "cem"):
+        shop.as_ada("POST", f"/teams/{team['id']}/members", {"user_id": shop.ids[name]})
+    response = shop.api.post(
+        "/memory/raw",
+        json={
+            "title": "Oven times",
+            "raw_content": text,
+            "memory_scope": "team",
+            "scope_key": team["memory_scope_key"],
+        },
+        headers={"Authorization": f"Bearer {shop.tokens['cem']}"},
+    )
+    expect(response, 200, shop.log)
+
+    async def reads(name: str) -> bool:
+        async with shop.person(name) as person:
+            pack = await person.call("context", goal="Oven times", all_projects=True)
+        return text in json.dumps(pack)
+
+    assert {name for name in ("ada", "ben", "dana") if await reads(name)} == {"ada", "ben"}
+    assert "`team` are for its members, and for the owners and admins of the" in SKILL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["superseded", "duplicate", "related_to"])
+async def test_a_private_replacement_leaves_a_shared_memory_to_everybody_else(
+    shop: Shop, how: str
+) -> None:
+    async with shop.people() as (ada, ben):
+        shop.new_memories_are("project")
+        old = await ada.remember(f"Returns within 14 days, {how}", f"Fourteen days, {how}.")
+        shop.new_memories_are("private")
+        assert old["memory_scope"] == "project"
+        await ben.finds(f"Returns {how}", f"Fourteen days, {how}.")
+
+        declared = [f"supersedes:{old['id']}"] if how == "related_to" else []
+        new = await ada.remember(
+            f"Returns within 30 days, {how}", f"Thirty days, {how}.", related_to=declared
+        )
+        assert new["memory_scope"] == "private"
+        await ada.finds(f"Returns {how}", f"Thirty days, {how}.")
+        if how != "related_to":
+            other = {"superseded": "replacement_source_id", "duplicate": "duplicate_of_source_id"}
+            with pytest.raises(RefusedError, match="has_fewer_readers"):
+                await ada.correct(old, how, **{other[how]: new["raw_memory_id"]})
+
+        found = [await ben.search(f"Returns {how}"), await ben.context(f"Returns {how}")]
+        hers = await ada.search(f"Returns {how}")
+
+    assert all(f"Fourteen days, {how}." in text for text in found)
+    assert all(f"Thirty days, {how}." not in text for text in found)
+    assert (f"Fourteen days, {how}." in hers) is (how != "related_to")
+    assert "are refused if the other memory has fewer readers" in SKILL
+    assert "hides the old one only from readers of the new one" in SKILL
+
+
+@pytest.mark.asyncio
+async def test_a_revised_memory_keeps_its_readers(shop: Shop) -> None:
+    async with shop.people() as (ada, ben):
+        shop.new_memories_are("project")
+        memory = await ada.remember("Vans leave at nine", "The vans leave at nine.")
+        shop.new_memories_are("private")
+        await ben.finds("When vans leave", "The vans leave at nine.")
+
+        await ada.correct(memory, "revise", revised_content="The vans leave at seven.")
+
+        await ben.finds("When vans leave", "The vans leave at seven.")
+        found = await ben.search("vans leave")
+        assert "The vans leave at seven." in found
+        assert "The vans leave at nine." not in found + await ben.context("When vans leave")
+    assert "`revise` keeps the title and the readers" in SKILL
+
+
+@pytest.mark.asyncio
+async def test_what_a_task_holds_cannot_be_deleted_and_stays_readable(shop: Shop) -> None:
+    async with shop.people() as (ada, ben):
+
+        async def task(action: str, **data: Any) -> dict[str, Any]:
+            return await ada.call("manage", action=action, entity_id=task_id, data=data)
+
+        added = await ada.call(
+            "add",
+            entity_type="task",
+            title="Mend the till",
+            content="The drawer is jammed.",
+            project=ada.project,
+        )
+        task_id = added["id"]
+        await task("add_note", content="The spring is bent.", author_type="agent")
+        await task("complete_task", learnings="Oil the spring each month.")
+        lesson = f"episode_{task_id}"
+
+        async def read(entity_id: str) -> str:
+            opened = await ben.call("fetch_slice", entity_id=entity_id, window=64)
+            return "\n".join(passage["content"] for passage in opened["passages"])
+
+        async def says(entity_id: str, text: str) -> str:
+            """Wait until a background job has written the entry."""
+            deadline, said = time.monotonic() + 30, ""
+            while text not in said:
+                assert time.monotonic() < deadline, said
+                await asyncio.sleep(0.25)
+                with suppress(RefusedError):
+                    said = await read(entity_id)
+            return said
+
+        await says(lesson, "Oil the spring each month.")
+
+        for entity_id in (task_id, lesson):
+            with pytest.raises(RefusedError, match="Entity not found"):
+                await ada.correct({"raw_memory_id": entity_id}, "delete")
+        await task("update_task", title="Mend it", description="Removed.")
+        await task("archive_task")
+
+        assert await read(task_id) == "Removed."
+        assert "Oil the spring each month." in await read(lesson)
+        assert "The spring is bent." in await ben.search("spring bent")
+        archived = await ben.call("explore", mode="list", types=["task"], status="archived")
+        assert "Mend the till" in json.dumps(archived)
+        assert "The drawer is jammed." not in json.dumps(archived)
+    assert "overwrite the `description` with `update_task`" in SKILL
+    assert "An old task title, notes and what a task taught cannot be removed here" in SKILL
+
+
+@pytest.mark.asyncio
+async def test_those_who_may_not_write_or_correct_are_told_so(shop: Shop) -> None:
+    async with shop.people() as (ada, ben), shop.person("cem") as cem:
+        memory = await ada.remember(
+            "Tea is two euros", "A cup of tea costs two euros.", memory_scope="project"
+        )
+        with pytest.raises(RefusedError, match="unverified_membership"):
+            await ben.call(
+                "add", entity_type="task", title="Buy tea", content="None left", project=ben.project
+            )
+        with pytest.raises(RefusedError, match="unverified_membership"):
+            await ben.remember("Tea is sold out", "No tea left.", memory_scope="project")
+        with pytest.raises(RefusedError, match="project_write_not_allowed"):
+            await ben.correct(memory, "stale")
+        with pytest.raises(RefusedError, match="project_maintainer_required"):
+            await cem.correct(memory, "stale")
+        await cem.call(
+            "add",
+            entity_type="task",
+            title="Correct the price of tea",
+            content="Tea costs three euros now.",
+            project=cem.project,
+        )
+        await ada.finds("Correct the price of tea", "Tea costs three euros now.")
+
+        own = await cem.remember("Milk is one euro", "Milk costs one euro.", memory_scope="project")
+        await cem.correct(own, "stale")
+        kept = await ben.remember("Ben likes tea", "Ben likes tea.", memory_scope="private")
+        assert kept["memory_scope"] == "private"
+    assert "**`unverified_membership` or `project_write_not_allowed`:** you can read" in SKILL
+    assert "**`project_maintainer_required`:** somebody else saved this." in SKILL
+    assert "offer a task that says what is right. Do not save a second version." in SKILL
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_credential_is_gone_for_others_and_the_server_keeps_it(shop: Shop) -> None:
+    async with shop.people() as (ada, ben):
+        memory = await ada.remember("Alarm", "The code is 0451.", memory_scope="project")
+        await ben.finds("Alarm", "The code is 0451.")
+
+        await ada.correct(memory, "delete")
+        assert "0451" not in await ben.context("Alarm") + await ben.search("Alarm")
+
+        await ada.correct(memory, "restore")
+        await ben.finds("Alarm", "The code is 0451.")
+    assert "If a credential was stored, `delete` the memory at once." in SKILL
+    assert "because the server keeps deleted text" in SKILL
+
+
+@pytest.mark.asyncio
+async def test_restore_brings_back_what_was_hidden_and_never_an_older_text(shop: Shop) -> None:
+    async with shop.people() as (ada, _ben):
+        memory = await ada.remember("Price of plums", "Plums cost two euros.")
+        await ada.correct(memory, "revise", revised_content="Plums cost four euros.")
+        await ada.call(
+            "manage",
+            action="correct_memory",
+            entity_id=memory["raw_memory_id"],
+            data={"action": "restore", "reason": "It changed."},
+        )
+        await ada.finds("Price of plums", "Plums cost four euros.")
+        assert "Plums cost two" not in await ada.context("Price of plums")
+
+        await ada.correct(memory, "stale")
+        assert "Plums" not in await ada.context("Price of plums")
+        await ada.correct(memory, "restore")
+        await ada.finds("Price of plums", "Plums cost four euros.")
+
+        await ada.correct(memory, "revise", revised_content="Plums cost two euros.")
+        await ada.finds("Price of plums", "Plums cost two euros.")
+    assert "`restore`: a correction hid it by mistake." in SKILL
+    assert "To undo a `revise`, `revise` again with the old text." in SKILL
+
+
+@pytest.mark.asyncio
+async def test_a_private_task_keeps_its_notes_and_lessons_and_answers_like_nothing(
+    shop: Shop,
+) -> None:
+    response = shop.api.post(
+        "/entities?sync=true",
+        json={
+            "name": "Buy a gift",
+            "content": "It is a secret.",
+            "entity_type": "task",
+            "metadata": {"project_id": shop.project, "memory_scope": "private"},
+        },
+        headers={"Authorization": f"Bearer {shop.tokens['cem']}"},
+    )
+    expect(response, 201, shop.log)
+    task_id = response.json()["id"]
+
+    async with shop.people() as (ada, _ben), shop.person("cem") as cem:
+        for action, data in (
+            ("add_note", {"content": "A lamp would do."}),
+            ("complete_task", {"learnings": "The market sells lamps."}),
+        ):
+            await cem.call("manage", action=action, entity_id=task_id, data=data)
+        await cem.finds("Buy a gift, market sells lamps", "The market sells lamps.")
+        await cem.finds("A lamp would do", "A lamp would do.")
+
+        found = await ada.context("Buy a gift, market sells lamps")
+        found += await ada.context("A lamp would do") + await ada.search("Buy a gift")
+        assert not [text for text in ("secret", "lamp") if text in found]
+        for unknown in (task_id, "task_000000000000"):
+            with pytest.raises(RefusedError, match=f"Entity not found: {unknown}"):
+                await ada.call("manage", action="start_task", entity_id=unknown)
+            with pytest.raises(RefusedError, match=f"Entity not found: {unknown}"):
+                await ada.call("fetch_slice", entity_id=unknown)
+    assert "**`Entity not found`:** no entry has this ID, a correction hid it, or this" in SKILL
+    assert "memories for all who can read the task, and you can hardly correct them." in SKILL
+
+
+@pytest.mark.asyncio
+async def test_an_owner_can_read_what_a_member_saved_privately(shop: Shop) -> None:
+    async with shop.people() as (ada, ben):
+        await ben.remember("Ben plans a gift", "Ben buys Ada a lamp.", memory_scope="private")
+        await ben.finds("Gift", "Ben buys Ada a lamp.")
+        assert "Ben buys Ada a lamp." not in await ada.context("Ben plans a gift")
+
+    query = 'SELECT content FROM entity WHERE name = "Ben plans a gift";'
+    rows = shop.as_ada("POST", "/admin/debug/query", {"cypher": query})["rows"]
+    assert [row["content"] for row in rows] == ["Ben buys Ada a lamp."]
+    assert "owners of the organization and whoever runs the server can read what is" in SKILL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("title", "content"),
+    [
+        ("Opening hours " * 15, "Open from ten."),
+        ("Opening hours", "Open from ten. " + "x" * 50_000),
+    ],
+    ids=["title", "content"],
+)
+async def test_a_memory_refused_for_its_length_is_stored_all_the_same(
+    shop: Shop, title: str, content: str
+) -> None:
+    async with shop.people() as (ada, _ben):
+        refused = await ada.remember(title, content)
+        assert refused["success"] is False
+        await ada.finds("Opening hours", "Open from ten.")
+        found = await ada.call("search", query="Opening hours", project=ada.project)
+        ids = [result["id"] for result in found["results"]]
+        assert f"raw_memory:{refused['raw_memory_id']}" in ids
+
+        await ada.correct(refused, "delete")
+
+        assert "Open from ten." not in await ada.context("Opening hours")
+    assert "the text was stored all the same. `delete` that memory" in SKILL

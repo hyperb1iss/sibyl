@@ -100,8 +100,8 @@ shared if you turn it off again. An explicit `--scope` always wins.
 
 ::: tip Your agents follow this setting
 
-The MCP tools `remember`, `reflect` and `add` take no scope, so the project's default decides who
-can read what an agent saves with them.
+An agent that saves over MCP can choose the readers with the `memory_scope` argument of `remember`,
+`private` or `project`. Without it, and with `reflect` and `add`, the project's default decides.
 
 :::
 

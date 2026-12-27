@@ -24,7 +24,12 @@ from sibyl.api.idempotency import (
 from sibyl.api.routes.task_notices import assignment_warnings, row_in_flight
 from sibyl.mcp_tools import serialization
 from sibyl.mcp_tools.completion import uninterruptible
-from sibyl.mcp_tools.contracts import DeclaredRelatedTo, MemoryKind, ToolRefusedError
+from sibyl.mcp_tools.contracts import (
+    DeclaredRelatedTo,
+    MemoryKind,
+    SaveScope,
+    ToolRefusedError,
+)
 from sibyl.persistence import content_runtime
 from sibyl.persistence.auth_runtime import create_project_record, resolve_accessible_team_scope_keys
 from sibyl.persistence.content_common import ApiIdempotencyRecord
@@ -161,6 +166,7 @@ async def _remember_mcp_memory(
     atomic: bool = False,
     probes: list[str] | None = None,
     expires: str | None = None,
+    memory_scope: str | None = None,
 ) -> dict[str, Any]:
     from sibyl_core.services.surreal_content import remember_raw_memory
     from sibyl_core.tools.core import add
@@ -188,8 +194,8 @@ async def _remember_mcp_memory(
         project=project,
         accessible_projects=accessible_projects,
         surface="mcp_remember",
+        memory_scope=memory_scope,
     )
-    memory_scope = resolved_scope.memory_scope.value
     resolved_links = await mcp_policy.resolve_capture_links(
         ctx=ctx,
         project=project,
@@ -234,7 +240,11 @@ async def _remember_mcp_memory(
         "atomic": atomic,
         "probes": probes,
         "expires": expires,
+        # Only when named, so that a retry of a call from before this argument
+        # existed still finds its answer.
+        **({} if memory_scope is None else {"memory_scope": memory_scope}),
     }
+    landed_scope = resolved_scope.memory_scope.value
     idempotency_claim, replayed = await _claim_remember_idempotency(
         ctx=ctx,
         idempotency_key=idempotency_key,
@@ -263,7 +273,7 @@ async def _remember_mcp_memory(
         retrieval_keys=retrieval_keys,
         provenance={"remember_kind": kind, "related_to": resolved_links or []},
         source_id=f"mcp:remember:{kind}",
-        memory_scope=memory_scope,
+        memory_scope=landed_scope,
         scope_key=resolved_scope.scope_key,
         principal_id=ctx.user_id,
         capture_surface="mcp",
@@ -287,7 +297,7 @@ async def _remember_mcp_memory(
                 source_id=request.source_id,
                 raw_content=request.content,
                 title=request.title,
-                memory_scope=memory_scope,
+                memory_scope=landed_scope,
                 scope_key=request.scope_key,
                 tags=list(request.tags) if request.tags is not None else None,
                 metadata=dict(request.metadata),
@@ -371,8 +381,8 @@ async def _remember_mcp_memory(
     if capture_result.raw_policy_reason is None:
         payload.pop("raw_policy_reason", None)
     payload["policy_reason"] = write_decision.reason
-    payload["memory_scope"] = memory_scope
-    payload["scope_resolution"] = resolved_scope.reason
+    payload["memory_scope"] = landed_scope
+    payload["scope_resolution"] = resolved_scope.reason if memory_scope is None else None
     affected_records = (
         [f"raw_captures:{capture_result.raw_memory_id}"] if capture_result.raw_memory_id else []
     )
@@ -780,6 +790,7 @@ def register_memory_tools(mcp: MCPServer) -> None:
         kind: MemoryKind = "episode",
         domain: str | None = None,
         project: str | None = None,
+        memory_scope: SaveScope = None,
         tags: list[str] | None = None,
         related_to: DeclaredRelatedTo = None,
         task_ids: list[str] | None = None,
@@ -859,6 +870,7 @@ def register_memory_tools(mcp: MCPServer) -> None:
             kind=kind,
             domain=domain,
             project=project,
+            memory_scope=memory_scope,
             tags=tags,
             related_to=related_to,
             task_ids=task_ids,

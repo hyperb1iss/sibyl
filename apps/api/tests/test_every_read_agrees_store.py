@@ -199,9 +199,9 @@ ELSEWHERE = {
 # Routes that the schema leaves out: its own pages, the server's log, and the
 # live updates, which `test_a_live_update_names_no_entry` is about.
 HIDDEN_ROUTES = {"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc", "/ws", "/logs/stream"}
-# What the server has over MCP besides tools: two answers with counts by kind,
-# and the pages that sign somebody in.
-RESOURCES = {"sibyl://health", "sibyl://stats"}
+# What the server has over MCP besides tools: two answers with counts by kind, a
+# skill whose text is the same for everybody, and the pages that sign somebody in.
+RESOURCES = {"sibyl://health", "sibyl://stats", "skill://sibyl-tools/SKILL.md"}
 SIGN_IN = {"/_oauth/login", "/_oauth/org"}
 # Tools that answer with what the caller wrote, and the server's log.
 OTHER_TOOLS = {"add", "remember", "reflect", "logs"}

@@ -83,53 +83,63 @@ async def authorize_save(
     project: str | None,
     accessible_projects: set[str] | None,
     surface: str,
+    memory_scope: str | None = None,
 ) -> tuple[DefaultWriteScope, MemoryPolicyDecision]:
-    """Authorize a save that names no scope, and say which one it lands in.
+    """Authorize a save, and say which scope it lands in.
 
-    Raises SharedEntryError when it was to be private and its title belongs to
-    a shared entry, since nobody chose to show its text to others.
+    A save that names no scope gets that of the entry it edits, or the default
+    for a new one. A scope that the caller names is authorized as it is, and
+    may not be narrower than that of the entry.
+
+    Raises SharedEntryError when the title belongs to an entry that others
+    read and the save would be private, whether named so or by default.
     """
-    default = await resolve_capture_default_scope(ctx, project=project)
+    from sibyl_core.tools.add import refuse_narrower_scope, scope_of_save
+
+    if memory_scope is None:
+        asked = await resolve_capture_default_scope(ctx, project=project)
+    else:
+        key = project if memory_scope == MemoryScope.PROJECT.value else None
+        asked = DefaultWriteScope(MemoryScope(memory_scope), key, "named_by_caller")
     decision = await authorize_memory_request(
         ctx=ctx,
         write=True,
-        memory_scope=default.memory_scope.value,
-        scope_key=default.scope_key,
+        memory_scope=asked.memory_scope.value,
+        scope_key=asked.scope_key,
         surface=surface,
     )
-    landed = await _scope_of_save(
+    row = await _row_a_save_edits(
         ctx,
-        default,
         title=title,
         entity_type=entity_type,
         category=category,
         project=project,
         accessible_projects=accessible_projects,
     )
-    return landed, decision
+    if memory_scope is None:
+        return scope_of_save(row, asked, project=project), decision
+    refuse_narrower_scope(
+        row, memory_scope=memory_scope, scope_key=asked.scope_key, project=project
+    )
+    return asked, decision
 
 
-async def _scope_of_save(
+async def _row_a_save_edits(
     ctx: mcp_context.McpContext,
-    default: DefaultWriteScope,
     *,
     title: str,
     entity_type: str,
     category: str | None,
     project: str | None,
     accessible_projects: set[str] | None,
-) -> DefaultWriteScope:
-    """The scope a save lands in: that of the entry it edits, or the default for a new one.
-
-    MCP tools take no scope argument, so none of their saves changes who reads
-    an entry.
-    """
+) -> Entity | None:
+    """The entry that the caller's save would edit under this title, if there is one."""
     from sibyl_core.services.graph import get_surreal_graph_runtime
-    from sibyl_core.tools.add import row_a_save_edits, scope_of_save
+    from sibyl_core.tools.add import row_a_save_edits
     from sibyl_core.tools.helpers import memory_scope_guard
 
     grants = ctx.api_key_memory_scope_keys
-    row = await row_a_save_edits(
+    return await row_a_save_edits(
         (await get_surreal_graph_runtime(ctx.org_id)).entity_manager,
         title=title,
         entity_type=entity_type,
@@ -146,7 +156,6 @@ async def _scope_of_save(
         ),
         may_change=partial(may_change_row, ctx),
     )
-    return scope_of_save(row, default, project=project)
 
 
 def context_pack_scope_allowed(
@@ -206,7 +215,7 @@ def deny_api_key_memory_scope(
 async def resolve_capture_default_scope(
     ctx: mcp_context.McpContext, *, project: str | None
 ) -> DefaultWriteScope:
-    """The scope an MCP capture lands in; MCP tools take no scope argument."""
+    """The scope an MCP capture lands in when its caller names none."""
     if not project:
         return resolve_default_write_scope(
             project_id=None,

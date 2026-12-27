@@ -93,6 +93,11 @@ own code decides what to call, and MCP when a model does.
 Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and how many entries
 of each type the organization has.
 
+The server also declares the
+[Skills extension](https://modelcontextprotocol.io/extensions/skills/overview),
+`io.modelcontextprotocol/skills`, and offers [one skill](../guide/mcp.md#skill) that explains the
+tools to an agent. Its text is also an ordinary resource, `skill://sibyl-tools/SKILL.md`.
+
 [Connect an MCP Client](../guide/mcp.md) covers Claude Code, Cursor, and other clients. For a client
 of your own: `/mcp` speaks streamable HTTP and keeps no session. It accepts only `POST`, the
 `Accept` header has to allow both `application/json` and `text/event-stream`, and each answer

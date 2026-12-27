@@ -794,10 +794,12 @@ def _shared_title(row: Entity) -> str:
     """Who has the title, and how to go on. Some entries can't be saved by naming their scope."""
     scope, key = stored_scope(row)
     scope, project = scope or "project", _row_project(row)
-    named = scope if scope == "project" and project else f"{scope} --scope-key {key}"
+    named = (
+        f"`{scope}`" if scope == "project" and project else f"`{scope}` and the scope key `{key}`"
+    )
     between_projects = scope == "project" and project and key not in (None, project)
     closed = scope in SCOPES_NOBODY_NAMES or between_projects
-    change = "" if closed else f", or `--scope {named}` to change that one"
+    change = "" if closed else f", or save with the scope {named} to change that one"
     readers = "memory space" if scope == "delegated" else scope
     return (
         f"This title belongs to an entry shared with the {readers}. "
