@@ -5,17 +5,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.errors import EntityExistsError, WriteRefusedError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.bookkeeping import EDITED_ENTITY_FIELDS
 from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.graph_common import execute_graph_transaction, normalize_graph_records
 from sibyl_core.services.graph_entity_store import (
-    _ENTITY_BULK_UPSERT_QUERY,
     _enforce_entity_limits,
     _entity_record,
     _parsed_metadata_snapshot,
+    entity_upsert,
 )
 from sibyl_core.services.graph_records import _snapshot_without_owned_keys, entity_from_surreal_row
 from sibyl_core.services.graph_task_notes import insert_where_they_belong
@@ -121,11 +120,7 @@ async def replace_authorized_entity(
             if not isinstance(incoming_attributes, dict):
                 raise RuntimeError("Protected entity write generated invalid metadata")
             record["attributes"] = {**preserved, **incoming_attributes, "metadata": None}
-    upsert = (
-        render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=client._url)
-        .strip()
-        .rstrip(";")
-    )
+    upsert = entity_upsert("$existing.uuid", url=client._url)
 
     async def insert(rows: list[Any], guard: str, params: dict[str, Any]) -> object:
         return await execute_graph_transaction(
@@ -141,9 +136,8 @@ async def replace_authorized_entity(
             };
             """
             + guard
-            + "LET $written = ("
             + upsert
-            + """);
+            + """
             RETURN {row: $written[0]};
             };
             RETURN $result;

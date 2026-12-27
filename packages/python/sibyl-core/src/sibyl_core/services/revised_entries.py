@@ -272,8 +272,8 @@ async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
     # a vector doesn't say that it is owed one.
     provider = configured_embedding_provider()
     entities = EntityManager(runtime.client, group_id=organization_id, embedding_provider=provider)
-    # Nobody is shown the passages of the old text, so they can go first. The
-    # embedded database aborts when a stored row without a vector is given one.
+    # Nobody is shown the passages of the old text, so they can go first. A new one
+    # written over an old one would keep the metadata that it doesn't mention.
     await retire_entity_passages(entity_manager=entities, source_id=entity.id)
     cut = await reproject_entity_passages(
         entity_manager=entities,

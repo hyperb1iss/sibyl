@@ -15,6 +15,7 @@ from sibyl_core.backends.surreal.schema_source_witness import (
     advance_graph_state,
 )
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
+from sibyl_core.backends.surreal.vector_upserts import rows_and_vectors
 from sibyl_core.embeddings.provenance import (
     EMBEDDING_STAMP_KEY,
     vector_identity_differs_predicate,
@@ -118,10 +119,11 @@ def _promoted_column(key: str) -> str:
 
 
 _ENTITY_BULK_UPSERT_QUERY = f"""
-INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
+{rows_and_vectors("name_embedding")}
+LET $written = (INSERT INTO entity $placed ON DUPLICATE KEY UPDATE
     -- First, while the row still has its old text: a write that makes no vector
     -- leaves the stored one for as long as it describes the text.
-    name_embedding = $input.name_embedding ?? (
+    name_embedding = $vectors[$input.uuid] ?? (
         IF entity_type = $input.entity_type AND name = $input.name
             AND (description ?? '') = $input.description
             AND (content ?? '') = $input.content
@@ -151,7 +153,7 @@ INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
         object::entries($input.attributes),
         object::entries(attributes ?? {{}}),
         object::entries($input.attributes).filter(|$entry| $entry[0] NOT IN {_KEPT_AS_STORED}),
-        IF $input.name_embedding = NONE AND name_embedding != NONE {{
+        IF $vectors[$input.uuid] = NONE AND name_embedding != NONE {{
             [["embedding_metadata", attributes.embedding_metadata]]
         }} ELSE {{ [] }},
         {_pending_upsert_entries("lifecycle_reconciliation_pending")},
@@ -190,7 +192,24 @@ INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
     {_promoted_column("priority")},
     {_promoted_column("complexity")},
     {_promoted_column("feature")},
-    {_promoted_column("tags")};
+    {_promoted_column("tags")});
+"""
+
+
+def entity_upsert(stored: str, *, url: str) -> str:
+    """The statements that store `$rows` and bind `$written`, the rows they leave.
+
+    `stored` is an expression for the uuids among them that have a row.
+    """
+    query = render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=url)
+    return f"LET $stored = {stored};{query}"
+
+
+# Only a row that is new. The embedded engine doesn't stop at a uuid that is taken:
+# it says that it ignored the row, and stores it a second time.
+_INSERT_ENTITY_IF_ABSENT = """
+LET $written = IF array::len(SELECT VALUE id FROM entity WHERE uuid = $uuid) = 0
+    THEN (INSERT IGNORE INTO entity $rows) ELSE [] END;
 """
 
 
@@ -309,11 +328,11 @@ async def _insert_entity_if_absent(
         association["body_sha256"] = graph_target_digest(entity_from_surreal_row(record))
         result = normalize_records(
             await execute_query(
-                """RETURN {
-                LET $inserted = INSERT IGNORE INTO entity $rows;
-                IF array::len($inserted) > 0 {
+                f"RETURN {{ {_INSERT_ENTITY_IF_ABSENT}"
+                """
+                IF array::len($written) > 0 {
                     CREATE memory_derivations CONTENT $association;
-                    RETURN {row: $inserted[0], created: true};
+                    RETURN {row: $written[0], created: true};
                 };
                 LET $existing = (SELECT * FROM memory_derivations WHERE organization_id=$org
                     AND target_kind='graph_entity' AND target_id=$uuid LIMIT 1)[0];
@@ -357,14 +376,18 @@ async def _insert_entity_if_absent(
             ):
                 raise ValueError("graph derivation replay mismatch")
         return stored, created
-    query = "INSERT IGNORE INTO entity $rows;"
     try:
-        result = await _insert_rows(execute_query, query, [record])
+        result = await _insert_rows(
+            execute_query, _INSERT_ENTITY_IF_ABSENT, [record], uuid=entity.id
+        )
     except Exception as exc:
         if not _is_legacy_updated_at_string_schema_error(exc):
             raise
         result = await _insert_rows(
-            execute_query, query, _records_with_legacy_updated_at_strings([record])
+            execute_query,
+            _INSERT_ENTITY_IF_ABSENT,
+            _records_with_legacy_updated_at_strings([record]),
+            uuid=entity.id,
         )
     rows = normalize_records(result)
     if rows:
@@ -943,16 +966,37 @@ async def _execute_replace_entities_bulk_query(
     client: SurrealGraphClient,
     records: Sequence[SurrealRecord],
 ) -> object:
-    query = render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=client._url)
-    return await _insert_rows(client.execute_query, query, records)
+    written: list[SurrealRecord] = []
+    for rows in _one_row_per_uuid(records):
+        stored, lookups = clumped(
+            "SELECT VALUE uuid FROM entity WHERE uuid IN $row_uuids",
+            "row_uuids",
+            [str(row["uuid"]) for row in rows],
+        )
+        upsert = entity_upsert(stored, url=client._url)
+        result = await _insert_rows(client.execute_query, upsert, rows, **lookups)
+        written.extend(normalize_records(result))
+    return written
+
+
+def _one_row_per_uuid(records: Sequence[SurrealRecord]) -> list[list[SurrealRecord]]:
+    """The records in as few batches as it takes to have none meet another."""
+    batches: list[dict[object, SurrealRecord]] = []
+    for record in records:
+        uuid = record["uuid"]
+        batch = next((batch for batch in batches if uuid not in batch), None)
+        if batch is None:
+            batches.append(batch := {})
+        batch[uuid] = record
+    return [list(batch.values()) for batch in batches]
 
 
 async def _insert_rows(
-    execute_query: SurrealExecute, query: str, records: Sequence[SurrealRecord]
+    execute_query: SurrealExecute, statements: str, records: Sequence[SurrealRecord], **lookups: Any
 ) -> object:
     async def insert(rows: list[SurrealRecord], guard: str, params: dict[str, Any]) -> object:
-        block = f"RETURN {{ {guard} RETURN ({query.strip().rstrip(';')}); }};" if guard else query
-        return await execute_query(block, rows=rows, **params)
+        query = f"RETURN {{ {guard} {statements} RETURN $written; }};"
+        return await execute_query(query, rows=rows, **lookups, **params)
 
     return await insert_where_they_belong(records, insert)
 
@@ -1494,11 +1538,7 @@ async def _publish_operational_inventory(
     # Inspect graph state before this recheck: an older worker must not adopt
     # a newer graph projection as the baseline for its stale replacement.
     await source.current()
-    upsert = (
-        render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=client._url)
-        .strip()
-        .rstrip(";")
-    )
+    upsert = entity_upsert("$targets.uuid", url=client._url)
     legacy_edges, legacy_lookups = relationship_rows(
         [row[0] for row in legacy.relationship_rows] if legacy is not None else []
     )
@@ -1523,9 +1563,9 @@ async def _publish_operational_inventory(
         FOR $entry IN $entries {
             IF !$entry.replay {
                 LET $rows = [$entry.record];
-                LET $written = ("""
+                """
         + upsert
-        + """);
+        + """
                 UPDATE $written.id SET derivation_required=true WHERE group_id=$org;
                 LET $association = $associations[WHERE target_id=$entry.uuid][0];
                 IF $association = NONE {
@@ -1603,11 +1643,7 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
                 "active": True,
             }
         )
-    upsert = (
-        render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=client._url)
-        .strip()
-        .rstrip(";")
-    )
+    upsert = entity_upsert("$previous_targets.uuid", url=client._url)
     target_ids = [record["uuid"] for record in records]
     previous_targets, previous_lookups = clumped(
         "SELECT uuid FROM entity WHERE group_id=$org AND uuid IN $target_ids",
@@ -1635,9 +1671,9 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
         LET $previous_associations = """
         + previous_associations
         + """;
-        LET $written = ("""
+        """
         + upsert
-        + """);
+        + """
         FOR $association IN $associations {
             LET $old = $previous_associations[WHERE target_id=$association.target_id][0];
             IF $old != NONE AND (array::len($old.observations) != 1

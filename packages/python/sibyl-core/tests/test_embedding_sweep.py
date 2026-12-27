@@ -845,9 +845,6 @@ async def test_a_repair_reaches_past_its_first_page(runtime) -> None:
 
 async def test_a_repair_leaves_a_vector_that_was_saved_after_it_looked(runtime) -> None:
     current = CountingProvider("current").metadata.to_dict()
-    # The embedded engine aborts when a table's first vector replaces a row
-    # that was stored without one.
-    await _entity(runtime, "kept", stamp=current)
     await _entity(runtime, "lost", vector=False)
     await _entity(runtime, "saved-meanwhile", vector=False)
     saved = None
