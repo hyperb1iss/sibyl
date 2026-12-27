@@ -190,20 +190,31 @@ async def test_an_entry_for_everybody_in_a_project_is_its_authors_and_maintainer
         assert (edited.status_code == 200) is may, edited.text
 
 
-async def test_a_refused_text_can_be_sent_again(ways: SimpleNamespace) -> None:
+@pytest.mark.parametrize("path", ["/memory/raw", "/entities"])
+async def test_a_refused_text_can_be_sent_again(ways: SimpleNamespace, path: str) -> None:
     """A refusal keeps no claim on the request, so the answer stays the same."""
     theirs = await decision(ways, "grace", "ledger")
-    body = {
-        "title": "Quasarwombat again",
-        "raw_content": "Quasarwombat again",
-        "memory_scope": "project",
-        "scope_key": ways.shared,
-        "metadata": {"remember_kind": "decision", **ways.in_project},
-        "provenance": {"related_to": [f"supersedes:{theirs}"]},
-    }
-    path = "/memory/raw?replay_interrupted=false"
+    words, related = "Quasarwombat again", [f"supersedes:{theirs}"]
+    if path == "/entities":
+        body = {
+            "name": words,
+            "content": words,
+            "entity_type": "decision",
+            "metadata": ways.in_project,
+            "related_to": related,
+        }
+    else:
+        body = {
+            "title": words,
+            "raw_content": words,
+            "memory_scope": "project",
+            "scope_key": ways.shared,
+            "metadata": {"remember_kind": "decision", **ways.in_project},
+            "provenance": {"related_to": related},
+        }
     sent = {"json": body, "headers": {"Idempotency-Key": f"text-{uuid4()}"}}
-    refused = [await call(ways, "POST", path, user=ways.ada, **sent) for _ in range(2)]
+    once = f"{path}?replay_interrupted=false"
+    refused = [await call(ways, "POST", once, user=ways.ada, **sent) for _ in range(2)]
     assert [answer.status_code for answer in refused] == [403, 403], refused[1].text
 
 

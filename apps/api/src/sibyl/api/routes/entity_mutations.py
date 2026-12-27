@@ -1,8 +1,8 @@
 """Canonical mutations ownership for entity routes."""
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
-from contextlib import suppress
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -232,6 +232,16 @@ async def _raise_unless_created(result: Any, entity: EntityCreate, request: Requ
     raise EntityCreationError(message)
 
 
+@asynccontextmanager
+async def _refusals_give_the_key_back(request: Request) -> AsyncGenerator[None]:
+    """Let a request that is refused before anything is saved be sent again."""
+    try:
+        yield
+    except HTTPException:
+        await release_refused_request(request)
+        raise
+
+
 async def _scope_under_a_title(
     entity: EntityCreate,
     metadata: dict[str, Any],
@@ -455,21 +465,22 @@ async def create_entity(
     # deleted or whose access was revoked since the first call must still
     # return the response that first call stored, not a fresh 404.
     reader_scope = await policy.reader_scope(ctx)
-    await policy.validate_related_to_targets_for_write(
-        ctx=ctx,
-        organization_id=group_id,
-        entity_manager=runtime.entity_manager,
-        related_to=entity.related_to,
-        scope=reader_scope,
-    )
-    await _verify_named_work(
-        # Only a task waits for others and has a parent.
-        entity.metadata if entity.entity_type == EntityType.TASK else {"epic_id": epic},
-        project_id=project,
-        org=org,
-        ctx=ctx,
-        entity_manager=runtime.entity_manager,
-    )
+    async with _refusals_give_the_key_back(request):
+        await policy.validate_related_to_targets_for_write(
+            ctx=ctx,
+            organization_id=group_id,
+            entity_manager=runtime.entity_manager,
+            related_to=entity.related_to,
+            scope=reader_scope,
+        )
+        await _verify_named_work(
+            # Only a task waits for others and has a parent.
+            entity.metadata if entity.entity_type == EntityType.TASK else {"epic_id": epic},
+            project_id=project,
+            org=org,
+            ctx=ctx,
+            entity_manager=runtime.entity_manager,
+        )
 
     authorized_principal_id = str(ctx.user.id) if ctx.user is not None else None
     may_change = partial(may_change_row, ctx)
