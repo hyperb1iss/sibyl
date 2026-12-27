@@ -35,7 +35,7 @@ Shows only that the process is up. Use it for liveness probes and simple uptime 
 ```json
 {
   "status": "healthy",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "runtime": { "commit": "..." }
 }
 ```
