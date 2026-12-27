@@ -104,7 +104,7 @@ async def test_a_refusal_and_a_broken_write_say_which_they_are(
     )
     monkeypatch.setattr(
         type(runtime.entity_manager),
-        "create_direct",
+        "create_direct_bulk_authorized",
         AsyncMock(side_effect=ConnectionError("no close frame received or sent")),
     )
     broken = await _write(title, "Its reasoning", principal=ALICE)
@@ -373,7 +373,9 @@ async def test_same_named_epics_live_in_different_projects_but_not_twice_in_one(
 
 
 @pytest.mark.asyncio
-async def test_an_occupied_author_qualified_id_is_refused(runtime: GraphRuntime) -> None:
+async def test_a_title_that_spells_another_entrys_id_doesnt_block_it(
+    runtime: GraphRuntime,
+) -> None:
     first = await _write("Shared title", "Alice's first row", principal=ALICE, category="general")
     qualified = await _write(
         "Shared title:general",
@@ -386,8 +388,8 @@ async def test_an_occupied_author_qualified_id_is_refused(runtime: GraphRuntime)
 
     written = await _write("Shared title", "Bob's row", principal=BOB, category="general")
 
-    assert not written.success and written.id is None
-    assert "already exists" in written.message
+    assert written.success and written.id not in {first.id, qualified.id}
+    assert await _content(runtime, str(written.id)) == "Bob's row"
     assert await _content(runtime, str(first.id)) == "Alice's first row"
     assert await _content(runtime, str(qualified.id)) == "Alice's other row"
 
@@ -439,7 +441,6 @@ async def test_a_legacy_private_owner_keeps_their_row(
 
 @pytest.mark.asyncio
 async def test_occupied_project_and_author_qualified_ids_are_refused() -> None:
-    from types import SimpleNamespace
 
     base = ("Shared title", "general")
     identities = [
@@ -451,7 +452,7 @@ async def test_occupied_project_and_author_qualified_ids_are_refused() -> None:
         identity: Entity(
             id=identity,
             entity_type=EntityType.DECISION,
-            name="Existing",
+            name="Shared title",
             created_by=ALICE,
             metadata={
                 "principal_id": ALICE,
@@ -468,12 +469,61 @@ async def test_occupied_project_and_author_qualified_ids_are_refused() -> None:
 
     with pytest.raises(ValueError, match="already exists"):
         await resolve_write_target(
-            SimpleNamespace(get=get),
+            get,
             entity_type="decision",
             base_parts=base,
             title="Shared title",
+            categories={"general"},
             principal_id=BOB,
             project="project_q",
             can_read=lambda _row: True,
+            replaced=AsyncMock(return_value=False),
         )
     assert visited == identities
+
+
+@pytest.mark.parametrize(
+    ("stored", "asked", "stands_in"),
+    [
+        ({}, {}, True),
+        ({"memory_scope": "team", "scope_key": "team_1"}, {}, True),
+        ({"memory_scope": "organization", "project_id": "project_p"}, {}, True),
+        ({"memory_scope": "organization"}, {}, False),
+        ({"memory_scope": "public"}, {}, False),
+        ({"lifecycle_state": "deleted"}, {}, False),
+        ({"category": "network"}, {}, False),
+        ({}, {"title": "Shared title, as it is now"}, False),
+        ({}, {"principal_id": BOB}, False),
+        ({"project_id": "project_p"}, {"project": "project_q"}, False),
+        ({}, {"can_read": lambda _row: False}, False),
+        ({}, {"may_change": AsyncMock(return_value=False)}, False),
+    ],
+)
+async def test_a_save_stands_in_for_a_replaced_entry_that_its_writer_may_replace(
+    stored: dict[str, str], asked: dict[str, Any], stands_in: bool
+) -> None:
+    base = ("Shared title", "general")
+    old = Entity(
+        id=_generate_id("decision", *base),
+        entity_type=EntityType.DECISION,
+        name="Shared title",
+        created_by=ALICE,
+        metadata={"principal_id": ALICE, **stored},
+    )
+    said = {
+        "entity_type": "decision",
+        "base_parts": base,
+        "title": "Shared title",
+        "categories": {"general"},
+        "principal_id": ALICE,
+        "project": stored.get("project_id"),
+        "can_read": lambda _row: True,
+        "replaced": AsyncMock(return_value=True),
+        "may_change": AsyncMock(return_value=True),
+        **asked,
+    }
+
+    target = await resolve_write_target(AsyncMock(side_effect={old.id: old}.get), **said)
+
+    assert (target.id != old.id, target.row) == (True, None)
+    assert target.stands_in_for == ((old.id,) if stands_in else ())

@@ -237,6 +237,14 @@ class EntityResponse(EntityBase):
         ),
     )
 
+    left_out: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Set by a save that shared the caller's private entry: what the entry held that "
+            "the save didn't name. The entry no longer holds it"
+        ),
+    )
+
     model_config = {"from_attributes": True}
 
 

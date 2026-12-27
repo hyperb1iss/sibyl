@@ -161,13 +161,15 @@ async def _with_the_readers_of_its_entry(
         raise
     try:
         row = await row_a_save_edits(
-            runtime.entity_manager,
+            runtime,
+            organization_id=organization_id,
             title=request.title,
             entity_type=kind,
             category=category,
+            metadata=request.metadata,
             project=project,
             principal_id=ctx.user_id,
-            can_read=readers.can_read,
+            reader=readers,
             may_change=partial(may_change_row, ctx),
             refuse_taken=True,
         )

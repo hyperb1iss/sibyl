@@ -8,7 +8,6 @@ and, with SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -17,7 +16,6 @@ from fastapi import Request
 
 from sibyl.api.routes import entities as entity_routes, tasks as task_routes
 from sibyl.auth.dependencies import get_current_user
-from sibyl.jobs.entities import update_task
 from sibyl.mcp_tools import context as mcp_context
 from sibyl.mcp_tools.context import McpContext
 from sibyl.mcp_tools.management import _manage_mcp_action
@@ -219,7 +217,7 @@ _MOVES = {
     "complete": ("POST", "/complete", {}),
     "archive": ("POST", "/archive", {}),
     "edit": ("PATCH", "?sync=true", {"status": "doing"}),
-    "queued edit": ("PATCH", "", {"status": "doing"}),
+    "edit without sync": ("PATCH", "", {"status": "doing"}),
     "mcp start_task": None,
     "mcp submit_review": None,
     "mcp complete_task": None,
@@ -231,14 +229,8 @@ async def test_work_on_a_task_changes_no_epic_of_another_project(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, move: str
 ) -> None:
     """A queued task names its epic unchecked, and a moved one keeps its old epic."""
-
-    async def at_once(*args: Any, **more: Any) -> str:
-        await update_task({}, *args, **more)
-        return "job"
-
     ctx = McpContext(org_id=world.id, user_id=world.ada, scopes=["mcp"])
     monkeypatch.setattr(mcp_context, "require_context", AsyncMock(return_value=ctx))
-    monkeypatch.setattr("sibyl.jobs.queue.enqueue_update_task", at_once)
     manager = (await get_task_graph_runtime(world.id)).entity_manager
     decision = await _store(world, EntityType.DECISION, world.shared)
     begun = any(word in move for word in ("review", "complete"))

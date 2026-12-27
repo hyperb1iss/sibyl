@@ -84,6 +84,7 @@ async def authorize_save(
     title: str,
     entity_type: str,
     category: str | None,
+    metadata: Mapping[str, Any] | None,
     project: str | None,
     accessible_projects: set[str] | None,
     surface: str,
@@ -113,6 +114,7 @@ async def authorize_save(
         title=title,
         entity_type=entity_type,
         category=category,
+        metadata=metadata,
         project=project,
         accessible_projects=accessible_projects,
     )
@@ -130,23 +132,26 @@ async def _row_a_save_edits(
     title: str,
     entity_type: str,
     category: str | None,
+    metadata: Mapping[str, Any] | None,
     project: str | None,
     accessible_projects: set[str] | None,
 ) -> Entity | None:
     """The entry that the caller's save would edit under this title, if there is one."""
     from sibyl_core.services.graph import get_surreal_graph_runtime
     from sibyl_core.tools.add import row_a_save_edits
-    from sibyl_core.tools.helpers import memory_scope_guard
+    from sibyl_core.tools.helpers import row_reader
 
     grants = ctx.api_key_memory_scope_keys
     return await row_a_save_edits(
-        (await get_surreal_graph_runtime(ctx.org_id)).entity_manager,
+        await get_surreal_graph_runtime(ctx.org_id),
+        organization_id=ctx.org_id,
         title=title,
         entity_type=entity_type,
         category=category,
+        metadata=metadata,
         project=project,
         principal_id=ctx.user_id,
-        can_read=memory_scope_guard(
+        reader=row_reader(
             principal_id=ctx.user_id,
             accessible_projects=accessible_projects,
             allowed_memory_scope_keys=set(grants) if grants is not None else None,

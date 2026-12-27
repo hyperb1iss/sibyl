@@ -33,7 +33,10 @@ async def test_capture_preserves_observed_bindings_over_caller_claims() -> None:
 
 
 @pytest.mark.asyncio
-async def test_memory_capture_service_writes_raw_source_before_graph_entity() -> None:
+@pytest.mark.parametrize(("revision", "stored"), [(1, True), (None, False)])
+async def test_memory_capture_service_writes_raw_source_before_graph_entity(
+    revision: int | None, stored: bool
+) -> None:
     events: list[tuple[str, object]] = []
 
     async def remember_raw_memory(request: MemoryCaptureRequest) -> Mapping[str, Any]:
@@ -54,7 +57,7 @@ async def test_memory_capture_service_writes_raw_source_before_graph_entity() ->
         metadata: Mapping[str, Any],
     ) -> Mapping[str, Any]:
         events.append(("graph", dict(metadata)))
-        return {"id": "decision_123", "metadata": dict(metadata)}
+        return {"id": "decision_123", "revision": revision, "metadata": dict(metadata)}
 
     service = MemoryCaptureService(
         remember_raw_memory=remember_raw_memory,
@@ -75,8 +78,10 @@ async def test_memory_capture_service_writes_raw_source_before_graph_entity() ->
     )
 
     assert [name for name, _event in events] == ["raw", "graph"]
+    assert result.stored is stored
     assert result.to_payload() == {
         "id": "decision_123",
+        "revision": revision,
         "metadata": {
             "capture_mode": "remember",
             "confidence": 0.9,
@@ -92,7 +97,7 @@ async def test_memory_capture_service_writes_raw_source_before_graph_entity() ->
         "memory_scope": "private",
         "mutation_receipt": {
             "operation_id": "remember-1",
-            "applied": True,
+            "applied": stored,
             "revision": 1,
         },
     }

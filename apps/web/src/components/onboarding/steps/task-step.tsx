@@ -23,11 +23,7 @@ export function TaskStep({ projectId, onBack, onNext, onSkip }: TaskStepProps) {
     await createEntity.mutateAsync({
       name: title.trim(),
       entity_type: 'task',
-      metadata: {
-        priority: 'medium',
-        status: 'todo',
-        ...(projectId && { project_id: projectId }),
-      },
+      metadata: projectId ? { project_id: projectId } : {},
     });
     onNext();
   };

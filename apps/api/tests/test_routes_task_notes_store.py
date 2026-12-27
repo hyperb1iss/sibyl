@@ -19,22 +19,20 @@ from fastapi import Request
 
 from sibyl.api.routes import (
     entities as entity_routes,
-    entity_mutations,
     epics as epic_routes,
     search as search_routes,
     tasks as task_routes,
 )
 from sibyl.auth.dependencies import get_current_user
-from sibyl.jobs import pending
 from sibyl.persistence import row_owners
 from sibyl_core.auth import AuthUser
-from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import AuthorType, Note
-from sibyl_core.projection import PassageRetirement, project_entity_passages
+from sibyl_core.projection import possible_passage_ids, project_entity_passages
 from sibyl_core.services import (
     document_search,
     graph_entity_store,
+    graph_relationships,
     graph_task_notes,
     graph_write_authority,
 )
@@ -292,12 +290,12 @@ async def test_what_is_added_while_a_task_is_deleted_goes_too(
     long = await add_note(world, task_id, LONG_NOTE)
     delete_many = EntityManager.delete_many
 
-    async def adding_first(self: EntityManager, ids: list[str]) -> set[str]:
+    async def adding_first(self: EntityManager, ids: list[str], **more: Any) -> set[str]:
         if task_id in ids:
             monkeypatch.setattr(EntityManager, "delete_many", delete_many)
             await add_note(world, task_id, "One more thing.")
             await cut_into_passages(world, long)
-        return await delete_many(self, ids)
+        return await delete_many(self, ids, **more)
 
     monkeypatch.setattr(EntityManager, "delete_many", adding_first)
     async with client_for(world, world.grace) as client:
@@ -350,19 +348,36 @@ async def test_a_note_for_a_task_deleted_meanwhile_is_refused(
     assert (missing.status_code, missing.json()) == (answer.status_code, answer.json())
 
 
+async def test_a_note_whose_task_goes_before_the_link_is_refused(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link looks its ends up first, and the task can go between that and the write."""
+    before = await stored_ids(world)
+    task_id = await create_work_item(world, EntityType.TASK)
+    look_up = graph_relationships._record_id
+
+    async def then_deleted(client: Any, uuid: str) -> object | None:
+        record = await look_up(client, uuid)
+        if uuid == task_id:
+            async with client_for(world, world.grace) as deleting:
+                deleted = await deleting.delete(f"/api/entities/{task_id}")
+            assert deleted.status_code == 204, deleted.text
+        return record
+
+    monkeypatch.setattr(graph_relationships, "_record_id", then_deleted)
+    async with client_for(world, world.ada) as client:
+        answer = await client.post(f"/api/tasks/{task_id}/notes", json={"content": "Too late"})
+
+    assert answer.status_code == 404, answer.text
+    assert await stored_ids(world) == before
+
+
 async def test_the_add_note_action_finds_its_task_deleted(
     world: SimpleNamespace, doomed: str
 ) -> None:
     managers = (world.graph.entity_manager, world.graph.relationship_manager)
     answer = await manage._add_note(*managers, doomed, {"content": "Too late"})
     assert (answer.success, answer.message) == (False, f"Task not found: {doomed}")
-
-
-async def test_a_queued_note_finds_its_task_deleted(world: SimpleNamespace, doomed: str) -> None:
-    managers = (world.graph.entity_manager, world.graph.relationship_manager)
-    queued = {"operation": "add_note", "op_id": "op", "payload": {"content": "Too late"}}
-    with pytest.raises(EntityNotFoundError, match=f"Task not found: {doomed}"):
-        await pending._process_operation(queued, doomed, *managers)
 
 
 async def test_a_note_never_outlives_its_task_or_stays_where_it_was(
@@ -417,23 +432,24 @@ async def test_a_note_never_outlives_its_task_or_stays_where_it_was(
 async def test_only_a_long_note_is_searched_for_passages(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The search costs a round trip per note, and most notes are a line or two."""
+    """A memory can have 64 of them, and most notes are a line or two."""
     task_id = await create_work_item(world, EntityType.TASK)
     short = [await add_note(world, task_id, f"Tried queue size {size}.") for size in (8, 16, 32)]
     long = await add_note(world, task_id, LONG_NOTE)
-    searched: list[str] = []
-    retire = entity_mutations.retire_entity_passages
+    named: set[str] = set()
+    delete_many = EntityManager.delete_many
 
-    async def recording(*, source_id: str, **kwargs: Any) -> PassageRetirement:
-        searched.append(source_id)
-        return await retire(source_id=source_id, **kwargs)
+    async def recording(self: EntityManager, ids: list[str], **more: Any) -> set[str]:
+        named.update(ids)
+        return await delete_many(self, ids, **more)
 
-    monkeypatch.setattr(entity_mutations, "retire_entity_passages", recording)
+    monkeypatch.setattr(EntityManager, "delete_many", recording)
 
     async with client_for(world, world.grace) as client:
         assert (await client.delete(f"/api/entities/{task_id}")).status_code == 204
 
-    assert set(searched) == {long, task_id}
+    searched = {row for row in (task_id, long, *short) if possible_passage_ids(row)[0] in named}
+    assert searched == {long, task_id}
     assert not {task_id, long, *short} & await stored_ids(world)
 
 

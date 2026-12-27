@@ -440,10 +440,14 @@ async def test_remember_mcp_memory_scopes_project_metadata(monkeypatch) -> None:
         mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-a"})
     )
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
-    add = AsyncMock(return_value={"success": True, "id": "decision_123"})
+    add = AsyncMock(return_value={"success": True, "id": "decision_123", "revision": 1})
     remember_raw = AsyncMock(
         return_value=SimpleNamespace(
-            id="raw_123", source_id="mcp:remember:decision", revision=1, metadata={}
+            id="raw_123",
+            source_id="mcp:remember:decision",
+            raw_content="Remember writes should attach to the target project.",
+            revision=1,
+            metadata={},
         )
     )
     link_raw = AsyncMock(return_value=True)
@@ -485,6 +489,7 @@ async def test_remember_mcp_memory_scopes_project_metadata(monkeypatch) -> None:
     assert result == {
         "success": True,
         "id": "decision_123",
+        "revision": 1,
         "raw_memory_id": "raw_123",
         "raw_source_id": "mcp:remember:decision",
         "policy_reason": "same_scope_write_allowed",
@@ -574,8 +579,9 @@ async def test_remember_mcp_memory_scopes_project_metadata(monkeypatch) -> None:
         # so the write preserves whatever keys the row already carries.
         retrieval_keys=None,
         spans=None,
-        atomic=False,
+        atomic=None,
         probes=None,
+        scope_from_default=True,
     )
 
 
@@ -585,11 +591,12 @@ async def test_remember_mcp_memory_replays_idempotent_receipt(monkeypatch) -> No
         mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-a"})
     )
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
-    add = AsyncMock(return_value={"success": True, "id": "decision_123"})
+    add = AsyncMock(return_value={"success": True, "id": "decision_123", "revision": 1})
     remember_raw = AsyncMock(
         return_value=SimpleNamespace(
             id="raw_123",
             source_id="mcp:remember:decision",
+            raw_content="Agent writes need durable proof.",
             revision=3,
             metadata={},
         )
@@ -898,6 +905,7 @@ async def test_add_mcp_entity_scopes_project_metadata(monkeypatch) -> None:
         accessible_teams=frozenset(),
         accessible_delegations=frozenset(),
         may_change=ANY,
+        scope_from_default=True,
     )
 
 
@@ -1630,10 +1638,14 @@ async def test_remember_mcp_memory_links_single_active_project_task(monkeypatch)
         mcp_context_module, "get_writable_projects", AsyncMock(return_value={"project-a"})
     )
     ctx = McpContext(org_id=str(uuid4()), user_id=str(uuid4()), scopes=["mcp"])
-    add = AsyncMock(return_value={"success": True, "id": "decision_123"})
+    add = AsyncMock(return_value={"success": True, "id": "decision_123", "revision": 1})
     remember_raw = AsyncMock(
         return_value=SimpleNamespace(
-            id="raw_123", source_id="mcp:remember:decision", revision=1, metadata={}
+            id="raw_123",
+            source_id="mcp:remember:decision",
+            raw_content="Remember writes should attach to the active task.",
+            revision=1,
+            metadata={},
         )
     )
     explore = AsyncMock(return_value=SimpleNamespace(entities=[SimpleNamespace(id="task_active")]))
@@ -2012,7 +2024,7 @@ async def test_remember_refuses_hidden_target_before_reservation_or_write(
         scopes=["mcp"],
         org_role="member",
     )
-    entity_manager = SimpleNamespace(get=AsyncMock(return_value=target))
+    entity_manager = SimpleNamespace(get=AsyncMock(side_effect={"decision_hidden": target}.get))
     runtime = SimpleNamespace(entity_manager=entity_manager)
     reserve = AsyncMock()
     remember_raw = AsyncMock()
@@ -2435,6 +2447,7 @@ async def test_remember_mcp_resolves_source_access_beyond_the_target_project(mon
         return_value=SimpleNamespace(
             id="raw_123",
             source_id="mcp:remember:decision",
+            raw_content="A note citing another project.",
             revision=3,
             metadata={
                 "raw_source_ids": ["source-capture"],

@@ -70,7 +70,7 @@ own code decides what to call, and MCP when a model does.
 | --------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
 | Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                             |
 | What it offers        | Everything the web app and the `sibyl` command can do      | 13 tools that a model can read about and choose from |
-| A new entry is stored | In the background, or before the answer with `?sync=true`  | In the background                                    |
+| A new entry is stored | Before the answer                                          | Before the answer                                    |
 | A refused call        | A status code, an error code, and the reason               | `isError: true` and [the reason](#errors-over-mcp)   |
 | Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                                |
 | Key scope             | `api:write`, or `api:read` for a key that only makes `GET` | `mcp`                                                |
@@ -318,8 +318,8 @@ because every connection in the organization receives them.
 To receive only some events, send `{"type": "subscribe", "topics": ["entity_updated"]}`. The topics
 are:
 
-- Entities and notes: `entity_created`, `entity_updated`, `entity_deleted`, `entity_pending`,
-  `note_created`, `note_pending`, `graph_updated`, `raw_capture_changed`
+- Entities and notes: `entity_created`, `entity_updated`, `entity_deleted`, `note_created`,
+  `graph_updated`, `raw_capture_changed`
 - Crawls and imports: `crawl_started`, `crawl_progress`, `crawl_complete`, `crawl_sync_complete`,
   `source_import_updated`
 - Backups: `backup_started`, `backup_complete`, `backup_failed`

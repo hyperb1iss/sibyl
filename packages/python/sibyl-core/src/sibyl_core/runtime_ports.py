@@ -36,13 +36,6 @@ class QueuePort(Protocol):
         completion_manifest: Mapping[str, Any] | None = None,
     ) -> str: ...
 
-    async def enqueue_update_task(
-        self,
-        entity_id: str,
-        updates: Mapping[str, Any],
-        organization_id: str,
-    ) -> str: ...
-
     async def enqueue_create_learning_episode(
         self,
         task_data: Mapping[str, Any],
@@ -67,7 +60,6 @@ class QueuePort(Protocol):
         max_pages: int,
         max_depth: int | None,
         generate_embeddings: bool,
-        force: bool,
     ) -> str: ...
 
     async def enqueue_sync(self, source_id: str, *, organization_id: str) -> str: ...

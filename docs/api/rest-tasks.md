@@ -177,10 +177,11 @@ POST /api/tasks/{task_id}/complete
 
 - `learnings`: what you found out. Sibyl saves it on the task and turns it into an `episode` and a
   `procedure` in the background, so later work can find it. The procedure also draws on the task's
-  notes, but only on those that everyone who can read the project may read. An API key bound to
-  memory spaces needs the project's for this, or your private one if only you can read the task.
-  Without it you get `403`, and the task stays as it is. Such a key can still finish the task
-  without `learnings`.
+  notes, but only on those that everyone who can read the project may read. If you complete the task
+  again, the new learnings replace the old ones in both. Learnings without steps remove the
+  procedure, unless somebody has edited its text since. An API key bound to memory spaces needs the
+  project's for `learnings`, or your private one if only you can read the task. Without it you get
+  `403`, and the task stays as it is. Such a key can still finish the task without them.
 - `cited_ids`: memories that helped. Sibyl uses this when it ranks memories later.
 
 ### Status
@@ -204,7 +205,7 @@ moves to `in_progress`.
 ## Update Task
 
 ```http
-PATCH /api/tasks/{task_id}?sync=true
+PATCH /api/tasks/{task_id}
 ```
 
 Changes the fields you send and leaves the rest.
@@ -220,12 +221,12 @@ Changes the fields you send and leaves the rest.
 It takes every field from [Create Task](#create-task) except `project_id` and `depends_on`, and
 these:
 
-| Field                   | Type     | Description                                                        |
-| ----------------------- | -------- | ------------------------------------------------------------------ |
-| `add_depends_on`        | string[] | Dependencies to add                                                |
-| `remove_depends_on`     | string[] | Dependencies to remove                                             |
-| `expected_revision`     | integer  | Refuse the update if the task has changed                          |
-| `mirrors_source_status` | boolean  | For tools that copy status from another tracker. Needs `sync=true` |
+| Field                   | Type     | Description                                     |
+| ----------------------- | -------- | ----------------------------------------------- |
+| `add_depends_on`        | string[] | Dependencies to add                             |
+| `remove_depends_on`     | string[] | Dependencies to remove                          |
+| `expected_revision`     | integer  | Refuse the update if the task has changed       |
+| `mirrors_source_status` | boolean  | For tools that copy status from another tracker |
 
 `assignees`, `tags`, and `technologies` replace the whole list. An update with no fields gets `400`.
 
@@ -246,13 +247,9 @@ these:
 }
 ```
 
-::: warning Send `sync=true` when it matters that the update worked
-
-Without it, the update is only queued. You get `200` and `Update queued`, and `mutation_receipt` has
-`applied: false`. If the update then fails, nothing tells you. An update with `expected_revision` is
-never queued: it always answers after the write, or with `409` if the task has changed.
-
-:::
+The task has changed when the response arrives. `?sync=true` is still accepted and makes no
+difference. Servers up to 1.8.0 queued the update without it, and answered with `applied: false` in
+`mutation_receipt`.
 
 This endpoint cannot set `due_date`, `sprint`, `estimated_hours`, `domain`, or `task_order`. The MCP
 tool can, with [`update_task`](./mcp-manage.md#task-workflow-actions).
@@ -364,7 +361,7 @@ project move with it. A note for other readers, such as a private one, stays as 
 }
 ```
 
-`status: "pending"` means that the task was being changed at that moment, and the note is queued.
+`status` is always `null`. Servers up to 1.8.0 sent `pending` for a note they had queued.
 
 To list a task's notes, 50 unless you say otherwise:
 

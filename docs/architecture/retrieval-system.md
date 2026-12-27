@@ -76,8 +76,10 @@ If you change this code, keep these rules in mind:
 
 ### What a Saved Memory Becomes
 
-`POST /api/entities` queues the write and returns. With `?sync=true` it waits until the entity is
-stored. If the queue is unavailable, the server writes the entity before it responds.
+`POST /api/entities` stores the entity and the links it names, then queues what can be derived from
+them and returns. The job reads the stored entity, so whichever job of two saves runs last, it works
+from the text that was saved last. With `?sync=true`, or when the queue is unavailable, the server
+does that work before it responds.
 
 - **An `entity` record** holds the name, content, type, scope, and source, plus a `name_embedding`
   vector.

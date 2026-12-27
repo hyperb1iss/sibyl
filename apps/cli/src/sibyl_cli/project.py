@@ -166,7 +166,7 @@ def create_project(
 
             response = await client.create_entity(
                 name=name,
-                content=description or f"Project: {name}",
+                content=description or "",
                 entity_type="project",
                 metadata=metadata if metadata else None,
             )

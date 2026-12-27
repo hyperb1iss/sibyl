@@ -44,10 +44,8 @@ READ_MEMO_INVALIDATING_EVENTS = frozenset(
         WSEvent.ENTITY_CREATED,
         WSEvent.ENTITY_UPDATED,
         WSEvent.ENTITY_DELETED,
-        WSEvent.ENTITY_PENDING,
         WSEvent.GRAPH_UPDATED,
         WSEvent.NOTE_CREATED,
-        WSEvent.NOTE_PENDING,
     }
 )
 

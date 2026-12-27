@@ -332,10 +332,10 @@ async def test_project_memory_entities_keeps_existing_projected_entity() -> None
     source = _session("I bought a Samsung TV for the den.")
     entity_manager = SimpleNamespace(
         get=AsyncMock(
-            return_value=Entity(
-                id="topic_existing",
-                entity_type=EntityType.TOPIC,
-                name="Samsung TV",
+            side_effect=lambda entity_id: (
+                source
+                if entity_id == source.id
+                else Entity(id="topic_existing", entity_type=EntityType.TOPIC, name="Samsung TV")
             )
         ),
         create_direct_bulk=AsyncMock(return_value=[]),

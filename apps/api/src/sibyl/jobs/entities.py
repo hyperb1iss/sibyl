@@ -1,16 +1,20 @@
-"""Entity creation and update jobs.
+"""Jobs for the work that follows from a stored entity.
 
-These jobs handle async entity operations via SurrealDB, allowing
-the API to return quickly while background processing continues.
+A request stores what it was given before it answers. The links, passages,
+projections, vectors and lessons that follow from it are made here, from the
+row as it is stored when a job reads it, never from the copy the job was queued
+with. So it does not matter in which order the jobs of two saves run.
 """
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from typing import Any
 
 import structlog
 
 from sibyl.api.event_types import WSEvent
+from sibyl.jobs.earlier_version import write_parked_notes
 from sibyl.persistence.auth_runtime import log_memory_audit_event
 from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
 from sibyl_core.auth.memory_policy import (
@@ -23,23 +27,32 @@ from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
     configured_embedding_provider,
 )
+from sibyl_core.errors import EntityExistsError, RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
+from sibyl_core.models.tasks import Task
 from sibyl_core.projection import (
-    project_entity_passages,
     project_memory_entities,
     project_memory_entity,
     reproject_entity_passages,
-    restamp_entity_passages,
-    scope_bearing_entity_update,
 )
-from sibyl_core.projection.reconcile import prewrite_capture_stamp, reconcile_with_capture
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.graph_embeddings import withheld_entity_ids
+from sibyl_core.services.graph_write_authority import (
+    ReadRow,
+    description_is_filled_in,
+    row_author,
+    row_project,
+)
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.services.surreal_content import MemoryScope
-from sibyl_core.tasks.distillation import build_learning_episode, build_learning_procedure
+from sibyl_core.tasks.distillation import (
+    build_learning_episode,
+    build_learning_procedure,
+    text_was_edited,
+)
 from sibyl_core.tasks.notes import shared_task_note_contents
 from sibyl_core.tasks.workflow import start_planned_epic
+from sibyl_core.tools.add import _build_relationship, _create_entity_record, _existing_row
 
 log = structlog.get_logger()
 
@@ -365,8 +378,67 @@ def _attach_learning_policy_metadata(
     object.__setattr__(entity, "created_by", author)
 
 
+class _NewerRowStoredError(Exception):
+    """A row that was saved after the one a job carries."""
+
+
+def _has_text_of(row: Any, queued: Any) -> bool:
+    """Whether a stored entry says what a queued one does, as after a job that runs again."""
+    return row.content.strip() == (queued.content or queued.description).strip() and (
+        description_is_filled_in(queued) or row.description.strip() == queued.description.strip()
+    )
+
+
+async def _row_to_derive_from(
+    entity_manager: Any,
+    entity: Any,
+    *,
+    group_id: str,
+) -> tuple[Any, bool]:
+    """The stored row a job is about, and whether the job had to store it itself.
+
+    ``observed_revision`` says that the request stored the row. Without it, the
+    job was queued by a server of 1.8.0 or earlier, which left that to the job:
+    the row is stored now, unless its author has a newer one there already. The
+    row is None when it was deleted since the request.
+    """
+    author, project = row_author(entity), row_project(entity)
+
+    async def own_id(read: ReadRow) -> str:
+        row = await read(entity.id)
+        if row is not None:
+            somebody_elses = EntityExistsError(f"{entity.id} is somebody else's by now")
+            if row_author(row) not in (None, author):
+                raise somebody_elses
+            if row.updated_at > entity.updated_at:
+                raise _NewerRowStoredError
+            if row_project(row) != project:
+                raise somebody_elses
+        return entity.id
+
+    if entity.observed_revision is not None:
+        return await _existing_row(entity_manager, entity.id), False
+    try:
+        created = await _create_entity_record(
+            entity_manager,
+            entity,
+            own_id=own_id,
+            organization_id=group_id,
+        )
+    except _NewerRowStoredError:
+        row = await _existing_row(entity_manager, entity.id)
+        if row is not None and not _has_text_of(row, entity):
+            log.warning(
+                "earlier_save_not_taken_over",
+                entity_id=entity.id,
+                reason="The entry changed after this save, so it keeps the text that it has now.",
+            )
+        return row, False
+    return created, True
+
+
 async def create_entity(  # noqa: PLR0915
-    ctx: dict[str, Any],  # noqa: ARG001
+    ctx: dict[str, Any],
     entity_data: dict[str, Any],
     entity_type: str,
     group_id: str,
@@ -374,21 +446,19 @@ async def create_entity(  # noqa: PLR0915
     auto_link_params: dict[str, Any] | None = None,
     generate_embeddings: bool = True,
 ) -> dict[str, Any]:
-    """Create entity asynchronously via SurrealDB.
-
-    This job runs in the background so callers get fast responses while
-    SurrealDB handles native entity and relationship persistence.
+    """Make what follows from a stored entity: vectors, links, passages and projections.
 
     Args:
         ctx: arq context
-        entity_data: Serialized entity dict (from entity.model_dump())
+        entity_data: Serialized entity dict (from entity.model_dump()), with the
+            ``observed_revision`` it was stored under
         entity_type: Type string (episode, pattern, task, project)
         group_id: Organization ID
-        relationships: Optional list of explicit relationships to create
+        relationships: The links the entity declares, stored with it
         auto_link_params: Parameters for auto-link discovery (always runs if provided)
 
     Returns:
-        Dict with creation results
+        Dict with what was made
     """
     from sibyl_core.models.entities import (
         Entity,
@@ -398,15 +468,13 @@ async def create_entity(  # noqa: PLR0915
         Relationship,
         RelationshipType,
     )
-    from sibyl_core.models.tasks import Epic, Project, Task
-
-    relationships = relationships or []
+    from sibyl_core.models.tasks import Epic, Project
 
     log.info(
         "create_entity_started",
         entity_id=entity_data.get("id"),
         entity_type=entity_type,
-        relationships_count=len(relationships),
+        relationships_count=len(relationships or ()),
     )
 
     try:
@@ -415,44 +483,54 @@ async def create_entity(  # noqa: PLR0915
             embedding_provider=configured_embedding_provider(),
         )
         entity_manager = runtime.entity_manager
+        relationship_manager = runtime.relationship_manager
 
-        # Reconstruct the entity from serialized data
-        entity: Entity
-        if entity_type == "task":
-            entity = Task.model_validate(entity_data)
-        elif entity_type == "project":
-            entity = Project.model_validate(entity_data)
-        elif entity_type == "epic":
-            entity = Epic.model_validate(entity_data)
-        elif entity_type == "pattern":
-            entity = Pattern.model_validate(entity_data)
-        elif entity_type == "procedure":
-            entity = Procedure.model_validate(entity_data)
-        else:
-            entity = Episode.model_validate(entity_data)
+        models: dict[str, type[Entity]] = {
+            "task": Task,
+            "project": Project,
+            "epic": Epic,
+            "pattern": Pattern,
+            "procedure": Procedure,
+        }
+        queued = models.get(entity_type, Episode).model_validate(entity_data)
+        entity, stored_here = await _row_to_derive_from(entity_manager, queued, group_id=group_id)
+        if entity is None:
+            log.info("create_entity_row_gone", entity_id=entity_data.get("id"))
+            return {
+                "entity_id": entity_data.get("id"),
+                "entity_type": entity_type,
+                "skipped": "deleted",
+            }
+        created_id = entity.id
 
-        # Dedup-on-write: check for near-duplicates before creating.
-        # If found, still create the entity (callers already have its ID),
-        # but enrich the existing duplicate and log the match.
+        async def finish_notes_of_an_earlier_version() -> None:
+            if queued.observed_revision is None and "redis" in ctx:
+                await write_parked_notes(
+                    ctx["redis"],
+                    created_id,
+                    entity_manager=entity_manager,
+                    relationship_manager=relationship_manager,
+                )
+
+        await finish_notes_of_an_earlier_version()
+
+        # A near-duplicate is linked, not merged: callers already hold this id.
+        # The search embeds the text, so a retired memory is not looked up.
         dedup_target_id: str | None = None
         deduplicated = False
-        # The search embeds this text, so a capture retired while the job was
-        # queued is not looked up. The write below reads the verdict again.
-        queued_verdict, _ = await prewrite_capture_stamp(
-            organization_id=group_id, metadata=entity.metadata
-        )
         if entity_type not in ("task", "project", "epic") and not graph_metadata_retired(
-            {**(entity.metadata or {}), **queued_verdict}
+            entity.metadata or {}
         ):
             try:
                 from sibyl_core.tools.conflicts import find_similar_entities
 
                 similar = await find_similar_entities(
-                    title=entity_data.get("name", ""),
-                    content=entity_data.get("content", entity_data.get("description", "")),
+                    title=entity.name,
+                    content=entity.content or entity.description,
                     organization_id=group_id,
                     entity_types=[entity_type],
                     allowed_memory_scope_keys=None,
+                    exclude_id=created_id,
                     limit=1,
                     min_score=0.95,
                 )
@@ -460,7 +538,7 @@ async def create_entity(  # noqa: PLR0915
                     dedup_target_id = similar[0][0]
                     log.info(
                         "dedup_on_write_match",
-                        new_name=entity_data.get("name"),
+                        new_name=entity.name,
                         existing_id=dedup_target_id,
                         existing_name=similar[0][1],
                         score=f"{similar[0][3]:.3f}",
@@ -469,61 +547,9 @@ async def create_entity(  # noqa: PLR0915
             except Exception as e:
                 log.debug("dedup_on_write_check_skipped", error=str(e))
 
-        # Read immediately before the write, with no awaits in between. This
-        # payload was serialized before the job was queued, so anything that
-        # happened to the capture since then is invisible to it: a caller that
-        # corrected the memory it just wrote gets that verdict applied to a row
-        # that does not exist yet, and the row would otherwise be created
-        # recallable with the corrected text in it. The capture is the
-        # authority, and every await between reading it and writing the row is
-        # a window where a correction lands and finds nothing to stamp.
-        lifecycle_stamp, _lifecycle_verified = await prewrite_capture_stamp(
-            organization_id=group_id,
-            metadata=entity.metadata,
-        )
-        if lifecycle_stamp:
-            object.__setattr__(entity, "metadata", {**(entity.metadata or {}), **lifecycle_stamp})
-            log.info(
-                "create_entity_born_retired",
-                entity_id=entity_data.get("id"),
-                lifecycle_state=lifecycle_stamp.get("lifecycle_state"),
-            )
+        if generate_embeddings:
+            await entity_manager.embed_stored([entity])
 
-        create_direct = getattr(entity_manager, "create_direct", None)
-        if callable(create_direct):
-            created_id = await create_direct(entity, generate_embedding=generate_embeddings)
-        else:
-            created_id = await entity_manager.create(entity)
-
-        log.info(
-            "create_entity_graph_created",
-            entity_id=created_id,
-            entity_type=entity_type,
-        )
-
-        # The write itself is the last interleaving point a pre-write read
-        # cannot cover: a correction can retire the capture and run its cascade
-        # while this insert is still in flight, find no row, and let the stale
-        # row commit behind it. Reading the verdict once more now closes that
-        # interval, and an unreadable verdict leaves the row excluded rather
-        # than servable.
-        reconciled = await reconcile_with_capture(
-            entity_manager,
-            organization_id=group_id,
-            metadata=entity.metadata,
-            row_ids=[created_id],
-        )
-        if reconciled.changed:
-            log.warning(
-                "create_entity_lifecycle_reconciled",
-                organization_id=group_id,
-                entity_id=created_id,
-                restamped=reconciled.restamped,
-                unverified=reconciled.unverified,
-                cleared=reconciled.cleared,
-            )
-
-        relationship_manager = runtime.relationship_manager
         relationships_for_embedding_backfill: list[Relationship] = []
 
         # Link to existing duplicate if dedup matched (entity still created for ID stability)
@@ -547,44 +573,26 @@ async def create_entity(  # noqa: PLR0915
             except Exception as e:
                 log.warning("dedup_on_write_link_failed", error=str(e))
 
-        # Create explicit relationships (BELONGS_TO, DEPENDS_ON, etc.)
-        relationships_to_persist = []
-        for rel_data in relationships:
-            try:
-                rel_type = RelationshipType(rel_data.get("type", "RELATED_TO"))
-                rel_id = (
-                    rel_data.get("id")
-                    or f"rel_{rel_data.get('source_id')}_{rel_data.get('target_id')}"
+        # The links the entity declares were stored with it. One that is gone
+        # by now was taken back, and embedding it would make it again.
+        declared = [_build_relationship(link) for link in relationships or ()]
+        if declared and not stored_here:
+            linked = {
+                link.id
+                for link in await relationship_manager.get_for_entity(
+                    created_id, direction="outgoing"
                 )
-                source_id = rel_data.get("source_id") or ""
-                target_id = rel_data.get("target_id") or ""
-                if not source_id or not target_id:
-                    log.warning(
-                        "Skipping relationship with missing source/target", rel_data=rel_data
-                    )
-                    continue
-                relationships_to_persist.append(
-                    Relationship(
-                        id=rel_id,
-                        source_id=source_id,
-                        target_id=target_id,
-                        relationship_type=rel_type,
-                        metadata=rel_data.get("metadata", {}),
-                    )
-                )
-            except Exception as e:
-                log.warning(
-                    "create_entity_relationship_failed",
-                    error=str(e),
-                    rel_data=rel_data,
-                )
-        relationships_created = await _persist_job_relationships(
-            relationship_manager,
-            relationships_to_persist,
-            generate_embeddings=generate_embeddings,
-            log_event="create_entity_relationship_failed",
-        )
-        relationships_for_embedding_backfill.extend(relationships_to_persist)
+            }
+            declared = [link for link in declared if link.id in linked]
+        relationships_created = len(declared)
+        if stored_here or generate_embeddings:
+            relationships_created = await _persist_job_relationships(
+                relationship_manager,
+                declared,
+                generate_embeddings=generate_embeddings,
+                log_event="create_entity_relationship_failed",
+            )
+        relationships_for_embedding_backfill.extend(declared)
 
         # Auto-link: discover related entities via similarity search
         auto_links_created = 0
@@ -594,8 +602,8 @@ async def create_entity(  # noqa: PLR0915
 
                 auto_link_results = await _auto_discover_links(
                     entity_manager=entity_manager,
-                    title=auto_link_params.get("title", ""),
-                    content=auto_link_params.get("content", ""),
+                    title=entity.name,
+                    content=entity.content or entity.description,
                     technologies=auto_link_params.get("technologies", []),
                     category=auto_link_params.get("category"),
                     exclude_id=created_id,
@@ -662,9 +670,7 @@ async def create_entity(  # noqa: PLR0915
                 errors=len(projection_result.errors),
             )
 
-        # Ordered after the parent write on purpose: a PART_OF edge whose
-        # target does not exist yet is silently dropped and never heals.
-        passage_result = await project_entity_passages(
+        passage_result = await reproject_entity_passages(
             entity_manager=entity_manager,
             relationship_manager=relationship_manager,
             source=entity,
@@ -725,7 +731,7 @@ async def create_entity(  # noqa: PLR0915
                 )
                 embedding_backfill_job_id = await enqueue_entity_embedding_backfill(
                     [
-                        backfill_entity.model_dump(mode="json")
+                        backfill_entity.model_dump(mode="json", exclude={"embedding"})
                         for backfill_entity in (
                             entity,
                             *projection_entities,
@@ -781,7 +787,7 @@ async def create_entity(  # noqa: PLR0915
             from sibyl.jobs.memory_extraction import enqueue_memory_extraction_batches
 
             extraction_enqueue = await enqueue_memory_extraction_batches(
-                [entity.model_dump(mode="json")],
+                [entity.model_dump(mode="json", exclude={"embedding"})],
                 group_id,
                 created_source_ids=[created_id],
             )
@@ -829,12 +835,6 @@ async def create_entity(  # noqa: PLR0915
                 "recovery": recovery("memory_extraction"),
             }
 
-        # Clear pending status and process any queued operations
-        from sibyl.jobs.pending import clear_pending, process_pending_operations
-
-        await clear_pending(created_id)
-        pending_results = await process_pending_operations(created_id, group_id)
-
         result = {
             "entity_id": created_id,
             "entity_type": entity_type,
@@ -845,12 +845,13 @@ async def create_entity(  # noqa: PLR0915
             "projection_state": projection_result.projection_state,
             "embedding_backfill_job_id": embedding_backfill_job_id,
             "derived_work": derived_work,
-            "pending_ops_processed": len(pending_results),
-            "pending_ops_dropped": [op["op_id"] for op in pending_results if not op["success"]],
             "deduplicated": deduplicated,
         }
 
-        # Broadcast entity creation event
+        # Once more, for a server that had seen the mark just before it went.
+        await finish_notes_of_an_earlier_version()
+
+        # Open screens read the entry again, now with its links and passages.
         await _safe_broadcast(
             WSEvent.ENTITY_CREATED,
             {
@@ -859,6 +860,13 @@ async def create_entity(  # noqa: PLR0915
             },
             org_id=group_id,
         )
+
+        if passage_result.errors:
+            # Passages of the text this save replaced may still answer searches,
+            # and nobody looks again at a job that reports success.
+            raise RuntimeError(
+                f"passages of {created_id} are incomplete: {'; '.join(passage_result.errors)}"
+            )
 
         log.info("create_entity_completed", **result)
         return result
@@ -1094,6 +1102,31 @@ async def _backfill_unbound_embeddings(
     return result
 
 
+async def _derive_from_task(
+    entity_manager: Any,
+    task_id: str,
+    derive: Callable[[Any], Awaitable[dict[str, Any]]],
+) -> dict[str, Any] | None:
+    """Derive from a task as it is stored, and once more if it changed meanwhile.
+
+    A task that is finished twice has two jobs, which can run in either order or
+    at the same time. The last thing each of them does is read the task again,
+    so whichever writes last writes what the stored task says. None means that
+    there is nothing to derive from: the task is gone, or it was deleted and
+    saved again, and the new one has no learnings yet.
+    """
+    task = await _existing_row(entity_manager, task_id)
+    if not isinstance(task, Task) or not task.learnings:
+        log.info("task_learning_nothing_stored", task_id=task_id, task_gone=task is None)
+        return None
+    while True:
+        derived = await derive(task)
+        now = await _existing_row(entity_manager, task_id)
+        if not isinstance(now, Task) or not now.learnings or now.stored_state == task.stored_state:
+            return derived
+        task = now
+
+
 async def create_learning_episode(
     ctx: dict[str, Any],  # noqa: ARG001
     task_data: dict[str, Any],
@@ -1108,7 +1141,8 @@ async def create_learning_episode(
 
     Args:
         ctx: arq context
-        task_data: Serialized task dict (from task.model_dump())
+        task_data: Serialized task dict (from task.model_dump()), which says
+            what task to read
         group_id: Organization ID
         policy_context: Serialized actor/project policy context
 
@@ -1116,86 +1150,82 @@ async def create_learning_episode(
         Dict with episode creation results
     """
     from sibyl_core.models.entities import Relationship, RelationshipType
-    from sibyl_core.models.tasks import Task
 
-    task = Task.model_validate(task_data)
-
-    log.info(
-        "create_learning_episode_started",
-        task_id=task.id,
-        task_title=task.title,
-    )
+    task_id = str(task_data["id"])
+    log.info("create_learning_episode_started", task_id=task_id)
 
     try:
-        decision, restored_policy_context = await _authorize_learning_job_write(
-            action="memory.task_learning.episode",
-            task_id=task.id,
-            project_id=task.project_id,
-            group_id=group_id,
-            policy_context_payload=policy_context,
-        )
         runtime = await get_surreal_graph_runtime(
             group_id, embedding_provider=configured_embedding_provider()
         )
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
-        episode = build_learning_episode(task)
-        _attach_learning_policy_metadata(episode, decision, restored_policy_context)
+        async def derive(task: Any) -> dict[str, Any]:
+            decision, restored_policy_context = await _authorize_learning_job_write(
+                action="memory.task_learning.episode",
+                task_id=task.id,
+                project_id=task.project_id,
+                group_id=group_id,
+                policy_context_payload=policy_context,
+            )
+            episode = build_learning_episode(task)
+            _attach_learning_policy_metadata(episode, decision, restored_policy_context)
 
-        episode_id = await entity_manager.create_direct(episode)
+            episode_id = await entity_manager.create_direct(episode)
 
-        log.info(
-            "create_learning_episode_entity_created",
-            episode_id=episode_id,
-            task_id=task.id,
-        )
+            log.info(
+                "create_learning_episode_entity_created",
+                episode_id=episode_id,
+                task_id=task.id,
+            )
 
-        # Link episode back to task and inherit its knowledge, in one write
-        inherited = await _inherited_knowledge_links(
-            relationship_manager,
-            source_id=episode_id,
-            task_id=task.id,
-        )
-        written = await _persist_learning_links(
-            relationship_manager,
-            [
-                Relationship(
-                    id=f"rel_episode_{task.id}",
-                    source_id=episode_id,
-                    target_id=task.id,
-                    relationship_type=RelationshipType.DERIVED_FROM,
-                ),
-                *inherited,
-            ],
-            log_event="learning_episode_links_failed",
-        )
-        inherited_count = sum(1 for link in inherited if link.id in written)
+            # Link episode back to task and inherit its knowledge, in one write
+            inherited = await _inherited_knowledge_links(
+                relationship_manager,
+                source_id=episode_id,
+                task_id=task.id,
+            )
+            written = await _persist_learning_links(
+                relationship_manager,
+                [
+                    Relationship(
+                        id=f"rel_episode_{task.id}",
+                        source_id=episode_id,
+                        target_id=task.id,
+                        relationship_type=RelationshipType.DERIVED_FROM,
+                    ),
+                    *inherited,
+                ],
+                log_event="learning_episode_links_failed",
+            )
+            await _log_learning_job_audit(
+                action="memory.task_learning.episode",
+                group_id=group_id,
+                task_id=task.id,
+                project_id=task.project_id,
+                policy_context=restored_policy_context,
+                decision=decision,
+                derived_id=episode_id,
+            )
+            return {
+                "episode_id": episode_id,
+                "task_id": task.id,
+                "inherited_relationships": sum(1 for link in inherited if link.id in written),
+            }
 
-        result = {
-            "episode_id": episode_id,
-            "task_id": task.id,
-            "inherited_relationships": inherited_count,
-        }
+        result = await _derive_from_task(entity_manager, task_id, derive)
+        if result is None:
+            return {"episode_id": None, "task_id": task_id, "inherited_relationships": 0}
 
         # Broadcast episode creation
         await _safe_broadcast(
             WSEvent.ENTITY_CREATED,
             {
-                "id": episode_id,
+                "id": result["episode_id"],
                 "entity_type": "episode",
             },
             org_id=group_id,
-        )
-
-        await _log_learning_job_audit(
-            action="memory.task_learning.episode",
-            group_id=group_id,
-            task_id=task.id,
-            project_id=task.project_id,
-            policy_context=restored_policy_context,
-            decision=decision,
-            derived_id=episode_id,
         )
         log.info("create_learning_episode_completed", **result)
         return result
@@ -1203,10 +1233,30 @@ async def create_learning_episode(
     except Exception as e:
         log.exception(
             "create_learning_episode_failed",
-            task_id=task.id,
+            task_id=task_id,
             error=str(e),
         )
         raise
+
+
+async def _drop_outgrown_procedure(entity_manager: Any, task_id: str, group_id: str) -> None:
+    """Delete the procedure of a task whose learnings hold no steps any more.
+
+    It came from the learnings of an earlier completion. One whose text a
+    person edited since is theirs and stays.
+    """
+    procedure = await _existing_row(entity_manager, f"procedure_{task_id}")
+    if procedure is None or text_was_edited(procedure):
+        return
+    with suppress(RevisionConflictError):
+        await entity_manager.delete_many(
+            [procedure.id], at_revision=(procedure.id, procedure.revision)
+        )
+        await _safe_broadcast(
+            WSEvent.ENTITY_DELETED,
+            {"id": procedure.id, "entity_type": "procedure"},
+            org_id=group_id,
+        )
 
 
 async def create_learning_procedure(
@@ -1218,98 +1268,100 @@ async def create_learning_procedure(
 ) -> dict[str, Any]:
     """Create a reusable procedure from a completed task."""
     from sibyl_core.models.entities import Relationship, RelationshipType
-    from sibyl_core.models.tasks import Task
 
-    task = Task.model_validate(task_data)
-
-    log.info(
-        "create_learning_procedure_started",
-        task_id=task.id,
-        task_title=task.title,
-    )
+    task_id = str(task_data["id"])
+    log.info("create_learning_procedure_started", task_id=task_id)
 
     try:
-        decision, restored_policy_context = await _authorize_learning_job_write(
-            action="memory.task_learning.procedure",
-            task_id=task.id,
-            project_id=task.project_id,
-            group_id=group_id,
-            policy_context_payload=policy_context,
-        )
         runtime = await get_surreal_graph_runtime(
             group_id, embedding_provider=configured_embedding_provider()
         )
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
-        note_contents = await shared_task_note_contents(
-            task, entity_manager=entity_manager, group_id=group_id
-        )
-        procedure = build_learning_procedure(task, note_contents)
-        if procedure is None:
-            result = {
-                "procedure_id": None,
+        async def derive(task: Any) -> dict[str, Any]:
+            decision, restored_policy_context = await _authorize_learning_job_write(
+                action="memory.task_learning.procedure",
+                task_id=task.id,
+                project_id=task.project_id,
+                group_id=group_id,
+                policy_context_payload=policy_context,
+            )
+            note_contents = await shared_task_note_contents(
+                task, entity_manager=entity_manager, group_id=group_id
+            )
+            procedure = build_learning_procedure(task, note_contents)
+            if procedure is None:
+                await _drop_outgrown_procedure(entity_manager, task.id, group_id)
+                return {
+                    "procedure_id": None,
+                    "task_id": task.id,
+                    "notes_used": len(note_contents),
+                    "created": False,
+                }
+
+            _attach_learning_policy_metadata(procedure, decision, restored_policy_context)
+            procedure_id = await entity_manager.create_direct(procedure)
+
+            inherited = await _inherited_knowledge_links(
+                relationship_manager,
+                source_id=procedure_id,
+                task_id=task.id,
+            )
+            written = await _persist_learning_links(
+                relationship_manager,
+                [
+                    Relationship(
+                        id=f"rel_task_{task.id}_procedure",
+                        source_id=task.id,
+                        target_id=procedure_id,
+                        relationship_type=RelationshipType.USES_PROCEDURE,
+                    ),
+                    Relationship(
+                        id=f"rel_procedure_{task.id}",
+                        source_id=procedure_id,
+                        target_id=task.id,
+                        relationship_type=RelationshipType.DERIVED_FROM,
+                    ),
+                    *inherited,
+                ],
+                log_event="learning_procedure_links_failed",
+            )
+            await _log_learning_job_audit(
+                action="memory.task_learning.procedure",
+                group_id=group_id,
+                task_id=task.id,
+                project_id=task.project_id,
+                policy_context=restored_policy_context,
+                decision=decision,
+                derived_id=procedure_id,
+            )
+            return {
+                "procedure_id": procedure_id,
                 "task_id": task.id,
                 "notes_used": len(note_contents),
+                "inherited_relationships": sum(1 for link in inherited if link.id in written),
+                "created": True,
+            }
+
+        result = await _derive_from_task(entity_manager, task_id, derive)
+        if result is None or not result["created"]:
+            result = result or {
+                "procedure_id": None,
+                "task_id": task_id,
+                "notes_used": 0,
                 "created": False,
             }
             log.info("create_learning_procedure_skipped", **result)
             return result
 
-        _attach_learning_policy_metadata(procedure, decision, restored_policy_context)
-        procedure_id = await entity_manager.create_direct(procedure)
-
-        inherited = await _inherited_knowledge_links(
-            relationship_manager,
-            source_id=procedure_id,
-            task_id=task.id,
-        )
-        written = await _persist_learning_links(
-            relationship_manager,
-            [
-                Relationship(
-                    id=f"rel_task_{task.id}_procedure",
-                    source_id=task.id,
-                    target_id=procedure_id,
-                    relationship_type=RelationshipType.USES_PROCEDURE,
-                ),
-                Relationship(
-                    id=f"rel_procedure_{task.id}",
-                    source_id=procedure_id,
-                    target_id=task.id,
-                    relationship_type=RelationshipType.DERIVED_FROM,
-                ),
-                *inherited,
-            ],
-            log_event="learning_procedure_links_failed",
-        )
-        inherited_count = sum(1 for link in inherited if link.id in written)
-
-        result = {
-            "procedure_id": procedure_id,
-            "task_id": task.id,
-            "notes_used": len(note_contents),
-            "inherited_relationships": inherited_count,
-            "created": True,
-        }
-
         await _safe_broadcast(
             WSEvent.ENTITY_CREATED,
             {
-                "id": procedure_id,
+                "id": result["procedure_id"],
                 "entity_type": "procedure",
             },
             org_id=group_id,
-        )
-
-        await _log_learning_job_audit(
-            action="memory.task_learning.procedure",
-            group_id=group_id,
-            task_id=task.id,
-            project_id=task.project_id,
-            policy_context=restored_policy_context,
-            decision=decision,
-            derived_id=procedure_id,
         )
         log.info("create_learning_procedure_completed", **result)
         return result
@@ -1317,7 +1369,7 @@ async def create_learning_procedure(
     except Exception as e:
         log.exception(
             "create_learning_procedure_failed",
-            task_id=task.id,
+            task_id=task_id,
             error=str(e),
         )
         raise
@@ -1333,11 +1385,9 @@ async def update_task(
     add_depends_on: list[str] | None = None,
     remove_depends_on: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Update a task asynchronously with epic relationship and auto-start logic.
+    """Apply a task edit that a server of 1.8.0 or earlier left in the queue.
 
-    Task-aware background job that handles concerns the generic update_entity
-    doesn't: BELONGS_TO epic relationships, epic auto-start on forward progress,
-    and DEPENDS_ON dependency mutations.
+    Requests apply their edits themselves, so nothing queues this job.
 
     Args:
         ctx: arq context
@@ -1468,127 +1518,6 @@ async def _entity_exists(entity_manager: Any, entity_id: str) -> bool:
         return await entity_manager.get(entity_id) is not None
     except (EntityNotFoundError, KeyError):
         return False
-
-
-async def update_entity(
-    ctx: dict[str, Any],  # noqa: ARG001
-    entity_id: str,
-    updates: dict[str, Any],
-    entity_type: str,
-    group_id: str,
-) -> dict[str, Any]:
-    """Update entity fields asynchronously.
-
-    Generic entity update job that works for any entity type.
-    Runs in the background so callers get fast responses.
-
-    Args:
-        ctx: arq context
-        entity_id: The entity ID to update
-        updates: Dict of field names to new values
-        entity_type: Type string (episode, pattern, task, project, etc.)
-        group_id: Organization ID
-
-    Returns:
-        Dict with update results
-    """
-    log.info(
-        "update_entity_started",
-        entity_id=entity_id,
-        entity_type=entity_type,
-        fields=list(updates.keys()),
-    )
-
-    try:
-        runtime = await get_surreal_graph_runtime(group_id)
-        entity_manager = runtime.entity_manager
-
-        # Perform the update
-        result = await entity_manager.update(entity_id, updates)
-        if result is not None:
-            await enqueue_owed_embedding(result, group_id)
-
-        if result is not None and "content" in updates:
-            # A rewritten body invalidates every span cut from the old one, and
-            # those spans keep serving the previous revision until replaced.
-            passage_result = await reproject_entity_passages(
-                entity_manager=entity_manager,
-                relationship_manager=runtime.relationship_manager,
-                source=result,
-                group_id=group_id,
-                created_source_id=entity_id,
-            )
-            if passage_result.errors:
-                # Raised rather than logged so the queue's retry semantics
-                # engage: returning success here would retire the job while
-                # stale spans of the previous body are still searchable, and
-                # nothing else would ever come back for them.
-                log.error(
-                    "update_entity_passage_reprojection_failed",
-                    entity_id=entity_id,
-                    errors=passage_result.errors,
-                )
-                raise RuntimeError(
-                    f"passage reprojection incomplete for {entity_id}: "
-                    f"{'; '.join(passage_result.errors)}"
-                )
-        elif result is not None and scope_bearing_entity_update(updates):
-            # A scope-only edit leaves the cut valid but changes who may read
-            # the spans; their inherited stamps have to follow the parent or a
-            # tightened memory keeps serving its text through search. The
-            # managers enable the failed-write recovery path: a later retrigger
-            # never comes because the parent already carries the new stamps.
-            await restamp_entity_passages(
-                entity_manager=entity_manager,
-                source=result,
-                created_source_id=entity_id,
-                relationship_manager=runtime.relationship_manager,
-                group_id=group_id,
-            )
-
-        if result:
-            # Broadcast update event
-            await _safe_broadcast(
-                WSEvent.ENTITY_UPDATED,
-                {
-                    "id": entity_id,
-                    "entity_type": entity_type,
-                    "fields": list(updates.keys()),
-                },
-                org_id=group_id,
-            )
-
-            log.info(
-                "update_entity_completed",
-                entity_id=entity_id,
-                entity_type=entity_type,
-                fields=list(updates.keys()),
-            )
-
-            return {
-                "entity_id": entity_id,
-                "entity_type": entity_type,
-                "updated_fields": list(updates.keys()),
-                "success": True,
-            }
-
-        log.warning("update_entity_no_changes", entity_id=entity_id)
-        return {
-            "entity_id": entity_id,
-            "entity_type": entity_type,
-            "updated_fields": [],
-            "success": False,
-            "message": "No changes made",
-        }
-
-    except Exception as e:
-        log.exception(
-            "update_entity_failed",
-            entity_id=entity_id,
-            entity_type=entity_type,
-            error=str(e),
-        )
-        raise
 
 
 async def _backfill_operational_embeddings(

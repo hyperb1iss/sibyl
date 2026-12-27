@@ -113,6 +113,19 @@ class MockEnum:
         self.value = value
 
 
+def storing_rows(entity_manager: Any) -> AsyncMock:
+    """Answers a guarded write as the store does: with every row, at its first revision."""
+
+    async def store(entities: Any, *, own_ids: Any, **_kwargs: Any) -> list[Any]:
+        ids = await own_ids(entity_manager.get)
+        return [
+            entity.model_copy(update={"id": own, "observed_revision": 1})
+            for entity, own in zip(entities, ids, strict=True)
+        ]
+
+    return AsyncMock(side_effect=store)
+
+
 def make_graph_runtime(
     *,
     client: Any | None = None,
@@ -121,7 +134,8 @@ def make_graph_runtime(
 ) -> SimpleNamespace:
     """Build a lightweight graph runtime for tool tests.
 
-    Any manager passed in gets an async `get` unless the test defined one.
+    Any manager passed in gets an async `get` unless the test defined one, and
+    stores what it is given.
     Projection reads a parent's stored lifecycle before deriving rows from it,
     and that read fails closed rather than falling back to the caller's copy,
     so a double whose `get` returns a non-awaitable now fails the write it is
@@ -131,6 +145,14 @@ def make_graph_runtime(
     resolved_entity_manager = entity_manager if entity_manager is not None else MagicMock()
     if not isinstance(getattr(resolved_entity_manager, "get", None), AsyncMock):
         resolved_entity_manager.get = AsyncMock(return_value=None)
+    if not isinstance(
+        getattr(resolved_entity_manager, "create_direct_bulk_authorized", None), AsyncMock
+    ):
+        resolved_entity_manager.create_direct_bulk_authorized = storing_rows(
+            resolved_entity_manager
+        )
+    if not isinstance(getattr(resolved_entity_manager, "embed_stored", None), AsyncMock):
+        resolved_entity_manager.embed_stored = AsyncMock()
     resolved_client = client if client is not None else MagicMock()
     if not isinstance(getattr(resolved_client, "execute_query", None), AsyncMock):
         resolved_client.execute_query = AsyncMock(return_value=[])
@@ -3772,21 +3794,7 @@ class TestAddTool:
         """
         from sibyl_core.tools.add import add
 
-        written: dict[str, Any] = {}
-
-        class RecordingEntityManager:
-            async def create(self, entity: Any, **_kwargs: Any) -> Any:
-                written.update(entity.metadata)
-                return entity.id
-
-            async def upsert(self, entity: Any, **_kwargs: Any) -> Any:
-                written.update(entity.metadata)
-                return entity.id
-
-            async def get(self, _entity_id: str) -> None:
-                return None
-
-        runtime = make_graph_runtime(entity_manager=RecordingEntityManager())
+        runtime = make_graph_runtime()
 
         with (
             patch("sibyl_core.tools.add.get_graph_runtime", AsyncMock(return_value=runtime)),
@@ -3810,30 +3818,17 @@ class TestAddTool:
             )
 
         assert response.success is True
-        assert written["memory_scope"] == "private"
-        assert written["principal_id"] == "real-author"
-        assert "scope_key" not in written
+        [row] = runtime.entity_manager.create_direct_bulk_authorized.await_args.args[0]
+        assert row.metadata["memory_scope"] == "private"
+        assert row.metadata["principal_id"] == "real-author"
+        assert "scope_key" not in row.metadata
 
     @pytest.mark.asyncio
     async def test_add_never_keeps_an_embedding_stamp_the_caller_supplied(self) -> None:
         """Only the code that embeds a row may say which model produced its vector."""
         from sibyl_core.tools.add import add
 
-        written: dict[str, Any] = {}
-
-        class RecordingEntityManager:
-            async def create(self, entity: Any, **_kwargs: Any) -> Any:
-                written.update(entity.metadata)
-                return entity.id
-
-            async def upsert(self, entity: Any, **_kwargs: Any) -> Any:
-                written.update(entity.metadata)
-                return entity.id
-
-            async def get(self, _entity_id: str) -> None:
-                return None
-
-        runtime = make_graph_runtime(entity_manager=RecordingEntityManager())
+        runtime = make_graph_runtime()
 
         with (
             patch("sibyl_core.tools.add.get_graph_runtime", AsyncMock(return_value=runtime)),
@@ -3852,7 +3847,8 @@ class TestAddTool:
             )
 
         assert response.success is True
-        assert "embedding_metadata" not in written
+        [row] = runtime.entity_manager.create_direct_bulk_authorized.await_args.args[0]
+        assert "embedding_metadata" not in row.metadata
 
     @pytest.mark.parametrize(
         "authorized",
@@ -3912,8 +3908,7 @@ class TestAddTool:
         mock_entity_manager = AsyncMock()
         mock_entity_manager.get = AsyncMock(return_value=None)
         mock_entity_manager.load_projection_source = AsyncMock(return_value=None)
-        mock_entity_manager.create_direct = AsyncMock(return_value="episode_123")
-        mock_entity_manager.create = AsyncMock(return_value="episode_123")
+        mock_entity_manager.create_direct_bulk_authorized = storing_rows(mock_entity_manager)
 
         with patch(
             "sibyl_core.tools.add.get_graph_runtime",
@@ -3941,15 +3936,6 @@ class TestAddTool:
         mock_client = AsyncMock()
         mock_entity_manager = MagicMock()
         mock_entity_manager.load_projection_source = AsyncMock(return_value=None)
-        created_id = None
-
-        async def capture_create(entity):
-            nonlocal created_id
-            created_id = entity.id
-            return entity.id
-
-        mock_entity_manager.create = capture_create
-        mock_entity_manager.create_direct = capture_create
 
         with patch(
             "sibyl_core.tools.add.get_graph_runtime",
@@ -3977,7 +3963,6 @@ class TestAddTool:
         from sibyl_core.tools.add import add
 
         mock_entity_manager = MagicMock()
-        mock_entity_manager.create_direct = AsyncMock(return_value="pattern_123")
         detect_conflicts = AsyncMock(return_value=[])
 
         with (
@@ -4004,7 +3989,6 @@ class TestAddTool:
         from sibyl_core.tools.add import add
 
         mock_entity_manager = MagicMock()
-        mock_entity_manager.create_direct = AsyncMock(return_value="pattern_123")
         detect_conflicts = AsyncMock(return_value=[])
 
         with (
@@ -4028,7 +4012,7 @@ class TestAddTool:
         detect_conflicts.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_add_async_receipt_exposes_parent_and_deferred_work(self) -> None:
+    async def test_add_async_stores_the_row_and_says_which_job_does_the_rest(self) -> None:
         from sibyl_core.tools.add import add
 
         queue = SimpleNamespace(
@@ -4051,9 +4035,15 @@ class TestAddTool:
                 generate_embeddings=False,
             )
 
-        assert response.success is True
+        assert (response.success, response.revision) == (True, 1)
+        stored = runtime.entity_manager.create_direct_bulk_authorized
+        assert [row.id for row in stored.await_args.args[0]] == [response.id]
+        runtime.entity_manager.embed_stored.assert_not_awaited()
+        queued = queue.enqueue_create_entity.await_args.kwargs
+        assert (queued["entity_id"], queued["entity_data"]["observed_revision"]) == (response.id, 1)
         assert response.background_jobs["entity_create"] == {
-            "status": "queued",
+            "status": "complete",
+            "mode": "async",
             "job_ids": ["create_entity:episode_123"],
             "entity_ids": [response.id],
         }
@@ -4071,9 +4061,7 @@ class TestAddTool:
     async def test_add_sync_fallback_is_explicit_in_structured_receipt(self) -> None:
         from sibyl_core.tools.add import add
 
-        entity_manager = MagicMock()
-        entity_manager.create_direct = AsyncMock(side_effect=lambda entity, **_kwargs: entity.id)
-        runtime = make_graph_runtime(entity_manager=entity_manager)
+        runtime = make_graph_runtime()
         queue = SimpleNamespace(
             enqueue_create_entity=AsyncMock(side_effect=ConnectionError("queue down"))
         )
@@ -4105,7 +4093,7 @@ class TestAddTool:
                 AsyncMock(return_value=projection),
             ),
             patch(
-                "sibyl_core.tools.add.project_entity_passages",
+                "sibyl_core.tools.add.reproject_entity_passages",
                 AsyncMock(return_value=passages),
             ),
         ):
@@ -4178,7 +4166,7 @@ class TestAddTool:
             patch("sibyl_core.tools.add.get_queue_port", return_value=queue),
             patch(
                 "sibyl_core.tools.add._create_entity_record",
-                AsyncMock(side_effect=lambda _manager, entity, **_kwargs: (entity.id, None)),
+                AsyncMock(side_effect=lambda _manager, entity, **_kwargs: entity),
             ),
             patch(
                 "sibyl_core.tools.add._create_relationships_bulk",
@@ -4190,7 +4178,7 @@ class TestAddTool:
                 AsyncMock(return_value=projection),
             ),
             patch(
-                "sibyl_core.tools.add.project_entity_passages",
+                "sibyl_core.tools.add.reproject_entity_passages",
                 project_passages,
             ),
             patch("sibyl_core.tools.add._rehearse_write", rehearse),
@@ -4231,7 +4219,7 @@ class TestAddTool:
     @pytest.mark.asyncio
     async def test_synchronous_persistence_backfills_every_derived_row(self) -> None:
         from sibyl_core.memory_pipeline.structure import build_memory_structure
-        from sibyl_core.tools.add import _persist_synchronously, _SynchronousWrite
+        from sibyl_core.tools.add import _derive, _Write
 
         entity = Entity(
             id="episode_parent",
@@ -4282,10 +4270,6 @@ class TestAddTool:
 
         with (
             patch(
-                "sibyl_core.tools.add._create_entity_record",
-                AsyncMock(return_value=(entity.id, None)),
-            ),
-            patch(
                 "sibyl_core.tools.add._create_relationships_bulk",
                 AsyncMock(return_value=(1, 0)),
             ),
@@ -4298,7 +4282,7 @@ class TestAddTool:
                 AsyncMock(return_value=projection),
             ),
             patch(
-                "sibyl_core.tools.add.project_entity_passages",
+                "sibyl_core.tools.add.reproject_entity_passages",
                 AsyncMock(return_value=passages),
             ),
             patch(
@@ -4310,8 +4294,8 @@ class TestAddTool:
                 enqueue_backfill,
             ),
         ):
-            result = await _persist_synchronously(
-                _SynchronousWrite(
+            result = await _derive(
+                _Write(
                     entity_manager=MagicMock(),
                     relationship_manager=MagicMock(),
                     entity=entity,
@@ -4327,7 +4311,6 @@ class TestAddTool:
                     memory_scope=None,
                     scope_key=None,
                     project=None,
-                    can_read=lambda _row: True,
                 )
             )
 
@@ -4438,14 +4421,6 @@ class TestAddEntityTypes:
 
         mock_client = AsyncMock()
         mock_entity_manager = MagicMock()
-        created_entity = None
-
-        async def capture_create(entity, **_: object):
-            nonlocal created_entity
-            created_entity = entity
-            return entity.id
-
-        mock_entity_manager.create_direct = capture_create
 
         with patch(
             "sibyl_core.tools.add.get_graph_runtime",
@@ -4466,7 +4441,7 @@ class TestAddEntityTypes:
                 sync=True,  # Use sync mode to avoid ARQ import
             )
             assert response.success is True
-            assert created_entity is not None
+            [created_entity] = mock_entity_manager.create_direct_bulk_authorized.await_args.args[0]
             assert created_entity.entity_type == EntityType.PATTERN
 
     @pytest.mark.asyncio
@@ -4476,14 +4451,6 @@ class TestAddEntityTypes:
 
         mock_client = AsyncMock()
         mock_entity_manager = MagicMock()
-        created_entity = None
-
-        async def capture_create(entity, **_: object):
-            nonlocal created_entity
-            created_entity = entity
-            return entity.id
-
-        mock_entity_manager.create_direct = capture_create
 
         with patch(
             "sibyl_core.tools.add.get_graph_runtime",
@@ -4503,7 +4470,7 @@ class TestAddEntityTypes:
                 sync=True,  # Use sync mode to avoid ARQ import
             )
             assert response.success is True
-            assert created_entity is not None
+            [created_entity] = mock_entity_manager.create_direct_bulk_authorized.await_args.args[0]
             assert created_entity.entity_type == EntityType.PROJECT
 
     @pytest.mark.asyncio
@@ -4513,14 +4480,6 @@ class TestAddEntityTypes:
 
         mock_client = AsyncMock()
         mock_entity_manager = MagicMock()
-        created_entity = None
-
-        async def capture_create(entity, **_: object):
-            nonlocal created_entity
-            created_entity = entity
-            return entity.id
-
-        mock_entity_manager.create_direct = capture_create
 
         with patch(
             "sibyl_core.tools.add.get_graph_runtime",
@@ -4540,7 +4499,7 @@ class TestAddEntityTypes:
                 sync=True,
             )
             assert response.success is True
-            assert created_entity is not None
+            [created_entity] = mock_entity_manager.create_direct_bulk_authorized.await_args.args[0]
             assert created_entity.entity_type == EntityType.DECISION
             assert created_entity.metadata["category"] == "performance"
 
@@ -4552,19 +4511,12 @@ class TestAddEntityTypes:
         mock_client = AsyncMock()
         mock_entity_manager = MagicMock()
         mock_rel_manager = MagicMock()
-        created_entity = None
         created_relationships = []
-
-        async def capture_create(entity, **_: object):
-            nonlocal created_entity
-            created_entity = entity
-            return entity.id
 
         async def capture_rel_create_bulk(rels):
             created_relationships.extend(rels)
             return len(rels), 0
 
-        mock_entity_manager.create_direct = capture_create
         mock_rel_manager.create_bulk = AsyncMock(side_effect=capture_rel_create_bulk)
 
         with (
@@ -4588,10 +4540,11 @@ class TestAddEntityTypes:
                 project="project_venue",
                 metadata={"organization_id": "org_123"},
                 sync=True,
+                generate_embeddings=False,
             )
 
         assert response.success is True
-        assert created_entity is not None
+        [created_entity] = mock_entity_manager.create_direct_bulk_authorized.await_args.args[0]
         assert created_entity.metadata["project_id"] == "project_venue"
         assert len(created_relationships) == 1
         relationship = created_relationships[0]
@@ -4609,14 +4562,10 @@ class TestAddEntityTypes:
         mock_rel_manager = MagicMock()
         created_relationships = []
 
-        async def capture_create(entity, **_: object):
-            return entity.id
-
         async def capture_rel_create_bulk(rels):
             created_relationships.extend(rels)
             return len(rels), 0
 
-        mock_entity_manager.create_direct = capture_create
         mock_rel_manager.create_bulk = AsyncMock(side_effect=capture_rel_create_bulk)
 
         with (
@@ -4641,6 +4590,7 @@ class TestAddEntityTypes:
                 epic="epic_456",
                 metadata={"organization_id": "org_123"},
                 sync=True,  # Use sync mode to test relationship creation
+                generate_embeddings=False,
             )
             assert response.success is True
             # Should have created BELONGS_TO relationships

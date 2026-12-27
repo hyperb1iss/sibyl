@@ -11,9 +11,8 @@ the rule that decides who may open the task itself.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
-from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -151,13 +150,15 @@ async def _addressee(organization_id: str, channel: str) -> AuthContext | None:
         return None
 
 
+async def _can_open(ctx: AuthContext, task: Any) -> bool:
+    projects = await policy.accessible_project_ids_for_read(ctx)
+    return task.id in await _open_to(ctx, projects, [task])
+
+
 async def channel_can_open(organization_id: str, channel: str, task: Any) -> bool:
     """Whether everyone a post to ``channel`` is for can open ``task``."""
     addressee = await _addressee(organization_id, channel)
-    if addressee is None:
-        return False
-    projects = await policy.accessible_project_ids_for_read(addressee)
-    return task.id in await _open_to(addressee, projects, [task])
+    return addressee is not None and await _can_open(addressee, task)
 
 
 async def project_can_open(organization_id: str, project_id: str | None, task: Any) -> bool:
@@ -185,13 +186,6 @@ def cannot_open(channel: str, task: Any) -> str:
     return f"{problem} Put it in {where}, then assign it again."
 
 
-def row_in_flight(entity_type: str, metadata: Mapping[str, Any], created_by: str | None) -> Any:
-    """What says who can open a row that is still being written, and can't be read back yet."""
-    return SimpleNamespace(
-        entity_type=EntityType(entity_type), metadata=dict(metadata), created_by=created_by
-    )
-
-
 async def assignment_warnings(organization_id: str, row: Any, assignees: object) -> list[str]:
     """What to tell whoever gave ``row`` these assignees, one line per channel it doesn't reach.
 
@@ -216,7 +210,7 @@ async def assignment_warnings(organization_id: str, row: Any, assignees: object)
                     f"Nobody reads {channel}, so nobody hears about this task there. "
                     "Check the name."
                 )
-            elif not (await policy.reader_scope(addressee)).may_open(row):
+            elif not await _can_open(addressee, row):
                 warnings.append(cannot_open(channel, row))
     except Exception as exc:
         log.warning("task_assignment_check_failed", error=str(exc))
@@ -262,7 +256,6 @@ __all__ = [
     "channel_can_open",
     "noticed_task_id",
     "project_can_open",
-    "row_in_flight",
     "stored_tasks",
     "thread_task_id",
     "unassignment_body",

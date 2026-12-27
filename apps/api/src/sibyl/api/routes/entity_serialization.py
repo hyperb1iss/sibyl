@@ -28,12 +28,14 @@ from sibyl_core.auth.memory_policy import (
 from sibyl_core.embeddings.provenance import EMBEDDING_STAMP_KEY
 from sibyl_core.memory_pipeline.retrieval_keys import normalize_retrieval_keys
 from sibyl_core.memory_pipeline.source_lifecycle import public_memory_metadata
+from sibyl_core.memory_pipeline.spans import AGENT_ATOMIC_METADATA_KEY
 from sibyl_core.memory_pipeline.structure import strip_structure_metadata
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.services.bookkeeping import requested_metadata
+from sibyl_core.services.graph_write_authority import stored_description
 from sibyl_core.tools.add import stored_scope
-from sibyl_core.tools.helpers import _generate_id
+from sibyl_core.tools.helpers import _generate_id, unnamed_fields
 
 log = structlog.get_logger()
 
@@ -182,11 +184,16 @@ def bulk_create_metadata(
     # so it has to normalize the declaration itself or the field would be
     # accepted on the wire and silently dropped before the row is written.
     declared_keys, _match_forms = normalize_retrieval_keys(entity.retrieval_keys)
-    if declared_keys:
+    if entity.retrieval_keys is not None:
         metadata["retrieval_keys"] = declared_keys
     else:
         metadata.pop("retrieval_keys", None)
     return metadata
+
+
+def if_sent(entity: EntityCreate, field: str) -> Any:
+    """A field's value, or None when the request left it out and it has its default."""
+    return getattr(entity, field) if field in entity.model_fields_set else None
 
 
 def reject_unsupported_bulk_entry(entity: EntityCreate) -> None:
@@ -203,6 +210,8 @@ def reject_unsupported_bulk_entry(entity: EntityCreate) -> None:
             status_code=400,
             detail=f"{entity.entity_type.value} entities are not supported by bulk create",
         )
+    if not _bulk_content(entity):
+        raise HTTPException(status_code=400, detail="Content cannot be empty")
     if not entity.skip_conflicts:
         raise HTTPException(
             status_code=400,
@@ -228,6 +237,11 @@ def reject_unsupported_bulk_entry(entity: EntityCreate) -> None:
         )
 
 
+def _bulk_content(entity: EntityCreate) -> str:
+    """The text of a new row. A save that names none leaves a stored one its own."""
+    return (entity.content or entity.description or entity.name).strip()
+
+
 def entity_from_bulk_create(
     entity: EntityCreate,
     *,
@@ -236,7 +250,7 @@ def entity_from_bulk_create(
     authorized_scope_key: str | None,
     principal_id: str | None = None,
 ) -> Entity:
-    content = entity.content or entity.description or entity.name
+    content = _bulk_content(entity)
     metadata = bulk_create_metadata(
         entity,
         group_id=group_id,
@@ -248,10 +262,21 @@ def entity_from_bulk_create(
         id=_generate_id(entity.entity_type.value, *bulk_identity_parts(entity, metadata)),
         entity_type=entity.entity_type,
         name=entity.name,
-        description=entity.description or content[:500],
+        description=stored_description(entity.entity_type.value, content, entity.description),
         content=content,
         organization_id=group_id,
-        metadata=metadata,
+        # Bulk refuses a declared structure, but takes one back.
+        metadata=metadata
+        | ({AGENT_ATOMIC_METADATA_KEY: False} if if_sent(entity, "atomic") is False else {}),
+        unnamed=unnamed_fields(
+            entity.metadata,
+            scope_named=(entity.metadata or {}).get("memory_scope") is not None,
+            content=entity.content,
+            description=entity.description.strip(),
+            category=entity.category,
+            languages=if_sent(entity, "languages"),
+            tags=if_sent(entity, "tags"),
+        ),
         created_by=principal_id,
         created_at=now,
         updated_at=now,
@@ -270,31 +295,33 @@ def bulk_identity_parts(entity: EntityCreate, metadata: Mapping[str, Any]) -> li
 def entity_response_from_bulk_create(
     entity: EntityCreate,
     *,
-    entity_id: str,
+    stored: Entity,
     group_id: str,
     now: datetime,
     authorized_scope_key: str | None,
     principal_id: str | None = None,
 ) -> EntityResponse:
-    content = entity.content or entity.description or entity.name
+    """Repeat an entry as it was sent, with the text, place, readers and age that are stored."""
+    sent, authorized_scope_key = keep_scope(entity.metadata, stored, authorized_scope_key)
     metadata = bulk_create_metadata(
-        entity,
+        entity.model_copy(update={"metadata": sent}),
         group_id=group_id,
         now=now,
         principal_id=principal_id,
         authorized_scope_key=authorized_scope_key,
     )
     return EntityResponse(
-        id=entity_id,
+        id=stored.id,
         entity_type=entity.entity_type,
         name=entity.name,
-        description=entity.description or content[:500],
-        content=content,
+        description=stored.description,
+        content=stored.content,
         category=entity.category,
         languages=entity.languages or [],
         tags=entity.tags or [],
         metadata=metadata,
         source_file=None,
-        created_at=now,
+        created_at=stored.created_at,
         updated_at=now,
+        left_out=stored.left_out or None,
     )

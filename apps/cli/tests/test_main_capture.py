@@ -556,7 +556,7 @@ def test_remember_command_records_links(
             },
         }
     )
-    mock_client.create_entity = AsyncMock(return_value={"id": "decision_123"})
+    mock_client.create_entity = AsyncMock(return_value={"id": "decision_123", "revision": 1})
     mock_client.explore = AsyncMock(return_value={"entities": []})
     mock_get_client.return_value = _FakeClientContext(mock_client)
 
@@ -628,11 +628,81 @@ def test_remember_command_records_links(
         project="project_123",
         limit=2,
     )
-    assert "Queued decision" in result.stdout
+    assert "Saved decision" in result.stdout
     assert "Revision: 1" in result.stdout
     assert "Operation: remember-1 (applied)" in result.stdout
     assert "Policy: private_principal_bound" in result.stdout
     mock_resolve_project_from_cwd.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("waits", "status", "said", "never"),
+    [
+        (False, "queued", ["Queued decision", "remember-1 (queued)"], ["Saved", "applied"]),
+        (True, "complete", ["Remembered decision", "remember-1 (applied)"], ["ueued"]),
+    ],
+    ids=["queued", "stored at once"],
+)
+@patch("sibyl_cli.memory.resolve_project_from_cwd", return_value=None)
+@patch("sibyl_cli.memory.get_client")
+def test_remember_says_what_a_server_of_1_8_0_did_with_the_entry(
+    mock_get_client: MagicMock,
+    _project: MagicMock,
+    waits: bool,
+    status: str,
+    said: list[str],
+    never: list[str],
+) -> None:
+    """It stores the capture at once, but the entry only for a caller that waits."""
+    mock_client = MagicMock()
+    mock_client.remember_raw_memory = AsyncMock(
+        return_value={
+            "id": "raw_123",
+            "mutation_receipt": {
+                "operation_id": "remember-1",
+                "applied": True,
+                "revision": 1,
+                "affected_records": ["raw_memory:raw_123"],
+            },
+        }
+    )
+    mock_client.create_entity = AsyncMock(
+        return_value={
+            "id": "decision_123",
+            "revision": None,
+            "background_jobs": {"entity_create": {"status": status}},
+        }
+    )
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+
+    command = ["remember", "Lanes", "They drain.", "--kind", "decision"]
+    result = CliRunner().invoke(app, [*command, *(["--wait-searchable"] if waits else [])])
+
+    assert result.exit_code == 0
+    assert mock_client.create_entity.await_args.kwargs["sync"] is waits
+    assert [text for text in said if text not in result.stdout] == []
+    assert [text for text in never if text in result.stdout] == []
+
+
+@pytest.mark.parametrize("left_out", [None, {"description": "[b] Zebrafinch", "tags": ["é"]}])
+@patch("sibyl_cli.memory.resolve_project_from_cwd", return_value="project_123")
+@patch("sibyl_cli.memory.get_client")
+def test_remember_shows_what_a_shared_entry_no_longer_holds(
+    mock_get_client: MagicMock, _project: MagicMock, left_out: dict[str, object] | None
+) -> None:
+    mock_client = _mock_capture_client()
+    mock_client.create_entity.return_value |= {"left_out": left_out}
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+
+    command = ["remember", "Plan", "For all.", "--kind", "decision", "--scope", "project"]
+    shown = CliRunner().invoke(app, command)
+    as_json = CliRunner().invoke(app, [*command, "--json"])
+
+    assert (shown.exit_code, as_json.exit_code) == (0, 0)
+    assert ("Only you could read this entry" in shown.stdout) is bool(left_out)
+    assert ("description: [b] Zebrafinch\n" in shown.stdout) is bool(left_out)
+    assert ('tags: ["é"]\n' in shown.stdout) is bool(left_out)
+    assert json.loads(as_json.stdout).get("left_out") == left_out
 
 
 @patch("sibyl_cli.memory.resolve_project_from_cwd", return_value="project_123")

@@ -17,13 +17,20 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from click.testing import Result
-from sibyl_cli import client as cli_client, memory as cli_memory, pending_writes
+from sibyl_cli import (
+    client as cli_client,
+    entity as cli_entity,
+    memory as cli_memory,
+    pending_writes,
+)
 from sibyl_cli.main import app as cli
 from typer.testing import CliRunner
 
 from sibyl.api.routes import memory as memory_routes
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.entities import Entity, EntityType, RelationshipType
+from sibyl_core.services.graph import EntityManager
 from tests.harness.cases import each_case, every
+from tests.test_every_read_agrees_store import link
 from tests.test_routes_net import (
     client_for,
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -31,7 +38,14 @@ from tests.test_routes_net import (
     token_for,
 )
 from tests.test_routes_private_rows_store import as_stored
-from tests.test_routes_taken_titles_store import MINE, THEIRS, TITLE, opened_by, stored_as
+from tests.test_routes_taken_titles_store import (
+    MINE,
+    THEIRS,
+    TITLE,
+    opened_by,
+    replaced_by,
+    stored_as,
+)
 from tests.test_routes_task_notes_store import store, stored_ids, world as world  # noqa: PLC0414
 
 SERVER = "http://sibyl.test/api"
@@ -91,7 +105,8 @@ async def sibyl(
         return client._client
 
     monkeypatch.setattr(client, "_get_client", connected)
-    monkeypatch.setattr(cli_memory, "get_client", lambda: client)
+    for commands in (cli_memory, cli_entity):
+        monkeypatch.setattr(commands, "get_client", lambda: client)
     return await asyncio.to_thread(CliRunner().invoke, cli, list(command), input=piped)
 
 
@@ -429,3 +444,71 @@ async def test_a_copied_memory_goes_where_the_migration_sends_it(world: SimpleNa
 
     assert [answer.status_code for answer in answers] == [409, 200], answers[1].text
     assert answers[1].json()["memory_scope"] == "project"
+
+
+@each_case(every(moment=["afterwards", "before it commits", "before it answers"]))
+async def test_a_title_is_remembered_again_after_or_during_the_delete_of_its_entry(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    here = ("--project", world.shared, "--scope", "private")
+    before = await stored_ids(world)
+    assert (await remember(world, monkeypatch, THEIRS, *here)).exit_code == 0
+    (row,) = await stored_ids(world) - before
+    delete_many = EntityManager.delete_many
+
+    async def again() -> None:
+        saved = await remember(world, monkeypatch, MINE, *here)
+        assert saved.exit_code == 0, saved.output
+
+    async def meanwhile(self: EntityManager, ids: Any, **more: Any) -> set[str]:
+        patched.undo()
+        if moment == "before it commits":
+            await again()
+        deleted = await delete_many(self, ids, **more)
+        if moment == "before it answers":
+            await again()
+        return deleted
+
+    with monkeypatch.context() as patched:
+        patched.setattr(EntityManager, "delete_many", meanwhile)
+        gone = await sibyl(world, monkeypatch, world.ada, "entity", "delete", row, "--yes")
+    if moment == "afterwards":
+        await again()
+
+    refused = moment == "before it commits"
+    said = " ".join(gone.output.split())
+    assert (gone.exit_code, "It changed since" in said) == (int(refused), refused), said
+    assert (await as_stored(world, row))[1] == MINE
+    assert await opened_by(world, row) == {"ada"}
+    assert pending_writes.pending_write_count() == 0
+
+
+async def test_a_replaced_title_that_is_remembered_again_stands_in_for_the_old_entry(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = ("--project", world.shared, "--scope", "project")
+
+    async def saved(content: str) -> str:
+        before = await stored_ids(world)
+        said = await remember(world, monkeypatch, content, *here)
+        assert said.exit_code == 0, said.output
+        return next(iter(await stored_ids(world) - before), "")
+
+    old = await saved(THEIRS)
+    freeze = Entity(
+        id="decision_freeze",
+        entity_type=EntityType.DECISION,
+        name="Freeze",
+        created_by=world.ada,
+        metadata={"project_id": world.shared},
+    )
+    await world.graph.entity_manager.create_direct(freeze)
+    await link(world, freeze.id, old, RelationshipType.SUPERSEDES)
+
+    new = await saved(MINE)
+
+    assert await replaced_by(world, old) == sorted([freeze.id, new])
+    await world.graph.entity_manager.delete(freeze.id)
+    assert await saved("The third text.") == ""
+    texts = [(await as_stored(world, row))[1] for row in (old, new)]
+    assert texts == [THEIRS, "The third text."]

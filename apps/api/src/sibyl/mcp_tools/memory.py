@@ -22,7 +22,7 @@ from sibyl.api.idempotency import (
     idempotency_request_hash,
     reserve_idempotency_record,
 )
-from sibyl.api.routes.task_notices import assignment_warnings, row_in_flight
+from sibyl.api.routes.task_notices import assignment_warnings
 from sibyl.mcp_tools import serialization
 from sibyl.mcp_tools.completion import uninterruptible
 from sibyl.mcp_tools.contracts import (
@@ -51,6 +51,7 @@ from sibyl_core.auth.memory_policy import (
 from sibyl_core.memory_pipeline.capture import MemoryCaptureRequest, MemoryCaptureService
 from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
+    UNKNOWN_SOURCE_REVISION,
     source_revision_bindings,
 )
 from sibyl_core.services.memory_expiry import capture_expiry_metadata, resolve_capture_expiry
@@ -104,6 +105,19 @@ async def _raw_memory_of_unfinished_run(claim: ApiIdempotencyRecord | None) -> R
     return await get_raw_memory(
         organization_id=str(claim.organization_id), memory_id=str(raw_memory_id)
     )
+
+
+def _bindings_to(raw_memory: RawMemory, text: str) -> dict[str, int]:
+    """The versions of the memory that an entry with this text may claim to have read.
+
+    A run that broke off is finished with the text of its call. If the memory
+    was revised in between, that text is none of its present ones, and the
+    entry waits for the new text, as in ``_claimed_capture_provenance``.
+    """
+    bindings = source_revision_bindings([raw_memory])
+    if raw_memory.raw_content.strip() == text:
+        return bindings
+    return dict.fromkeys(bindings, UNKNOWN_SOURCE_REVISION)
 
 
 async def _settle_remember_claim(claim: ApiIdempotencyRecord, payload: dict[str, Any]) -> None:
@@ -172,7 +186,7 @@ async def _remember_mcp_memory(
     retrieval_keys: list[str] | None = None,
     idempotency_key: str | None = None,
     spans: list[dict[str, Any]] | None = None,
-    atomic: bool = False,
+    atomic: bool | None = None,
     probes: list[str] | None = None,
     expires: str | None = None,
     memory_scope: str | None = None,
@@ -192,7 +206,7 @@ async def _remember_mcp_memory(
     idempotency_key = _normalized_idempotency_key(idempotency_key)
     expires_at = resolve_capture_expiry(expires_in=expires)
 
-    _refuse_before_claim(content, metadata, spans=spans, atomic=atomic, probes=probes)
+    _refuse_before_claim(content, metadata, spans=spans, atomic=bool(atomic), probes=probes)
 
     # The raw memory gets this scope too, or it would close the entry to its readers.
     resolved_scope, write_decision = await mcp_policy.authorize_save(
@@ -200,6 +214,7 @@ async def _remember_mcp_memory(
         title=title,
         entity_type=kind,
         category=domain,
+        metadata=metadata,
         project=project,
         accessible_projects=accessible_projects,
         surface="mcp_remember",
@@ -246,7 +261,7 @@ async def _remember_mcp_memory(
         "metadata": metadata,
         "retrieval_keys": retrieval_keys,
         "spans": spans,
-        "atomic": atomic,
+        "atomic": bool(atomic),
         "probes": probes,
         "expires": expires,
         # Only when named, so that a retry of a call from before this argument
@@ -319,7 +334,7 @@ async def _remember_mcp_memory(
         return {
             "id": raw_memory.id,
             "source_id": raw_memory.source_id,
-            SOURCE_BINDINGS_KEY: source_revision_bindings([raw_memory]),
+            SOURCE_BINDINGS_KEY: _bindings_to(raw_memory, request.stored_content),
         }
 
     async def create_graph_entity(
@@ -348,6 +363,7 @@ async def _remember_mcp_memory(
             project=project,
             memory_scope=request.memory_scope,
             scope_key=request.scope_key,
+            scope_from_default=memory_scope is None,
             principal_id=request.principal_id,
             accessible_projects=accessible_projects,
             allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
@@ -397,7 +413,7 @@ async def _remember_mcp_memory(
     )
     payload["mutation_receipt"] = mcp_idempotency.mutation_receipt(
         {"idempotency_key": idempotency_key},
-        applied=True,
+        applied=capture_result.stored,
         revision=raw_revision,
         affected_records=affected_records,
     )
@@ -596,6 +612,7 @@ async def _add_mcp_entity(
             title=title,
             entity_type=normalized_entity_type,
             category=category,
+            metadata=metadata,
             project=project,
             accessible_projects=accessible_projects,
             surface="mcp_add",
@@ -645,6 +662,7 @@ async def _add_mcp_entity(
         "conflict_threshold": max(conflict_threshold, 0.85),
         "memory_scope": authorized_scope,
         "scope_key": scope_key,
+        "scope_from_default": memory_scope is None,
         "principal_id": ctx.user_id,
         # A declared supersedes may only name a row this caller can read, so
         # the gate gets the same scope resolution the rest of the request used.
@@ -667,13 +685,10 @@ async def _add_mcp_entity(
             owner_user_id=UUID(ctx.user_id),
             graph_project_id=str(payload["id"]),
             name=title,
-            description=content,
+            description=payload.get("description") or content,
         )
     if payload.get("success"):
-        row = row_in_flight(
-            normalized_entity_type, {**full_metadata, "project_id": project}, ctx.user_id
-        )
-        if warnings := await assignment_warnings(ctx.org_id, row, assignees):
+        if warnings := await assignment_warnings(ctx.org_id, str(payload["id"]), assignees):
             payload["warnings"] = warnings
     payload["policy_reason"] = write_decision.reason
     if authorized_scope is not None:
@@ -742,9 +757,9 @@ def register_memory_tools(mcp: MCPServer) -> None:
         takes `memory_scope`. Every member of the organization can read a project and the tasks
         that you add to it.
 
-        For a task, say in `content` what is wrong and how to tell that it is done. Its `id` is
-        final at once, but it can take a few seconds until the entry is found. `manage` changes it
-        later.
+        For a task, say in `content` what is wrong and how to tell that it is done. `manage` changes
+        it later. Adding your own title again edits that entry: the content is replaced, and what you
+        leave out stays, such as a task's status and assignees.
         """
         return await _add_mcp_entity(
             title=title,
@@ -826,8 +841,14 @@ def register_memory_tools(mcp: MCPServer) -> None:
             ),
         ] = None,
         atomic: Annotated[
-            bool, Field(description="Never cut it into passages. Not together with `spans`.")
-        ] = False,
+            bool | None,
+            Field(
+                description=(
+                    "Never cut it into passages. Not together with `spans`. `false` takes back what "
+                    "an earlier save of this title said."
+                )
+            ),
+        ] = None,
         probes: Annotated[
             list[str] | None,
             Field(
@@ -856,8 +877,8 @@ def register_memory_tools(mcp: MCPServer) -> None:
         Always pass `memory_scope`, and tell the person who can read the memory. Use `private`
         when they did not say.
 
-        It is saved when the answer has `success: true`, also when `message` says "Queued". It can
-        take a few seconds until it is found. Keep `raw_memory_id`, the ID that corrects it.
+        It is saved when the answer has `success: true`. A search by meaning can take a few seconds
+        until it finds it. Keep `raw_memory_id`, the ID that corrects it.
         """
 
         return await _remember_mcp_memory(

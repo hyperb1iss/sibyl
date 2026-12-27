@@ -5,11 +5,40 @@ when calling the API, since EntityUpdate only supports top-level fields
 (name, description, content, category, languages, tags, metadata).
 """
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from typer.testing import CliRunner
 
-from sibyl_cli import epic
+from sibyl_cli import epic, project
+
+
+class TestCreateSendsWhatWasAskedFor:
+    """The title can be one that exists, and the server keeps what isn't sent."""
+
+    @staticmethod
+    def sent(app: Any, module: str, *arguments: str) -> dict[str, Any]:
+        client = MagicMock(create_entity=AsyncMock(return_value={"id": "epic_123456789abc"}))
+        with patch(f"sibyl_cli.{module}.get_client", return_value=client):
+            result = CliRunner().invoke(app, ["create", *arguments])
+        assert result.exit_code == 0, result.output
+        return client.create_entity.await_args.kwargs
+
+    def test_a_bare_epic_names_no_text_status_or_priority(self) -> None:
+        sent = self.sent(epic.app, "epic", "--title", "Lane removal", "--project", "project_1")
+        assert sent["content"] == ""
+        assert sent["metadata"] == {"project_id": "project_1"}
+
+    def test_a_chosen_priority_and_description_are_sent(self) -> None:
+        options = ("--project", "project_1", "--priority", "high", "-d", "All lanes go.")
+        sent = self.sent(epic.app, "epic", "--title", "Lane removal", *options)
+        assert sent["content"] == "All lanes go."
+        assert sent["metadata"] == {"project_id": "project_1", "priority": "high"}
+
+    def test_a_bare_project_names_no_text(self) -> None:
+        sent = self.sent(project.app, "project", "--name", "Lane removal")
+        assert (sent["content"], sent["metadata"]) == ("", None)
 
 
 class TestEpicUpdateMetadata:

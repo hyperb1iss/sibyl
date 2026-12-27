@@ -20,7 +20,7 @@ from sibyl_core.services.bookkeeping import ENTITY_BOOKKEEPING
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_client import mark_graph_schema_dirty
 from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES, entity_vector
-from tests.conftest import StoreConnection
+from tests.conftest import StoreConnection, reading
 from tests.test_embedding_sweep import _vector
 
 GROUP = "entity-rewrites-org"
@@ -98,9 +98,7 @@ async def _by_its_author(manager: EntityManager, land: Land, patch: pytest.Monke
         return result
 
     patch.setattr(graph_write_authority, "execute_graph_transaction", land_after_the_read)
-    await manager.create_direct_authorized(
-        _note(), principal_id="ada", project_id=None, can_read=lambda _row: True
-    )
+    await manager.create_direct_bulk_authorized([_note()], own_ids=reading("note_1"))
 
 
 async def _by_the_scope_backfill(manager: EntityManager, land: Land, _: pytest.MonkeyPatch) -> None:
@@ -151,14 +149,27 @@ async def test_a_rewrite_keeps_counts_that_only_an_old_snapshot_has(
     )
     without_counts = _note()
     del without_counts.metadata["total_tasks"]
-    await manager.create_direct_authorized(
-        without_counts, principal_id="ada", project_id=None, can_read=lambda _row: True
-    )
+    await manager.create_direct_bulk_authorized([without_counts], own_ids=reading("note_1"))
     attributes = (await _row(manager))["attributes"]
     assert (attributes["total_tasks"], attributes.get("metadata")) == (4, None)
 
 
-async def test_a_vector_goes_with_the_text_it_was_made_from(manager: EntityManager) -> None:
+async def _save_alone(manager: EntityManager, note: Entity) -> None:
+    await manager.create_direct(note, generate_embedding=False)
+
+
+async def _save_in_a_batch(manager: EntityManager, note: Entity) -> None:
+    await manager.create_direct_bulk([note])
+
+
+async def _save_as_its_author(manager: EntityManager, note: Entity) -> None:
+    await manager.create_direct_bulk_authorized([note], own_ids=reading(note.id))
+
+
+@pytest.mark.parametrize("save", [_save_alone, _save_in_a_batch, _save_as_its_author])
+async def test_a_vector_goes_with_the_text_it_was_made_from(
+    manager: EntityManager, save: Any
+) -> None:
     for change in (
         {"entity_type": EntityType.PATTERN},
         {"name": "Locks"},
@@ -169,9 +180,12 @@ async def test_a_vector_goes_with_the_text_it_was_made_from(manager: EntityManag
     ):
         await manager.create_direct(_note())
         await entity_vector(manager._client, "note_1")
-        await manager.create_direct(_note(**change), generate_embedding=False)
+        before = await _row(manager)
+        await save(manager, _note(**change))
         row = await _row(manager)
-        assert row.get("name_embedding") is None, change
+        # In the write that brings the text, so no reader finds one without the other.
+        assert row["revision"] == before["revision"] + 1
+        assert before["name_embedding"] and row.get("name_embedding") is None, change
         # A stamp without a vector is what the embedding sweep looks for.
         assert row["attributes"]["embedding_metadata"] == {"model": "arrived"}
 

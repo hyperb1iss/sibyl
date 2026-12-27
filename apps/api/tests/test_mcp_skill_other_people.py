@@ -50,20 +50,7 @@ class Person:
         text = "\n".join(getattr(part, "text", "") for part in answer.content)
         if answer.is_error:
             raise RefusedError(text)
-        told = json.loads(text)
-        if tool in {"remember", "add"} and told["success"]:
-            await self._opens(told["id"])
-        return told
-
-    async def _opens(self, entity_id: str) -> None:
-        """Wait until the background job has stored what was saved."""
-        deadline = time.monotonic() + 30
-        while True:
-            with suppress(RefusedError):
-                await self.call("fetch_slice", entity_id=entity_id)
-                return
-            assert time.monotonic() < deadline, f"{entity_id} was never stored"
-            await asyncio.sleep(0.25)
+        return json.loads(text)
 
     async def remember(self, title: str, content: str, **more: Any) -> dict[str, Any]:
         return await self.call(
@@ -182,6 +169,13 @@ def shop(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Shop]:
         yield shop
 
 
+@pytest.fixture(autouse=True)
+def _new_memories_are_private_again(shop: Shop) -> Iterator[None]:
+    """Put back what a test sets, because the tests of this file share one server."""
+    yield
+    shop.new_memories_are("private")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("setting", ["private", "project"])
 @pytest.mark.parametrize("named", ["private", "project", None])
@@ -229,6 +223,32 @@ async def test_a_memory_with_the_wrong_readers_is_deleted_and_saved_again(
         found = await ben.context(title) + await ben.search(title)
     assert ("Friday at nine" in found) == (right == "project")
     assert "If it is wrong, `delete` the memory and save it again" in SKILL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tool", "kind"), [("remember", "kind"), ("add", "entity_type")])
+async def test_a_private_memory_is_shared_by_saving_it_again_for_others(
+    shop: Shop, tool: str, kind: str
+) -> None:
+    async with shop.people() as (ada, ben):
+
+        async def save(content: str, **more: Any) -> dict[str, Any]:
+            named = {"title": f"Party, {tool}", kind: "decision", "project": ada.project}
+            return await ada.call(tool, content=content, **named, **more)
+
+        private = await save("A cake for Ben.", memory_scope="private", tags=["surprise"])
+        shared = await save("The cake comes at six.", memory_scope="project")
+        assert (shared["id"], shared["memory_scope"]) == (private["id"], "project")
+        assert shared["left_out"] == {"tags": ["surprise"]}
+
+        shop.new_memories_are("project")
+        later = await save("The cake comes at seven.")
+        assert (later["memory_scope"], later["left_out"]) == ("project", None)
+        await ben.finds(f"Party, {tool}", "The cake comes at seven.")
+        found = await ben.context(f"Party, {tool}") + await ben.search(f"Party, {tool}")
+    assert "A cake for Ben." not in found
+    assert "The cake comes at six." not in found
+    assert "that this person used before, your text takes the place of theirs." in SKILL
 
 
 @pytest.mark.asyncio
@@ -666,17 +686,24 @@ async def test_what_a_task_holds_cannot_be_deleted_and_stays_readable(shop: Shop
         for entity_id in (task_id, lesson):
             with pytest.raises(RefusedError, match="Entity not found"):
                 await ada.correct({"raw_memory_id": entity_id}, "delete")
-        await task("update_task", title="Mend it", description="Removed.")
-        await task("archive_task")
 
-        assert await read(task_id) == "Removed."
+        await task("update_task", title="Mend it", description="Removed.")
         assert "Oil the spring each month." in await read(lesson)
+        await task("complete_task", learnings="Nothing more.")
+        taught = await says(lesson, "Nothing more.")
+        assert "Oil the spring" not in taught
+        assert "drawer is jammed" not in taught
+        assert "Oil the spring" not in await ben.search("Mend the till oil the spring each month")
+
+        await task("archive_task")
+        assert await read(task_id) == "Removed."
         assert "The spring is bent." in await ben.search("spring bent")
         archived = await ben.call("explore", mode="list", types=["task"], status="archived")
         assert "Mend the till" in json.dumps(archived)
         assert "The drawer is jammed." not in json.dumps(archived)
     assert "overwrite the `description` with `update_task`" in SKILL
-    assert "An old task title, notes and what a task taught cannot be removed here" in SKILL
+    assert "and what it taught by running `complete_task` again. An old task title and" in SKILL
+    assert "They take the place of the old ones after a few seconds." in SKILL
 
 
 @pytest.mark.asyncio
@@ -990,7 +1017,7 @@ async def test_a_private_task_keeps_its_notes_and_lessons_and_answers_like_nothi
             with pytest.raises(RefusedError, match=f"Entity not found: {unknown}"):
                 await ada.call("fetch_slice", entity_id=unknown)
     assert "**`Entity not found`:** no entry has this ID, a correction hid it, or this" in SKILL
-    assert "memories for all who can read the task, and you can hardly correct them." in SKILL
+    assert "They become memories for all who can read the task." in SKILL
 
 
 @pytest.mark.asyncio

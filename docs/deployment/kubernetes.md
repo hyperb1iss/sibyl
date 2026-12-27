@@ -592,15 +592,58 @@ kubectl rollout status deployment/sibyl-backend -n sibyl --timeout=10m
   [startup probe](./helm-chart.md#health-probes) first, or Kubernetes restarts the pod in the middle
   of it.
 
+The old pods run beside the new ones for a while. With Redis, the old workers do only what the old
+API gave them. The new workers do that as well, and an old API counts them as its own.
+
+**With Redis, and from 1.8.0 or earlier, an edit can still wait in the queue** when the old API has
+confirmed it. If that entry is changed through the new API meanwhile, the waiting edit comes too
+late. An edit of a task can undo the newer one, and an entry that was deleted meanwhile can come
+back. A save is left out, and the worker's log has the entry's ID in one of these lines:
+
+- **`earlier_save_not_taken_over`:** the entry changed after this save. The line comes only if the
+  save has another text than the entry. If it changed nothing but fields like the priority, the
+  assignees, or the tags, it is left out without a line.
+- **`create_entity_failed`:** the entry belongs to somebody else by now, or the database was away,
+  and nothing tries the save again. For a save that the new API confirmed, the same line means that
+  the entry is stored and its links or passages are missing.
+
+To rule this out, [let the queue run empty](#let-the-queue-run-empty) before you upgrade.
+
 To go back to the release before:
 
 ```bash
 helm rollback sibyl -n sibyl
 ```
 
+**With Redis, and back to 1.8.0 or earlier, [let the queue run empty](#let-the-queue-run-empty)
+first.** A worker of these releases doesn't see the jobs that a later API gave out. The entries that
+people saved are stored, but the links, passages, and vectors that belong to them would be missing,
+and so would crawls, imports, and backups.
+
 `helm rollback` changes the pods and not the database. An older server may not run on a schema a
 newer one migrated; in that case, restore the backup you took before the upgrade. Read
 [Downgrades](./helm-chart.md#downgrades) before you roll back.
+
+### Let the Queue Run Empty
+
+With Redis, run this before you upgrade from 1.8.0 or earlier, or go back to one of these releases:
+
+```bash
+kubectl scale deployment/sibyl-backend -n sibyl --replicas=0
+kubectl exec -n sibyl deployment/sibyl-worker -- sibyld worker --burst
+kubectl scale deployment/sibyl-worker -n sibyl --replicas=0
+```
+
+The first command takes the server offline, so that no new job comes in, and the second returns when
+no job is left. The third stops the workers. A later one that still runs beside an older server does
+what that server asks for, but leaves the work that follows where the older workers don't look.
+
+The second command also waits for jobs that another worker has begun. A worker that was killed, for
+example because it ran out of memory, can't give its jobs back, so nobody takes them until its claim
+runs out, which takes up to an hour. A worker that was stopped normally leaves no claim.
+
+`helm upgrade` and `helm rollback` start both again. If you use autoscaling, they leave them at
+zero, so scale them to one yourself.
 
 ## Uninstall
 

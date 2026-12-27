@@ -96,6 +96,10 @@ A second memory with the title and kind of one you saved before changes that one
 new text would be private and others read that entry, the call is refused and nothing is saved. Use
 another title, or save with the scope that the message names.
 
+When you name `project` for a memory that only you could read, others see what this call sends, and
+nothing else that you wrote before. `left_out` in the result holds
+[what was taken off](./rest-entities.md#share-an-entity-that-is-private-to-you).
+
 ## Options
 
 - **Links.** An ID in `related_to` can carry a word that says what this memory does to the other
@@ -111,12 +115,14 @@ another title, or save with the scope that the message names.
 - **Spans and atomic.** Sibyl cuts long memories into passages so that search can match one part. To
   set the cuts yourself, give at least two `spans`, as character positions in `content` after
   leading and trailing spaces are removed. They must cover the whole text in order, with no gaps or
-  overlaps. Set `atomic` for text that only makes sense whole. You cannot use both.
+  overlaps. Set `atomic` for text that only makes sense whole. You cannot use both. `atomic` holds
+  until you remember the same title with `atomic: false`.
 - **Expiry.** Use `expires` for something true only for a while, such as an incident or a deploy
   freeze. When the time passes, the memory is marked out of date and stops coming back. An entry
   that it replaced with `supersedes:` then comes back, unless somebody marked the new memory out of
   date before its time. To prolong a freeze, replace it with a new one. The usual entry then stays
-  away until the last of them is over.
+  away until the last of them is over. If you remember the same title again without `expires`, the
+  entry stays for good, even if it still shows the old date. So send `expires` again.
 - **Idempotency key.** Send the same key when you retry after a timeout. If the first call went
   through, you get its response again and nothing is saved twice.
 
@@ -142,7 +148,7 @@ interface RememberResponse {
   success: boolean;
   id: string | null; // The graph entity
   failure: "refused" | "name_taken" | "name_shared" | "unfinished" | null; // Why success is false
-  message: string; // "Queued: ...", or "Added: ..." when you sent probes
+  message: string; // "Added: Storefront sessions last 30 days (links and search by meaning follow)"
   timestamp: string;
   conflicts: ConflictWarning[]; // Similar memories. See the add page
   background_jobs: Record<string, any>; // Jobs that finish the write
@@ -153,13 +159,15 @@ interface RememberResponse {
   scope_resolution: string | null; // null when you named memory_scope
   policy_reason: string; // The rule that allowed the write
   probe_rehearsal: object | null;
-  mutation_receipt: object;
+  left_out: Record<string, any> | null; // What was taken off when you shared a private memory
+  mutation_receipt: { applied: boolean; revision: number | null /* and more */ };
 }
 ```
 
-The graph entity is stored a moment after the call returns. To mark a memory wrong or out of date,
-or to replace it, call `manage` with [`correct_memory`](./mcp-manage.md#memory-corrections) and the
-`raw_memory_id`.
+The raw memory and the graph entity are both stored when the call returns, and
+`mutation_receipt.applied` is `true` only then. Its `revision` is the raw memory's. To mark a memory
+wrong or out of date, or to replace it, call `manage` with
+[`correct_memory`](./mcp-manage.md#memory-corrections) and the `raw_memory_id`.
 
 When `failure` is `unfinished`, the raw memory is saved and the graph entity may not be. If you sent
 an `idempotency_key`, call again with the same one, and the server finishes that memory.

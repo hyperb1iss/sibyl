@@ -22,13 +22,11 @@ class WSEvent(StrEnum):
     HEALTH_UPDATE = "health_update"
     PERMISSION_CHANGED = "permission_changed"
     NOTE_CREATED = "note_created"
-    NOTE_PENDING = "note_pending"
     BACKUP_STARTED = "backup_started"
     BACKUP_COMPLETE = "backup_complete"
     BACKUP_FAILED = "backup_failed"
     CRAWL_SYNC_COMPLETE = "crawl_sync_complete"
     GRAPH_UPDATED = "graph_updated"
-    ENTITY_PENDING = "entity_pending"
     QUESTION_ANSWERED = "question_answered"
     SOURCE_IMPORT_UPDATED = "source_import_updated"
     RAW_CAPTURE_CHANGED = "raw_capture_changed"
@@ -36,7 +34,7 @@ class WSEvent(StrEnum):
 
 
 _ENTITY_CHANGE = frozenset({"id", "entity_type", "action", "status", "revision", "fields"})
-_NOTE = frozenset({"id", "task_id", "op_id", "author_type"})
+_NOTE = frozenset({"id", "task_id", "author_type"})
 _SOURCE = frozenset({"source_id"})
 _BACKUP = frozenset({"backup_id", "organization_id", "job_id"})
 _NOTHING: frozenset[str] = frozenset()
@@ -51,9 +49,7 @@ EVENT_FIELDS: Mapping[str, frozenset[str]] = {
     WSEvent.ENTITY_CREATED: _ENTITY_CHANGE,
     WSEvent.ENTITY_UPDATED: _ENTITY_CHANGE,
     WSEvent.ENTITY_DELETED: _ENTITY_CHANGE,
-    WSEvent.ENTITY_PENDING: _ENTITY_CHANGE,
     WSEvent.NOTE_CREATED: _NOTE,
-    WSEvent.NOTE_PENDING: _NOTE,
     WSEvent.GRAPH_UPDATED: frozenset({"chunks_processed", "new_entities_created"}),
     WSEvent.CRAWL_STARTED: _SOURCE,
     WSEvent.CRAWL_PROGRESS: frozenset(

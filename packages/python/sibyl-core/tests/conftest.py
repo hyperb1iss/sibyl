@@ -19,6 +19,17 @@ from sibyl_core.models.entities import Entity, EntityType
 install_compact_cbor()
 
 
+def reading(*entity_ids: str) -> Any:
+    """Decides, for a guarded write, that these IDs are the writer's whatever is stored there."""
+
+    async def own_ids(read: Any) -> list[str]:
+        for entity_id in entity_ids:
+            await read(entity_id)
+        return list(entity_ids)
+
+    return own_ids
+
+
 @pytest.fixture(autouse=True)
 def disable_raw_memory_auto_embedding(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(

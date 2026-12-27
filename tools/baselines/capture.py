@@ -382,7 +382,7 @@ def build_mcp_cases(graph_fixture: dict[str, dict[str, Any]]) -> list[dict[str, 
             "expect": {
                 "equals": {"/isError": False, "/structuredContent/success": True},
                 "required": ["/structuredContent/id"],
-                "serialized_contains": ["Queued:"],
+                "serialized_contains": ["Added:"],
             },
         },
         {

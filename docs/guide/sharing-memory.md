@@ -115,6 +115,12 @@ The server refuses a private text under the title of an entry that others read. 
 that happens too, when the project keeps new memories private. Nothing is stored then, and the
 message says how to go on: use another title, or name the scope of that entry to change it.
 
+To share an entry that only you could read, save it again and name the scope, for example with
+`--scope project`. Others then see the text and the tags of that command. What else the entry held,
+such as an older description, was written for you alone. Sibyl takes it off, and `sibyl remember`
+prints it so that you can add back what others may read. A task keeps its status, priority, dates,
+and assignees.
+
 If you piped the text in, `sibyl remember` prints it whenever the server refuses it, so that you
 don't lose it.
 
@@ -123,7 +129,7 @@ don't lose it.
 `sibyl remember` and `sibyl reflect --persist` print the scope they used:
 
 ```
-→ Queued decision: Storefront sessions last 30 days
+→ Saved decision: Storefront sessions last 30 days
   ID: decision_7be2140c55d8
   Scope: project (the project shares new memories)
 ```

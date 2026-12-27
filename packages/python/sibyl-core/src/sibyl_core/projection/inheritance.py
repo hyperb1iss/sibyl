@@ -55,25 +55,20 @@ def inherited_lifecycle_metadata(metadata: Mapping[str, Any] | None) -> dict[str
     }
 
 
-async def parent_lifecycle_as_stored(
+async def parent_as_stored(
     entity_manager: Any,
     source: Any,
     *,
     source_id: str,
 ) -> Any:
-    """The caller's copy with the stored lifecycle, or None if the row is gone.
+    """The memory that rows are derived from as it is stored now, or None if it is gone.
 
-    Projection is never one write. A correction landing between the parent
-    write and this one stamps the parent, finds no derived rows because none
-    exist yet, and returns; the projection then derives rows from the caller's
-    copy of the parent, which predates the verdict. The stored row is the
-    authority for lifecycle, so it is read rather than assumed.
-
-    Only lifecycle is taken from storage. The body stays the caller's, because
-    a re-projection derives from the text it was handed and a caller mid-update
-    holds the newer copy.
-    A parent that got the text of a revised memory since is the exception: the
-    word that its text is current belongs to that text, so both are taken.
+    Projection is never one write, and every projection runs after its parent
+    was written, a queued one long after. By then the parent can have been
+    corrected, and a correction that found no derived rows has nothing to stamp.
+    It can have been saved again, and two saves can have their projections run
+    in either order. So the stored row says what the text is and what the
+    verdict on it is, and the caller's copy says only which row to read.
 
     A read that fails raises, and the caller decides. This is the pre-write
     half of a bracket: the post-write pass in `projection/reconcile.py` reads
@@ -82,9 +77,8 @@ async def parent_lifecycle_as_stored(
     not have to choose between poisoning its job and minting a recallable copy
     of possibly-retired text.
 
-    Every projection runs after its parent was written, and a queued one long
-    after, so a parent that is not there was deleted. Its text must not live on
-    in rows derived from the caller's copy.
+    A parent that is not there was deleted. Its text must not live on in rows
+    derived from the caller's copy.
     """
 
     get = getattr(entity_manager, "get", None)
@@ -96,23 +90,11 @@ async def parent_lifecycle_as_stored(
         stored = None
     if stored is None:
         log.info("projection_parent_gone", source_id=source_id)
-        return None
-    stored_metadata = getattr(stored, "metadata", None)
-    if not isinstance(stored_metadata, Mapping):
-        log.warning("projection_parent_metadata_unreadable", source_id=source_id)
-        return source
-    if (stored_metadata.get(SOURCE_BINDINGS_KEY) or {}) != (
-        (source.metadata or {}).get(SOURCE_BINDINGS_KEY) or {}
-    ):
-        return stored
-    carried = inherited_lifecycle_metadata(stored_metadata)
-    if not carried:
-        return source
-    return source.model_copy(update={"metadata": {**(source.metadata or {}), **carried}})
+    return stored
 
 
 __all__ = [
     "LIFECYCLE_METADATA_KEYS",
     "inherited_lifecycle_metadata",
-    "parent_lifecycle_as_stored",
+    "parent_as_stored",
 ]

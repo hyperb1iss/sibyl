@@ -1015,7 +1015,10 @@ async def update_task(
     task_id: str,
     request: UpdateTaskRequest,
     http_request: Request = _REQUEST_AUTO_INJECT_SENTINEL,
-    sync: bool = Query(False, description="Wait for update to complete synchronously"),
+    sync: bool = Query(
+        False,
+        description="Kept for older clients. Every update is stored before the response",
+    ),
     replay_interrupted: bool = Query(
         default=True, description="Allow re-execution when an earlier receipt is incomplete"
     ),
@@ -1025,21 +1028,15 @@ async def update_task(
 ) -> TaskActionResponse:
     """Update task fields.
 
-    By default, enqueues the update to the background worker and returns
-    immediately (async fast path). Pass ``?sync=true`` to wait for the
-    update to complete inline — useful when the caller needs confirmation.
-    An update that names ``expected_revision`` always runs inline: the caller
-    asked to hear about a conflict, and a queued write has nobody to tell.
+    The update is stored when this answers, with or without ``?sync=true``, so
+    the updates of one task apply in the order in which they are answered.
     """
-    from sibyl.jobs.queue import enqueue_update_task as enqueue_update_task_async
-
     task = await _verify_task_access(task_id, org, auth)
     project_id = _project_id_for_policy(task)
 
     group_id = str(org.id)
     # A status change's completion record is decided under the entity lock,
-    # from the status read there: in _write_task_row for a sync write and in
-    # the update_task job for a queued one.
+    # from the status that _write_task_row reads there.
     update_data = _build_update_data(request, str(user.id))
     idempotency_path = f"/tasks/{task_id}"
     # The mirror flag joins the replay hash only when it is set, so a status
@@ -1066,11 +1063,6 @@ async def update_task(
     if replayed is not None:
         return replayed
 
-    if request.mirrors_source_status and not sync:
-        # The mirror marks one write, decided under the lock that write holds;
-        # a queued update would decide it later, against another status.
-        raise HTTPException(status_code=422, detail="mirrors_source_status requires sync=true")
-
     has_dep_changes = bool(request.add_depends_on or request.remove_depends_on)
     if len(update_data) <= 1 and not has_dep_changes:  # only modified_by
         raise HTTPException(status_code=400, detail="No fields to update")
@@ -1082,45 +1074,6 @@ async def update_task(
         runtime = await get_task_graph_runtime(group_id)
         await policy.verify_epic(auth, runtime.entity_manager, request.epic_id, project_id)
 
-    # --- Async fast path (default) ---
-    if not sync and request.expected_revision is None:
-        job_id = await enqueue_update_task_async(
-            task_id,
-            update_data,
-            group_id,
-            epic_id=request.epic_id,
-            new_status=request.status.value if request.status else None,
-            add_depends_on=request.add_depends_on,
-            remove_depends_on=request.remove_depends_on,
-        )
-        response = TaskActionResponse(
-            success=True,
-            action="update_task",
-            task_id=task_id,
-            message="Update queued",
-            data={"job_id": job_id, **update_data},
-            warnings=await assignment_warnings(group_id, task, request.assignees),
-            mutation_receipt=mutation_receipt(
-                http_request,
-                applied=False,
-                revision=None,
-                affected_records=[f"entity:{task_id}"],
-            ),
-        )
-        await save_idempotent_response(
-            http_request,
-            organization_id=org.id,
-            principal_id=str(user.id),
-            method="PATCH",
-            path=idempotency_path,
-            payload=idempotency_payload,
-            response=response,
-            status_code=200,
-            content_session=None,
-        )
-        return response
-
-    # --- Inline path (?sync=true, or a guarded update) ---
     async with _locked_task_write(group_id, task_id) as runtime:
         updated_revision = idempotent_progress(http_request).get("revision")
         if updated_revision is None:
@@ -1652,7 +1605,7 @@ class NoteResponse(BaseModel):
     author_type: str
     author_name: str
     created_at: str
-    status: str | None = None  # None = created, "pending" = queued for async creation
+    status: str | None = None  # Always null; older servers answered "pending" for a queued note
     mutation_receipt: MutationReceipt | None = None
 
 
@@ -1674,14 +1627,8 @@ async def create_note(
     user: AuthUser = Depends(get_current_user),
     auth: AuthContext = Depends(get_auth_context),
 ) -> NoteResponse:
-    """Create a note on a task.
-
-    If the task is still being created asynchronously, the note will be queued
-    and processed when the task materializes. The response will have status="pending".
-    """
+    """Create a note on a task."""
     from datetime import UTC, datetime
-
-    from sibyl.jobs.pending import is_pending, queue_pending_operation
 
     await _verify_task_access(task_id, org, auth, kinds=_TASK_OR_EPIC)
 
@@ -1708,66 +1655,6 @@ async def create_note(
     note_id = plan["note_id"]
     created_at = datetime.fromisoformat(plan["created_at"])
 
-    # Check if task is still being created asynchronously
-    pending = await is_pending(task_id)
-    if pending:
-        # Queue the note operation to run when task materializes
-        op_id = await queue_pending_operation(
-            entity_id=task_id,
-            operation="add_note",
-            payload={
-                "note_id": note_id,
-                "content": request.content,
-                "author_type": request.author_type.value,
-                "author_name": request.author_name,
-                "created_at": created_at.isoformat(),
-                "user_id": str(user.id),
-            },
-            user_id=str(user.id),
-        )
-
-        log.info(
-            "create_note_queued",
-            note_id=note_id,
-            task_id=task_id,
-            op_id=op_id,
-        )
-
-        await broadcast_event(
-            WSEvent.NOTE_PENDING,
-            {"id": note_id, "task_id": task_id, "op_id": op_id},
-            org_id=group_id,
-        )
-
-        response = NoteResponse(
-            id=note_id,
-            task_id=task_id,
-            content=request.content,
-            author_type=request.author_type.value,
-            author_name=request.author_name,
-            created_at=created_at.isoformat(),
-            status="pending",
-            mutation_receipt=mutation_receipt(
-                http_request,
-                applied=False,
-                revision=None,
-                affected_records=[f"entity:{note_id}"],
-            ),
-        )
-        await save_idempotent_response(
-            http_request,
-            organization_id=org.id,
-            principal_id=str(user.id),
-            method="POST",
-            path=idempotency_path,
-            payload=idempotency_payload,
-            response=response,
-            status_code=200,
-            content_session=None,
-        )
-        return response
-
-    # Task exists - create note synchronously
     runtime = await get_task_graph_runtime(group_id)
 
     # Verify task exists in graph

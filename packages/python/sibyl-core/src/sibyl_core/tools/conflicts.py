@@ -47,6 +47,7 @@ async def find_similar_entities(
     *,
     allowed_memory_scope_keys: set[str] | None,
     entity_types: list[str] | None = None,
+    exclude_id: str | None = None,
     limit: int = 5,
     min_score: float = CONFLICT_THRESHOLD,
     principal_id: str | None = None,
@@ -62,6 +63,7 @@ async def find_similar_entities(
         content: Content of the new entity.
         organization_id: Organization scope.
         entity_types: Optional filter by entity types.
+        exclude_id: The entity itself, when it is stored already.
         limit: Maximum similar entities to return.
         min_score: Minimum similarity score threshold.
 
@@ -88,7 +90,11 @@ async def find_similar_entities(
             limit=limit * 2,  # Fetch extra for filtering
         )
 
-        scores = {entity.id: score for entity, score in results if score >= min_score}
+        scores = {
+            entity.id: score
+            for entity, score in results
+            if score >= min_score and entity.id != exclude_id
+        }
         # A conflict warning quotes the matched row's name and the first 200
         # characters of its body, so a duplicate check against a private
         # memory would read it back to whoever triggered it.

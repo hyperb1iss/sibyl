@@ -103,7 +103,8 @@ SavedTitle = Annotated[
     Field(
         description=(
             "The words that somebody would search for, up to 200 characters. "
-            "Use one that no other entry has, or the older text can stay in its place."
+            "Use one that no other entry has: under the title of one of your entries, "
+            "the new text replaces the old one."
         )
     ),
 ]

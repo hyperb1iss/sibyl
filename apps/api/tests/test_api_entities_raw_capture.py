@@ -88,6 +88,9 @@ async def test_quick_capture_creates_raw_archive_record(
     add_result.success = True
     add_result.id = "episode_new"
     add_result.message = "ok"
+    add_result.probe_rehearsal = None
+    add_result.left_out = None
+    add_result.content = add_result.description = None
 
     content_session = _session()
     save_capture = AsyncMock(side_effect=lambda _session, *, capture: capture)
@@ -506,6 +509,9 @@ async def test_regular_entity_create_does_not_archive_raw_capture() -> None:
     add_result.success = True
     add_result.id = "episode_normal"
     add_result.message = "ok"
+    add_result.probe_rehearsal = None
+    add_result.left_out = None
+    add_result.content = add_result.description = None
 
     content_session = _session()
     save_capture = AsyncMock()
@@ -552,6 +558,9 @@ async def test_remember_capture_creates_raw_archive_record(monkeypatch: pytest.M
     add_result.success = True
     add_result.id = "decision_new"
     add_result.message = "ok"
+    add_result.probe_rehearsal = None
+    add_result.left_out = None
+    add_result.content = add_result.description = None
 
     content_session = _session()
     save_capture = AsyncMock(side_effect=lambda _session, *, capture: capture)
@@ -627,6 +636,9 @@ async def test_remember_sidecar_is_filed_under_the_verified_project(
     add_result.success = True
     add_result.id = "decision_scoped"
     add_result.message = "ok"
+    add_result.probe_rehearsal = None
+    add_result.left_out = None
+    add_result.content = add_result.description = None
 
     save_capture = AsyncMock(side_effect=lambda _session, *, capture: capture)
     verify_project = AsyncMock()

@@ -67,16 +67,6 @@ class ApiQueuePort:
             completion_manifest=dict(completion_manifest) if completion_manifest else None,
         )
 
-    async def enqueue_update_task(
-        self,
-        entity_id: str,
-        updates: Mapping[str, Any],
-        organization_id: str,
-    ) -> str:
-        from sibyl.jobs.queue import enqueue_update_task
-
-        return await enqueue_update_task(entity_id, dict(updates), organization_id)
-
     async def enqueue_create_learning_episode(
         self,
         task_data: Mapping[str, Any],
@@ -115,7 +105,6 @@ class ApiQueuePort:
         max_pages: int,
         max_depth: int | None,
         generate_embeddings: bool,
-        force: bool,
     ) -> str:
         from sibyl.jobs.queue import enqueue_crawl
 
@@ -125,7 +114,6 @@ class ApiQueuePort:
             max_pages=max_pages,
             max_depth=max_depth,
             generate_embeddings=generate_embeddings,
-            force=force,
         )
 
     async def enqueue_sync(self, source_id: str, *, organization_id: str) -> str:

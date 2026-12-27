@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import graph_entities
 from sibyl_core.services.graph import (
@@ -189,7 +190,9 @@ async def test_a_delete_finds_every_row_by_index(
 
     monkeypatch.setattr(graph_entities, "_execute_graph_transaction", recording)
 
-    await EntityManager(client, group_id=GROUP).delete_many([f"note-{i}" for i in range(count)])
+    await EntityManager(client, group_id=GROUP).delete_many(
+        [f"note-{i}" for i in range(count)], at_revision=("note-0", 1)
+    )
 
     ((query, params),) = sent
     searches = re.findall(r"\((SELECT [^()]+)\)|(DELETE FROM [^;]+);", query)
@@ -235,8 +238,25 @@ async def test_a_delete_does_not_fetch_the_edges_it_removes(
     removed = await (entities.delete_many(["hub"]) if many else entities.delete("hub"))
 
     assert removed == ({"hub"} if many else True)
-    assert [row["uuid"] for row in fetched] == ["hub"]
+    assert fetched == [{"deleted": ["hub"]}]
     assert await client.execute_query("SELECT uuid FROM relates_to;") == []
+
+
+async def test_a_delete_at_a_revision_takes_all_or_nothing(client: SurrealGraphClient) -> None:
+    entities = EntityManager(client, group_id=GROUP)
+    for uuid in ("task", "note"):
+        await entities.create_direct(
+            Entity(id=uuid, name=uuid, entity_type=EntityType.NOTE), generate_embedding=False
+        )
+    await entities.update("task", {"content": "changed since"})
+
+    with pytest.raises(RevisionConflictError) as refused:
+        await entities.delete_many(["note", "task"], at_revision=("task", 1))
+
+    assert refused.value.details["actual_revision"] == 2
+    assert await stored(client, "entity") == {"task", "note"}
+    assert await entities.delete_many(["note", "gone"], at_revision=("gone", 1)) == {"note"}
+    assert await entities.delete_many(["task"], at_revision=("task", 2)) == {"task"}
 
 
 async def test_delete_many_with_nothing_to_delete_touches_nothing(

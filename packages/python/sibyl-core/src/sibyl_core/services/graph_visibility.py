@@ -14,6 +14,7 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.models.entities import Entity, Relationship
+from sibyl_core.models.memory_scope import MemoryScope
 
 
 def _row_project_id(row: Entity | Relationship) -> str | None:
@@ -207,3 +208,22 @@ class ReaderByOneRule:
 
     def could_open(self, row: Any) -> bool:
         return self.rule(row)
+
+
+def every_reader_may_open(row: Entity, other: Entity) -> bool:
+    """Whether everybody among the readers of ``row`` could open ``other`` too.
+
+    Asks for somebody who is in the audience that ``row`` names and was given
+    nothing else, as far as the two rows say.
+    """
+    metadata = row.metadata or {}
+    scope, key = metadata.get("memory_scope"), str(metadata.get("scope_key"))
+    project = _row_project_id(row)
+    reader = ReaderScope(
+        user_id="any-reader",
+        accessible_projects={project} if project else set(),
+        memory_grants=None,
+        accessible_teams={key} if scope == MemoryScope.TEAM else set(),
+        accessible_delegations={key} if scope == MemoryScope.DELEGATED else set(),
+    )
+    return reader.can_read(row) and reader.may_open(other)

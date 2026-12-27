@@ -192,29 +192,72 @@ You can send back the `metadata` you got from an entity. What only Sibyl writes,
 `created_by` and `retrieval_count`, is left out. A key named `metadata` inside it answers `422`, so
 send its keys one level up.
 
-The response is `201` with the entity, in the same form as when you get it. **It is still being
-stored**, so reading or searching for it can fail for a moment. `created_at` is `null` until then,
-and the ID is final. These query parameters change how it is saved:
+The response is `201` with the entity, in the same form as when you get it. The entity and the links
+you named are stored by then, so you can read it and find it by its words. Links that Sibyl
+discovers, the passages of a long text, and search by meaning follow a moment later. These query
+parameters change how it is saved:
 
-| Parameter            | Default | Description                                                                               |
-| -------------------- | ------- | ----------------------------------------------------------------------------------------- |
-| `sync`               | false   | `true` waits until the entity is stored. Creating a project always waits                  |
-| `protect_ownership`  | false   | Refuse to change an entity that someone else owns. Needs `sync=true` and a signed-in user |
-| `scope_from_default` | false   | Nobody chose the `memory_scope`, so an entity that is private to you stays private        |
+| Parameter            | Default | Description                                                                                    |
+| -------------------- | ------- | ---------------------------------------------------------------------------------------------- |
+| `sync`               | false   | `true` waits for that work as well. Creating a project always waits                            |
+| `protect_ownership`  | false   | Every save already leaves what someone else owns alone. Needs `sync=true` and a signed-in user |
+| `scope_from_default` | false   | Nobody chose the `memory_scope`, so an entity that is private to you stays private             |
 
-An entity's ID comes from its type, name, and category, so creating the same one again updates your
-earlier entity. It keeps the readers it has when you name no `memory_scope`, and you can only widen
-the scope of one that is private to you. You get `409` `constraint_violation` if you name a scope
-that would take it from people who can read it, if you can't change it any more, or if the name
-belongs to someone else's project, epic, or milestone that you can see. An entity that a correction
-took back doesn't hold its name, so you get a new one beside it. A
-[bot](./auth-api-keys.md#bot-accounts) cannot create a project, and gets `403` `bot_forbidden`.
+An entity's ID comes from its type, name, and category, so creating the same one again edits your
+earlier entity:
+
+- It keeps the readers it has when you name no `memory_scope`, and you can only widen the scope of
+  one that is private to you. [Sharing it](#share-an-entity-that-is-private-to-you) has rules of its
+  own.
+- Every field you send is replaced, and what you leave out stays as it is. A task keeps its status,
+  assignees, and dates, a project its status and task counts, and every entity its tags and creation
+  time.
+- For `status`, `priority`, `complexity`, `category`, `tags`, `languages`, and `technologies`,
+  `null` and `""` name nothing, so the stored value stays. An empty list clears the field.
+- `retrieval_keys: []` clears those keys, and `atomic: false` lets a long text be cut again.
+- Any other key in `metadata` applies as you send it, also when it is empty.
+- `content` and `description` are two texts. If you send one, the other stays. A description that
+  nobody wrote is taken from the new content again, and technologies that came from the languages
+  follow those.
+- New content drops the `spans` that were made for the old text. An entity that is `atomic` stays
+  so, and content that is too long for that gets a `422`.
+- The response repeats what you sent, with the entity's own `id` and `created_at`, and the text that
+  is stored now. Get the entity to see everything it holds.
+- When two of these requests overlap, the entity holds the text of the one that was stored last.
+
+If somebody else wrote an entity with that name, you get your own with its own ID. The same happens
+when a correction took yours back, when you gave it another name or category, or when a newer one
+that you can open replaced it with `supersedes:`. It stays as it is, and the name is free again.
+
+After a replacement, your new entity also gets a `supersedes:` link to the old one. So the old text
+does not come back beside the new one when the other replacement ends. There is no such link to an
+entity that the whole organization can read outside a project, because replacing that one takes the
+organization's owner or an admin.
+
+You get `409` `constraint_violation` if you name a scope that would take the entity from people who
+can read it, if you can't change it any more, or if the name belongs to someone else's project,
+epic, or milestone that you can see. A [bot](./auth-api-keys.md#bot-accounts) cannot create a
+project, and gets `403` `bot_forbidden`.
 
 If a task is assigned to an `@inbox` or `#room` that can't open it, or to an inbox that nobody
 reads, `warnings` in the response says which and what to do. Updating `assignees` answers the same
 way.
 
 To retry safely, send an [`Idempotency-Key`](./index.md#retries) header.
+
+### Share an Entity That Is Private to You
+
+Create it again with a `memory_scope` that others can read. They see what this request sends, and
+nothing else that you wrote while the entity was private:
+
+- `content` is required. Without it you get a `400`, and the entity stays private.
+- Fields and `metadata` keys that the request doesn't name are taken off, such as a description,
+  tags, or learnings. The description is then taken from the new content.
+- `left_out` in the response holds those fields with their values, so that you can name in another
+  save what others may read. It is `null` when nothing was taken off.
+- A project, epic, or task keeps its status, priority, complexity, estimates, dates, and assignees.
+  A task also stays in its epic if everybody who can now read the task can open the epic. Otherwise
+  `left_out` names the epic.
 
 ## Create Many Entities
 
@@ -235,8 +278,14 @@ Takes 1 to 128 entities in one request, in the same form as above:
 ```
 
 - Every entity needs `skip_conflicts: true`.
-- Projects, epics, tasks, and documents are refused, and so are `spans`, `atomic`, and `probes`.
-- If one entity is refused, none is created.
+- Projects, epics, tasks, and documents are refused, and so are `spans`, `atomic: true`, and
+  `probes`.
+- A new entity is not cut into passages here. One that was saved before and has passages gets new
+  ones for its new text.
+- If one entity is refused, none is created. When it is about to be stored and turned down with a
+  `400` or `422`, the message starts with its position, such as `entities[3]`.
+- One request can't save the same entry twice. It gets `422` `same_entry_twice`, which names both
+  positions. An entry is known by its type, project, category and title.
 
 The response is `201` with `entities`, the counts `created` and `failed`, and `background_jobs`.
 Everything is stored by then. If one of the jobs fails,
@@ -248,7 +297,8 @@ Everything is stored by then. If one of the jobs fails,
 PATCH /api/entities/{entity_id}
 ```
 
-Changes the fields you send and leaves the rest. The response is the updated entity.
+Changes the fields you send and leaves the rest. A description that nobody wrote follows the
+content: it is taken from the new one. The response is the updated entity.
 
 ```json
 {
@@ -326,7 +376,8 @@ note it was saved from, and agents go on recalling that. To take such a memory o
 the action `delete` to [the corrections route](./rest-memory.md#correct-a-memory) with the
 `raw_memory_id` from the entity's `metadata`. The graph entry goes with it.
 
-Returns `204` with no body. Two query parameters make a delete safer:
+Returns `204` with no body. If the entity is saved again while the delete runs, the delete gets
+`409` `revision_conflict` and removes nothing. Two query parameters make a delete safer:
 
 | Parameter           | Description                                                                              |
 | ------------------- | ---------------------------------------------------------------------------------------- |

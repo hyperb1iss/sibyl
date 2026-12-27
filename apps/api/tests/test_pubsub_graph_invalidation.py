@@ -48,7 +48,7 @@ async def test_events_without_graph_meaning_leave_the_caches_alone(bus) -> None:
     org = "org-quiet"
     before = graph_generation(org)
 
-    await pubsub.publish_event(WSEvent.ENTITY_PENDING, {}, org_id=org)
+    await pubsub.publish_event(WSEvent.CRAWL_STARTED, {}, org_id=org)
     await pubsub.publish_event(WSEvent.HEALTH_UPDATE, {}, org_id=org)
 
     assert graph_generation(org) == before

@@ -34,7 +34,7 @@ from sibyl_core.auth import (
     ProjectRole,
 )
 from sibyl_core.errors import RevisionConflictError
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.entities import Entity, EntityType, RelationshipType
 from sibyl_core.models.tasks import Note, Task, TaskPriority, TaskStatus
 from tests.harness.auth import stub_auth_context
 
@@ -492,35 +492,9 @@ async def test_update_task_sync_allows_title_description_with_actor_attribution(
 
 
 @pytest.mark.asyncio
-async def test_queued_status_edit_leaves_the_completion_to_the_locked_job() -> None:
-    """The request reads nothing to decide a completion: the job does, under the lock."""
+async def test_a_guarded_update_answers_a_conflict() -> None:
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
     user = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222"))
-    enqueue = AsyncMock(return_value="job-123")
-
-    with (
-        patch("sibyl.api.routes.tasks._verify_task_access", AsyncMock()),
-        patch("sibyl.jobs.queue.enqueue_update_task", enqueue),
-    ):
-        await update_task(
-            task_id="task-123",
-            request=UpdateTaskRequest(status=TaskStatus.DONE),
-            sync=False,
-            org=org,
-            user=user,
-            auth=SimpleNamespace(),
-        )
-
-    update_data = enqueue.await_args.args[1]
-    assert update_data == {"modified_by": str(user.id), "status": TaskStatus.DONE}
-
-
-@pytest.mark.asyncio
-async def test_a_guarded_update_answers_a_conflict_instead_of_queueing() -> None:
-    """A queued write has nobody to tell that its expected_revision was stale."""
-    org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
-    user = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222"))
-    enqueue = AsyncMock(return_value="job-123")
     entity_manager = SimpleNamespace(
         update=AsyncMock(side_effect=RevisionConflictError("task-123", 1, 4))
     )
@@ -534,13 +508,11 @@ async def test_a_guarded_update_answers_a_conflict_instead_of_queueing() -> None
         patch("sibyl.api.routes.tasks._verify_task_access", AsyncMock()),
         patch("sibyl.api.routes.tasks.entity_lock", held_lock),
         patch("sibyl.api.routes.tasks.get_task_graph_runtime", AsyncMock(return_value=runtime)),
-        patch("sibyl.jobs.queue.enqueue_update_task", enqueue),
         pytest.raises(HTTPException) as exc,
     ):
         await update_task(
             task_id="task-123",
             request=UpdateTaskRequest(priority=TaskPriority.HIGH, expected_revision=1),
-            sync=False,
             org=org,
             user=user,
             auth=SimpleNamespace(),
@@ -549,7 +521,6 @@ async def test_a_guarded_update_answers_a_conflict_instead_of_queueing() -> None
     assert exc.value.status_code == 409
     assert exc.value.detail["error"] == "revision_conflict"
     assert exc.value.detail["details"] == {"expected": "1", "actual": "4"}
-    enqueue.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -617,32 +588,26 @@ async def test_sync_status_edit_decides_the_completion_under_the_lock(
 
 
 @pytest.mark.asyncio
-async def test_the_mirror_mark_is_refused_on_a_queued_update() -> None:
-    with (
-        patch("sibyl.api.routes.tasks._verify_task_access", AsyncMock()),
-        pytest.raises(HTTPException) as refused,
-    ):
-        await update_task(
-            task_id="task-123",
-            request=UpdateTaskRequest(status=TaskStatus.DONE, mirrors_source_status=True),
-            sync=False,
-            org=SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111")),
-            user=SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222")),
-            auth=SimpleNamespace(),
-        )
-    assert refused.value.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_update_task_async_allows_dependency_only_update() -> None:
+async def test_update_task_allows_a_dependency_only_update() -> None:
     org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
     user = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000222"))
-    auth = SimpleNamespace()
-    enqueue = AsyncMock(return_value="job-123")
+    runtime = SimpleNamespace(
+        entity_manager=SimpleNamespace(
+            update=AsyncMock(return_value=SimpleNamespace(name="Task", metadata={}, revision=2))
+        ),
+        relationship_manager=_bulk_relationship_manager(),
+    )
+
+    @asynccontextmanager
+    async def held_lock(*_args, **_kwargs):
+        yield "token"
 
     with (
         patch("sibyl.api.routes.tasks._verify_task_access", AsyncMock()),
-        patch("sibyl.jobs.queue.enqueue_update_task", enqueue),
+        patch("sibyl.api.routes.tasks.entity_lock", held_lock),
+        patch("sibyl.api.routes.tasks.get_task_graph_runtime", AsyncMock(return_value=runtime)),
+        patch("sibyl.api.routes.tasks.enqueue_owed_embedding", AsyncMock()),
+        patch("sibyl.api.routes.tasks.broadcast_event", AsyncMock()),
     ):
         response = await update_task(
             task_id="task-123",
@@ -650,19 +615,13 @@ async def test_update_task_async_allows_dependency_only_update() -> None:
             sync=False,
             org=org,
             user=user,
-            auth=auth,
+            auth=SimpleNamespace(),
         )
 
-    assert response.success is True
-    enqueue.assert_awaited_once_with(
-        "task-123",
-        {"modified_by": str(user.id)},
-        str(org.id),
-        epic_id=None,
-        new_status=None,
-        add_depends_on=["task-dep"],
-        remove_depends_on=[],
-    )
+    assert (response.success, response.mutation_receipt.applied) == (True, True)
+    [[dependency]] = runtime.relationship_manager.batches
+    assert (dependency.source_id, dependency.target_id) == ("task-123", "task-dep")
+    assert dependency.relationship_type == RelationshipType.DEPENDS_ON
 
 
 @pytest.mark.asyncio
@@ -1041,7 +1000,6 @@ class TestNotesRoute:
                 "sibyl.api.routes.tasks._verify_task_access",
                 AsyncMock(return_value=SimpleNamespace(metadata={}, project_id="proj-1")),
             ),
-            patch("sibyl.jobs.pending.is_pending", AsyncMock(return_value=False)),
             patch("sibyl.api.routes.tasks.get_task_graph_runtime", AsyncMock(return_value=runtime)),
             patch(
                 "sibyl.api.idempotency.content_runtime.reserve_api_idempotency_record",

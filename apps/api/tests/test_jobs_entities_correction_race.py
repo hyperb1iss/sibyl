@@ -1,14 +1,14 @@
 """The window between correcting a capture and projecting it into the graph.
 
-`remember` writes the capture, queues the graph write, and hands back an id the
-caller can correct immediately. The queued payload was serialized before the
-correction existed, so the worker builds the row from a description of a memory
-that has since been retired. Nothing reconciles it afterwards: the correction
-write-through already ran and found no rows.
+`remember` writes the capture and the graph row, queues the work that follows
+from the row, and hands back an id the caller can correct immediately. The
+queued payload was serialized before the correction existed, so a worker that
+trusted it would cut passages from a memory that has since been retired.
 
-These tests run the real `create_entity` job against a real embedded graph and
-read the result back through `compile_context`, because the claim being made is
-about what an agent can recall, not about which keys a dict carries.
+These tests save, correct and run the real `create_entity` job against a real
+embedded graph, and read the result back through `compile_context`, because the
+claim being made is about what an agent can recall, not about which keys a dict
+carries.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from sibyl_core.services.graph import (
     SurrealGraphClient,
     prepare_graph_schema,
 )
+from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
 from sibyl_core.tools import context as context_module
 
@@ -68,16 +69,7 @@ async def graph(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Runtime]:
         yield content
 
     monkeypatch.setattr(content_client, "surreal_content_client", content_session)
-    await save_raw_memory(
-        _corrected_capture(
-            organization_id=group_id,
-            memory_scope=MemoryScope.PROJECT,
-            scope_key=PROJECT_ID,
-            project_id=PROJECT_ID,
-            metadata={},
-        ),
-        embedding_provider=None,
-    )
+    await save_raw_memory(_capture(group_id), embedding_provider=None)
     runtime = _Runtime(
         client,
         EntityManager(client, group_id=group_id),
@@ -91,8 +83,11 @@ async def graph(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Runtime]:
 
     import sibyl.jobs.entities as jobs_entities
     from sibyl_core.retrieval import _search_database as search_database
+    from sibyl_core.services import memory_lifecycle
 
     monkeypatch.setattr(jobs_entities, "get_surreal_graph_runtime", runtime_factory)
+    monkeypatch.setattr(add_module, "get_surreal_graph_runtime", runtime_factory)
+    monkeypatch.setattr(memory_lifecycle, "get_surreal_graph_runtime", runtime_factory)
     monkeypatch.setattr(search_database, "get_surreal_graph_runtime", runtime_factory)
     monkeypatch.setattr(context_module, "get_surreal_graph_runtime", runtime_factory)
     monkeypatch.setattr(context_module, "get_graph_runtime", runtime_factory, raising=False)
@@ -102,30 +97,46 @@ async def graph(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Runtime]:
     await content.close()
 
 
-def _corrected_capture(*, organization_id: str, **overrides: Any) -> RawMemory:
-    """The capture as `raw_captures` holds it after `sibyl correct` ran."""
+def _capture(organization_id: str) -> RawMemory:
+    return RawMemory(
+        id=RAW_MEMORY_ID,
+        observed_revision=1,
+        organization_id=organization_id,
+        memory_scope=MemoryScope.PROJECT,
+        scope_key=PROJECT_ID,
+        project_id=PROJECT_ID,
+        source_id="source-corrected-capture",
+        principal_id=PRINCIPAL,
+        review_state="pending",
+        entity_type="pattern",
+        title="Deploy to Fly",
+        raw_content="We deploy to fly.io.",
+        metadata={},
+    )
 
-    values: dict[str, Any] = {
-        "id": RAW_MEMORY_ID,
-        "observed_revision": 1,
-        "organization_id": organization_id,
-        "memory_scope": MemoryScope.PROJECT,
-        "scope_key": PROJECT_ID,
-        "project_id": PROJECT_ID,
-        "source_id": "source-corrected-capture",
-        "principal_id": PRINCIPAL,
-        "review_state": "pending",
-        "entity_type": "pattern",
-        "title": "Deploy to Fly",
-        "raw_content": "We deploy to fly.io.",
-        "metadata": {
-            "lifecycle_state": "contested",
-            "lifecycle_flags": [],
-            "lifecycle_action": "mark_wrong",
-        },
-    }
-    values.update(overrides)
-    return RawMemory(**values)
+
+async def _correct(runtime: _Runtime) -> None:
+    """What `sibyl correct` does, down to the graph rows that carry the capture."""
+    corrected = await apply_memory_correction(
+        organization_id=runtime.group_id,
+        source_id=RAW_MEMORY_ID,
+        principal_id=PRINCIPAL,
+        action="mark_wrong",
+        reason="we moved",
+        accessible_projects={PROJECT_ID},
+        writable_projects={PROJECT_ID},
+        maintained_projects={PROJECT_ID},
+    )
+    assert corrected.applied, corrected
+
+
+async def _is_blocked(runtime: _Runtime, entity_id: str) -> bool:
+    row = await runtime.entity_manager.get(entity_id)
+    assert row is not None, "the row is still there; it is there retired"
+    assert "excluded_from_recall" not in row.metadata
+    return bool(
+        (row.metadata.get("correction_blockers") or {}).get(RAW_MEMORY_ID, {}).get("blocking")
+    )
 
 
 class _RecordingQueue:
@@ -236,15 +247,16 @@ async def _run_create_entity(
     *,
     find_similar: Any = _nothing_similar,
     auto_link_params: dict[str, Any] | None = None,
+    corrected_while_queued: bool = False,
 ) -> dict[str, Any]:
     payload = await _queued_payload(monkeypatch, runtime.group_id)
+    if corrected_while_queued:
+        await _correct(runtime)
     assert payload["metadata"].get("raw_memory_id") == RAW_MEMORY_ID, (
         "the queued payload has to name the capture, or the worker has nothing to read"
     )
     with (
         patch("sibyl.jobs.entities._safe_broadcast", AsyncMock()),
-        patch("sibyl.jobs.pending.clear_pending", AsyncMock()),
-        patch("sibyl.jobs.pending.process_pending_operations", AsyncMock(return_value=[])),
         patch("sibyl_core.tools.conflicts.find_similar_entities", find_similar),
         patch(
             "sibyl.jobs.memory_extraction.enqueue_memory_extraction_batches",
@@ -285,7 +297,6 @@ async def test_a_corrected_capture_is_not_sent_to_the_embedding_provider(
 ) -> None:
     """The lookup for duplicates, the row, its spans and its links all embed the body."""
 
-    from sibyl_core.services import memory_lifecycle
     from sibyl_core.tools import conflicts
 
     provider = DeterministicEmbeddingProvider(
@@ -300,18 +311,11 @@ async def test_a_corrected_capture_is_not_sent_to_the_embedding_provider(
     embed = provider.embed_texts
     sent: list[tuple[str, str]] = []
 
-    def correct() -> None:
-        monkeypatch.setattr(
-            memory_lifecycle,
-            "get_raw_memory",
-            AsyncMock(return_value=_corrected_capture(organization_id=graph.group_id)),
-        )
-
     async def recording(texts, *, input_kind="document"):
         quoting = [(input_kind, text) for text in texts if "fly hosting rollout body" in text]
         sent.extend(quoting)
         if corrected == "as_the_row_is_sent" and quoting and input_kind == "document":
-            correct()
+            await _correct(graph)
         return await embed(texts, input_kind=input_kind)
 
     monkeypatch.setattr(provider, "embed_texts", recording)
@@ -326,14 +330,12 @@ async def test_a_corrected_capture_is_not_sent_to_the_embedding_provider(
     await graph.entity_manager.create_direct(
         Entity(id="other-pattern", name="Other pattern", entity_type=EntityType.PATTERN)
     )
-    if corrected == "before":
-        correct()
-
     await _run_create_entity(
         graph,
         monkeypatch,
         find_similar=conflicts.find_similar_entities,
         auto_link_params={"title": "Deploy to Fly", "content": "fly hosting rollout body"},
+        corrected_while_queued=corrected == "before",
     )
 
     kinds = [kind for kind, _ in sent]
@@ -343,39 +345,20 @@ async def test_a_corrected_capture_is_not_sent_to_the_embedding_provider(
 
 
 @pytest.mark.asyncio
-async def test_a_row_projected_after_its_capture_was_corrected_is_born_retired(
+async def test_a_capture_corrected_while_its_job_waits_is_not_recallable(
     graph: _Runtime,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Correction lands first, the worker runs second, and nothing recallable appears.
 
     The payload the worker holds describes a live memory, because it was
-    written before the correction. `raw_captures` is the row the correction
-    actually mutated, so it is the authority, and the projection boundary is
-    where the two are reconciled.
+    written before the correction. The stored row carries the verdict.
     """
+    result = await _run_create_entity(graph, monkeypatch, corrected_while_queued=True)
 
-    from sibyl_core.services import memory_lifecycle
-
-    monkeypatch.setattr(
-        memory_lifecycle,
-        "get_raw_memory",
-        AsyncMock(return_value=_corrected_capture(organization_id=graph.group_id)),
-    )
-
-    result = await _run_create_entity(graph, monkeypatch)
-    parent_id = result["entity_id"]
-
-    stored = await graph.entity_manager.get(result["entity_id"])
-    assert stored is not None, "the row is still written; it is written retired"
-    assert stored.metadata["correction_blockers"][RAW_MEMORY_ID] == {
-        "revision": _corrected_capture(organization_id=graph.group_id).revision,
-        "blocking": True,
-    }
-    assert "excluded_from_recall" not in stored.metadata
-
+    assert await _is_blocked(graph, result["entity_id"])
     served = await _served_ids(graph, "fly hosting rollout body")
-    assert parent_id not in served
+    assert result["entity_id"] not in served
     assert not {item_id for item_id in served if item_id.startswith("passage")}
 
 
@@ -411,47 +394,19 @@ async def test_a_correction_landing_inside_the_write_still_retires_the_row(
     pre-write read already returned the old verdict, and the stale row commits
     behind both. Only a pass that runs after the row exists can see it, which
     is why the write is bracketed rather than preceded.
-
-    The correction is injected inside the `create_direct` await, which is the
-    only place it can land to reproduce this.
     """
+    write = EntityManager.create_direct_bulk_authorized
+    corrected: list[bool] = []
 
-    from sibyl_core.services import memory_lifecycle
-
-    capture = _corrected_capture(organization_id=graph.group_id, metadata={})
-    monkeypatch.setattr(memory_lifecycle, "get_raw_memory", AsyncMock(return_value=capture))
-
-    original_create = graph.entity_manager.create_direct
-    corrected: dict[str, bool] = {}
-
-    async def create_direct_with_correction(entity: Any, **kwargs: Any) -> str:
-        created = await original_create(entity, **kwargs)
+    async def corrected_first(self: EntityManager, *args: Any, **kwargs: Any) -> Any:
         if not corrected:
-            # Mid-flight: the memory is corrected while the row is being
-            # written, so the correction's own cascade cannot see it.
-            corrected["done"] = True
-            monkeypatch.setattr(
-                memory_lifecycle,
-                "get_raw_memory",
-                AsyncMock(return_value=_corrected_capture(organization_id=graph.group_id)),
-            )
-        return created
+            corrected.append(True)
+            await _correct(graph)
+        return await write(self, *args, **kwargs)
 
-    monkeypatch.setattr(
-        graph.entity_manager, "create_direct", create_direct_with_correction, raising=False
-    )
-
+    monkeypatch.setattr(EntityManager, "create_direct_bulk_authorized", corrected_first)
     result = await _run_create_entity(graph, monkeypatch)
-    parent_id = result["entity_id"]
+
     assert corrected, "the correction has to have landed inside the write"
-
-    stored = await graph.entity_manager.get(parent_id)
-    assert stored is not None
-    assert stored.metadata["correction_blockers"][RAW_MEMORY_ID] == {
-        "revision": _corrected_capture(organization_id=graph.group_id).revision,
-        "blocking": True,
-    }
-    assert "excluded_from_recall" not in stored.metadata
-
-    served = await _served_ids(graph, "fly hosting rollout body")
-    assert parent_id not in served
+    assert await _is_blocked(graph, result["entity_id"])
+    assert result["entity_id"] not in await _served_ids(graph, "fly hosting rollout body")

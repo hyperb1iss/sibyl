@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.services.graph_write_authority import OwnIds
 
 
 def _merge_metadata(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
@@ -99,6 +100,28 @@ class MockEntityManager:
         if created:
             await self.create_direct(entity, generate_embedding=generate_embedding)
         return await self.get(entity.id), created
+
+    async def create_direct_bulk_authorized(
+        self,
+        entities: Sequence[Entity],
+        *,
+        own_ids: OwnIds,
+    ) -> list[Entity]:
+        """Store the rows where ``own_ids`` puts them."""
+
+        async def read(entity_id: str) -> Entity | None:
+            return self._entities.get(entity_id)
+
+        return [
+            await self.get(await self.create_direct(entity.model_copy(update={"id": own})))
+            for entity, own in zip(entities, await own_ids(read), strict=True)
+        ]
+
+    async def backfill_embeddings_if_current(self, entities: Sequence[Entity]) -> list[str]:
+        return [entity.id for entity in entities]
+
+    async def embed_stored(self, entities: Sequence[Entity]) -> None:
+        await self.backfill_embeddings_if_current(entities)
 
     async def get(self, entity_id: str) -> Entity:
         """Get entity by ID."""

@@ -9,7 +9,7 @@ import pytest
 from sibyl.api.routes import tasks
 from sibyl.crawler import graph_integration
 from sibyl.crawler.pipeline import IngestionPipeline
-from sibyl.jobs import entities as jobs, pending
+from sibyl.jobs import entities as jobs
 from sibyl_core.auth.memory_policy import MemoryPolicyAction, MemoryPolicyDecision
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.memory_scope import MemoryScope
@@ -99,23 +99,6 @@ async def test_a_finished_tasks_learning_gets_a_vector(bound, monkeypatch, kind)
     await job({}, task.model_dump(mode="json"), bound.org)
 
     assert (await _by_type(bound, kind)).embedding
-
-
-async def test_a_note_held_until_its_task_existed_gets_a_vector(bound, monkeypatch) -> None:
-    await bound.manager.create_direct(
-        Entity(id="task", entity_type=EntityType.TASK, name="Ship it")
-    )
-    held = {
-        "op_id": "op",
-        "operation": "add_note",
-        "payload": {"note_id": "note", "content": "Ship on Friday."},
-    }
-    monkeypatch.setattr(pending, "get_pending_operations", AsyncMock(return_value=[held]))
-    monkeypatch.setattr(pending, "clear_pending_operations", AsyncMock())
-
-    await pending.process_pending_operations("task", bound.org)
-
-    assert (await bound.manager.get("note")).embedding
 
 
 @pytest.mark.parametrize("source", ["extracted", "local file"])

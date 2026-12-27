@@ -21,10 +21,12 @@ from sibyl_core.tools.add import WriteTarget
 from tests.harness.auth import stub_auth_context
 
 
-def _opened_by(ctx: MagicMock):
-    """Look every ID up as a decision that the caller wrote."""
+def _opened_by(ctx: MagicMock, *stored: str):
+    """Look these IDs up as decisions that the caller wrote. No others are stored."""
 
     def get(entity_id: str) -> SimpleNamespace:
+        if entity_id not in stored:
+            raise EntityNotFoundError("Entity", entity_id)
         return SimpleNamespace(
             id=entity_id,
             entity_type=EntityType.DECISION,
@@ -69,10 +71,13 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
     add_result.success = True
     add_result.id = "task_new"
     add_result.message = "ok"
+    add_result.probe_rehearsal = None
+    add_result.left_out = None
+    add_result.content = add_result.description = None
 
     runtime = MagicMock()
     runtime.entity_manager = MagicMock()
-    runtime.entity_manager.get = AsyncMock(side_effect=_opened_by(ctx))
+    runtime.entity_manager.get = AsyncMock(side_effect=_opened_by(ctx, "decision_123"))
 
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,
@@ -118,7 +123,16 @@ async def test_entities_create_passes_task_fields_to_add() -> None:
 @pytest.mark.asyncio
 async def test_entities_create_keeps_the_description_beside_the_content() -> None:
     org = MagicMock(id=uuid4())
-    add_result = MagicMock(success=True, id="decision_new", message="ok", revision=1)
+    add_result = MagicMock(
+        success=True,
+        id="decision_new",
+        message="ok",
+        revision=1,
+        probe_rehearsal=None,
+        left_out=None,
+        content=None,
+        description=None,
+    )
     entity = EntityCreate(
         name="Open the pool once",
         description="How the pool is opened",
@@ -264,10 +278,15 @@ async def test_entities_create_validates_the_target_behind_a_predicate() -> None
     add_result.success = True
     add_result.id = "decision_new"
     add_result.message = "ok"
+    add_result.probe_rehearsal = None
+    add_result.left_out = None
+    add_result.content = add_result.description = None
 
     runtime = MagicMock()
     runtime.entity_manager = MagicMock()
-    runtime.entity_manager.get = AsyncMock(side_effect=_opened_by(ctx))
+    runtime.entity_manager.get = AsyncMock(
+        side_effect=_opened_by(ctx, "decision_123", "decision_456")
+    )
 
     with (
         patch("sibyl_core.tools.core.add", AsyncMock(return_value=add_result)) as add,

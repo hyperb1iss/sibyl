@@ -23,6 +23,7 @@ from sibyl_core.embeddings.provenance import (
 from sibyl_core.embeddings.providers import entity_embedding_text
 from sibyl_core.errors import OutdatedEvidenceError, WriteRefusedError
 from sibyl_core.memory_pipeline.retrieval_keys import coerce_retrieval_keys
+from sibyl_core.memory_pipeline.structure import PROBE_RECEIPT_METADATA_KEYS
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.tasks import MAX_TITLE_LENGTH
 from sibyl_core.services.bookkeeping import ENTITY_BOOKKEEPING
@@ -106,6 +107,20 @@ def _pending_upsert_entries(key: str) -> str:
 _KEPT_AS_STORED = sorted(ENTITY_BOOKKEEPING - {"embedding_metadata", "updated_at"})
 
 
+# Columns that repeat an attribute, for lists to filter on.
+PROMOTED_COLUMNS = (
+    "project_id",
+    "epic_id",
+    "parent_task_id",
+    "task_id",
+    "status",
+    "priority",
+    "complexity",
+    "feature",
+    "tags",
+)
+
+
 def _promoted_column(key: str) -> str:
     """Move a promoted column the way the upsert moves its attribute.
 
@@ -118,19 +133,24 @@ def _promoted_column(key: str) -> str:
     )"""
 
 
+# A stored row can hold a summary that the write doesn't bring. The vector that
+# the write made describes less than such a row says, so the row doesn't take it.
+_TAKES_THE_NEW_VECTOR = """$vectors[$input.uuid] != NONE
+            AND ('summary' IN object::keys($input.attributes)
+                OR (attributes.summary ?? '') = '')"""
 _ENTITY_BULK_UPSERT_QUERY = f"""
 {rows_and_vectors("name_embedding")}
 LET $written = (INSERT INTO entity $placed ON DUPLICATE KEY UPDATE
-    -- First, while the row still has its old text: a write that makes no vector
-    -- leaves the stored one for as long as it describes the text.
-    name_embedding = $vectors[$input.uuid] ?? (
-        IF entity_type = $input.entity_type AND name = $input.name
+    -- First, while the row still has its old text: a write that brings it no
+    -- vector leaves the stored one for as long as it describes the text.
+    name_embedding = IF {_TAKES_THE_NEW_VECTOR}
+        {{ $vectors[$input.uuid] }}
+        ELSE IF entity_type = $input.entity_type AND name = $input.name
             AND (description ?? '') = $input.description
             AND (content ?? '') = $input.content
             AND ('summary' NOT IN object::keys($input.attributes)
                 OR (attributes.summary ?? '') = ($input.attributes.summary ?? ''))
-        {{ name_embedding }} ELSE {{ NONE }}
-    ),
+        {{ name_embedding }} ELSE {{ NONE }},
     uuid = $input.uuid,
     name = $input.name,
     entity_type = $input.entity_type,
@@ -149,11 +169,13 @@ LET $written = (INSERT INTO entity $placed ON DUPLICATE KEY UPDATE
     -- Removing a key is the update path's job, where writing it as NONE clears
     -- the slot and no later write puts it back.
     -- Bookkeeping goes the other way: a write fills in only what the row lacks.
+    -- It can still take off a probe receipt, which is about the text it replaces.
     attributes = object::from_entries(array::concat(
         object::entries($input.attributes),
         object::entries(attributes ?? {{}}),
-        object::entries($input.attributes).filter(|$entry| $entry[0] NOT IN {_KEPT_AS_STORED}),
-        IF $vectors[$input.uuid] = NONE AND name_embedding != NONE {{
+        object::entries($input.attributes).filter(|$entry| $entry[0] NOT IN {_KEPT_AS_STORED}
+            OR ($entry[0] IN {list(PROBE_RECEIPT_METADATA_KEYS)} AND !$entry[1])),
+        IF name_embedding != NONE AND !({_TAKES_THE_NEW_VECTOR}) {{
             [["embedding_metadata", attributes.embedding_metadata]]
         }} ELSE {{ [] }},
         {_pending_upsert_entries("lifecycle_reconciliation_pending")},
@@ -172,7 +194,7 @@ LET $written = (INSERT INTO entity $placed ON DUPLICATE KEY UPDATE
     created_by = created_by ?? $input.created_by,
     modified_by = $input.modified_by ?? modified_by,
     revision = (revision ?? 0) + 1,
-    {_promoted_column("project_id")},
+    {", ".join(map(_promoted_column, PROMOTED_COLUMNS))},
     -- Absent means "this write does not speak to scope", which is the common
     -- case: a write is a full replace and most callers rebuild an Entity
     -- without carrying the scope forward. Overwriting on absence let any
@@ -184,15 +206,7 @@ LET $written = (INSERT INTO entity $placed ON DUPLICATE KEY UPDATE
     -- replace, and a reprojection or restore that rebuilds an Entity without
     -- the keys must not strip the writer's exact-match declaration off the row.
     retrieval_keys = $input.retrieval_keys ?? retrieval_keys,
-    retrieval_keys_normalized = $input.retrieval_keys_normalized ?? retrieval_keys_normalized,
-    {_promoted_column("epic_id")},
-    {_promoted_column("parent_task_id")},
-    {_promoted_column("task_id")},
-    {_promoted_column("status")},
-    {_promoted_column("priority")},
-    {_promoted_column("complexity")},
-    {_promoted_column("feature")},
-    {_promoted_column("tags")});
+    retrieval_keys_normalized = $input.retrieval_keys_normalized ?? retrieval_keys_normalized);
 """
 
 
@@ -654,9 +668,11 @@ _ENTITY_EMBEDDING_BACKFILL_TARGETS = (
 )
 # Only the vector and its stamp move, as in the embedding sweep: a backfill is
 # not an edit, so it leaves the revision a client may be about to name.
+# SurrealDB copies a parameter each time that a row names it, so the vectors have
+# one of their own, which the comparisons leave alone.
 _ENTITY_EMBEDDING_BACKFILL_ASSIGNMENTS = f"""
 SET
-    name_embedding = <array<float, {EMBEDDING_DIM}>>$rows_by_uuid[uuid].name_embedding,
+    name_embedding = <array<float, {EMBEDDING_DIM}>>$vectors_by_uuid[uuid],
     attributes.embedding_metadata = $rows_by_uuid[uuid].embedding_metadata
 WHERE group_id = $group_id
   AND entity_type = $rows_by_uuid[uuid].entity_type
@@ -664,7 +680,7 @@ WHERE group_id = $group_id
   AND description = $rows_by_uuid[uuid].description
   AND content = $rows_by_uuid[uuid].content
   AND (attributes.summary ?? '') = $rows_by_uuid[uuid].summary
-RETURN AFTER;
+RETURN uuid;
 """
 
 
@@ -854,6 +870,7 @@ async def _update_entity_embeddings_if_current(
     group_id: str,
     derivation_snapshot: Mapping[str, Any] | None = None,
 ) -> set[str]:
+    """Write the vectors of the entities whose stored text is the text they have."""
     rows = [
         {
             "uuid": entity.id,
@@ -862,7 +879,6 @@ async def _update_entity_embeddings_if_current(
             "description": entity.description or "",
             "content": entity.content or "",
             "summary": str(entity.metadata.get("summary") or ""),
-            "name_embedding": entity.embedding,
             "embedding_metadata": entity.metadata.get("embedding_metadata"),
         }
         for entity in entities
@@ -907,6 +923,9 @@ async def _update_entity_embeddings_if_current(
             group_id=group_id,
             **uuid_lookups,
             rows_by_uuid=rows_by_uuid,
+            vectors_by_uuid={
+                entity.id: entity.embedding for entity in entities if entity.embedding
+            },
             **parameters,
         )
     )
@@ -1050,8 +1069,9 @@ def _entity_record(
     *,
     group_id: str,
     canonicalize_parent_task_id: bool = True,
+    named_only: bool = False,
 ) -> SurrealRecord:
-    metadata = _entity_metadata(entity)
+    metadata = _entity_metadata(entity, named_only=named_only)
     now = datetime.now(UTC)
     updated_at = _metadata_datetime(metadata.get("updated_at")) or entity.updated_at or now
     created_at = entity.created_at or now
@@ -1104,11 +1124,12 @@ def _entity_record(
     attributes: dict[str, object] = {
         **metadata,
         "description": entity.description or "",
-        "source_file": entity.source_file or "",
         "updated_at": updated_at,
         "_direct_insert": True,
         "entity_type": entity.entity_type.value,
     }
+    if entity.source_file or not named_only:
+        attributes["source_file"] = entity.source_file or ""
     record: SurrealRecord = {
         "uuid": entity.id,
         "name": entity.name,

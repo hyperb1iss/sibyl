@@ -863,11 +863,10 @@ async def _update_task(
         entity_manager: task entity manager
         entity_id: Task ID to update
         data: Dict containing fields to update plus optional control flags:
-            - sync: If False, queue update via arq worker (default: True). An
-              update that names expected_revision always runs here, so its
-              caller hears about a conflict
-            - All other fields are update values
-        organization_id: Organization ID (required for async mode)
+            - expected_revision: Refuse the update if the task is at another
+            - All other fields are update values. The update is stored before
+              this returns, also with the sync=False that older clients send
+        organization_id: Organization ID
     """
     if not entity_id:
         return ManageResponse(
@@ -876,7 +875,6 @@ async def _update_task(
             message="entity_id required for update_task",
         )
 
-    sync = data.get("sync", True)
     expected_revision = data.get("expected_revision")
     if expected_revision is not None and (
         isinstance(expected_revision, bool)
@@ -929,42 +927,12 @@ async def _update_task(
         )
 
     # The caller is the editor. The completion record a status change keeps
-    # (completed_at, completed_by) is decided where the write happens, against
-    # the status read with it: under the worker's entity lock for a queued
-    # update, and under the revision read below for a direct one.
+    # (completed_at, completed_by) is decided against the status read below, and
+    # the write lands only on the revision that was read with it.
     requested_fields = list(updates)
     if principal_id:
         updates["modified_by"] = principal_id
 
-    # Async mode: queue via arq worker
-    if not sync and expected_revision is None:
-        if not organization_id:
-            return ManageResponse(
-                success=False,
-                action="update_task",
-                entity_id=entity_id,
-                message="organization_id required for async update",
-            )
-
-        job_id = await get_queue_port().enqueue_update_task(entity_id, updates, organization_id)
-        return ManageResponse(
-            success=True,
-            action="update_task",
-            entity_id=entity_id,
-            message=f"Task update queued: {', '.join(requested_fields)}",
-            data={
-                "job_id": job_id,
-                "queued_fields": requested_fields,
-                "mutation_receipt": _manage_mutation_receipt(
-                    data,
-                    applied=False,
-                    revision=None,
-                    affected_records=[f"entity:{entity_id}"],
-                ),
-            },
-        )
-
-    # Sync mode: update directly
     try:
         current = await _task_for_status_edit(entity_manager, entity_id, updates)
         if current is not None:
@@ -1482,7 +1450,6 @@ async def _crawl_source(
         max_pages=max_pages,
         max_depth=depth,
         generate_embeddings=generate_embeddings,
-        force=not created or bool(data.get("force", False)),
     )
 
     return ManageResponse(

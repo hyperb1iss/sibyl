@@ -186,6 +186,13 @@ class AddResponse:
     # Per-probe rank-or-absent, present only when the write carried probes.
     probe_rehearsal: dict[str, Any] | None = None
     revision: int | None = None
+    # Earlier than the timestamp when the entry was there already, and edited.
+    created_at: datetime | None = None
+    # The stored text, where it isn't the one that the save brought or filled in.
+    content: str | None = None
+    description: str | None = None
+    # What the entry held for its author alone, when this save shared it without that.
+    left_out: dict[str, Any] | None = None
     # Why there is no success. "unfinished" is the one a caller may send again:
     # something broke, and the row may or may not be there.
     failure: AddFailure | None = None

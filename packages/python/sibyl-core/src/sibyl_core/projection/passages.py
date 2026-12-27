@@ -13,7 +13,7 @@ reader that finds a passage can always widen to the memory it came from.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -32,7 +32,7 @@ from sibyl_core.memory_pipeline.spans import (
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.projection.inheritance import (
     LIFECYCLE_METADATA_KEYS,
-    parent_lifecycle_as_stored,
+    parent_as_stored,
 )
 from sibyl_core.projection.pending import PENDING_KEYS, inherited_pending
 from sibyl_core.projection.reconcile import reconcile_with_parent
@@ -95,15 +95,6 @@ _SCOPE_METADATA_KEYS = (
     "raw_source_id",
 )
 
-# The subset of an entity update that changes who may read its spans. A caller
-# that sees any of these in an update must refresh the spans' inherited stamps
-# even though the body, and therefore the cut, is unchanged. Lifecycle keys are
-# deliberately absent: the restamp walk writes scope stamps only, so listing
-# them here would fire a trigger that reads every span and fixes nothing. A
-# lifecycle change reaches existing spans through the correction cascade
-# instead (`services/memory.py`).
-SCOPE_BEARING_UPDATE_KEYS = frozenset(_SCOPE_METADATA_KEYS)
-
 
 @dataclass(frozen=True, slots=True)
 class PassageProjectionResult:
@@ -117,6 +108,8 @@ class PassageProjectionResult:
     created_passages: tuple[Entity, ...] = field(default_factory=tuple)
     created_relationships: tuple[Relationship, ...] = field(default_factory=tuple)
     errors: tuple[str, ...] = field(default_factory=tuple)
+    source_state: tuple[datetime, int] | None = None
+    """The state of the stored memory that was cut, see ``Entity.stored_state``."""
 
 
 @dataclass(frozen=True)
@@ -149,6 +142,19 @@ def passage_entity_id(source_id: str, passage_index: int) -> str:
 def possible_passage_ids(source_id: str) -> list[str]:
     """The IDs of all the passages that a memory can have, stored or not."""
     return [passage_entity_id(source_id, index) for index in range(MAX_PASSAGES_PER_SOURCE)]
+
+
+async def memories_with_passages(entity_manager: Any, memories: Sequence[Entity]) -> list[Entity]:
+    """Those of the stored memories that have passages."""
+    parents = {
+        passage_id: memory
+        for memory in memories
+        if memory.entity_type in PASSAGE_SOURCE_TYPES
+        for passage_id in possible_passage_ids(memory.id)
+    }
+    stored = await entity_manager.get_many(list(parents), include_embeddings=False)
+    cut = {parents[passage.id].id for passage in stored}
+    return [memory for memory in memories if memory.id in cut]
 
 
 def spans_cover_parent(spans: Sequence[tuple[int | None, int | None, bool]]) -> bool:
@@ -345,16 +351,15 @@ async def project_entity_passages(
     load-bearing: entities first, then the edges that point at them.
 
     The parent is read back rather than trusted as passed, because the caller's
-    copy can be older than the row. Both this projection and a correction can
-    be in flight at once: the correction stamps the parent, finds no spans
-    because none exist yet, and this then cuts spans from an in-memory object
-    that predates the verdict. Spans born from the stored row instead inherit
-    whatever lifecycle the parent is actually carrying.
+    copy can be older than the row: a later save can have replaced its text, and
+    a correction can have stamped it while no span existed that could be
+    stamped. Spans cut from the stored row carry its text and its lifecycle.
     """
     source_id = created_source_id or source.id
-    stored_parent = await parent_lifecycle_as_stored(entity_manager, source, source_id=source_id)
+    stored_parent = await parent_as_stored(entity_manager, source, source_id=source_id)
     if stored_parent is None:
         return PassageProjectionResult(source_id=source_id, skipped=True, reason="source_gone")
+    source_state = getattr(stored_parent, "stored_state", None)
     projection_source = None
     load_projection_source = getattr(entity_manager, "load_projection_source", None)
     if callable(load_projection_source):
@@ -362,7 +367,10 @@ async def project_entity_passages(
             projection_source = await load_projection_source(source_id)
         except Exception as exc:
             return PassageProjectionResult(
-                source_id=source_id, reason="source_unavailable", errors=(str(exc),)
+                source_id=source_id,
+                reason="source_unavailable",
+                errors=(str(exc),),
+                source_state=source_state,
             )
         if projection_source is not None:
             stored_parent = projection_source[0].entity
@@ -376,7 +384,10 @@ async def project_entity_passages(
         return PassageProjectionResult(
             source_id=source_id,
             skipped=True,
-            reason="below_threshold" if not should_project_passages(source) else "single_slice",
+            reason=(
+                "single_slice" if should_project_passages(stored_parent) else "below_threshold"
+            ),
+            source_state=source_state,
         )
 
     if projection_source is not None:
@@ -410,6 +421,7 @@ async def project_entity_passages(
             source_id=source_id,
             reason="entity_write_failed",
             errors=(str(exc),),
+            source_state=source_state,
         )
 
     # The parent can be corrected while these spans are being written, which
@@ -444,8 +456,6 @@ async def project_entity_passages(
                 pending,
                 generate_embeddings=generate_embeddings,
             )
-            if len(created_relationships) != len(pending):
-                errors.append(f"{len(pending) - len(created_relationships)} passage edges failed")
         except Exception as exc:
             log.warning(
                 "passage_projection_relationships_failed",
@@ -462,6 +472,7 @@ async def project_entity_passages(
         created_passages=created_passages,
         created_relationships=created_relationships,
         errors=tuple(errors),
+        source_state=source_state,
     )
 
 
@@ -474,39 +485,52 @@ async def reproject_entity_passages(
     created_source_id: str | None = None,
     generate_embeddings: bool = True,
 ) -> PassageProjectionResult:
-    """Re-cut a memory whose body changed, retiring spans the new cut does not use.
+    """Cut a memory as it is stored now, and retire the spans that the cut does not use.
 
     Passage ids are deterministic per index, so a shorter body rewrites the
     leading spans in place and would strand the rest under their old ids. Those
     strays are not merely orphans: they hold the previous revision's text and
     would keep being served as if they were current. Minting first and retiring
     after means a reader mid-update sees a stale span rather than a gap.
+
+    The memory can be saved again or deleted while it is cut, by a writer whose
+    own cut may already be through. So the last thing a cut does is read the
+    memory again, and a cut of a state that is no longer stored is redone.
+    Whichever cut writes last then leaves the spans of what is stored.
+
+    A cut that finds spans gone before it could link them has not failed. Only
+    a cut of another state retires them, and that cut is about to be redone.
     """
     source_id = created_source_id or source.id
-    result = await project_entity_passages(
-        entity_manager=entity_manager,
-        relationship_manager=relationship_manager,
-        source=source,
-        group_id=group_id,
-        created_source_id=source_id,
-        generate_embeddings=generate_embeddings,
-    )
-    retirement = await _retire_passages_except(
-        entity_manager,
-        source_id=source_id,
-        kept_indices=frozenset(
-            index
-            for passage in result.created_passages
-            if isinstance(index := passage.metadata.get("passage_index"), int)
-        ),
-    )
-    if retirement.retired:
-        log.info(
-            "passage_projection_retired_stale",
-            source_id=source_id,
-            retired=retirement.retired,
-            kept=result.passages,
+    while True:
+        result = await project_entity_passages(
+            entity_manager=entity_manager,
+            relationship_manager=relationship_manager,
+            source=source,
+            group_id=group_id,
+            created_source_id=source_id,
+            generate_embeddings=generate_embeddings,
         )
+        retirement = await _retire_passages_except(
+            entity_manager,
+            source_id=source_id,
+            kept_indices=frozenset(
+                index
+                for passage in result.created_passages
+                if isinstance(index := passage.metadata.get("passage_index"), int)
+            ),
+        )
+        if retirement.retired:
+            log.info(
+                "passage_projection_retired_stale",
+                source_id=source_id,
+                retired=retirement.retired,
+                kept=result.passages,
+            )
+        now = await parent_as_stored(entity_manager, source, source_id=source_id)
+        if getattr(now, "stored_state", None) == result.source_state:
+            break
+        log.info("passage_projection_source_changed", source_id=source_id)
     if not retirement.complete:
         log.error(
             "passage_projection_retire_incomplete",
@@ -523,21 +547,6 @@ async def reproject_entity_passages(
             ),
         )
     return result
-
-
-def scope_bearing_entity_update(updates: Mapping[str, Any]) -> bool:
-    """Whether this update names any field the spans' scope stamps inherit.
-
-    Presence-based rather than change-based because most callers hold only the
-    post-update row. Firing on presence is safe: the restamp itself compares
-    stamps before writing, so a no-op trigger costs reads, never writes.
-    """
-    if any(key in updates for key in SCOPE_BEARING_UPDATE_KEYS):
-        return True
-    metadata = updates.get("metadata")
-    if not isinstance(metadata, Mapping):
-        return False
-    return any(key in metadata for key in SCOPE_BEARING_UPDATE_KEYS)
 
 
 def entity_scope_stamps(entity: Entity) -> dict[str, object | None]:
@@ -898,7 +907,6 @@ __all__ = [
     "PASSAGE_PLAN_MECHANICAL",
     "PASSAGE_PROJECTION_KIND",
     "PASSAGE_SOURCE_TYPES",
-    "SCOPE_BEARING_UPDATE_KEYS",
     "PassageProjectionResult",
     "PassageRetirement",
     "entity_scope_stamps",
@@ -909,7 +917,6 @@ __all__ = [
     "reproject_entity_passages",
     "restamp_entity_passages",
     "retire_entity_passages",
-    "scope_bearing_entity_update",
     "should_project_passages",
     "spans_cover_parent",
 ]

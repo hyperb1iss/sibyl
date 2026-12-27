@@ -305,28 +305,17 @@ class TestUpdateTask:
         assert "No valid fields" in result.message
 
     @pytest.mark.asyncio
-    async def test_update_task_sync_mode(self) -> None:
-        """_update_task should update directly in sync mode (default)."""
+    async def test_update_task_is_applied_in_the_request(self) -> None:
         mock_manager = MagicMock()
         mock_manager.update = AsyncMock(
             return_value=MagicMock(id="task_123", title="Updated Title")
         )
 
-        result = await _update_task(
-            mock_manager, "task_123", {"title": "Updated Title", "sync": True}
-        )
+        result = await _update_task(mock_manager, "task_123", {"title": "Updated Title"})
 
         assert result.success is True
         assert "Task updated" in result.message
         mock_manager.update.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_update_task_async_mode_requires_org_id(self) -> None:
-        """_update_task in async mode requires organization_id."""
-        mock_manager = MagicMock()
-        result = await _update_task(mock_manager, "task_123", {"title": "New", "sync": False})
-        assert result.success is False
-        assert "organization_id required" in result.message
 
     @pytest.mark.asyncio
     async def test_update_task_update_fails(self) -> None:
@@ -1081,50 +1070,39 @@ class TestUpdateTaskCompletion:
             assert "completed_at" not in written
 
     @pytest.mark.asyncio
-    async def test_queued_status_edit_names_the_editor_for_the_locked_job(self) -> None:
-        from sibyl_core.tools.manage import _update_task
-
-        queue = MagicMock()
-        queue.enqueue_update_task = AsyncMock(return_value="job-1")
-        install_queue_port(queue)
-        try:
-            await _update_task(
-                self._manager({"status": "doing"}),
-                "task_1",
-                {"status": "done", "sync": False},
-                organization_id="org-1",
-                principal_id="user-7",
-            )
-        finally:
-            reset_runtime_ports()
-
-        updates = queue.enqueue_update_task.await_args.args[1]
-        assert updates == {"status": "done", "modified_by": "user-7"}
-
-    @pytest.mark.asyncio
-    async def test_a_guarded_update_answers_a_conflict_instead_of_queueing(self) -> None:
+    async def test_a_guarded_update_answers_a_conflict(self) -> None:
         from sibyl_core.errors import RevisionConflictError
         from sibyl_core.tools.manage import _update_task
 
-        queue = MagicMock()
-        queue.enqueue_update_task = AsyncMock(return_value="job-1")
         manager = self._manager({"status": "doing"})
         manager.update = AsyncMock(side_effect=RevisionConflictError("task_1", 1, 4))
-        install_queue_port(queue)
-        try:
-            result = await _update_task(
-                manager,
-                "task_1",
-                {"priority": "high", "sync": False, "expected_revision": 1},
-                organization_id="org-1",
-                principal_id="user-7",
-            )
-        finally:
-            reset_runtime_ports()
+        result = await _update_task(
+            manager,
+            "task_1",
+            {"priority": "high", "expected_revision": 1},
+            organization_id="org-1",
+            principal_id="user-7",
+        )
 
         assert result.success is False
         assert result.data["actual_revision"] == 4
-        queue.enqueue_update_task.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_an_older_client_that_asks_for_a_queued_update_gets_a_stored_one(self) -> None:
+        from sibyl_core.tools.manage import _update_task
+
+        manager = self._manager({"status": "doing"})
+        result = await _update_task(
+            manager,
+            "task_1",
+            {"priority": "high", "sync": False},
+            organization_id="org-1",
+            principal_id="user-7",
+        )
+
+        assert manager.update.await_args.args[1] == {"priority": "high", "modified_by": "user-7"}
+        receipt = result.data["mutation_receipt"]
+        assert (result.success, receipt["applied"], "job_id" in result.data) == (True, True, False)
 
     @pytest.mark.asyncio
     async def test_a_missing_task_still_answers_failed_to_update(self) -> None:

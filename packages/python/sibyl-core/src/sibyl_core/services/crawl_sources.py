@@ -41,7 +41,6 @@ async def _enqueue_source_crawl(
     max_pages: int = 50,
     max_depth: int | None = None,
     generate_embeddings: bool = True,
-    force: bool = False,
 ) -> str:
     """Enqueue a crawl job and sync its pending state to the relational source."""
     job_id = await get_queue_port().enqueue_crawl(
@@ -50,7 +49,6 @@ async def _enqueue_source_crawl(
         max_pages=max_pages,
         max_depth=max_depth,
         generate_embeddings=generate_embeddings,
-        force=force,
     )
     await get_content_port().mark_crawl_pending(
         source_id=source_id,

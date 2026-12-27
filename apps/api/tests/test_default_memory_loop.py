@@ -401,7 +401,6 @@ import sibyl.jobs.backup
 import sibyl.jobs.consolidation
 import sibyl.jobs.crawl
 import sibyl.jobs.entities
-import sibyl.jobs.pending
 import sibyl.jobs.queue
 import sibyl.jobs.worker
 import sibyl.crawler.pipeline

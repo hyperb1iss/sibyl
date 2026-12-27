@@ -19,6 +19,7 @@ from arq.connections import RedisSettings
 from sibyl.backup_ids import generate_backup_id
 from sibyl.config import settings
 from sibyl.coordination.broker import (
+    LIVE_JOB_STATUSES,
     RECENT_JOB_INDEX_LIMIT,
     JobInfo,
     JobStatus,
@@ -26,11 +27,15 @@ from sibyl.coordination.broker import (
     backup_cleanup_job_id,
     crawl_job_id,
     entity_embedding_job_id,
+    job_names,
     memory_extraction_job_id,
     memory_projection_job_id,
     operational_note_distillation_job_id,
+    own_job_id,
     raw_capture_changefeed_job_id,
     raw_promotion_job_id,
+    reflection_dream_job_id,
+    scheduled_job_id,
 )
 from sibyl.jobs.worker import WorkerSettings
 from sibyl_core.observability import telemetry_registry
@@ -278,7 +283,6 @@ class LocalQueueBroker:
         max_pages: int = 100,
         max_depth: int | None = None,
         generate_embeddings: bool = True,
-        force: bool = False,
     ) -> str:
         job_kwargs: dict[str, Any] = {
             "max_pages": max_pages,
@@ -292,7 +296,6 @@ class LocalQueueBroker:
             "crawl_source",
             str(source_id),
             job_id=crawl_job_id(source_id),
-            clear_result=force,
             **job_kwargs,
         )
         return result.job_id
@@ -325,9 +328,7 @@ class LocalQueueBroker:
         auto_link_params: dict[str, Any] | None = None,
         generate_embeddings: bool = True,
     ) -> str:
-        from sibyl.jobs.pending import mark_pending
-
-        job_id = f"create_entity:{entity_id}"
+        job_id = own_job_id("create_entity", entity_id)
         result = await self._enqueue_unique(
             "create_entity",
             entity_data,
@@ -339,25 +340,6 @@ class LocalQueueBroker:
             generate_embeddings=generate_embeddings,
         )
 
-        if result.created:
-            await mark_pending(entity_id, job_id, entity_type, group_id)
-        return result.job_id
-
-    async def enqueue_update_entity(
-        self,
-        entity_id: str,
-        updates: dict[str, Any],
-        entity_type: str,
-        group_id: str,
-    ) -> str:
-        result = await self._enqueue_unique(
-            "update_entity",
-            entity_id,
-            updates,
-            entity_type,
-            group_id,
-            job_id=f"update_entity:{entity_id}",
-        )
         return result.job_id
 
     async def enqueue_memory_projection(
@@ -472,7 +454,6 @@ class LocalQueueBroker:
             entities_data,
             group_id,
             job_id=job_id,
-            clear_result=True,
             **job_kwargs,
         )
         return result.job_id
@@ -490,14 +471,14 @@ class LocalQueueBroker:
                 "create_learning_episode",
                 task_data,
                 group_id,
-                job_id=f"learning_episode:{task_id}",
+                job_id=own_job_id("learning_episode", task_id),
             )
         else:
             result = await self._enqueue_unique(
                 "create_learning_episode",
                 task_data,
                 group_id,
-                job_id=f"learning_episode:{task_id}",
+                job_id=own_job_id("learning_episode", task_id),
                 policy_context=policy_context,
             )
         return result.job_id
@@ -515,42 +496,16 @@ class LocalQueueBroker:
                 "create_learning_procedure",
                 task_data,
                 group_id,
-                job_id=f"learning_procedure:{task_id}",
+                job_id=own_job_id("learning_procedure", task_id),
             )
         else:
             result = await self._enqueue_unique(
                 "create_learning_procedure",
                 task_data,
                 group_id,
-                job_id=f"learning_procedure:{task_id}",
+                job_id=own_job_id("learning_procedure", task_id),
                 policy_context=policy_context,
             )
-        return result.job_id
-
-    async def enqueue_update_task(
-        self,
-        task_id: str,
-        updates: dict[str, Any],
-        group_id: str,
-        epic_id: str | None = None,
-        new_status: str | None = None,
-        add_depends_on: list[str] | None = None,
-        remove_depends_on: list[str] | None = None,
-    ) -> str:
-        import time
-
-        epoch_ms = int(time.time() * 1000)
-        result = await self._enqueue_unique(
-            "update_task",
-            task_id,
-            updates,
-            group_id,
-            job_id=f"update_task:{task_id}:{epoch_ms}",
-            epic_id=epic_id,
-            new_status=new_status,
-            add_depends_on=add_depends_on or [],
-            remove_depends_on=remove_depends_on or [],
-        )
         return result.job_id
 
     async def enqueue_source_import_drain(
@@ -567,7 +522,6 @@ class LocalQueueBroker:
             "drain_source_import",
             import_id,
             job_id=f"source_import_drain:{import_id}",
-            clear_result=True,
             organization_id=organization_id,
             principal_id=principal_id,
             policy_context=policy_context,
@@ -591,7 +545,6 @@ class LocalQueueBroker:
                 organization_id,
                 raw_memory_ids=raw_memory_ids,
             ),
-            clear_result=True,
             raw_memory_ids=raw_memory_ids,
             limit=limit,
             force=force,
@@ -608,7 +561,6 @@ class LocalQueueBroker:
             "poll_raw_capture_changefeed",
             organization_id,
             job_id=raw_capture_changefeed_job_id(organization_id),
-            clear_result=True,
             limit=limit,
         )
         return result.job_id
@@ -616,8 +568,7 @@ class LocalQueueBroker:
     async def enqueue_scheduled_job(self, function: str) -> str:
         result = await self._enqueue_unique(
             function,
-            job_id=f"scheduled:{function}",
-            clear_result=True,
+            job_id=scheduled_job_id(function),
         )
         return result.job_id
 
@@ -696,7 +647,6 @@ class LocalQueueBroker:
             "cleanup_old_backups",
             *job_args,
             job_id=job_id,
-            clear_result=True,
             **job_kwargs,
         )
         return result.job_id
@@ -712,7 +662,6 @@ class LocalQueueBroker:
             "priority_decay",
             group_id,
             job_id=f"priority_decay:{group_id}",
-            clear_result=True,
             min_age_days=min_age_days,
             max_archives_per_run=max_archives_per_run,
         )
@@ -730,8 +679,7 @@ class LocalQueueBroker:
         result = await self._enqueue_unique(
             "run_reflection_dream_cycle",
             group_id,
-            job_id=f"reflection_dream:{group_id}",
-            clear_result=True,
+            job_id=reflection_dream_job_id(group_id, dry_run=dry_run),
             dry_run=dry_run,
             source_limit=source_limit,
             candidate_limit=candidate_limit,
@@ -744,25 +692,20 @@ class LocalQueueBroker:
         function: str,
         *args: Any,
         job_id: str,
-        clear_result: bool = False,
         queue_priority: int = _DEFAULT_QUEUE_PRIORITY,
         **kwargs: Any,
     ) -> EnqueueResult:
         self._purge_expired_jobs()
         queue = self._require_queue()
-        record = self._jobs.get(job_id)
-
-        if record is not None:
-            if clear_result and record.status == JobStatus.COMPLETE:
-                self._jobs.pop(job_id, None)
-                record = None
-            elif record.status in {JobStatus.QUEUED, JobStatus.IN_PROGRESS, JobStatus.COMPLETE}:
-                self._record_recent_job(job_id)
-                telemetry_registry().record_job_enqueued(function=function, created=False)
-                return EnqueueResult(job_id=job_id, created=False)
-            else:
-                self._jobs.pop(job_id, None)
-                record = None
+        for name in job_names(function, job_id):
+            job_id = name
+            record = self._jobs.get(job_id)
+            if record is None or record.status != JobStatus.IN_PROGRESS:
+                break
+        if record is not None and record.status in LIVE_JOB_STATUSES:
+            self._record_recent_job(job_id)
+            telemetry_registry().record_job_enqueued(function=function, created=False)
+            return EnqueueResult(job_id=job_id, created=False)
 
         if function not in self._functions:
             raise RuntimeError(f"Unknown local job function: {function}")
@@ -822,7 +765,6 @@ class LocalQueueBroker:
             return
         except Exception as e:
             self._finish(record, status=JobStatus.FAILED, result=None, error=str(e))
-            await self._clear_failed_create_pending(record)
             telemetry_registry().record_job_finished(
                 function=record.function,
                 status="error",
@@ -838,27 +780,6 @@ class LocalQueueBroker:
             duration_ms=(time.perf_counter() - started_at) * 1000,
         )
         log.info("Local job complete", job_id=record.job_id, function=record.function)
-
-    async def _clear_failed_create_pending(self, record: LocalJobRecord) -> None:
-        if record.function != "create_entity" or not record.args:
-            return
-
-        entity_data = record.args[0]
-        if not isinstance(entity_data, dict) or not entity_data.get("id"):
-            return
-
-        from sibyl.jobs.pending import clear_pending
-
-        entity_id = str(entity_data["id"])
-        try:
-            await clear_pending(entity_id)
-        except Exception as exc:
-            log.warning(
-                "Failed to clear pending marker after local create failure",
-                entity_id=entity_id,
-                job_id=record.job_id,
-                error=str(exc),
-            )
 
     def _finish(
         self, record: LocalJobRecord, *, status: JobStatus, result: Any, error: str | None
