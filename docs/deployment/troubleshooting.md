@@ -271,7 +271,7 @@ find:
   they are.
 
 - **An entry with a text or readers of its own.** Somebody edited it who may not correct the memory,
-  or on version 1.7.1 or earlier, or moved it. It stays as it is, because that text is nowhere else.
+  or on version 1.8.0 or earlier, or moved it. It stays as it is, because that text is nowhere else.
   To show the new one to the readers of the memory, share the memory with the scope that it has. The
   command counts these entries too.
 
