@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ import structlog
 
 from sibyl_core.auth.memory_policy import memory_row_names_audience
 from sibyl_core.errors import EntityNotFoundError
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
@@ -888,7 +890,12 @@ async def _resolve_projected_entities(
         ),
     )
     matches = await deduplicator.resolve_existing_entities(entities)
-    return {entity_id: pair.entity2_id for entity_id, pair in matches.items()}
+    stored = _stored_rows(entity_manager)
+    return {
+        entity_id: pair.entity2_id
+        for entity_id, pair in matches.items()
+        if (row := await stored(pair.entity2_id)) is None or not await _is_left_behind(row, stored)
+    }
 
 
 def _relationships_with_resolved_entity_ids(
@@ -939,6 +946,9 @@ def _add_projection_candidates(
             protected_source=protected_source,
         )
         shared = projected_by_id.setdefault(entity.id, entity)
+        if graph_metadata_retired(shared.metadata):
+            # The row quotes one memory only, and this one has left recall.
+            shared = projected_by_id[entity.id] = entity
         shared.metadata.update(
             pending_patch(shared.metadata, entity.metadata, authority=f"parent:{source.id}")
         )
@@ -1053,37 +1063,52 @@ def _projected_from_extracted_entities(
     return ordered[:max_entities]
 
 
+def _stored_rows(entity_manager: Any) -> Callable[[str], Awaitable[Entity | None]]:
+    """Read rows one by one, each of them once."""
+    get = getattr(entity_manager, "get", None)
+    rows: dict[str, Entity | None] = {}
+
+    async def stored(entity_id: str) -> Entity | None:
+        if entity_id not in rows:
+            rows[entity_id] = None
+            with suppress(EntityNotFoundError, KeyError):
+                rows[entity_id] = await get(entity_id) if callable(get) else None
+        return rows[entity_id]
+
+    return stored
+
+
+async def _is_left_behind(row: Entity, stored: Callable[[str], Awaitable[Entity | None]]) -> bool:
+    """Whether nobody gets a row any more, because its memory is gone or says something else."""
+    if correction_blocked(row.metadata):
+        return True
+    source_id = str((row.metadata or {}).get("source_entity_id") or "")
+    if not source_id:
+        return False
+    source = await stored(source_id)
+    return source is None or made_from_replaced_text(row.metadata, source.metadata)
+
+
 async def _missing_projected_entities(
     entity_manager: Any,
     entities: Sequence[Entity],
 ) -> list[Entity]:
-    """The rows to write: those that aren't stored, or quote a text that nobody gets any more."""
-    get_entity = getattr(entity_manager, "get", None)
-    if not callable(get_entity):
-        return list(entities)
+    """The rows to write: those that aren't stored, and those that were left behind.
 
-    async def stored(entity_id: str) -> Entity | None:
-        try:
-            return await get_entity(entity_id)
-        except (EntityNotFoundError, KeyError):
-            return None
-
+    Whichever memory says the same now writes such a row again in its own
+    words. One that left recall itself doesn't, for the row is another's by then.
+    """
+    stored = _stored_rows(entity_manager)
     missing: list[Entity] = []
-    sources: dict[str, Entity | None] = {}
     for entity in entities:
         existing = await stored(entity.id)
         if existing is None:
             missing.append(entity)
             continue
-        # A row that quotes a replaced or a revised text is there for nobody, so
-        # whichever memory says the same now writes it again in its own words.
-        source_id = str((existing.metadata or {}).get("source_entity_id") or "")
-        if source_id and source_id not in sources:
-            sources[source_id] = await stored(source_id)
-        source = sources.get(source_id)
-        if correction_blocked(existing.metadata) or (
-            source is not None and made_from_replaced_text(existing.metadata, source.metadata)
-        ):
+        sources = {row.metadata.get("source_entity_id") for row in (existing, entity)}
+        if len(sources) > 1 and graph_metadata_retired(entity.metadata):
+            continue
+        if await _is_left_behind(existing, stored):
             missing.append(entity)
     return missing
 

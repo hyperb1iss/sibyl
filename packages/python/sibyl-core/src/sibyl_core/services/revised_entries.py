@@ -58,6 +58,9 @@ from sibyl_core.services.memory_policy import (
 
 log = structlog.get_logger()
 
+# One job draws from at most this many entries.
+_DRAWN_TOGETHER = 25
+
 
 def keeps_old_text(row: Entity, event: SourceCorrection) -> bool:
     """Whether an entry stays away only because it holds text from before a revise.
@@ -315,18 +318,29 @@ async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
     )
     if cut.errors:
         log.error("revised_entry_passages_failed", entity_id=entity.id, errors=cut.errors)
-    if entity.entity_type in PROJECTABLE_ENTITY_TYPES:
-        try:
-            await get_queue_port().enqueue_memory_projection(
-                sources_data=[entity.model_dump(mode="json")], group_id=organization_id
-            )
-        except Exception as exc:
-            log.warning(
-                "revised_entry_facts_not_queued",
-                entity_id=entity.id,
-                error_type=type(exc).__name__,
-            )
+    await queue_projection(organization_id, [entity])
     return not cut.errors
+
+
+async def queue_projection(organization_id: str, entries: Sequence[Entity]) -> None:
+    """Have the facts and names of these entries drawn, all in one job."""
+    drawn = [entry for entry in entries if entry.entity_type in PROJECTABLE_ENTITY_TYPES]
+    if not drawn:
+        return
+    try:
+        await get_queue_port().enqueue_memory_projection(
+            sources_data=[
+                entry.model_dump(mode="json", exclude={"embedding"})
+                for entry in drawn[:_DRAWN_TOGETHER]
+            ],
+            group_id=organization_id,
+        )
+    except Exception as exc:
+        log.warning(
+            "entry_facts_not_queued",
+            entity_ids=[entry.id for entry in drawn],
+            error_type=type(exc).__name__,
+        )
 
 
 async def catch_up_with_memory(

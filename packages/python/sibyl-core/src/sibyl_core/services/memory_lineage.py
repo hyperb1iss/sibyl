@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import chain
+from typing import Any
 
 import structlog
 
@@ -12,14 +14,17 @@ from sibyl_core.auth.memory_policy import (
     memory_row_project_id,
     private_scope_granted_for,
 )
+from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import raw_memory_lifecycle_recallable
 from sibyl_core.memory_pipeline.source_lifecycle import (
     CORRECTION_BLOCKERS_KEY,
+    correction_blocked,
     correction_event,
     merge_source_correction,
 )
 from sibyl_core.models.entities import Entity
+from sibyl_core.projection.memory import _projection_identity_scope
 from sibyl_core.projection.pending import pending_patch
 from sibyl_core.projection.reconcile import RECONCILE_PENDING_KEY
 from sibyl_core.services import content_client, content_models
@@ -28,7 +33,12 @@ from sibyl_core.services.graph_capture_availability import (
     _capture_ids,
     _parent_ids,
     _projection_row,
+    available_capture_projection_rows,
 )
+from sibyl_core.services.graph_client import SurrealGraphClient
+from sibyl_core.services.graph_common import normalize_graph_records
+from sibyl_core.services.graph_entities import EntityManager
+from sibyl_core.services.graph_records import entities_from_rows
 from sibyl_core.services.graph_runtime import GraphRuntime
 from sibyl_core.services.memory_contract import LeftBehind
 from sibyl_core.services.memory_policy import _authorize_share_source_read
@@ -37,11 +47,17 @@ from sibyl_core.services.revised_entries import (
     keeps_old_text,
     lacks_passages,
     leave_behind,
+    queue_projection,
     rebuild_revised_entry,
 )
 
 log = structlog.get_logger()
 _PAGE_SIZE = 512
+# One change has at most this many names drawn again, and asks the newest few
+# memories of each. A memory has up to eight names, so only a change to many
+# memories at once can reach that.
+_NAMES_REDRAWN = 200
+_MEMORIES_ASKED = 3
 
 
 @dataclass(slots=True)
@@ -205,6 +221,75 @@ async def discover_source_correction_descendants(
     return receipt
 
 
+async def redraw_shared_names(
+    client: SurrealGraphClient, organization_id: str, left: Sequence[str]
+) -> None:
+    """Have the names that these entries leave behind drawn from other memories.
+
+    A name has one row in its scope, which quotes the first memory that has it
+    and goes with that one. If another memory mentions it as well, the usual
+    job writes the row again from there. One job gets all of those memories,
+    and it draws a name only from a memory of the same scope.
+
+    The change that made the entries leave is stored by now, so a failure here
+    is only logged. The names come back with the next memory that says them.
+    """
+    try:
+        rows: list[dict[str, Any]] = []
+        for batch in content_client.value_batches(dict.fromkeys(left)):
+            rows += normalize_graph_records(
+                await client.execute_query(
+                    "SELECT * OMIT name_embedding FROM entity "
+                    "WITH INDEX idx_entity_projection_source WHERE group_id = $group_id "
+                    "AND attributes.source_entity_id IN $left "
+                    "AND attributes.category = 'memory_projection' LIMIT $limit;",
+                    group_id=organization_id,
+                    left=batch,
+                    limit=_NAMES_REDRAWN,
+                )
+            )
+        names = {name.id: name for name in entities_from_rows(rows[:_NAMES_REDRAWN])}
+        if not names:
+            return
+        links, clumps = clumped(
+            "SELECT source_id, target_id, created_at, "
+            f"in.attributes.{CORRECTION_BLOCKERS_KEY} AS {CORRECTION_BLOCKERS_KEY} "
+            "FROM relates_to WHERE target_id IN $names AND name = 'MENTIONS' "
+            "AND group_id = $group_id AND attributes.auto_projected = true",
+            "names",
+            list(names),
+        )
+        mentions = normalize_graph_records(
+            await client.execute_query(f"RETURN {links};", group_id=organization_id, **clumps)
+        )
+        others: dict[str, list[str]] = {}
+        for link in sorted(mentions, key=lambda link: str(link["created_at"]), reverse=True):
+            asked = others.setdefault(str(link["target_id"]), [])
+            if len(asked) < _MEMORIES_ASKED and not correction_blocked(link):
+                asked.append(str(link["source_id"]))
+        entries = await EntityManager(client, group_id=organization_id).get_many(
+            list(dict.fromkeys(chain.from_iterable(others.values()))), include_embeddings=False
+        )
+        current = await available_capture_projection_rows(
+            organization_id, names | {entry.id: entry for entry in entries}, graph_client=client
+        )
+        chosen: dict[str, Entity] = {}
+        hidden = names.keys() - current.keys()
+        # The names with the fewest memories choose first, and others join them.
+        for name in sorted(hidden, key=lambda name: len(others.get(name, ()))):
+            scope = _projection_identity_scope(names[name])
+            able = [
+                current[entry]
+                for entry in others.get(name, ())
+                if entry in current and _projection_identity_scope(current[entry]) == scope
+            ]
+            if able and chosen.keys().isdisjoint(entry.id for entry in able):
+                chosen[able[0].id] = able[0]
+        await queue_projection(organization_id, list(chosen.values()))
+    except Exception as exc:
+        log.warning("shared_names_not_redrawn", error_type=type(exc).__name__)
+
+
 async def propagate_source_correction(
     runtime: GraphRuntime | None,
     *,
@@ -243,6 +328,8 @@ async def propagate_source_correction(
     seen_graph: set[str] = set()
     raw_frontier = [memory.id]
     graph_frontier: list[str] = list(projected_entity_ids)
+    left: list[str] = []
+    returned: list[Entity] = []
     # Direct projections also contain source-era text. The flat source stamp
     # alone cannot retire an old copy after a content revision.
     seeds = list(dict.fromkeys([*projected_entity_ids, *declared_entity_ids]))
@@ -292,6 +379,8 @@ async def propagate_source_correction(
                 return None
             if await taken_over(runtime, row):
                 return None
+            if not _projection_row(row):
+                left.append(row.id)
             readable = memory_metadata_read_allowed(
                 row.metadata,
                 principal_id=principal_id,
@@ -331,6 +420,8 @@ async def propagate_source_correction(
                 if updated is None:
                     receipt.complete = False
                     return None
+                if correction_blocked(row.metadata) and not correction_blocked(metadata):
+                    returned.append(updated)
                 return readable
             except RevisionConflictError:
                 continue
@@ -426,6 +517,10 @@ async def propagate_source_correction(
             source_id=memory.id,
             error_type=type(exc).__name__,
         )
+    if runtime is not None and left:
+        await redraw_shared_names(runtime.client, memory.organization_id, left)
+    # A name can quote another memory by now, and that one can have left as well.
+    await queue_projection(memory.organization_id, returned)
     if runtime is None or not event.content_revision:
         return receipt
     # After the walk, which stamps the passages of the old text that this retires.

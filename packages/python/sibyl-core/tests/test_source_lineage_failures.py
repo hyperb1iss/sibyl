@@ -12,6 +12,9 @@ from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import memory_lineage
 from sibyl_core.services.content_models import RawMemory
 
+# A graph in which no entry has a name.
+NO_NAMES = SimpleNamespace(execute_query=AsyncMock(return_value=[]))
+
 
 @pytest.mark.parametrize("lane", ["graph", "raw"])
 @pytest.mark.parametrize("damaged", ["malformed", "vanished", "private", "unversioned"])
@@ -94,7 +97,7 @@ async def test_correction_reports_damaged_row_and_still_retires_descendants(
     )
     monkeypatch.setattr(memory_lineage, "save_raw_memory", raw_save)
     receipt = await memory_lineage.propagate_source_correction(
-        SimpleNamespace(entity_manager=manager),
+        SimpleNamespace(entity_manager=manager, client=NO_NAMES),
         memory=root,
         principal_id="owner",
         accessible_projects=set(),
@@ -289,7 +292,7 @@ async def test_conflicting_correction_merges_fresh_state(
     monkeypatch.setattr(memory_lineage, "save_raw_memory", raw_save)
     manager = SimpleNamespace(get=AsyncMock(side_effect=lambda _: row()), update=graph_update)
     receipt = await memory_lineage.propagate_source_correction(
-        SimpleNamespace(entity_manager=manager),
+        SimpleNamespace(entity_manager=manager, client=NO_NAMES),
         memory=root,
         principal_id="owner",
         accessible_projects=set(),
@@ -356,7 +359,7 @@ async def test_credential_scope_filters_receipt_without_skipping_correction(
     monkeypatch.setattr(memory_lineage, "get_raw_memory", AsyncMock(return_value=child))
     monkeypatch.setattr(memory_lineage, "save_raw_memory", save)
     receipt = await memory_lineage.propagate_source_correction(
-        SimpleNamespace(entity_manager=manager),
+        SimpleNamespace(entity_manager=manager, client=NO_NAMES),
         memory=root,
         principal_id="owner",
         accessible_projects={"project-a"},

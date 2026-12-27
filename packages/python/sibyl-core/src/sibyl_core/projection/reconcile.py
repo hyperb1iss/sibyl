@@ -591,7 +591,13 @@ async def reconcile_with_parent(
 ) -> ReconcileOutcome:
     """Re-check written derived rows against the parent they were derived from."""
 
-    async def read(_row_metadata: Mapping[str, Any]) -> dict[str, Any]:
+    async def read(row_metadata: Mapping[str, Any]) -> dict[str, Any]:
+        if row_metadata.get("category") == "memory_projection" and row_metadata.get(
+            "source_entity_id"
+        ) not in (None, source_id):
+            # A name that quotes another memory goes with that one. Whatever
+            # became of this parent says nothing about it.
+            return {}
         get = getattr(entity_manager, "get", None)
         if not callable(get):
             return dict(_UNVERIFIED_STAMP)

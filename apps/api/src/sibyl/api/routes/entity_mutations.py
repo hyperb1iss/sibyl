@@ -104,6 +104,7 @@ from sibyl_core.services.graph_write_authority import (
 )
 from sibyl_core.services.memory import apply_memory_correction
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
+from sibyl_core.services.memory_lineage import redraw_shared_names
 from sibyl_core.services.revised_entries import (
     catch_up_with_memory,
     has_no_text,
@@ -1530,6 +1531,8 @@ async def delete_entity(
                 {"id": entity_id, "entity_type": existing.entity_type.value},
                 org_id=str(org.id),
             )
+            # Last, because the deletion is complete without it.
+            await redraw_shared_names(runtime.client, group_id, [entity_id])
 
     except LockAcquisitionError as e:
         raise entity_locked() from e

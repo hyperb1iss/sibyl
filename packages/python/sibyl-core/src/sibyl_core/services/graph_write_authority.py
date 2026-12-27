@@ -222,6 +222,7 @@ async def _retire_replaced_texts(
         return
     from sibyl_core.services.content_raw_persistence import mark_texts_replaced
     from sibyl_core.services.graph_relationships import RelationshipManager
+    from sibyl_core.services.memory_lineage import redraw_shared_names
 
     async def mark_the_texts() -> None:
         in_use = await entries_of_texts(client, list(replaced), group_id=group_id)
@@ -247,6 +248,7 @@ async def _retire_replaced_texts(
                 raw_memory_ids=sorted(replaced),
                 error_type=type(exc).__name__,
             )
+    await redraw_shared_names(client, group_id, changed)
 
 
 class _Edit(NamedTuple):

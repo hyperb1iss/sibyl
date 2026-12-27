@@ -40,6 +40,9 @@ from sibyl_core.memory_pipeline.retrieval_keys import (
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from tests.harness.auth import stub_auth_context
 
+# A graph in which no entry has a name.
+NO_NAMES = SimpleNamespace(execute_query=AsyncMock(return_value=[]))
+
 
 def _request() -> MagicMock:
     request = MagicMock()
@@ -1517,10 +1520,11 @@ async def test_delete_project_routes_through_runtime_project_record() -> None:
     ctx = _ctx()
     existing = _project_entity(name="Delete me", description="gone")
     runtime = SimpleNamespace(
+        client=NO_NAMES,
         entity_manager=SimpleNamespace(
             get=AsyncMock(return_value=existing),
             delete_many=AsyncMock(return_value={"project_new"}),
-        )
+        ),
     )
 
     with (
@@ -3789,6 +3793,7 @@ async def _delete_with_guard(
         return [row for row in linked + outgoing if row.id in ids]
 
     runtime = SimpleNamespace(
+        client=NO_NAMES,
         entity_manager=SimpleNamespace(
             get=AsyncMock(return_value=existing),
             get_many=get_many,
