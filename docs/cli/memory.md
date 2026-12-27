@@ -137,9 +137,10 @@ that Sibyl drew from the old text leave with it, and new ones are drawn from the
 of entries stay hidden, and `sibyl correct` tells you when there are any, also with `--preview`:
 
 - **The memory's own entry, if it has a text or readers of its own.** Somebody edited it who may not
-  correct the memory, or moved it. It stays as it is, because that text is nowhere else. To show the
-  new one to the readers of the memory, share the memory with the scope that it has. `sibyl correct`
-  prints the complete command, which you can run in any directory.
+  correct the memory, or edited it on version 1.8.0 or earlier, or moved it. It stays as it is,
+  because that text is nowhere else. To show the new one to the readers of the memory, share the
+  memory with the scope that it has. `sibyl correct` prints the complete command, which you can run
+  in any directory.
 - **Copies that were promoted or shared.** Sharing the memory again publishes the new text, so you
   decide who can read it, and fill in the scope and the key yourself.
 
