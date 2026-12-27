@@ -331,6 +331,12 @@ jobs:
             moon run infra:lint root:sync-versions-check
           fi
 
+      # Deploy Docs builds the site only after a merge. An unescaped tag in a
+      # table passes the formatter and the docs tests, and breaks that build.
+      - name: Build docs site
+        if: needs.changes.outputs.docs_changed == 'true'
+        run: moon run docs:build --force
+
   # The RC gate bundle used to run only at release time, so a delegated-scope
   # recall regression shipped through eleven days of green pull requests and
   # surfaced on the 1.4.0 dry cut. This job runs every root trust gate on
