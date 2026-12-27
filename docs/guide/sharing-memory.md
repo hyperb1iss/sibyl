@@ -101,18 +101,19 @@ shared if you turn it off again. An explicit `--scope` always wins.
 ::: tip Your agents follow this setting
 
 An agent that saves over MCP can choose the readers with the `memory_scope` argument, `private` or
-`project`. Without it, the project's default decides.
+`project`. Without it, the project's default decides, except for an API key that can only write
+project memory: it always saves for the project.
 
 :::
 
 ### When You Save a Title Again
 
-Saving a memory under a title you used before edits the entry that has it, and an edit never changes
-who can read an entry. Without `--scope`, the new text gets the readers of that entry, also in a
-project that shares new memories. The receipt says so. The text it had before is not recalled any
-more, also when the entry is deleted later. It stays if the entry was shared and has got other
-readers since, for example because it moved to another project. Everybody who could read the old
-text then goes on finding it.
+Saving a memory under a title you used before edits the entry that has it. The entry keeps its
+readers unless you name a scope that gives it more. Without `--scope`, the new text gets the readers
+of that entry, also in a project that shares new memories. The receipt says so. The text it had
+before is not recalled any more, also when the entry is deleted later. It stays if the entry was
+shared and has got other readers since, for example because it moved to another project. Everybody
+who could read the old text then goes on finding it.
 
 Earlier versions didn't do this, so a text that was replaced on one of them is still found.
 `sibyl context "<words>"` lists it as `raw_memory:<id>`. Read it with `sibyl show raw_memory:<id>`

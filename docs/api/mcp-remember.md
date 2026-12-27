@@ -86,6 +86,8 @@ interface RememberInput {
 Without `memory_scope`, the project's default decides. New projects start with `private`, and a
 project maintainer changes that in [Project Settings](./auth-authorization.md#project-settings).
 When the default is `project` and you are not a contributor there, the memory stays private to you.
+An API key that may write project memory but no private memory saves for the project, whatever the
+default is. So name `private` when it matters: such a key is then refused, and nothing is shared.
 
 `memory_scope` in the result says which one applied. `scope_resolution` says why, when you did not
 name one. For a team, a memory space, or the whole organization, use

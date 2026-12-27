@@ -94,7 +94,8 @@ SaveScope = Annotated[
         description=(
             "Who finds the memory: `private` for this account only, `project` for every member "
             "of the organization. The organization's owners and whoever runs the server can read "
-            "private ones too. Without it, the project's setting decides."
+            "private ones too. Without it, the project's setting decides, but a key that may "
+            "not save private memories saves for the project."
         )
     ),
 ]
