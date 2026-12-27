@@ -233,7 +233,7 @@ reason, the server itself failed, and its log says why.
 | 401, or "Authentication required"                                | Sign in again. For a key, check that it has the `mcp` scope and has not expired or been revoked    |
 | "Method Not Allowed: this endpoint takes POST"                   | Choose streamable HTTP in the client, not SSE                                                      |
 | "Memory retrieval reads one project."                            | Name a project, or ask the agent to use all projects                                               |
-| "Project is required: pass project=<id>..."                      | Name a project when you save. You see this with any credential                                     |
+| "Project is required: pass `project=<id>`..."                    | Name a project when you save. You see this with any credential                                     |
 | "API key is missing the scope required for this MCP write tool." | The key can only read. Create one with `--scopes mcp`                                              |
 | "Project access denied: ..."                                     | The key is limited to other projects, or you have no access to this one                            |
 | "... is locked by another writer; retry shortly"                 | Another agent is changing the same entry. Try again after a moment                                 |

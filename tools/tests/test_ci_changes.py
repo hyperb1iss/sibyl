@@ -279,6 +279,20 @@ def test_change_that_skips_the_suites_still_runs_the_tests_that_read_it(
     assert any(lint in run for run in runs[2:]), runs
 
 
+def test_change_to_the_docs_builds_the_site_before_the_merge() -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    builds = [
+        step for step in workflow["jobs"]["static"]["steps"] if "docs:build" in step.get("run", "")
+    ]
+
+    # A step of its own, because the static checks stop early for a change that
+    # touches code as well, and such a change broke the site on main.
+    assert [step["if"] for step in builds] == ["needs.changes.outputs.docs_changed == 'true'"]
+    for path in ("docs/guide/mcp.md", "docs/.vitepress/config.mts"):
+        outputs = classify_changed_paths((path, "apps/api/src/sibyl/main.py")).outputs()
+        assert (outputs["docs_changed"], outputs["run_static"]) == ("true", "true")
+
+
 @pytest.mark.parametrize(
     ("path", "job"),
     [
