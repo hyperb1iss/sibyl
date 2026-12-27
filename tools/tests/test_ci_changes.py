@@ -399,16 +399,16 @@ def test_test_suites_use_independent_runners_and_miss_none() -> None:
     assert job["if"] == "needs.changes.outputs.run_tests == 'true'"
     assert job["strategy"]["fail-fast"] is False
     suites = job["strategy"]["matrix"]["include"]
-    api = 'moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD"'
+    api = 'moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL'
     assert {(entry["suite"], entry.get("shard")): entry["command"] for entry in suites} == {
-        **{("api", f"{part}/6"): api for part in range(1, 7)},
+        **{("api", f"{part}/4"): api for part in range(1, 5)},
         ("cli", None): "moon run cli:test-cov",
         ("core", "1/2"): "moon run core:test-cov",
         ("core", "2/2"): "moon run core:test-cov",
         ("web", None): "moon run web:test-cov",
         ("eval", None): "moon run bench-gate && moon run bench-gate-test",
     }
-    assert len(suites) == 11  # noqa: PLR2004 - a duplicate entry would hide in the dict
+    assert len(suites) == 9  # noqa: PLR2004 - a duplicate entry would hide in the dict
     run = next(step for step in job["steps"] if step.get("name") == "Run test suite")
     assert run["run"] == "${{ matrix.command }}"
     assert run["env"] == {"SHARD": "${{ matrix.shard }}"}
@@ -531,9 +531,11 @@ def test_core_diagnostics_preserve_test_policy_and_other_suites() -> None:
         "CORE_SHARD": "${{ matrix.shard }}",
     }
     assert "/usr/bin/time -v ${{ matrix.command }} --" in profile["run"]
-    assert '-p sibyl_core.pytest_shard --shard "$CORE_SHARD"' in profile["run"]
-    assert "-n logical --dist worksteal" in profile["run"]
-    assert "--durations=40 --durations-min=0.05 -o faulthandler_timeout=120" in profile["run"]
+    assert '-p sibyl_core.pytest_shard --shard "$CORE_SHARD" $PARALLEL' in profile["run"]
+    assert job["env"]["PARALLEL"] == (
+        "-n logical --dist worksteal "
+        "--durations=40 --durations-min=0.05 -o faulthandler_timeout=120"
+    )
 
 
 @pytest.mark.parametrize("test_exit", [0, 7])

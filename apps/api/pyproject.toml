@@ -100,6 +100,7 @@ dev = [
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
+    "pytest-xdist>=3.8.0",
     "ruff",
     "ty>=0.0.91",
     # Cross-adapter fixtures invoke the installed workspace CLI over HTTP.
