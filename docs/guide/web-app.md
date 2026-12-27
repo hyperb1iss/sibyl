@@ -125,9 +125,11 @@ recalls and which agents have read memory.
 
 ### Correct a Memory
 
-To change a memory's words, open it and choose **fix this memory**. For a memory saved with
-`sibyl remember`, agents can still recall the note it was saved from, with the old words. If those
-were wrong, delete the memory and save it again.
+To change a memory's words, open it and choose **fix this memory**. Agents get the new words too,
+and the old ones stay in the memory's history. If you had shared the memory, the shared copy is
+hidden until you share it again, and Sibyl tells you so. Some memories you can edit but not correct,
+such as a colleague's in a project you don't maintain. Then agents can still recall the note that
+the memory was saved from, with the old words, and Sibyl tells you who can correct it.
 
 To take it out of use, choose **fix this memory**, then **delete or hide it**, and pick what is the
 matter. Sibyl first shows what the change will affect. Every choice except **bring it back** stops
@@ -157,7 +159,10 @@ undone.
 
 That is how a memory can be brought back. Whoever saved the memory may also have a private copy
 under **captures**. To hide those words too, they open the capture and choose **correct or hide it**
-once more. If a memory holds a password or a key, change that password or key.
+once more.
+
+If a memory holds a password or a key, black it out or delete it. Fixing its words isn't enough,
+because the old ones stay in its history. Change the password or key either way.
 
 :::
 

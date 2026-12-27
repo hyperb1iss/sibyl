@@ -148,8 +148,8 @@ to another epic, use [`PATCH /api/tasks/{task_id}`](./rest-tasks.md#update-task)
 | `duplicate`                                                    | `duplicate_of_source_id` |
 | `revise`                                                       | `revised_content`        |
 
-After a `revise`, the memory is found by its new text and under the same ID. An entry that somebody
-edited or moved stays as it is and hidden, and so do copies that were promoted or shared.
+After a `revise`, the memory is found by its new text and under the same ID. An entry with a text or
+readers of its own stays as it is and hidden, and so do copies that were promoted or shared.
 `data.outdated_entity_ids` lists the ones you may read, and `message` says what to do. No MCP tool
 shares a memory, so it names the fields for
 [`POST /api/memory/share`](./rest-memory.md#share-memories). For the memory's own entry they are

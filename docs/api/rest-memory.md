@@ -464,9 +464,10 @@ optional.
 After a `revise`, the memory's own entry has the new text, and the same people find it under the
 same ID. These stay hidden:
 
-- The memory's own entry, if somebody edited it, or moved it to people who can't read the memory. It
-  stays as it is, because an edited text is nowhere else. To show the new one to the readers of the
-  memory, share the memory with the scope that it has, also when that is `private`.
+- The memory's own entry, if somebody edited it who may not correct the memory, or moved it to
+  people who can't read the memory. It stays as it is, because that text is nowhere else. To show
+  the new one to the readers of the memory, share the memory with the scope that it has, also when
+  that is `private`.
 - Copies that were promoted or shared. Sharing the memory again publishes the new text, so a person
   decides who can read it.
 

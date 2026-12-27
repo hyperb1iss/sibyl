@@ -758,6 +758,7 @@ async def test_apply_memory_correction_revises_content_and_preserves_prior_body(
     assert updated.metadata["content_revisions"] == [
         {
             "revision": 4,
+            "title": "Decision: Promote review candidates",
             "content": "The original canonical body.",
             "reason": "The prior wording was misleading",
             "created_at": updated.metadata["content_revisions"][0]["created_at"],

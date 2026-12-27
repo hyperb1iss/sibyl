@@ -1,8 +1,10 @@
 """Canonical mutations ownership for entity routes."""
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -33,6 +35,7 @@ from sibyl.api.routes import (
     entity_contracts as contracts,
     entity_policy as policy,
     entity_serialization as serialization,
+    memory_auth,
 )
 from sibyl.api.routes.task_notices import assignment_warnings
 from sibyl.api.routes.tasks import address_task_note, verify_named_tasks
@@ -74,13 +77,14 @@ from sibyl_core.errors import (
     ValidationError,
     WriteRefusedError,
 )
-from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
+from sibyl_core.memory_pipeline.lifecycle import RECONCILE_PENDING_KEY, graph_metadata_recallable
 from sibyl_core.memory_pipeline.structure import (
     STRUCTURE_METADATA_KEYS,
     MemoryStructureError,
     edited_structure,
 )
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.projection import (
     entity_scope_stamps,
     possible_passage_ids,
@@ -98,7 +102,15 @@ from sibyl_core.services.graph_write_authority import (
     row_project,
     stored_description,
 )
+from sibyl_core.services.memory import apply_memory_correction
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
+from sibyl_core.services.revised_entries import (
+    catch_up_with_memory,
+    has_no_text,
+    is_behind,
+    share_their_words,
+)
+from sibyl_core.services.surreal_content import get_raw_memory
 from sibyl_core.tasks.completion import completion_updates
 from sibyl_core.tools.add import ChangeCheck, row_a_save_edits
 
@@ -807,8 +819,8 @@ async def _require_edit_access(
     entity_manager: Any,
     org: AuthOrganization,
     ctx: AuthContext,
-) -> None:
-    """Refuse an edit whose result its caller may not bring about.
+) -> Entity:
+    """The row that an edit leaves, unless its caller may not bring that about.
 
     An edit never changes who a row is by or who reads it, except by the move
     it was admitted to. One that takes a row out of recall does what a
@@ -841,10 +853,131 @@ async def _require_edit_access(
             ctx=ctx,
             entity_manager=entity_manager,
         )
+    return edited
 
 
-# How often an edit is decided when somebody else keeps changing its row.
+_WHO_MAY_CORRECT = {
+    MemoryScope.PRIVATE: "Its author",
+    MemoryScope.PROJECT: "Its author or a maintainer of its project",
+    MemoryScope.TEAM: "A member of its team",
+}
+_STOPPED_HALFWAY = (
+    "The memory has the new text, but its entry could not be written, so search leaves the entry "
+    "out for now. Send the same edit again."
+)
+
+
+def _words(row: Entity) -> tuple[str, str]:
+    """The title and the text of a row. One without a title is read under its ID."""
+    return "" if row.name == row.id else row.name.strip(), (row.content or "").strip()
+
+
+async def _revise_memory(
+    existing: Entity,
+    edited: Entity,
+    *,
+    ctx: AuthContext,
+    request: Request,
+    runtime: Any,
+    group_id: str,
+    notes: list[str],
+) -> list[str] | None:
+    """Give the memory of an edited entry the new title and text.
+
+    The memory is written first and hands both on to the entry. Until it has,
+    recall leaves the entry out, so nobody gets the words that were there.
+    Returns None then, and also for a memory that was corrected since the entry
+    was read. Else it returns what to tell about a memory that keeps its words.
+    ``notes`` gets what `sibyl correct` says about copies that stay hidden.
+
+    Raises:
+        RevisionConflictError: If the memory changes while this looks at it.
+    """
+    memory_id = str((existing.metadata or {}).get("raw_memory_id") or "")
+    # A copy that was promoted or shared names the memory, and is no entry of it.
+    if not memory_id or existing.derivation_required or _words(edited) == _words(existing):
+        return []
+    memory = await get_raw_memory(organization_id=group_id, memory_id=memory_id)
+    if memory is None:
+        return []
+    if is_behind(existing, memory):
+        return None
+    title, text = _words(edited)
+    # A text that the edit leaves alone may be missing, and read as something else.
+    if text == _words(existing)[1] != memory.raw_content.strip() and await has_no_text(
+        runtime, existing
+    ):
+        text = ""
+    if not (title and text):
+        why = "a memory can't be without either"
+    # Asked of the row before and after the edit, because one that moves the
+    # entry as well has words for the new project, and not for the old one.
+    elif not all(share_their_words(row, memory, editor=ctx.user_id) for row in (existing, edited)):
+        why = "it has another author or other readers than this entry"
+    else:
+        result = await apply_memory_correction(
+            organization_id=memory.organization_id,
+            source_id=memory.id,
+            principal_id=ctx.user_id,
+            action="revise",
+            reason="The entry of the memory was edited.",
+            revised_content=edited.content,
+            expected_revision=memory.observed_revision,
+            entry_edit=(existing, edited),
+            accessible_projects=await memory_auth.list_accessible_project_graph_ids(ctx),
+            writable_projects=await memory_auth.writable_projects_for_memory(ctx=ctx),
+            maintained_projects=await memory_auth.maintained_projects_for_memory(ctx=ctx),
+            accessible_teams=await memory_auth.list_accessible_team_scope_keys(ctx),
+            allowed_memory_scope_keys=ctx.api_key_memory_scope_keys,
+        )
+        if result.applied:
+            await memory_auth.log_memory_audit(
+                action=result.preview.audit_action,
+                ctx=ctx,
+                request=request,
+                memory_scope=memory.memory_scope.value,
+                scope_key=memory.scope_key,
+                project_id=memory.project_id,
+                source_surface="entity_edit",
+                source_ids=result.preview.affected_source_ids,
+                derived_ids=result.preview.affected_derived_ids,
+                policy_allowed=True,
+                policy_reason=None,
+            )
+            # The entry itself follows now or with the next try, so this is about copies.
+            copies = replace(result.left_behind, own_entry=False)
+            if note := copies.note(memory, as_command=True):
+                notes.append(f"{note}.")
+            if result.left_behind.own_entry:
+                raise HTTPException(
+                    status_code=503, detail=" ".join([_STOPPED_HALFWAY, *dict.fromkeys(notes)])
+                )
+            return None
+        why = "you may not correct it"
+    who = _WHO_MAY_CORRECT.get(memory.memory_scope, "Nobody")
+    return [
+        f"The memory that this entry was made from, raw_memory:{memory.id}, keeps its title and "
+        f"text, because {why}. {who} can change it with a correction."
+    ]
+
+
+# How often an edit is decided when somebody else keeps changing its row, and
+# how long it waits for a save that is at work on it, which takes some 40 ms.
 _LOOKS = 5
+_PAUSE_SECONDS = 0.05
+
+
+async def _was_just_changed(runtime: Any, group_id: str, stored: Entity, memory_id: str) -> bool:
+    """Whether a correction or a save closed an entry only until it is done with it.
+
+    The row was read right before that reached it, or a save is at work on it.
+    """
+    await catch_up_with_memory(group_id, memory_id, [stored.id])
+    now = await _stored_entity(runtime.entity_manager, stored.id)
+    if now is not None and now.metadata.get(RECONCILE_PENDING_KEY):
+        await asyncio.sleep(_PAUSE_SECONDS)
+        return True
+    return now is not None and now.revision != stored.revision
 
 
 @router.patch(
@@ -861,10 +994,39 @@ async def update_entity(
     content_session: Any = Depends(get_content_read_session_dependency),
 ) -> EntityResponse:
     """Update an existing entity."""
-    for _ in range(_LOOKS):
-        with suppress(RevisionConflictError):
-            return await _update_entity(entity_id, update, request, org, ctx, content_session)
+    from sibyl.locks import LockAcquisitionError, entity_lock
+
+    _refuse_raw_memory_reference(entity_id)
+    notes: list[str] = []
+    try:
+        # Held over every look, so that one edit is finished before the next
+        # begins. Two that took turns would each revise the other's words.
+        async with entity_lock(str(org.id), entity_id, blocking=True) as lock_token:
+            for look in range(_LOOKS if lock_token else 0):
+                answer = await _update_entity(
+                    entity_id,
+                    update,
+                    request,
+                    org,
+                    ctx,
+                    content_session,
+                    notes,
+                    last_look=look == _LOOKS - 1,
+                )
+                if answer is not None:
+                    return answer
+    except (HTTPException, WriteRefusedError):
+        raise
+    except LockAcquisitionError as e:
+        raise entity_locked() from e
+    except Exception as e:
+        raise _update_failed(entity_id, e) from e
     raise entity_locked()
+
+
+def _update_failed(entity_id: str, error: Exception) -> HTTPException:
+    log.error("update_entity_failed", entity_id=entity_id, error=str(error), exc_info=error)
+    return HTTPException(status_code=500, detail="Failed to update entity. Please try again.")
 
 
 async def _update_entity(
@@ -874,32 +1036,49 @@ async def _update_entity(
     org: AuthOrganization,
     ctx: AuthContext,
     content_session: Any,
-) -> EntityResponse:
+    notes: list[str],
+    *,
+    last_look: bool,
+) -> EntityResponse | None:
     """Decide about an edit and store it, unless the row changed in between.
 
-    Raises:
-        RevisionConflictError: If it did. Who may edit the row, and what the
-            answer may show, has to be decided again then.
-    """
-    from sibyl.locks import LockAcquisitionError, entity_lock
+    If it did, there is no answer. Who may edit the row, and what the answer
+    may show, has to be decided again then, in another look.
 
-    _refuse_raw_memory_reference(entity_id)
+    An entry that was made from a memory gets a new title and text through that.
+    There is no answer yet then either: the rest of the edit goes onto the row
+    as it is after that. ``notes`` keeps what to tell about the memory till then.
+    """
     group_id = str(org.id)
 
     try:
-        # Acquire distributed lock to prevent concurrent updates
-        async with entity_lock(group_id, entity_id, blocking=True) as lock_token:
-            if not lock_token:
-                raise entity_locked()
-
+        with suppress(RevisionConflictError):
             runtime = await policy.get_entity_graph_runtime(group_id)
 
-            existing = await policy.require_entity_access(
-                ctx,
-                await _stored_entity(runtime.entity_manager, entity_id),
-                required_role=ProjectRole.CONTRIBUTOR,
-                missing=_entity_not_found(entity_id),
-            )
+            stored = await _stored_entity(runtime.entity_manager, entity_id)
+            memory_id = str((getattr(stored, "metadata", None) or {}).get("raw_memory_id") or "")
+            # An edit that stopped halfway left the entry behind its memory, and it
+            # is closed to everybody until it has caught up. So this comes before
+            # the question who may edit it. It writes what the memory says and
+            # nothing of the request, and the next look answers as for any entry.
+            if memory_id and await catch_up_with_memory(group_id, memory_id, [entity_id]):
+                return None
+            try:
+                existing = await policy.require_entity_access(
+                    ctx,
+                    stored,
+                    required_role=ProjectRole.CONTRIBUTOR,
+                    missing=_entity_not_found(entity_id),
+                )
+            except HTTPException:
+                # The last refusal stands as it is, like that of any other entry.
+                if (
+                    last_look
+                    or not memory_id
+                    or not await _was_just_changed(runtime, group_id, stored, memory_id)
+                ):
+                    raise
+                return None
 
             # Build update dict with only provided fields
             update_data: dict[str, Any] = {"updated_at": datetime.now(UTC)}
@@ -945,7 +1124,7 @@ async def _update_entity(
                 update_data["metadata"] = _changed_keys(existing, update_data["metadata"])
             if ctx.user is not None:
                 update_data["modified_by"] = str(ctx.user.id)
-            await _require_edit_access(
+            edited = await _require_edit_access(
                 existing,
                 update_data,
                 moved=moved,
@@ -953,6 +1132,18 @@ async def _update_entity(
                 org=org,
                 ctx=ctx,
             )
+
+            memory_warnings = await _revise_memory(
+                existing,
+                edited,
+                ctx=ctx,
+                request=request,
+                runtime=runtime,
+                group_id=group_id,
+                notes=notes,
+            )
+            if memory_warnings is None:
+                return None
 
             # Perform update
             updated = await runtime.entity_manager.update(
@@ -1024,9 +1215,13 @@ async def _update_entity(
                 source_file=getattr(updated, "source_file", None),
                 created_at=getattr(updated, "created_at", None),
                 updated_at=getattr(updated, "updated_at", None),
-                warnings=await assignment_warnings(
-                    group_id, updated, update_data.get("metadata", {}).get("assignees")
-                )
+                warnings=[
+                    *await assignment_warnings(
+                        group_id, updated, update_data.get("metadata", {}).get("assignees")
+                    ),
+                    *dict.fromkeys(notes),
+                    *memory_warnings,
+                ]
                 or None,
             )
 
@@ -1054,15 +1249,11 @@ async def _update_entity(
 
             return response
 
-    except LockAcquisitionError as e:
-        raise entity_locked() from e
-    except (HTTPException, RevisionConflictError, WriteRefusedError):
+    except (HTTPException, WriteRefusedError):
         raise
     except Exception as e:
-        log.exception("update_entity_failed", entity_id=entity_id, error=str(e))
-        raise HTTPException(
-            status_code=500, detail="Failed to update entity. Please try again."
-        ) from e
+        raise _update_failed(entity_id, e) from e
+    return None
 
 
 # A note is shown on its task or epic and has no page of its own.

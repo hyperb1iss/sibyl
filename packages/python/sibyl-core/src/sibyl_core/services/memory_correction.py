@@ -12,6 +12,7 @@ from sibyl_core.errors import RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import (
     RECALL_EXCLUDED_METADATA_KEYS,
 )
+from sibyl_core.models.entities import Entity
 from sibyl_core.models.memory_scope import FEWER_READERS, RUNS_OUT
 from sibyl_core.models.reflection import (
     MemoryLifecycle,
@@ -42,7 +43,7 @@ from sibyl_core.services.memory_policy import (
     _metadata_str_values,
     _replacement_keeps_readers,
 )
-from sibyl_core.services.revised_entries import entries_left_behind
+from sibyl_core.services.revised_entries import entries_left_behind, had_words_of
 from sibyl_core.services.surreal_content import (
     RawMemory,
     get_raw_memory,
@@ -172,7 +173,7 @@ def _correction_requirement_reason(
     replacement_source_id: str | None,
     duplicate_of_source_id: str | None,
     revised_content: str | None,
-    current_content: str,
+    current_content: str | None,
 ) -> str | None:
     if action == "supersede" and not replacement_source_id:
         return "missing_replacement_source"
@@ -355,6 +356,7 @@ async def _preview_loaded_memory_correction(
     replacement_source_id: str | None = None,
     duplicate_of_source_id: str | None = None,
     revised_content: str | None = None,
+    entry_edit: tuple[Entity, Entity] | None = None,
 ) -> MemoryCorrectionPreview:
     accessible_projects = None if accessible_projects is None else tuple(accessible_projects)
     writable_projects = None if writable_projects is None else tuple(writable_projects)
@@ -445,7 +447,8 @@ async def _preview_loaded_memory_correction(
         replacement_source_id=replacement_source_id,
         duplicate_of_source_id=duplicate_of_source_id,
         revised_content=revised_content,
-        current_content=memory.raw_content,
+        # The text can be the same when somebody edits the title.
+        current_content=None if entry_edit else memory.raw_content,
     )
     if requirement_reason:
         return _correction_preview_denied(
@@ -666,6 +669,7 @@ def _correction_metadata(
     duplicate_of_source_id: str | None,
     revised_content: str | None,
     principal_id: str | None,
+    entry_edit: tuple[Entity, Entity] | None = None,
 ) -> dict[str, object]:
     metadata = dict(memory.metadata)
     history = list(_metadata_dict_values(metadata, "correction_history"))
@@ -677,17 +681,27 @@ def _correction_metadata(
     )
     prior_state = str(prior_lifecycle.state)
     if preview.action == "revise" and revised_content is not None:
-        revisions = list(_metadata_dict_values(metadata, "content_revisions"))
-        revisions.append(
-            {
-                "revision": memory.revision,
-                "content": memory.raw_content,
-                "reason": reason or preview.reason,
-                "created_at": now,
-                "created_by_user_id": principal_id,
-            }
-        )
-        metadata["content_revisions"] = revisions
+        replaced, title = [(memory.title, memory.raw_content)], memory.title
+        if entry_edit is not None:
+            before, after = entry_edit
+            title = after.name
+            if not had_words_of(memory, before):
+                replaced.append((before.name, before.content))
+        metadata["content_revisions"] = [
+            *_metadata_dict_values(metadata, "content_revisions"),
+            *(
+                {
+                    "revision": memory.revision,
+                    "title": old_title,
+                    "content": old_content,
+                    "reason": reason or preview.reason,
+                    "created_at": now,
+                    "created_by_user_id": principal_id,
+                }
+                for old_title, old_content in replaced
+                if (old_title, old_content) != (title, revised_content)
+            ),
+        ]
     if preview.action == "restore":
         for key in _RETIREMENT_METADATA_KEYS:
             metadata.pop(key, None)
@@ -771,6 +785,7 @@ def _corrected_memory(
     replacement_source_id: str | None = None,
     duplicate_of_source_id: str | None = None,
     stamps: Mapping[str, object] | None = None,
+    entry_edit: tuple[Entity, Entity] | None = None,
 ) -> RawMemory:
     """The memory as a correction stores it."""
     review_state = memory.review_state
@@ -785,6 +800,7 @@ def _corrected_memory(
         duplicate_of_source_id=duplicate_of_source_id,
         revised_content=revised_content,
         principal_id=principal_id,
+        entry_edit=entry_edit,
     )
     if preview.action == "restore" and "review_state" in metadata:
         # A review keeps a copy of its verdict here, and graph rows read it.
@@ -793,6 +809,7 @@ def _corrected_memory(
     content = revised_content if preview.action == "revise" else None
     return replace(
         memory,
+        title=memory.title if entry_edit is None else entry_edit[1].name,
         raw_content=memory.raw_content if content is None else content,
         review_state=review_state,
         metadata=metadata,
@@ -817,10 +834,14 @@ async def apply_memory_correction(
     revised_content: str | None = None,
     expected_revision: int | None = None,
     stamps: Mapping[str, object] | None = None,
+    entry_edit: tuple[Entity, Entity] | None = None,
 ) -> MemoryCorrectionResult:
     """Correct a memory and what was made from it.
 
     ``stamps`` is metadata that the server writes in the same save.
+    ``entry_edit`` is the memory's entry before and after an edit that revises
+    the memory. It gives the memory its title too, and words that only the
+    entry had go into the memory's history.
     """
     accessible_projects = None if accessible_projects is None else tuple(accessible_projects)
     writable_projects = None if writable_projects is None else tuple(writable_projects)
@@ -849,6 +870,7 @@ async def apply_memory_correction(
         replacement_source_id=replacement_source_id,
         duplicate_of_source_id=duplicate_of_source_id,
         revised_content=revised_content,
+        entry_edit=entry_edit,
     )
     if not preview.allowed:
         return MemoryCorrectionResult(applied=False, preview=preview)
@@ -889,6 +911,7 @@ async def apply_memory_correction(
         replacement_source_id=canonical_replacement_source_id,
         duplicate_of_source_id=canonical_duplicate_of_source_id,
         stamps=stamps,
+        entry_edit=entry_edit,
     )
     save_kwargs: dict[str, Any] = {"expected_revision": memory.observed_revision}
     if preview.action == "supersede" and canonical_replacement_source_id is not None:

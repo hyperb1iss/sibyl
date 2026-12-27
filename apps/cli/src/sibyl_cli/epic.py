@@ -24,6 +24,7 @@ from sibyl_cli.common import (
     notice,
     print_json,
     print_json_result,
+    print_warnings,
     run_async,
     success,
 )
@@ -324,6 +325,7 @@ def update_epic(
             if response.get("success") or response.get("id"):
                 success(f"Epic updated: {resolved_id}")
                 info(f"Fields: {', '.join(updates.keys())}")
+                print_warnings(response)
             else:
                 error(
                     "Failed to update epic: "
