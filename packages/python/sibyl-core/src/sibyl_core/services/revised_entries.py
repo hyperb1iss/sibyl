@@ -8,7 +8,6 @@ the old one, so the entry gets the new text here and stays where it is found.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
 from typing import Any
 
 import structlog
@@ -30,7 +29,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
 )
 from sibyl_core.memory_pipeline.structure import MemoryStructureError, edited_structure
 from sibyl_core.models.entities import Entity
-from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES, project_memory_entity
+from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES
 from sibyl_core.projection.passages import (
     plan_entity_passages,
     possible_passage_ids,
@@ -242,15 +241,13 @@ async def follow_revised_text(
     memory: RawMemory,
     entity_ids: Sequence[str],
     reviser: str | None = None,
-    dry_run: bool = False,
 ) -> list[Entity]:
     """Write a revised memory's text onto its entry, and return the entries that got it.
 
     A new title goes with it, unless the entry has one that the memory never
     had. Everything else about an entry stays: its ID, links and readers. The
     text and the word that it is current land in one write, at the revision
-    that was read, so the old text is never taken for the new one. With
-    ``dry_run``, nothing is written and the entries that are due are returned.
+    that was read, so the old text is never taken for the new one.
     """
     event = correction_of(memory)
     followed: list[Entity] = []
@@ -264,9 +261,6 @@ async def follow_revised_text(
                 break
             edit = _with_new_text(row, memory, event, reviser=reviser)
             if edit is None or row.observed_revision is None:
-                break
-            if dry_run:
-                followed.append(row)
                 break
             await _drop_links_from_old_text(runtime, entity_id)
             try:
@@ -318,56 +312,23 @@ async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
     return await queue_facts(runtime, [entity]) and made
 
 
-async def rebuild_revised_entry_here(runtime: GraphRuntime, entity: Entity) -> bool:
-    """Make an entry's facts and passages from its new text, without a queue.
-
-    A command can't count on one: without Redis, only the server's own process
-    has it. The entry's vector is left to the server's embedding sweep. The
-    passages come last, because the next run looks for them.
-    """
-    graph = _with_vectors(runtime)
-    drawn = await project_memory_entity(
-        entity_manager=graph.entity_manager,
-        relationship_manager=graph.relationship_manager,
-        source=entity,
-        group_id=graph.client.group_id,
-    )
-    if drawn.errors:
-        log.error("revised_entry_facts_failed", entity_id=entity.id, errors=drawn.errors)
-        return False
-    return await make_passages(runtime, entity)
-
-
-def _with_vectors(runtime: GraphRuntime) -> GraphRuntime:
-    """The same graph, written to with vectors.
-
-    A correction's own managers have no provider, and what they write without
-    a vector doesn't say that it is owed one.
-    """
+async def make_passages(runtime: GraphRuntime, entity: Entity) -> bool:
+    """Cut an entry's new text into passages, and take those of the old one away."""
     organization_id = runtime.client.group_id
+    # A correction's own managers have no provider, and what they write without
+    # a vector doesn't say that it is owed one.
     provider = configured_embedding_provider()
-    return replace(
-        runtime,
-        entity_manager=EntityManager(
-            runtime.client, group_id=organization_id, embedding_provider=provider
-        ),
+    entities = EntityManager(runtime.client, group_id=organization_id, embedding_provider=provider)
+    # Nobody is shown the passages of the old text, so they can go first. A new one
+    # written over an old one would keep the metadata that it doesn't mention.
+    retired = await retire_entity_passages(entity_manager=entities, source_id=entity.id)
+    cut = await reproject_entity_passages(
+        entity_manager=entities,
         relationship_manager=RelationshipManager(
             runtime.client, group_id=organization_id, embedding_provider=provider
         ),
-    )
-
-
-async def make_passages(runtime: GraphRuntime, entity: Entity) -> bool:
-    """Cut an entry's new text into passages, and take those of the old one away."""
-    graph = _with_vectors(runtime)
-    # Nobody is shown the passages of the old text, so they can go first. A new one
-    # written over an old one would keep the metadata that it doesn't mention.
-    retired = await retire_entity_passages(entity_manager=graph.entity_manager, source_id=entity.id)
-    cut = await reproject_entity_passages(
-        entity_manager=graph.entity_manager,
-        relationship_manager=graph.relationship_manager,
         source=entity,
-        group_id=graph.client.group_id,
+        group_id=organization_id,
         created_source_id=entity.id,
     )
     if cut.errors:

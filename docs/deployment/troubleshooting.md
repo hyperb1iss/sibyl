@@ -251,29 +251,25 @@ restart. Sibyl then adds the missing vectors by itself, within about an hour.
 
 ### A Revised Memory Is Not Found
 
-After `sibyl correct <id> --action revise`, search finds the memory by its new text. It does not
-find:
+After `sibyl correct <id> --action revise`, search finds the memory by its new text. After an
+upgrade from an earlier version, or after a restore, the server goes through every memory that was
+ever corrected and brings its entries up to date by itself, up to 200 a minute for each
+organization. With Redis, the worker does this, so one has to run. When a memory can't be finished,
+the log has `correction_not_finished` with its ID and the kind of error, and it is tried again ten
+minutes later:
 
-- **A memory that was revised before Sibyl had the command below,** until the next correction of it.
-  To update all of them, run this once on the server after the upgrade:
+```bash
+sibyl logs tail -n 500 | grep correction_not_finished
+```
 
-  ```bash
-  sibyld db backfill-revised-entries           # count them; changes nothing
-  sibyld db backfill-revised-entries --apply   # give them the new text
-  ```
-
-  It can run next to a server, unless the database is [embedded](./storage.md#embedded): then stop
-  the server first. Ctrl-C lets it finish the memory at hand, and the next run does the rest. Add
-  `--org-id <id>` for one organization.
+These entries stay hidden:
 
 - **A copy that was promoted or shared.** Sharing the memory again publishes the new text, so
-  somebody has to decide who can read it. The command above counts these copies and leaves them as
-  they are.
+  somebody has to decide who can read it.
 
 - **An entry with a text or readers of its own.** Somebody edited it who may not correct the memory,
   or on version 1.8.0 or earlier, or moved it. It stays as it is, because that text is nowhere else.
-  To show the new one to the readers of the memory, share the memory with the scope that it has. The
-  command counts these entries too.
+  To show the new one to the readers of the memory, share the memory with the scope that it has.
 
   For both, name the scope and its key. Without the key, `--scope project` means the project that
   your directory is linked to:
@@ -285,6 +281,9 @@ find:
   ```
 
   When you revise a memory, `sibyl correct` fills this in for the memory's own entry.
+
+- **Every entry of a memory whose new text is longer than 50,000 characters.** An entry can't have a
+  longer one. Revise the memory to a shorter text.
 
 ### Out of Memory
 
