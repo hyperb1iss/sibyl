@@ -6,6 +6,8 @@ import re
 import subprocess
 import tomllib
 from collections import Counter
+from collections.abc import Iterable
+from functools import cache
 from shutil import which
 from typing import Any, cast
 
@@ -42,9 +44,7 @@ PYTHON_RELEASE_PACKAGES = {
 PUBLISH_ENTRYPOINTS_REQUIRING_RC_GATE = ("python", "docker-build")
 RELEASE_WORKFLOW_REQUIRED_FRAGMENTS = (
     "No version commit, tag, release, or publish was created.",
-    # Forced, because the moon output cache is restored across runs and the
-    # 1.4.0 and 1.4.1 cuts replayed the dry run's :check from it in seconds.
-    "moon run :check --force",
+    "uses: ./.github/workflows/rc-gate.yml",
     # Neither gate runs in any CI job, so the release is the only place they
     # are proven on the candidate.
     "moon run bench-longmemeval-v2-release-ci-test --force",
@@ -117,12 +117,14 @@ RELEASE_WORKFLOW_FORBIDDEN_FRAGMENTS = (
 )
 
 
-def _root_task(task_id: str) -> dict[str, Any]:
+@cache
+def _tasks_named(task_id: str) -> dict[str, dict[str, Any]]:
+    """Every project's task with this ID, by project."""
     moon = which("moon")
     assert moon is not None
 
     result = subprocess.run(  # noqa: S603
-        [moon, "query", "tasks", "--project", "root", "--id", task_id],
+        [moon, "query", "tasks", "--id", f"^{task_id}$"],
         cwd=REPO_ROOT,
         env={**os.environ, "MOON_COLOR": "false"},
         text=True,
@@ -131,12 +133,16 @@ def _root_task(task_id: str) -> dict[str, Any]:
     )
 
     assert result.returncode == 0, result.stderr
-    payload = cast(dict[str, Any], json.loads(result.stdout))
-    return cast(dict[str, Any], payload["tasks"]["root"][task_id])
+    tasks = cast(dict[str, dict[str, Any]], json.loads(result.stdout)["tasks"])
+    return {project: found[task_id] for project, found in tasks.items() if task_id in found}
 
 
-def _is_root_aggregate(task: dict[str, Any]) -> bool:
-    """A root task that only fans out to other tasks, like check or trust-gates."""
+def _root_task(task_id: str) -> dict[str, Any]:
+    return _tasks_named(task_id)["root"]
+
+
+def _is_aggregate(task: dict[str, Any]) -> bool:
+    """A task that only fans out to other tasks, like check or trust-gates."""
     return task.get("command", "") in ("", "noop") and bool(task.get("deps"))
 
 
@@ -154,7 +160,7 @@ def _dep_targets(task_id: str) -> set[str]:
             target = dep["target"]
             targets.add(target)
             project, _, dep_id = target.partition(":")
-            if project == "root" and dep_id not in seen and _is_root_aggregate(_root_task(dep_id)):
+            if project == "root" and dep_id not in seen and _is_aggregate(_root_task(dep_id)):
                 pending.append(dep_id)
     return targets
 
@@ -167,7 +173,7 @@ def _assert_fragments_absent(content: str, fragments: tuple[str, ...]) -> None:
     assert [fragment for fragment in fragments if fragment in content] == []
 
 
-RELEASE_GATE_JOBS = ("image-cve-gate", "e2e-gate", "nightly-evidence", "ci-evidence")
+RELEASE_GATE_JOBS = ("image-cve-gate", "e2e-gate", "rc-gate", "nightly-evidence", "ci-evidence")
 DRY_RUN_GUARD = "${{ !inputs.dry_run }}"
 # The steps that stand up and tear down the production-shaped E2E fixture.
 # The release copy must run exactly what CI's E2E job runs.
@@ -184,7 +190,7 @@ E2E_FIXTURE_STEPS = (
 )
 # Every gate docs/admin/releasing.md once asked a human to run by hand before
 # a cut, and where the Release workflow now proves it on the candidate. Gates
-# inside the :check closure run in the forced RC bundle. The rest run as
+# inside the :check closure run in the forced parts of rc-gate. The rest run as
 # forced commands in a named release job, because no CI job runs them on
 # every commit: the path classifier skips E2E for docs-only merges, and no
 # CI job runs the last two.
@@ -264,12 +270,14 @@ def test_release_workflow_validates_before_tag_or_publish() -> None:
     workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
 
     candidate_index = workflow.index("Record candidate SHA")
-    rc_check_index = workflow.index("Run RC gate bundle")
+    version_gates_index = workflow.index("Run gates on the version commit")
     nightly_index = workflow.index("Validate same-SHA Nightly Regression")
     assert candidate_index < workflow.index('git tag -a "v${{ steps.version.outputs.version }}"')
     assert candidate_index < workflow.index("gh workflow run publish.yml")
-    assert rc_check_index < workflow.index('git tag -a "v${{ steps.version.outputs.version }}"')
-    assert rc_check_index < workflow.index("gh workflow run publish.yml")
+    assert version_gates_index < workflow.index(
+        'git tag -a "v${{ steps.version.outputs.version }}"'
+    )
+    assert version_gates_index < workflow.index("gh workflow run publish.yml")
     assert nightly_index < workflow.index('git tag -a "v${{ steps.version.outputs.version }}"')
     assert nightly_index < workflow.index("gh workflow run publish.yml")
     _assert_fragments_present(workflow, RELEASE_WORKFLOW_REQUIRED_FRAGMENTS)
@@ -469,34 +477,118 @@ def test_release_e2e_gate_mirrors_the_ci_fixture() -> None:
     ]
 
 
-def test_rc_gate_bundle_forces_every_gate_on_pinned_helm() -> None:
+def _checks_run_by(targets: Iterable[str]) -> set[str]:
+    """Follow each target through the tasks that only fan out, to what runs."""
+    runs: set[str] = set()
+    pending = list(targets)
+    seen: set[str] = set()
+    while pending:
+        target = pending.pop()
+        if target in seen:
+            continue
+        seen.add(target)
+        project, _, task_id = target.rpartition(":")
+        task = _tasks_named(task_id)[project or "root"]
+        if _is_aggregate(task):
+            pending.extend(dep["target"] for dep in task["deps"])
+        else:
+            runs.add(f"{project or 'root'}:{task_id}")
+    return runs
+
+
+def _rc_gate_parts() -> list[dict[str, str]]:
+    job = _load_workflow("rc-gate.yml")["jobs"]["check"]
+    return cast(list[dict[str, str]], job["strategy"]["matrix"]["include"])
+
+
+def _moon_targets(command: str) -> list[str]:
+    options, _, _ = command.partition(" -- ")
+    assert options.startswith("moon run ")
+    return [word for word in options.split()[2:] if not word.startswith("--")]
+
+
+def test_rc_gate_parts_together_run_everything_in_check() -> None:
+    in_parts = _checks_run_by(
+        target for part in _rc_gate_parts() for target in _moon_targets(part["command"])
+    )
+
+    assert in_parts == _checks_run_by(f"{project}:check" for project in _tasks_named("check"))
+
+
+def test_rc_gate_shards_together_run_every_test() -> None:
+    shards: dict[str, list[str]] = {}
+    for part in _rc_gate_parts():
+        # Only a sharded part may leave tests out, and moon passes what
+        # follows `--` on to pytest.
+        _, _, arguments = part["command"].partition(" -- ")
+        if "shard" not in part:
+            assert arguments == "", part
+            continue
+        assert arguments == '-p sibyl_core.pytest_shard --shard "$SHARD"', part
+        (target,) = _moon_targets(part["command"])
+        assert part["part"] == f"{target.partition(':')[0]} {part['shard']}"
+        shards.setdefault(target, []).append(part["shard"])
+
+    assert set(shards) == {"api:test", "core:test"}
+    for slices in shards.values():
+        assert slices == [f"{index}/{len(slices)}" for index in range(1, len(slices) + 1)]
+
+
+def test_rc_gate_forces_every_part_on_the_ref_its_caller_names() -> None:
+    job = _load_workflow("rc-gate.yml")["jobs"]["check"]
+    steps = _steps_by_name(job)
+    release = _release_jobs()["rc-gate"]
+    publish = _load_workflow("publish.yml")["jobs"]["rc-gate"]
+
+    # No cache is restored either, so a pass from another commit cannot replay.
+    assert all(" --force" in part["command"] for part in _rc_gate_parts())
+    assert not [step for step in job["steps"] if "cache@" in str(step.get("uses", ""))]
+    assert steps["◇ Run ${{ matrix.part }}"]["run"] == "${{ matrix.command }}"
+    assert steps["◇ Run ${{ matrix.part }}"]["env"] == {"SHARD": "${{ matrix.shard }}"}
+    assert job["strategy"]["fail-fast"] is False
+
+    assert steps["◆ Checkout"]["with"]["ref"] == "${{ inputs.ref }}"
+    assert release["uses"] == publish["uses"] == "./.github/workflows/rc-gate.yml"
+    assert release["with"] == {"ref": "${{ github.sha }}"}
+    assert publish["with"] == {"ref": "${{ inputs.tag }}"}
+    for caller in (release, publish):
+        assert caller["permissions"] == {"contents": "read"}
+        assert "if" not in caller
+
+
+def test_gates_on_the_version_commit_are_forced() -> None:
     release = _release_jobs()["release"]
-    steps = _steps_by_name(release)
     names = _step_names(release)
 
-    bundle = steps["◇ Run RC gate bundle"]["run"]
-    moon_lines = [line.strip() for line in bundle.splitlines() if "moon run " in line]
+    script = _steps_by_name(release)["◇ Run gates on the version commit"]["run"]
+    moon_lines = [line.strip() for line in script.splitlines() if "moon run " in line]
     assert moon_lines == [
-        "moon run :check --force",
+        "moon run trust-gates --force",
         "moon run bench-longmemeval-v2-release-ci-test --force",
         "moon run doc-claim-gate --force",
     ]
     # doc-claim-gate rewrites a tracked receipt, so it must run after the
     # version commit exists or the pin-only proof would see a smuggled file.
     assert names.index("◇ Validate the bump changed only pins") < names.index(
-        "◇ Run RC gate bundle"
+        "◇ Run gates on the version commit"
     )
 
+
+def test_release_checks_install_the_helm_that_ci_pins() -> None:
     # The Helm contracts inside :check skip themselves without a helm binary.
-    helm = steps["◇ Setup Helm"]
     ci_helm = next(
         step
         for step in _load_workflow("ci.yml")["jobs"]["helm"]["steps"]
         if str(step.get("uses", "")).startswith("azure/setup-helm@")
     )
-    assert helm["uses"] == ci_helm["uses"]
-    assert helm["with"]["version"] == ci_helm["with"]["version"]
-    assert names.index("◇ Setup Helm") < names.index("◇ Run RC gate bundle")
+    for job, gates in (
+        (_release_jobs()["release"], "◇ Run gates on the version commit"),
+        (_load_workflow("rc-gate.yml")["jobs"]["check"], "◇ Run ${{ matrix.part }}"),
+    ):
+        helm = _steps_by_name(job)["◇ Setup Helm"]
+        assert helm["uses"] == ci_helm["uses"]
+        assert helm["with"]["version"] == ci_helm["with"]["version"]
+        assert _step_names(job).index("◇ Setup Helm") < _step_names(job).index(gates)
 
 
 def test_every_former_manual_release_gate_is_proven_by_the_workflow() -> None:
@@ -547,8 +639,9 @@ def test_release_receipt_records_every_gate() -> None:
         "image_cve_gate_result",
         "e2e_gate_result",
         "ci_run_url",
-        "rc_gate_commands",
-        "rc_gate_conclusion",
+        "rc_gate_result",
+        "version_gates_commands",
+        "version_gates_conclusion",
         "nightly_run_id",
         "nightly_url",
         "nightly_event",
@@ -558,7 +651,7 @@ def test_release_receipt_records_every_gate() -> None:
         assert f'"{key}"' in receipt["run"], key
     assert (
         "cp benchmarks/results/ai-memory/doc-claim-receipt.json"
-        in (steps["◇ Run RC gate bundle"]["run"])
+        in (steps["◇ Run gates on the version commit"]["run"])
     )
     assert steps["► Upload RC gate receipt"]["with"]["path"] == ".moon/cache/release/*.json"
 
@@ -773,7 +866,6 @@ def test_publish_workflow_gates_direct_dispatches_before_artifacts() -> None:
     assert "rc-gate:" in workflow
     assert "homebrew:" in workflow
     assert "aur:" in workflow
-    assert "moon run :check" in workflow
     assert "moon run python-package-build" in workflow
     jobs = yaml.safe_load(workflow)["jobs"]
     for job_name in PUBLISH_ENTRYPOINTS_REQUIRING_RC_GATE:

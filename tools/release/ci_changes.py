@@ -154,6 +154,7 @@ _RELEASE_WORKFLOWS = {
     ".github/workflows/image-cve-gate.yml",
     ".github/workflows/nightly-regression.yml",
     ".github/workflows/publish.yml",
+    ".github/workflows/rc-gate.yml",
     ".github/workflows/release.yml",
 }
 
