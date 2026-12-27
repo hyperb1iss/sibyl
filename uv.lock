@@ -2020,6 +2020,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/46/42/90d1c636f34f05596c35acbc32065f0858de7d4aa266a73c4048e15fbff3/mcp-2.4.0-py3-none-any.whl", hash = "sha256:17eaeb940d1f8e379b9fd18af621f33cfcafc6928a17b28bfe51285c58565875", size = 513392, upload-time = "2026-12-18T23:43:52.174Z" },
 ]
 
+[package.optional-dependencies]
+skills = [
+    { name = "pyyaml" },
+]
+
 [[package]]
 name = "mcp-types"
 version = "2.4.0"
@@ -3717,7 +3722,7 @@ dependencies = [
     { name = "httpx2" },
     { name = "itsdangerous" },
     { name = "joserfc" },
-    { name = "mcp" },
+    { name = "mcp", extra = ["skills"] },
     { name = "mistune" },
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
@@ -3758,7 +3763,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.5.0,<3" },
     { name = "itsdangerous", specifier = ">=2.2,<3" },
     { name = "joserfc", specifier = ">=1.7.6,<2" },
-    { name = "mcp", specifier = ">=2.4.0,<3" },
+    { name = "mcp", extras = ["skills"], specifier = ">=2.4.0,<2.5" },
     { name = "mistune", specifier = ">=3.3.4" },
     { name = "pydantic-settings", specifier = ">=2.7" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1,<3" },
