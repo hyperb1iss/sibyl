@@ -19,12 +19,16 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     correction_event,
     merge_source_correction,
 )
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.entities import Entity
 from sibyl_core.projection.pending import pending_patch
 from sibyl_core.projection.reconcile import RECONCILE_PENDING_KEY
 from sibyl_core.services import content_client, content_models
 from sibyl_core.services.content_raw_persistence import get_raw_memory, save_raw_memory
-from sibyl_core.services.graph_capture_availability import _capture_ids
+from sibyl_core.services.graph_capture_availability import (
+    _capture_ids,
+    _parent_ids,
+    _projection_row,
+)
 from sibyl_core.services.graph_runtime import GraphRuntime
 from sibyl_core.services.memory_contract import LeftBehind
 from sibyl_core.services.memory_policy import _authorize_share_source_read
@@ -256,19 +260,24 @@ async def propagate_source_correction(
         captures = _capture_ids(row.metadata)
         return bool(captures) and memory.id not in captures
 
-    async def taken_over(graph: GraphRuntime, row: Entity) -> bool:
-        """Whether a save gave an entry another memory since this walk found it.
+    def entry_taken_over(row: Entity) -> bool:
+        """Whether a save gave an entry another memory since this walk found it."""
+        return row.id in projected_entity_ids and not _projection_row(row) and names_another(row)
 
-        Neither the entry nor the passages that it has now hold a text of this
-        memory then. A passage can name fewer sources than its entry, so the
-        entry is asked as well.
+    async def taken_over(graph: GraphRuntime, row: Entity) -> bool:
+        """Whether a row holds no text of this memory, because a save took its entry over.
+
+        A passage, a fact or a name can name fewer memories than the entry that
+        it was made from, so that is asked as well.
         """
+        if not _projection_row(row):
+            return entry_taken_over(row)
         if not names_another(row):
             return False
-        if row.entity_type != EntityType.PASSAGE:
-            return row.id in projected_entity_ids
-        entry = [str(row.metadata.get("parent_entity_id") or "")]
-        return any(map(names_another, await graph.entity_manager.get_many(entry)))
+        entries = await graph.entity_manager.get_many(
+            sorted(_parent_ids(row)), include_embeddings=False
+        )
+        return bool(entries) and all(map(entry_taken_over, entries))
 
     async def stamp_graph(entity_id: str) -> bool | None:
         if runtime is None:

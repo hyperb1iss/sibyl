@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -21,11 +22,10 @@ from sibyl.jobs import queue
 from sibyl.jobs.entities import project_memory_batch
 from sibyl.locks import LockAcquisitionError
 from sibyl_core.memory_pipeline.lifecycle import RECONCILE_PENDING_KEY
-from sibyl_core.models.entities import EntityType
-from sibyl_core.projection.passages import possible_passage_ids
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import memory_correction, memory_lifecycle, memory_lineage
 from sibyl_core.services.content_models import RawMemory
-from sibyl_core.services.surreal_content import get_raw_memory
+from sibyl_core.services.surreal_content import get_raw_memory, save_raw_memory
 from tests.test_corrected_memory_store import shared
 from tests.test_every_read_agrees_store import add, read as read  # noqa: PLC0414
 from tests.test_replaced_texts_store import (
@@ -729,22 +729,47 @@ async def test_an_edit_is_let_through_when_a_correction_has_just_closed_its_entr
     assert await words_of(ways, entry) == ((f"Newer {title}", CODE),) * 2
 
 
+async def made_from(ways: SimpleNamespace, entry: str) -> list[Entity]:
+    """The passages, facts and names of an entry, whoever may open them."""
+    rows = await ways.graph.client.execute_query(
+        "SELECT uuid FROM entity WHERE attributes.projection_kind IS NOT NONE "
+        "AND (attributes.parent_entity_id = $entry OR attributes.source_entity_id = $entry);",
+        entry=entry,
+    )
+    return [await ways.graph.entity_manager.get(row["uuid"]) for row in rows]
+
+
+def held_back_with(row: Entity, memory: str) -> bool:
+    return row.metadata.get("correction_blockers", {}).get(memory, {}).get("blocking") is True
+
+
+async def make(ways: SimpleNamespace, kind: EntityType, entry: str, *memories: str) -> str:
+    """A passage or a name of an entry that names these memories itself."""
+    link = "parent_entity_id" if kind is EntityType.PASSAGE else "source_entity_id"
+    place = {"project_id": ways.shared, "projection_kind": kind.value, link: entry}
+    bound = {"source_bindings": dict.fromkeys(memories, 1)}
+    return await add(ways, kind, f"{kind.value} {uuid4().hex}", metadata={**place, **bound})
+
+
 @over_mcp
+@pytest.mark.parametrize("parts", [1, 8], ids=["short", "long"])
 @pytest.mark.parametrize("change", ["edit", "correction"])
-async def test_an_entry_stays_open_that_a_save_takes_over_from_a_memory_being_revised(
-    ways: SimpleNamespace, save: Save, monkeypatch: pytest.MonkeyPatch, change: str
+async def test_an_entry_that_a_save_takes_over_from_a_memory_being_revised_stays_open(
+    ways: SimpleNamespace, save: Save, monkeypatch: pytest.MonkeyPatch, change: str, parts: int
 ) -> None:
     title = f"Gate {uuid4().hex}"
-    # Long enough to be cut into passages, and the text of the save into more of them.
+    more = "We meet there at noon. " * (40 if parts > 1 else 0)
     old, saved, new = (
-        "\n\n".join(f"Part {part}. " + f"{text} " * 50 for part in range(parts)).strip()
-        for text, parts in ((OLD_TEXT, 4), (CODE, 12), (NEW_TEXT, 4))
+        "\n\n".join(f"{BOUGHT.format(word)} {more}{part}." for part in range(parts))
+        for word in (OLD, "copper", NEW)
     )
-    entry = await save("ada", title, old)
+    entry = await save("ada", title, old, kind="episode")
     memory = await text_of(ways, entry)
+    other = await text_of(ways, await save("ada", f"About {title}", CODE))
+    unclear = [await make(ways, EntityType.TOPIC, entry, *named) for named in ((memory, other), ())]
 
     async def save_again() -> None:
-        await save("ada", title, saved)
+        await save("ada", title, saved, kind="episode")
 
     # The correction knows by then which entries the memory has.
     placed = once_before(
@@ -757,44 +782,49 @@ async def test_an_entry_stays_open_that_a_save_takes_over_from_a_memory_being_re
 
     assert placed
     assert await text_of(ways, entry) != memory
-    now = new if change == "edit" else saved
-    assert await words_of(ways, entry) == ((title, now),) * 2
-    passages = await ways.graph.entity_manager.get_many(possible_passage_ids(entry))
-    assert passages
+    word, text = (NEW, new) if change == "edit" else ("copper", saved)
+    assert await words_of(ways, entry) == ((title, text),) * 2
+    rows = {row.id: row for row in await made_from(ways, entry)}
+    kinds = {row.entity_type for row in rows.values() if word in row.content}
+    assert (EntityType.PASSAGE in kinds) is (parts > 1)
+    assert len(kinds - {EntityType.PASSAGE}) > 1
     for name in ("ada", "grace"):
-        for each in (entry, *(passage.id for passage in passages)):
-            assert await opens(ways, name, each), each
+        assert await opens(ways, name, entry)
+        for row in rows.values():
+            assert bool(await opens(ways, name, row.id)) is (word in row.content), row
+    assert all(held_back_with(rows[each], memory) for each in unclear)
+    assert any(OLD in row.content for row in rows.values())
+    assert all(held_back_with(row, memory) for row in rows.values() if OLD in row.content)
 
 
 @over_mcp
-async def test_what_was_drawn_from_an_entry_is_held_back_with_a_memory_that_only_the_entry_names(
-    ways: SimpleNamespace, save: Save
+@pytest.mark.parametrize("of", ["its entry", "a summary", "a copy"])
+async def test_what_was_made_from_an_entry_is_held_back_with_each_memory_that_the_entry_names(
+    ways: SimpleNamespace, save: Save, of: str
 ) -> None:
     title = f"Gate {uuid4().hex}"
-    memory = await text_of(ways, await save("ada", title, OLD_TEXT))
-    own = await text_of(ways, await save("ada", f"About {title}", CODE))
-    place = {"project_id": ways.shared, "source_bindings": {own: 1}}
-    summary = await add(
-        ways,
-        EntityType.EPISODE,
-        f"All about {title}",
-        metadata={**place, "raw_source_ids": [memory]},
-    )
-    drawn = [
-        await add(
-            ways,
-            kind,
-            f"{kind.value} of {title}",
-            metadata={**place, "projection_kind": kind.value, "parent_entity_id": summary},
-        )
-        for kind in (EntityType.PASSAGE, EntityType.TOPIC)
+    entry = await save("ada", title, OLD_TEXT)
+    memory = await text_of(ways, entry)
+    other = await text_of(ways, await save("ada", f"About {title}", CODE))
+    if of != "its entry":
+        # A summary names what it was made from. A copy can be listed by its memory only.
+        listed = await memory_of(ways, entry)
+        named = {"raw_source_ids": [memory]} if of == "a summary" else {}
+        place = {"project_id": ways.shared, "source_bindings": {other: 1}, **named}
+        entry = await add(ways, EntityType.EPISODE, f"All about {title}", metadata=place)
+        if of == "a copy":
+            metadata = {**listed.metadata, "promoted_ids": [entry]}
+            await save_raw_memory(replace(listed, metadata=metadata))
+    passage, name = [
+        await make(ways, kind, entry, other) for kind in (EntityType.PASSAGE, EntityType.TOPIC)
     ]
+    of_the_passage = await make(ways, EntityType.TOPIC, passage, other)
 
     await correct(ways, memory, "redact")
 
-    for each in (summary, *drawn):
+    for each in (entry, passage, name, of_the_passage):
         row = await ways.graph.entity_manager.get(each)
-        assert row.metadata["correction_blockers"][memory]["blocking"] is True, each
+        assert held_back_with(row, memory), row
 
 
 @over_mcp
