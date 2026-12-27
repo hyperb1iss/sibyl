@@ -134,9 +134,10 @@ sibyl remember "Storefront sessions last 14 days again" "30 days failed the secu
 
 The words are `supersedes:`, `contradicts:`, `requires:`, `supports:` and `decides:`, each followed
 by a whole ID. An ID alone makes a general link. You can supersede what you saved yourself, and what
-others saved in a project that you maintain. The old memory then leaves recall for everyone who can
-read the new one. If the new one is private, the others go on with the old one. To fix or retire a
-memory without a new one, use [`sibyl correct`](../cli/memory.md#correct).
+others saved in a project that you maintain. Outside a project, what the whole organization can read
+takes the owner or an admin. The old memory then leaves recall for everyone who can read the new
+one. If the new one is private, the others go on with the old one. To fix or retire a memory without
+a new one, use [`sibyl correct`](../cli/memory.md#correct).
 
 You do not need to link everything by hand. Sibyl links each new memory to the task you have in
 progress, and to up to five close matches among your patterns, rules, templates, guides and topics.
