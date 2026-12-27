@@ -14,8 +14,10 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import anyio
@@ -32,6 +34,7 @@ from sibyl_core.embeddings.providers import (
     EmbeddingMetadata,
     entity_embedding_text,
 )
+from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind, SourceObservation
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.content_models import RawMemory, raw_memory_record
 from sibyl_core.services.content_raw_persistence import replace_raw_memory_records_bulk
@@ -232,6 +235,52 @@ async def _leave_during_a_save(url: str, group: str) -> None:
     await started.wait()
 
 
+async def _refuse_a_projection() -> None:
+    client, manager = await _empty_graph()
+    group = client.group_id
+    await _save_one(manager, *(_entry("text", entity_id=name) for name in ("parent", "passage")))
+    [state] = await client.execute_query("SELECT * FROM source_states WHERE source_id = 'parent';")
+
+    def association(target: str, source: str) -> dict:
+        observation = SourceObservation(
+            SourceIdentity(group, SourceKind.GRAPH_ENTITY, source),
+            generation=state["generation"],
+            content_sha256="0" * 64,
+            revision=state["revision"],
+            durable=True,
+            incarnation=state["incarnation"],
+        )
+        return {
+            "organization_id": group,
+            "target_kind": "graph_entity",
+            "target_id": target,
+            "body_sha256": "0" * 64,
+            "principal_id": "alice",
+            "authority_ceiling": {},
+            "observations": [asdict(observation)],
+            "active": True,
+        }
+
+    parent = association("parent", "grandparent")
+    for row in (parent, association("passage", "another")):
+        await client.execute_query("CREATE memory_derivations CONTENT $row;", row=row)
+    await client.execute_query("DELETE entity WHERE uuid = 'passage';")
+    [observation] = association("passage", "parent")["observations"]
+    source = SourceIdentity(**observation.pop("source"))
+    passage = _entry("passage", _vector(ENTRY_DIM), "passage").model_copy(
+        update={"entity_type": EntityType.PASSAGE, "metadata": {"source_entity_id": "parent"}}
+    )
+    with pytest.raises(Exception, match="projection association belongs to another source"):
+        await manager.create_direct_bulk(
+            [passage],
+            projection_source=(
+                SimpleNamespace(observation=SourceObservation(source, **observation)),
+                parent,
+            ),
+        )
+    await _still_writes(client, 1)
+
+
 def _capture(text: str, vector: list[float] | None = None, memory_id: str = "memory") -> dict:
     now = datetime.now(UTC)
     return raw_memory_record(
@@ -310,6 +359,10 @@ async def test_a_process_that_ends_during_a_save_finishes_it(tmp_path: Path) -> 
     await client.close()
 
 
+def test_a_refused_projection_has_not_written_a_vector() -> None:
+    _runs_to_its_end("projection")
+
+
 async def test_a_query_that_never_ends_holds_nobody_up(monkeypatch) -> None:
     monkeypatch.setattr(dedicated_client, "_CANCELLED_QUERY_SECONDS", 0.2)
     client, _ = await _empty_graph()
@@ -366,5 +419,7 @@ if __name__ == "__main__":
             asyncio.run(_cancel_an_index())
         case ["leaving", url, group]:
             asyncio.run(_leave_during_a_save(url, group))
+        case ["projection"]:
+            asyncio.run(_refuse_a_projection())
         case ["memory"]:
             asyncio.run(_save_a_memory_again())
