@@ -213,8 +213,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The same split as the live job in ci.yml, and a test holds it to at
-        # least as many parts. When a part nears its time limit, add a shard. The
+        # As many parts as the live job in ci.yml has for each project, or more;
+        # a test checks that. These do more work, because they run the API tests
+        # on both engines. When a part nears its time limit, add a shard. The
         # release waits 50 minutes for this workflow.
         include:
           - part: api-1
