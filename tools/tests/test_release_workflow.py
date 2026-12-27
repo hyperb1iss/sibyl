@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tomllib
+from collections import Counter
 from shutil import which
 from typing import Any, cast
 
@@ -593,6 +594,18 @@ def test_nightly_live_parts_together_run_every_live_test() -> None:
     assert step["env"]["PYTEST_ADDOPTS"] == (
         "-p sibyl_core.pytest_shard --shard ${{ matrix.shard }}"
     )
+
+
+def test_nightly_live_tests_have_at_least_as_many_parts_as_in_ci() -> None:
+    # Both run the live tests, and the nightly runs them on both engines. The
+    # 1.8.0 dry run failed because only ci.yml had been split further.
+    nightly = _load_workflow("nightly-regression.yml")["jobs"]["live-graph"]
+    in_ci = _load_workflow("ci.yml")["jobs"]["live-ingestion"]
+    parts = Counter(entry["project"] for entry in nightly["strategy"]["matrix"]["include"])
+    for task, count in Counter(
+        entry["task"] for entry in in_ci["strategy"]["matrix"]["include"] if entry["shard"] != "1/1"
+    ).items():
+        assert parts[task.removesuffix(":test-live")] >= count > 1, task
 
 
 def _publish_workflow() -> str:

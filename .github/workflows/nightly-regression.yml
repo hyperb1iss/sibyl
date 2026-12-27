@@ -213,21 +213,49 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # When a part nears its time limit, add a shard. The release waits
-        # 50 minutes for this workflow.
+        # The same split as the live job in ci.yml, and a test holds it to at
+        # least as many parts. When a part nears its time limit, add a shard. The
+        # release waits 50 minutes for this workflow.
         include:
           - part: api-1
             project: api
-            shard: 1/3
+            shard: 1/10
           - part: api-2
             project: api
-            shard: 2/3
+            shard: 2/10
           - part: api-3
             project: api
-            shard: 3/3
-          - part: core
+            shard: 3/10
+          - part: api-4
+            project: api
+            shard: 4/10
+          - part: api-5
+            project: api
+            shard: 5/10
+          - part: api-6
+            project: api
+            shard: 6/10
+          - part: api-7
+            project: api
+            shard: 7/10
+          - part: api-8
+            project: api
+            shard: 8/10
+          - part: api-9
+            project: api
+            shard: 9/10
+          - part: api-10
+            project: api
+            shard: 10/10
+          - part: core-1
             project: core
-            shard: 1/1
+            shard: 1/3
+          - part: core-2
+            project: core
+            shard: 2/3
+          - part: core-3
+            project: core
+            shard: 3/3
     env:
       SIBYL_ENVIRONMENT: production
       SIBYL_JWT_SECRET: not-a-real-secret-not-a-real-secret
