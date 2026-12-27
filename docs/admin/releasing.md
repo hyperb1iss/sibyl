@@ -158,8 +158,8 @@ The real run refuses to start without `expected_sha`, or when `main` no longer p
 
 Once the real run has started, others can keep merging to `main`. The landing step merges the
 version commit into whatever `main` has become. Some merges still stop it, with nothing pushed:
-those that touch `tools/release/` or `publish.yml`, and those that edit a version pin or a line next
-to one.
+those that touch `tools/release/`, `publish.yml` or `rc-gate.yml`, and those that edit a version pin
+or a line next to one.
 
 The real run repeats every gate on the same commit. It uses the same nightly if that is still the
 latest result for the commit. Then it changes things, in this order:

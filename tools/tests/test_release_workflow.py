@@ -385,9 +385,16 @@ def test_release_lands_on_a_moved_main_through_the_guarded_merge() -> None:
     script = land["run"]
     assert script.index("git tag -a") < script.index("python3 -m tools.release.land_release")
     assert "--guard tools/release/" in script
-    # Trigger publish runs publish.yml from main's head, not from the tag.
+    # Trigger publish runs publish.yml from main's head, not from the tag, and
+    # with it every workflow that a job of it calls.
     assert "gh workflow run publish.yml -f tag=" in workflow
     assert "--guard .github/workflows/publish.yml" in script
+    called = {
+        job["uses"] for job in _load_workflow("publish.yml")["jobs"].values() if "uses" in job
+    }
+    assert called == {"./.github/workflows/rc-gate.yml"}
+    for path in called:
+        assert f"--guard {path.removeprefix('./')} " in script
     assert '--github-output "$GITHUB_OUTPUT"' in script
     assert "git push origin HEAD:" not in workflow
     summary = _steps_by_name(_release_jobs()["release"])["► Summary"]["run"]

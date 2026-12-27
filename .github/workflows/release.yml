@@ -798,9 +798,9 @@ jobs:
       # reach it through a merge instead of a rejected push, and the branch
       # and the tag land atomically. Before pushing anything, the merge must
       # add exactly the bump's line edits and pass sync-versions-check, and
-      # the commits that merged meanwhile must leave the release tooling and
-      # publish.yml alone: "Trigger publish" runs publish.yml from main's
-      # head, not the tag (tools/release/land_release.py).
+      # the commits that merged meanwhile must leave the release tooling,
+      # publish.yml and the rc-gate.yml it calls alone: "Trigger publish" runs
+      # both from main's head, not the tag (tools/release/land_release.py).
       - name: "◆ Create and push tag"
         if: ${{ !inputs.dry_run }}
         id: land
@@ -817,6 +817,7 @@ jobs:
             --base-sha "$BASE_SHA" \
             --guard tools/release/ \
             --guard .github/workflows/publish.yml \
+            --guard .github/workflows/rc-gate.yml \
             --github-output "$GITHUB_OUTPUT"
 
       # Created as a pre-release that is explicitly not "latest", and promoted
