@@ -33,6 +33,7 @@ from sibyl.api.schemas import (
     TaskStatusDistribution,
     TimeSeriesPoint,
 )
+from sibyl.auth.authorization import require_api_key_project_scope
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
 from sibyl.persistence.auth_runtime import list_accessible_project_graph_ids
@@ -633,7 +634,11 @@ def _filter_projects_by_access(
 # =============================================================================
 
 
-@router.get("/projects/{project_id}", response_model=ProjectMetricsResponse)
+@router.get(
+    "/projects/{project_id}",
+    response_model=ProjectMetricsResponse,
+    dependencies=[Depends(require_api_key_project_scope())],
+)
 @handle_workflow_errors("get_project_metrics", id_param="project_id")
 async def get_project_metrics(
     project_id: str,

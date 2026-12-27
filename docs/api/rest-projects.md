@@ -139,7 +139,7 @@ GET /api/metrics/projects/{project_id}
 
 Counts the project's tasks. It needs the organization role owner, admin, or member, and
 `project_viewer`. Viewers of the organization cannot use it. The ID of anything that isn't a project
-gets `404`.
+gets `404`. An API key that is bound to projects gets `403` for every other ID.
 
 **Response** (`200`):
 
