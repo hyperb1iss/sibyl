@@ -154,7 +154,22 @@ async def test_a_rewrite_keeps_counts_that_only_an_old_snapshot_has(
     assert (attributes["total_tasks"], attributes.get("metadata")) == (4, None)
 
 
-async def test_a_vector_goes_with_the_text_it_was_made_from(manager: EntityManager) -> None:
+async def _save_alone(manager: EntityManager, note: Entity) -> None:
+    await manager.create_direct(note, generate_embedding=False)
+
+
+async def _save_in_a_batch(manager: EntityManager, note: Entity) -> None:
+    await manager.create_direct_bulk([note])
+
+
+async def _save_as_its_author(manager: EntityManager, note: Entity) -> None:
+    await manager.create_direct_bulk_authorized([note], own_ids=reading(note.id))
+
+
+@pytest.mark.parametrize("save", [_save_alone, _save_in_a_batch, _save_as_its_author])
+async def test_a_vector_goes_with_the_text_it_was_made_from(
+    manager: EntityManager, save: Any
+) -> None:
     for change in (
         {"entity_type": EntityType.PATTERN},
         {"name": "Locks"},
@@ -165,9 +180,12 @@ async def test_a_vector_goes_with_the_text_it_was_made_from(manager: EntityManag
     ):
         await manager.create_direct(_note())
         await entity_vector(manager._client, "note_1")
-        await manager.create_direct(_note(**change), generate_embedding=False)
+        before = await _row(manager)
+        await save(manager, _note(**change))
         row = await _row(manager)
-        assert row.get("name_embedding") is None, change
+        # In the write that brings the text, so no reader finds one without the other.
+        assert row["revision"] == before["revision"] + 1
+        assert before["name_embedding"] and row.get("name_embedding") is None, change
         # A stamp without a vector is what the embedding sweep looks for.
         assert row["attributes"]["embedding_metadata"] == {"model": "arrived"}
 

@@ -90,6 +90,30 @@ async def test_a_row_that_says_more_than_its_save_is_embedded_as_it_stands(
     assert (await store("Third.", summary="In brief."))["vector"] is not None
 
 
+async def test_a_second_save_that_nobody_embeds_leaves_no_old_vector(runtime, writers) -> None:
+    async def save(**fields) -> dict:
+        saved = await writers.entities.create_direct_bulk_authorized(
+            [_topic(**fields)], own_ids=reading("row")
+        )
+        rows = await _rows(runtime, "entity")
+        return {"saved": saved, **rows["row"]}
+
+    first = await save(content="First.", metadata={"summary": "In short."})
+    await writers.entities.embed_stored(first["saved"])
+    embedded = (await _rows(runtime, "entity"))["row"]
+    same = await save(content="First.")
+    second = await save(content="Second.")
+
+    assert first["vector"] is None and embedded["vector"] is not None
+    assert (same["vector"], same["stamp"]) == (embedded["vector"], embedded["stamp"])
+    assert (second["vector"], second["revision"]) == (None, 3)
+
+    writers.provider.texts.clear()
+    assert (await writers.sweep()).recovered == 1
+    [text] = writers.provider.texts
+    assert "Second." in text and "In short." in text and "First." not in text
+
+
 async def test_a_vector_that_stays_keeps_the_name_of_its_model(runtime, writers) -> None:
     earlier = EntityManager(
         runtime.client,
