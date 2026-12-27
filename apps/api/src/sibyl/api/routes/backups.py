@@ -368,7 +368,8 @@ async def run_cleanup(
     """Trigger a backup cleanup job.
 
     Removes this organization's backup archives older than the retention
-    period; other organizations' archives are never touched.
+    period; other organizations' archives are never touched. While the
+    organization is backed up on schedule, its newest good backup stays.
     """
     log.info(
         "backup_cleanup_requested",

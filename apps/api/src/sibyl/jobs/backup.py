@@ -717,11 +717,16 @@ async def _expired_org_backups(organization_id: UUID, cutoff: datetime) -> list[
 async def _last_good_backups(
     organization_ids: Iterable[UUID | str], archives: Iterable[ArchiveObject]
 ) -> dict[str, UUID]:
-    """The newest completed backup of each organization that is still backed up.
+    """The newest good backup of each organization that is still backed up.
 
-    A record counts only while its archive is stored. An organization that
-    turned its backups off, or has no active member left, isn't in the answer.
+    An archive is stored as the last step of a run, so it is good unless its
+    run failed. The record can lag behind it: a restore brings back the record
+    that a backup had of itself, which is still in progress. An organization
+    that turned its backups off, or has no active member left, isn't in the
+    answer, and with the schedule off none is.
     """
+    if not settings.backup_enabled:
+        return {}
     stored = {backup_id_of(archive.name) for archive in archives}
     newest: dict[str, UUID] = {}
     page_size = 200
@@ -735,7 +740,7 @@ async def _last_good_backups(
                 (
                     record.backup_id
                     for record in page.backups
-                    if record.status == BackupStatus.COMPLETED.value and record.backup_id in stored
+                    if record.status != BackupStatus.FAILED.value and record.backup_id in stored
                 ),
                 None,
             )

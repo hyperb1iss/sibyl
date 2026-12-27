@@ -752,14 +752,14 @@ to restore it.
 store. Until `SIBYL_BACKUP_ARCHIVE_URL` or `SIBYL_BACKUP_DIR` names one, no backups are scheduled.
 The log has a warning, and creating a backup by hand returns `409 backup_archive_store_not_shared`.
 
-| Variable                             | Default            | Description                                                                           |
-| ------------------------------------ | ------------------ | ------------------------------------------------------------------------------------- |
-| `SIBYL_BACKUP_ENABLED`               | `true`             | Enable scheduled automatic backups                                                    |
-| `SIBYL_BACKUP_DIR`                   | `~/.sibyl/backups` | Archive directory, shared by every API and worker process                             |
-| `SIBYL_BACKUP_ARCHIVE_URL`           | (empty)            | `s3://bucket[/prefix][?region=name]`; replaces the directory                          |
-| `SIBYL_BACKUP_FREE_SPACE_RESERVE_MB` | `512`              | MiB a directory store keeps free on its volume; a backup that would use it is refused |
-| `SIBYL_BACKUP_RETENTION_DAYS`        | `30`               | Days to retain archives before the scheduled cleanup removes them                     |
-| `SIBYL_BACKUP_SCHEDULE`              | `0 2 * * *`        | [Cron schedule](#backup-schedule) for automatic backups (2 AM daily)                  |
+| Variable                             | Default            | Description                                                                                                           |
+| ------------------------------------ | ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `SIBYL_BACKUP_ENABLED`               | `true`             | Enable scheduled automatic backups                                                                                    |
+| `SIBYL_BACKUP_DIR`                   | `~/.sibyl/backups` | Archive directory, shared by every API and worker process                                                             |
+| `SIBYL_BACKUP_ARCHIVE_URL`           | (empty)            | `s3://bucket[/prefix][?region=name]`; replaces the directory                                                          |
+| `SIBYL_BACKUP_FREE_SPACE_RESERVE_MB` | `512`              | MiB a directory store keeps free on its volume; a backup that would use it is refused                                 |
+| `SIBYL_BACKUP_RETENTION_DAYS`        | `30`               | Days until the cleanup removes an archive. [The last good one stays](../admin/backup-restore.md#schedule-api-backups) |
+| `SIBYL_BACKUP_SCHEDULE`              | `0 2 * * *`        | [Cron schedule](#backup-schedule) for automatic backups (2 AM daily)                                                  |
 
 **A shared directory** must be mounted in every API and worker process. **S3** needs no shared
 volume: Sibyl uses the standard AWS credentials, `AWS_REGION` when the URL names no Region, and

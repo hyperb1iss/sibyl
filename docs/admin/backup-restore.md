@@ -342,6 +342,10 @@ The newest good archive of an organization stays past the retention while its la
 and the server logs `last_good_backup_kept` each night. It goes after the next successful backup.
 When an organization opts out, or nobody is left in it, all its archives expire.
 
+This works only for archives that the database has a record of. If you start over with a new or an
+older database, copy the archives you need to another place first. The cleanup can't tell them from
+those of a deleted organization, and removes them once they are past the retention.
+
 The archives go to one place that every API and worker process shares: an S3 prefix or a directory.
 In the Helm chart they share the validation receipts volume until you give them
 [a bucket or a volume of their own](../deployment/helm-chart.md#backup-archives). Any API replica

@@ -234,6 +234,7 @@ async def test_the_cleanup_keeps_the_last_good_backup_of_whoever_is_backed_up(
     monkeypatch.setattr(backup_jobs.settings, "backup_archive_url", "")
     monkeypatch.setattr(backup_jobs.settings, "backup_dir", tmp_path)
     monkeypatch.setattr(backup_jobs.settings, "backup_retention_days", 30)
+    monkeypatch.setattr(backup_jobs.settings, "backup_enabled", True)
     orgs: dict[str, UUID] = {}
     for org_id in _MEMBERS:
         for name, status, age in (

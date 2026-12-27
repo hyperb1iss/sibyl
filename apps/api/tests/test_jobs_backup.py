@@ -203,20 +203,23 @@ def kept(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setattr(backup_jobs.settings, "backup_archive_url", "")
     monkeypatch.setattr(backup_jobs.settings, "backup_dir", tmp_path)
     monkeypatch.setattr(backup_jobs.settings, "backup_retention_days", 30)
+    monkeypatch.setattr(backup_jobs.settings, "backup_enabled", True)
     monkeypatch.setattr(backup_jobs, "list_backup_records", list_records)
     monkeypatch.setattr(backup_jobs, "forget_backup_record", forget)
     monkeypatch.setattr(backup_jobs, "delete_backup_record", delete)
 
-    def add(org_id, name: str, *, age_days: float, failed=False, archive=None) -> None:
+    def add(
+        org_id, name: str, *, age_days: float, failed=False, archive=None, status="completed"
+    ) -> None:
         backup_id = f"backup_{name}"
-        status = "failed" if failed else "completed"
+        status = "failed" if failed else status
         records.append(_record(org_id, backup_id, status=status, age_days=age_days))
         if not failed if archive is None else archive:
             _publish(tmp_path, backup_id, b"archive", age_days=age_days)
 
     def left() -> set[str]:
         archives = {path.name for path in tmp_path.glob("sibyl_*")}
-        good = {f"sibyl_{r.backup_id}.tar.gz" for r in records if r.status == "completed"}
+        good = {f"sibyl_{r.backup_id}.tar.gz" for r in records if r.status != "failed"}
         assert archives <= good, "an archive stayed without its record"
         return {name[len("sibyl_backup_") : -len(".tar.gz")] for name in archives}
 
@@ -287,6 +290,37 @@ async def test_cleanup_only_takes_a_completed_backup_with_its_archive_for_a_good
     await backup_jobs.cleanup_old_backups({})
 
     assert kept.left() == {"good"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["in_progress", "pending"])
+async def test_cleanup_keeps_a_stored_backup_whose_record_never_heard_that_it_finished(
+    monkeypatch: pytest.MonkeyPatch, kept, status: str
+) -> None:
+    # A backup holds its own record from while it ran, and restoring it brings that back.
+    org_id = uuid4()
+    _back_up(monkeypatch, org_id)
+    kept.add(org_id, "older", age_days=41)
+    kept.add(org_id, "restored", age_days=40, status=status)
+    kept.add(org_id, "still_running", age_days=0, status=status, archive=False)
+
+    await backup_jobs.cleanup_old_backups({})
+
+    assert kept.left() == {"restored"}
+
+
+@pytest.mark.asyncio
+async def test_a_requested_cleanup_goes_by_age_while_scheduled_backups_are_off(
+    monkeypatch: pytest.MonkeyPatch, kept
+) -> None:
+    org_id = uuid4()
+    _back_up(monkeypatch, org_id)
+    monkeypatch.setattr(backup_jobs.settings, "backup_enabled", False)
+    kept.add(org_id, "manual", age_days=40)
+
+    await backup_jobs.cleanup_old_backups({}, str(org_id))
+
+    assert kept.left() == set()
 
 
 @pytest.mark.asyncio
