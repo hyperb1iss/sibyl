@@ -319,6 +319,10 @@ the entity. The old title and text stay in the memory's history. The other field
 entity alone. Copies of the memory that were promoted or shared are hidden until somebody shares it
 again. If you can read one of them, `warnings` in the response says so, or the `detail` of a `503`.
 
+Editing such a copy changes the copy alone, and the response has no warning about it. The memory
+that it was made from keeps its old text, and whoever can read that memory still recalls it. Correct
+it as well if the text was wrong there too.
+
 In these cases only the entity changes. `warnings` in the response then says why, and names the
 memory and who can correct it:
 

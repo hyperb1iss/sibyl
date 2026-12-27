@@ -108,8 +108,8 @@ function Edit({
       </label>
       {note && (
         <p className="font-semibold">
-          The words it has now stay in its history. If they hold a password, delete it instead, and
-          change the password.
+          Sibyl keeps the words it has now. If they hold a password, delete it instead, and change
+          the password.
         </p>
       )}
       <div className="flex flex-wrap gap-1">

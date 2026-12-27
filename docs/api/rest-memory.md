@@ -466,9 +466,10 @@ same ID. The names and facts that Sibyl drew from the old text leave with it, an
 ones from the new text. These stay hidden:
 
 - The memory's own entry, if somebody edited it who may not correct the memory, or moved it to
-  people who can't read the memory. It stays as it is, because that text is nowhere else. To show
-  the new one to the readers of the memory, share the memory with the scope that it has, also when
-  that is `private`.
+  people who can't read the memory. An entry that anybody edited on version 1.8.0 or earlier counts
+  too, because those edits never reached the memory. It stays as it is, because that text is nowhere
+  else. To show the new one to the readers of the memory, share the memory with the scope that it
+  has, also when that is `private`.
 - Copies that were promoted or shared. Sharing the memory again publishes the new text, so a person
   decides who can read it.
 

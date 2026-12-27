@@ -74,7 +74,7 @@ describe('MemoryReader', () => {
     const { user } = render(<MemoryReader />);
     await user.click(screen.getByRole('button', { name: 'fix this memory' }));
     expect(screen.queryByRole('button', { name: 'delete this memory' })).toBeNull();
-    expect(screen.getByText(/The words it has now stay in its history/)).toBeInTheDocument();
+    expect(screen.getByText(/Sibyl keeps the words it has now/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'delete or hide it' }));
     await user.click(screen.getByRole('radio', { name: 'delete it' }));
@@ -98,7 +98,7 @@ describe('MemoryReader', () => {
 
     expect(screen.getByRole('button', { name: 'delete this memory' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'delete or hide it' })).toBeNull();
-    expect(screen.queryByText(/stay in its history/)).toBeNull();
+    expect(screen.queryByText(/Sibyl keeps the words/)).toBeNull();
   });
 
   it('offers another try when the whole memory does not load', async () => {

@@ -131,6 +131,9 @@ hidden until you share it again, and Sibyl tells you so. Some memories you can e
 such as a colleague's in a project you don't maintain. Then agents can still recall the note that
 the memory was saved from, with the old words, and Sibyl tells you who can correct it.
 
+If what you open is itself a shared copy, only the copy changes. The memory that it was made from
+keeps the old words for everyone who can read it, so correct that one too.
+
 To take it out of use, choose **fix this memory**, then **delete or hide it**, and pick what is the
 matter. Sibyl first shows what the change will affect. Every choice except **bring it back** stops
 the memory from being recalled. **correct or hide it** on a capture does the same.
