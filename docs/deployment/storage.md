@@ -41,8 +41,9 @@ The database runs inside the Sibyl process and keeps its files in the directory 
 
 - **Only one Sibyl process may use the directory.** The embedded engine does not notice two writes
   that conflict, so Sibyl also limits itself to one connection. A server locks the directory while
-  it runs, and so do the commands `sibyld migrate scope-backfill` and `collapse-epics`. Whoever
-  comes second is refused. To run several processes or serve many people, run SurrealDB as a server.
+  it runs, and so do the commands `sibyld migrate scope-backfill` and `collapse-epics`, and
+  `sibyld db backfill-revised-entries`. Whoever comes second is refused. To run several processes or
+  serve many people, run SurrealDB as a server.
 - **Give it a directory of its own.** Never point it at the files of a SurrealDB server. The
   embedded engine is a different SurrealDB release.
 - **In production** it also needs `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER=1`. Without it, startup fails.

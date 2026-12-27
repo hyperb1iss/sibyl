@@ -24,6 +24,7 @@ from sibyl_core.memory_pipeline.spans import (
     AGENT_SPANS_METADATA_KEY,
     AgentSpan,
     MemoryStructureError,
+    agent_atomic_from_metadata,
     agent_spans_metadata,
     coerce_agent_spans,
     validate_agent_spans,
@@ -48,6 +49,8 @@ MAX_PROBE_CHARS = 500
 MEMORY_PROBES_METADATA_KEY = "memory_probes"
 PROBE_REHEARSAL_METADATA_KEY = "probe_rehearsal"
 PROBE_LAST_REPLAY_METADATA_KEY = "probe_last_replay"
+# What a search said about one body of a memory, so it goes with that body.
+PROBE_RECEIPT_METADATA_KEYS = (PROBE_REHEARSAL_METADATA_KEY, PROBE_LAST_REPLAY_METADATA_KEY)
 
 # Keys the server owns outright. A caller that forwards a request body cannot
 # name its own span plan or hand itself a passing rehearsal receipt, for the same
@@ -153,6 +156,49 @@ def structure_metadata(structure: MemoryStructure) -> dict[str, Any]:
     return metadata
 
 
+def edited_structure(
+    stored: Mapping[str, Any],
+    *,
+    content: str,
+    content_changed: bool,
+    spans: object = None,
+    atomic: bool | None = None,
+) -> dict[str, Any]:
+    """The structure keys that an edit leaves on a row, None for one that it takes off.
+
+    Offsets belong to the text they were computed over, so a rewritten body
+    invalidates a stored plan outright: without fresh spans the plan is dropped
+    and the body goes back to the mechanical cutter. Refusing the edit instead
+    would make a plain content edit impossible for any memory that was ever
+    spanned, and keeping the stale plan would cut the new body on the old seams.
+
+    The atomic claim is about the memory rather than about offsets, so it
+    survives a content change untouched unless the caller restates it. It is
+    re-validated against whatever body ends up stored, since a rewrite can push
+    a previously-atomic memory past the ceiling one passage row can hold.
+
+    Every key is named, because neither a merge nor an upsert can take off a
+    key that the write leaves out.
+    """
+    if spans is not None or atomic:
+        # A fresh plan is the most specific instruction in the request, so it
+        # withdraws a stored atomic claim rather than colliding with it.
+        atomic = bool(atomic)
+    else:
+        if not content_changed:
+            spans = list(stored.get(AGENT_SPANS_METADATA_KEY) or ()) or None
+        atomic = atomic is None and agent_atomic_from_metadata(stored)
+    stamped = structure_metadata(build_memory_structure(content, spans=spans, atomic=atomic))
+    keys = [AGENT_SPANS_METADATA_KEY, AGENT_ATOMIC_METADATA_KEY]
+    if content_changed:
+        # A receipt describes whether a particular body could be found. Once that
+        # body is rewritten the verdict is about text that no longer exists, and a
+        # stale pass is worse than no receipt: the probes survive, so the replay
+        # job produces an honest one on its next run.
+        keys += PROBE_RECEIPT_METADATA_KEYS
+    return {key: stamped.get(key) for key in keys}
+
+
 def strip_structure_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
     """Drop every server-owned structure key from an incoming metadata bag."""
     if not metadata:
@@ -175,12 +221,14 @@ __all__ = [
     "MAX_PROBE_CHARS",
     "MEMORY_PROBES_METADATA_KEY",
     "PROBE_LAST_REPLAY_METADATA_KEY",
+    "PROBE_RECEIPT_METADATA_KEYS",
     "PROBE_REHEARSAL_METADATA_KEY",
     "STRUCTURE_METADATA_KEYS",
     "MemoryStructure",
     "MemoryStructureError",
     "build_memory_structure",
     "coerce_probes",
+    "edited_structure",
     "probes_from_metadata",
     "strip_structure_metadata",
     "structure_metadata",

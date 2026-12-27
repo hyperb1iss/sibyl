@@ -148,6 +148,14 @@ move a task to another epic, use [`PATCH /api/tasks/{task_id}`](./rest-tasks.md#
 | `duplicate`                                                    | `duplicate_of_source_id` |
 | `revise`                                                       | `revised_content`        |
 
+After a `revise`, the memory is found by its new text and under the same ID. An entry that somebody
+edited or moved stays as it is and hidden, and so do copies that were promoted or shared.
+`data.outdated_entity_ids` lists the ones you may read, and `message` says what to do. No MCP tool
+shares a memory, so it names the fields for
+[`POST /api/memory/share`](./rest-memory.md#share-memories). For the memory's own entry they are
+filled in with the scope and the key of the memory. For copies, a person decides who can read the
+new text, and names `target_scope` and `target_scope_key`.
+
 A refused correction returns `success: false`, with the reason in `message`. A correction that
 changed the memory, but could not take out every entry made from it, returns `success: false` too,
 with `data.applied` and `data.partially_applied` both `true`. Those entries can still turn up in

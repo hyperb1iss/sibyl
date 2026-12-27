@@ -75,7 +75,11 @@ from sibyl_core.errors import (
     WriteRefusedError,
 )
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
-from sibyl_core.memory_pipeline.structure import STRUCTURE_METADATA_KEYS
+from sibyl_core.memory_pipeline.structure import (
+    STRUCTURE_METADATA_KEYS,
+    MemoryStructureError,
+    edited_structure,
+)
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.projection import (
     entity_scope_stamps,
@@ -88,10 +92,10 @@ from sibyl_core.projection import (
 from sibyl_core.services.bookkeeping import UNREQUESTED_ENTITY_FIELDS, requested_metadata
 from sibyl_core.services.graph_entity_store import entity_as_updated
 from sibyl_core.services.graph_visibility import graph_row_only_reader
-from sibyl_core.services.graph_write_authority import row_author, row_project
+from sibyl_core.services.graph_write_authority import row_author, row_project, stored_description
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import completion_updates
-from sibyl_core.tools.add import ChangeCheck, row_a_save_edits, stored_description
+from sibyl_core.tools.add import ChangeCheck, row_a_save_edits
 from sibyl_core.tools.helpers import ScopeGuard
 
 log = structlog.get_logger()
@@ -110,7 +114,6 @@ async def _add_with_structure(**kwargs: Any) -> Any:
     its offsets wrong has to know which span was out of bounds or where the gap
     was, and a generic rejection would leave it re-guessing the whole plan.
     """
-    from sibyl_core.memory_pipeline.structure import MemoryStructureError
     from sibyl_core.tools.core import add
 
     try:
@@ -136,83 +139,26 @@ def _resolved_update_structure(
     new_content: str | None,
     base_metadata: dict[str, Any],
 ) -> dict[str, Any]:
-    """Return the complete metadata an update leaves on the row.
-
-    Complete rather than a patch: dropping a stored plan means the key must be
-    absent from what gets written, and spreading a partial dict over the stored
-    metadata can add keys but never remove them.
-
-    Offsets belong to the text they were computed over, so a rewritten body
-    invalidates a stored plan outright: without fresh spans the plan is dropped
-    and the body goes back to the mechanical cutter. Refusing the update instead
-    would make a plain content edit impossible for any memory that was ever
-    spanned, and keeping the stale plan would cut the new body on the old seams.
-
-    The atomic claim is about the memory rather than about offsets, so it
-    survives a content change untouched unless the caller restates it. It is
-    re-validated against whatever body ends up stored, since a rewrite can push
-    a previously-atomic memory past the ceiling one passage row can hold.
-    """
-    from sibyl_core.memory_pipeline.spans import (
-        AGENT_ATOMIC_METADATA_KEY,
-        AGENT_SPANS_METADATA_KEY,
-        MemoryStructureError,
-        agent_atomic_from_metadata,
-    )
-    from sibyl_core.memory_pipeline.structure import (
-        PROBE_LAST_REPLAY_METADATA_KEY,
-        PROBE_REHEARSAL_METADATA_KEY,
-        build_memory_structure,
-        structure_metadata,
-    )
-
-    existing_metadata = getattr(existing, "metadata", {}) or {}
+    """The metadata an update leaves on the row, with the structure it declares."""
     stored_content = (getattr(existing, "content", "") or "").strip()
     content = new_content.strip() if new_content is not None else stored_content
-    content_changed = new_content is not None and content != stored_content
-
-    spans: list[dict[str, Any]] | None
-    if update.spans is not None:
-        # A fresh plan is the most specific instruction in the request, so it
-        # withdraws a stored atomic claim rather than colliding with it.
-        spans = [span.model_dump(exclude_none=True) for span in update.spans]
-        atomic = bool(update.atomic)
-    elif update.atomic:
-        spans = None
-        atomic = True
-    else:
-        spans = (
-            None
-            if content_changed
-            else list(existing_metadata.get(AGENT_SPANS_METADATA_KEY) or ()) or None
-        )
-        atomic = False if update.atomic is False else agent_atomic_from_metadata(existing_metadata)
-
     try:
-        structure = build_memory_structure(content, spans=spans, atomic=atomic)
+        structure = edited_structure(
+            getattr(existing, "metadata", {}) or {},
+            content=content,
+            content_changed=content != stored_content,
+            spans=[span.model_dump(exclude_none=True) for span in update.spans]
+            if update.spans is not None
+            else None,
+            atomic=update.atomic,
+        )
     except MemoryStructureError as exc:
         raise unprocessable_entity(
             str(exc),
             field=exc.field,
             remediation="Recompute the declared structure against the updated content.",
         ) from exc
-
-    declaration_keys = [AGENT_SPANS_METADATA_KEY, AGENT_ATOMIC_METADATA_KEY]
-    if content_changed:
-        # A receipt describes whether a particular body could be found. Once that
-        # body is rewritten the verdict is about text that no longer exists, and a
-        # stale pass is worse than no receipt: the probes survive, so the replay
-        # job produces an honest one on its next run.
-        declaration_keys += [PROBE_REHEARSAL_METADATA_KEY, PROBE_LAST_REPLAY_METADATA_KEY]
-    resolved = {key: value for key, value in base_metadata.items() if key not in declaration_keys}
-    stamped = structure_metadata(structure)
-    # The entity update lands as `UPDATE entity MERGE $patch`, and a MERGE cannot
-    # remove a key: one omitted from the patch keeps whatever the row already
-    # held. So a withdrawn declaration is written as an explicit null, which the
-    # readers treat as absent, rather than left out and silently preserved.
-    for key in declaration_keys:
-        resolved[key] = stamped.get(key)
-    return resolved
+    return {**base_metadata, **structure}
 
 
 async def _raise_unless_created(result: Any, entity: EntityCreate, request: Request) -> None:

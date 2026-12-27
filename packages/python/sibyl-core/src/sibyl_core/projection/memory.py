@@ -15,6 +15,7 @@ import structlog
 from sibyl_core.auth.memory_policy import memory_row_names_audience
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
+from sibyl_core.memory_pipeline.source_lifecycle import SOURCE_BINDINGS_KEY
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
 from sibyl_core.projection.inheritance import (
@@ -476,6 +477,11 @@ async def project_extracted_memory_entities(
         if projection_source is None:
             if await _load_protected_projection_source(entity_manager, source_id) is not None:
                 raise ValueError("protected extraction requires its pre-extraction observation")
+            # What was extracted quotes the text that the caller read, so it has
+            # that text's version, however new the stored one is.
+            projected_source = projected_source.model_copy(
+                update={"metadata": _with_version_of(source, projected_source)}
+            )
         else:
             if not _projection_source_matches_identity(projection_source, group_id, source_id):
                 return MemoryProjectionBatchResult(
@@ -708,6 +714,9 @@ async def _persist_projection_batch(
                 created_projection_relationships = tuple(resolved_relationships[:created])
             if failed:
                 errors.append(f"{failed} projection relationships failed")
+            await _take_back_outdated_links(
+                entity_manager, relationship_manager, created_projection_relationships
+            )
         except Exception as exc:
             log.warning(
                 "memory_projection_relationships_failed",
@@ -729,6 +738,44 @@ async def _persist_projection_batch(
         created_projection_relationships=created_projection_relationships,
         errors=tuple(errors),
     )
+
+
+def _text_version(row: Any) -> object:
+    return (getattr(row, "metadata", None) or {}).get(SOURCE_BINDINGS_KEY) or {}
+
+
+def _with_version_of(read: Entity, stored: Entity) -> dict[str, Any]:
+    metadata = dict(stored.metadata or {})
+    metadata.pop(SOURCE_BINDINGS_KEY, None)
+    if version := _text_version(read):
+        metadata[SOURCE_BINDINGS_KEY] = version
+    return metadata
+
+
+async def _take_back_outdated_links(
+    entity_manager: Any, relationship_manager: Any, links: Sequence[Relationship]
+) -> None:
+    """Delete the links that quote a text which was revised while they were drawn.
+
+    The revise deletes those that are there. A row that quotes the old text is
+    known by its version and needs nothing, but a link is judged by its ends.
+    """
+    get = getattr(entity_manager, "get", None)
+    if not callable(get):
+        return
+    outdated: list[str] = []
+    for source_id in dict.fromkeys(link.source_id for link in links):
+        try:
+            stored = await get(source_id)
+        except KeyError:
+            continue
+        outdated += [
+            link.id
+            for link in links
+            if link.source_id == source_id and _text_version(link) != _text_version(stored)
+        ]
+    if outdated:
+        await relationship_manager.delete_bulk(outdated)
 
 
 async def _create_projected_entities(

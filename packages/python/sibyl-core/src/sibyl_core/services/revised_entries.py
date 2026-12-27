@@ -1,0 +1,312 @@
+"""Keep a memory's entry on the text that the memory has now.
+
+People find a shared memory through the entry that was made from it. A revise
+changes the text of the memory, and nobody may have the entry while it holds
+the old one, so the entry gets the new text here and stays where it is found.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+import structlog
+
+from sibyl_core.embeddings.providers import configured_embedding_provider
+from sibyl_core.errors import RevisionConflictError
+from sibyl_core.memory_pipeline.lifecycle import (
+    graph_metadata_recallable,
+    raw_memory_lifecycle_recallable,
+)
+from sibyl_core.memory_pipeline.source_lifecycle import (
+    CORRECTION_BLOCKERS_KEY,
+    SOURCE_BINDINGS_KEY,
+    SourceCorrection,
+    correction_event,
+    made_from_older_text,
+    merge_source_correction,
+)
+from sibyl_core.memory_pipeline.structure import MemoryStructureError, edited_structure
+from sibyl_core.models.entities import Entity, RelationshipType
+from sibyl_core.projection.passages import (
+    plan_entity_passages,
+    possible_passage_ids,
+    reproject_entity_passages,
+    retire_entity_passages,
+)
+from sibyl_core.services.content_models import MemoryScope, RawMemory
+from sibyl_core.services.content_raw_persistence import get_raw_memory
+from sibyl_core.services.graph_capture_availability import _capture_ids, _projection_row
+from sibyl_core.services.graph_common import normalize_graph_records
+from sibyl_core.services.graph_entities import EntityManager
+from sibyl_core.services.graph_entity_store import _enforce_entity_content_limit
+from sibyl_core.services.graph_relationships import RelationshipManager
+from sibyl_core.services.graph_runtime import GraphRuntime, get_surreal_graph_runtime
+from sibyl_core.services.graph_write_authority import (
+    description_is_filled_in,
+    row_author,
+    stored_description,
+)
+from sibyl_core.services.memory_contract import LeftBehind
+from sibyl_core.services.memory_embedding import enqueue_owed_embedding
+from sibyl_core.services.memory_policy import (
+    _metadata_dict_values,
+    _replacement_keeps_readers,
+)
+
+log = structlog.get_logger()
+
+
+def keeps_old_text(row: Entity, event: SourceCorrection) -> bool:
+    """Whether an entry stays away only because it holds text from before a revise.
+
+    Passages and facts of an entry don't count, and neither does an entry that
+    its memory's state or its own keeps out of recall anyway.
+    """
+    metadata = dict(row.metadata or {})
+    clocks = dict(metadata.get(CORRECTION_BLOCKERS_KEY) or {})
+    clocks.pop(event.root_id, None)
+    return (
+        not event.blocking
+        and made_from_older_text(metadata, event)
+        and not _projection_row(row)
+        and graph_metadata_recallable({**metadata, CORRECTION_BLOCKERS_KEY: clocks})
+    )
+
+
+def correction_of(memory: RawMemory) -> SourceCorrection:
+    """What a memory says now about every row that was made from it."""
+    recallable = raw_memory_lifecycle_recallable(memory, include_source_corrections=False)
+    return correction_event(memory, blocking=not recallable)
+
+
+def is_entry_of(row: Entity, memory: RawMemory) -> bool:
+    """Whether a row is the memory's own entry, and not a copy that was promoted or shared."""
+    metadata = row.metadata or {}
+    return (
+        metadata.get("raw_memory_id") == memory.id
+        and not _projection_row(row)
+        and not row.derivation_required
+        and _capture_ids(metadata) == {memory.id}
+        and row_author(row) == memory.principal_id
+    )
+
+
+def _has_text_of(row: Entity, memory: RawMemory) -> bool:
+    """Whether an entry's text is one that its memory has or had. A save trims it."""
+    versions = [
+        memory.raw_content,
+        *(
+            str(earlier.get("content") or "")
+            for earlier in _metadata_dict_values(memory.metadata, "content_revisions")
+        ),
+    ]
+    return row.content.strip() in {version.strip() for version in versions}
+
+
+def follows_memory(row: Entity, memory: RawMemory, *, reviser: str | None) -> bool:
+    """Whether a row is the memory's own entry and gets its new text.
+
+    New words reach only people who can read them in the memory, so an entry
+    that more people can open doesn't get them. Neither does one that somebody
+    edited, because nothing else has their words.
+    """
+    private = memory.memory_scope is MemoryScope.PRIVATE
+    return (
+        is_entry_of(row, memory)
+        and _has_text_of(row, memory)
+        and _replacement_keeps_readers(
+            memory, row, principal_id=memory.principal_id if private else reviser
+        )
+    )
+
+
+def _with_new_text(
+    row: Entity, memory: RawMemory, event: SourceCorrection, *, reviser: str | None
+) -> dict[str, Any] | None:
+    """The edit that brings an entry up to date, or None if it isn't due one."""
+    metadata = dict(row.metadata or {})
+    if not made_from_older_text(metadata, event) or not follows_memory(
+        row, memory, reviser=reviser
+    ):
+        return None
+    # The entry was kept from everybody for its old text. What the memory's own
+    # state says about it stays, and so does what a later correction said.
+    clocks = dict(metadata.get(CORRECTION_BLOCKERS_KEY) or {})
+    if clocks.pop(memory.id, {"revision": 0})["revision"] > event.revision:
+        return None
+    metadata[CORRECTION_BLOCKERS_KEY] = clocks
+    metadata[SOURCE_BINDINGS_KEY] = {
+        **(metadata.get(SOURCE_BINDINGS_KEY) or {}),
+        memory.id: memory.revision,
+    }
+    merged = merge_source_correction(metadata, event)
+
+    content = memory.raw_content.strip()
+    try:
+        structure = edited_structure(metadata, content=content, content_changed=True)
+    except MemoryStructureError:
+        # The text was declared to fit into one piece, and the new one doesn't.
+        structure = edited_structure(metadata, content=content, content_changed=True, atomic=False)
+    edit: dict[str, Any] = {
+        "content": content,
+        "metadata": {
+            **structure,
+            CORRECTION_BLOCKERS_KEY: merged[CORRECTION_BLOCKERS_KEY],
+            SOURCE_BINDINGS_KEY: merged[SOURCE_BINDINGS_KEY],
+        },
+    }
+    if description_is_filled_in(row):
+        edit["description"] = stored_description(row.entity_type.value, content)
+    return edit
+
+
+def leave_behind(left: LeftBehind, row: Entity, memory: RawMemory) -> None:
+    """Note an entry that stays hidden."""
+    if row.id not in left.entity_ids:
+        left.entity_ids.append(row.id)
+    if is_entry_of(row, memory):
+        left.own_entry = True
+    else:
+        left.copies = True
+
+
+async def entries_left_behind(
+    runtime: GraphRuntime, *, memory: RawMemory, entity_ids: Sequence[str], reviser: str | None
+) -> LeftBehind:
+    """Which entries would stay hidden if the memory were stored as it is given here."""
+    event = correction_of(memory)
+    left = LeftBehind()
+    if not event.content_revision:
+        return left
+    for row in await runtime.entity_manager.get_many(entity_ids, include_embeddings=False):
+        if keeps_old_text(row, event) and not _with_new_text(row, memory, event, reviser=reviser):
+            leave_behind(left, row, memory)
+    return left
+
+
+async def _drop_links_from_old_text(runtime: GraphRuntime, entity_id: str) -> None:
+    """Delete the links that were drawn from an entry's text, for they quote it."""
+    rows = normalize_graph_records(
+        await runtime.client.execute_query(
+            "SELECT uuid FROM relates_to WHERE source_id = $entity_id AND name = $predicate "
+            "AND group_id = $group_id AND attributes.auto_projected = true;",
+            entity_id=entity_id,
+            predicate=RelationshipType.MENTIONS.value,
+            group_id=runtime.client.group_id,
+        )
+    )
+    await runtime.relationship_manager.delete_bulk([str(row["uuid"]) for row in rows])
+
+
+async def follow_revised_text(
+    runtime: GraphRuntime,
+    *,
+    memory: RawMemory,
+    entity_ids: Sequence[str],
+    reviser: str | None = None,
+    dry_run: bool = False,
+) -> list[Entity]:
+    """Write a revised memory's text onto its entry, and return the entries that got it.
+
+    Everything else about an entry stays: its ID, title, links and readers. The
+    text and the word that it is current land in one write, at the revision
+    that was read, so the old text is never taken for the new one. With
+    ``dry_run``, nothing is written and the entries that are due are returned.
+    """
+    event = correction_of(memory)
+    followed: list[Entity] = []
+    if not event.content_revision:
+        return followed
+    for entity_id in dict.fromkeys(entity_ids):
+        while True:
+            row = await runtime.entity_manager.get(entity_id)
+            edit = _with_new_text(row, memory, event, reviser=reviser)
+            if edit is None or row.observed_revision is None:
+                break
+            _enforce_entity_content_limit([row.model_copy(update={"content": edit["content"]})])
+            if dry_run:
+                followed.append(row)
+                break
+            await _drop_links_from_old_text(runtime, entity_id)
+            try:
+                updated = await runtime.entity_manager.update(
+                    entity_id,
+                    edit,
+                    expected_revision=row.observed_revision,
+                    replace_metadata_keys=(CORRECTION_BLOCKERS_KEY, SOURCE_BINDINGS_KEY),
+                )
+            except RevisionConflictError:
+                continue
+            if updated is not None:
+                followed.append(updated)
+            break
+    return followed
+
+
+async def lacks_passages(
+    runtime: GraphRuntime, row: Entity, memory: RawMemory, *, reviser: str | None
+) -> bool:
+    """Whether an entry has its revised memory's text, but not every passage of it."""
+    event = correction_of(memory)
+    if (
+        not event.content_revision
+        or made_from_older_text(row.metadata, event)
+        or not follows_memory(row, memory, reviser=reviser)
+    ):
+        return False
+    planned, _ = plan_entity_passages(row, source_id=row.id, group_id=runtime.client.group_id)
+    stored = await runtime.entity_manager.get_many(
+        possible_passage_ids(row.id), include_embeddings=False
+    )
+    return {passage.id for passage in planned} != {passage.id for passage in stored} or any(
+        made_from_older_text(passage.metadata, event) for passage in stored
+    )
+
+
+async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
+    """Make an entry's vector and passages from its new text, as after an edit."""
+    organization_id = runtime.client.group_id
+    await enqueue_owed_embedding(entity, organization_id)
+    # A correction's own managers have no provider, and what they write without
+    # a vector doesn't say that it is owed one.
+    provider = configured_embedding_provider()
+    entities = EntityManager(runtime.client, group_id=organization_id, embedding_provider=provider)
+    # Nobody is shown the passages of the old text, so they can go first. The
+    # embedded database aborts when a stored row without a vector is given one.
+    await retire_entity_passages(entity_manager=entities, source_id=entity.id)
+    cut = await reproject_entity_passages(
+        entity_manager=entities,
+        relationship_manager=RelationshipManager(
+            runtime.client, group_id=organization_id, embedding_provider=provider
+        ),
+        source=entity,
+        group_id=organization_id,
+        created_source_id=entity.id,
+    )
+    if cut.errors:
+        log.error("revised_entry_passages_failed", entity_id=entity.id, errors=cut.errors)
+    return not cut.errors
+
+
+async def catch_up_with_memory(
+    organization_id: str, memory_id: str, entity_ids: Sequence[str]
+) -> list[Entity]:
+    """Bring entries up to date with a memory that was revised before they were stored.
+
+    One that fails here stays away, as it was, until the memory's next correction.
+    """
+    try:
+        memory = await get_raw_memory(organization_id=organization_id, memory_id=memory_id)
+        if memory is None or not correction_of(memory).content_revision:
+            return []
+        runtime = await get_surreal_graph_runtime(organization_id)
+        followed = await follow_revised_text(runtime, memory=memory, entity_ids=entity_ids)
+        for entity in followed:
+            await rebuild_revised_entry(runtime, entity)
+    except Exception as exc:
+        log.warning(
+            "revised_entry_catch_up_failed", memory_id=memory_id, error_type=type(exc).__name__
+        )
+        return []
+    return followed

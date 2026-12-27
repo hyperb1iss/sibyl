@@ -12,6 +12,7 @@ from sibyl_cli import command_support, memory_review, memory_space
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.client_memory import correction_partially_applied
 from sibyl_cli.common import (
+    console,
     error,
     handle_client_error,
     info,
@@ -200,6 +201,13 @@ def normalize_correction_action(action: str) -> str | None:
     typed = action.strip().lower().replace("-", "_")
     typed = CORRECTION_ALIASES.get(typed, typed)
     return typed if typed in CORRECTION_ACTIONS else None
+
+
+def print_correction_note(data: dict[str, Any]) -> None:
+    """Say which entries stay hidden, with commands that can be copied in one piece."""
+    impact = data.get("recall_impact") or {}
+    if note := impact.get("command_note"):
+        console.print(f"→ {note}.", markup=False, emoji=False, highlight=False, soft_wrap=True)
 
 
 def correction_preview_line(action: str, planned: dict[str, Any]) -> str:
@@ -432,6 +440,7 @@ def correct_memory(
                 raise typer.Exit(code=1)
             if preview and allowed:
                 info(correction_preview_line(normalized_action, data))
+                print_correction_note(data)
                 success(f"Correction preview allowed: {normalized_action}")
                 return
             if applied and partial:
@@ -449,6 +458,7 @@ def correct_memory(
                 raise typer.Exit(code=1)
             if applied:
                 success(f"Memory corrected: {normalized_action}")
+                print_correction_note(data)
                 print_mutation_receipt(data)
                 return
             reason = correction_refusal(str(data.get("reason") or "unknown reason"))
@@ -568,7 +578,7 @@ def memory_share(
     ],
     apply: bool = typer.Option(False, "--apply", help="Apply sharing writes"),
     target_scope: str = typer.Option(
-        ..., "--scope", help="Who should be able to read them: project, team or shared"
+        ..., "--scope", help="Who should be able to read them: private, project, team or shared"
     ),
     target_scope_key: str | None = typer.Option(
         None, "--scope-key", help="Project, team or shared scope key"

@@ -1535,7 +1535,7 @@ async def test_reflection_rejects_unavailable_source_before_extraction(
 
 
 @pytest.mark.parametrize("bound", [False, True])
-async def test_revise_retires_direct_graph_copies_and_their_projections(
+async def test_revise_updates_the_direct_entry_and_serves_no_row_with_the_old_text(
     runtime, content_store, monkeypatch, bound
 ):
     monkeypatch.setattr(
@@ -1572,6 +1572,7 @@ async def test_revise_retires_direct_graph_copies_and_their_projections(
         ),
         generate_embedding=False,
     )
+    revised_at = None
     for action in ("revise", "restore"):
         result = await apply_memory_correction(
             organization_id=runtime.client.group_id,
@@ -1581,11 +1582,31 @@ async def test_revise_retires_direct_graph_copies_and_their_projections(
             revised_content="Corrected instructions" if action == "revise" else None,
         )
         assert result.applied
-        for row_id in ("direct-copy", "projected-copy"):
-            row = await runtime.entity_manager.get(row_id)
-            assert row.content == "Original instructions"
-            assert not graph_metadata_recallable(row.metadata)
-            assert row.metadata["correction_blockers"][raw.id]["blocking"] is True
+        revised_at = revised_at or result.updated_memory.revision
+
+        entry = await runtime.entity_manager.get("direct-copy")
+        assert entry.content == "Corrected instructions"
+        assert graph_metadata_recallable(entry.metadata)
+        assert entry.metadata["correction_blockers"][raw.id]["blocking"] is False
+        assert entry.metadata["source_bindings"] == {raw.id: revised_at}
+
+        passage = await runtime.entity_manager.get("projected-copy")
+        assert passage.content == "Original instructions"
+        assert not graph_metadata_recallable(passage.metadata)
+        assert passage.metadata["correction_blockers"][raw.id]["blocking"] is True
+
+        stored = await runtime.client.execute_query(
+            "SELECT uuid FROM entity WHERE group_id = $group_id;",
+            group_id=runtime.client.group_id,
+        )
+        rows = [await runtime.entity_manager.get(row["uuid"]) for row in stored]
+        assert {entry.id, passage.id} <= {row.id for row in rows}
+        assert not [
+            row.id
+            for row in rows
+            if "Original instructions" in row.model_dump_json()
+            and graph_metadata_recallable(row.metadata)
+        ]
 
 
 async def test_source_restore_preserves_graph_copy_own_hide(runtime, content_store, monkeypatch):

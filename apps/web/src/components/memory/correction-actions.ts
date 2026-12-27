@@ -71,13 +71,20 @@ export function wasCorrected(state: unknown, flags: unknown): boolean {
 
 export const COPY_IS_LEFT = 'Whoever saved it may still have a private copy in captures.';
 
+/** Which entries keep their old text, and the commands that show people the new one. */
+export function whatStaysHidden({ recall_impact: impact }: MemoryCorrectionResponse): string {
+  return impact.command_note ? `${impact.command_note}.` : '';
+}
+
 /** What a correction would do, one sentence per effect. */
 export function previewSentences(preview: MemoryCorrectionResponse, copied = false): string[] {
   if (!preview.allowed) {
     return [REFUSALS[preview.reason] ?? "You don't have the rights to change this note."];
   }
   const comesBack = preview.recall_impact.excluded_from_recall === false;
-  const alsoTouched = preview.affected_derived_ids.filter(id => id !== preview.source_id).length;
+  const { outdated_entity_ids: stayHidden } = preview.recall_impact;
+  const leftOut = [preview.source_id, ...(Array.isArray(stayHidden) ? stayHidden : [])];
+  const alsoTouched = preview.affected_derived_ids.filter(id => !leftOut.includes(id)).length;
   return [
     comesBack
       ? 'Agents can recall it again.'
@@ -85,6 +92,7 @@ export function previewSentences(preview: MemoryCorrectionResponse, copied = fal
     alsoTouched > 0
       ? `So ${comesBack ? 'can' : alsoTouched === 1 ? 'does' : 'do'} the ${alsoTouched === 1 ? 'one thing' : `${alsoTouched.toLocaleString('en-US')} things`} made from it.`
       : '',
+    whatStaysHidden(preview),
     copied && ['delete', 'redact'].includes(preview.action) ? COPY_IS_LEFT : '',
     comesBack ? '' : preview.reversible ? 'It can be brought back later.' : "This can't be undone.",
   ].filter(Boolean);

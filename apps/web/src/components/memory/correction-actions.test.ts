@@ -60,6 +60,25 @@ describe('previewSentences', () => {
     ).toEqual(['Agents can recall it again.', 'So can the one thing made from it.']);
   });
 
+  it('says what stays away, and does not count it among what comes back', () => {
+    expect(
+      previewSentences({
+        ...preview,
+        recall_impact: {
+          excluded_from_recall: false,
+          outdated_entity_ids: ['pattern_1'],
+          note: 'An entry keeps its text. Share it with target_scope=private',
+          command_note: 'An entry keeps its text. Share it: `sibyl admin memory share raw-1`',
+        },
+        affected_derived_ids: ['raw-1', 'pattern_1', 'pattern_2'],
+      })
+    ).toEqual([
+      'Agents can recall it again.',
+      'So can the one thing made from it.',
+      'An entry keeps its text. Share it: `sibyl admin memory share raw-1`.',
+    ]);
+  });
+
   it('explains a refusal, and never repeats a code it does not know', () => {
     expect(
       previewSentences({ ...preview, allowed: false, reason: 'missing_replacement_source' })

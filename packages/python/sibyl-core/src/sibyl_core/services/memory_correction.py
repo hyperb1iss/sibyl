@@ -27,7 +27,10 @@ from sibyl_core.services import memory_lifecycle
 from sibyl_core.services.graph_cache_invalidation import invalidate_graph_caches
 from sibyl_core.services.graph_read_availability import named_entries
 from sibyl_core.services.graph_visibility import ReaderScope
-from sibyl_core.services.memory_contract import MemoryCorrectionPreview, MemoryCorrectionResult
+from sibyl_core.services.memory_contract import (
+    MemoryCorrectionPreview,
+    MemoryCorrectionResult,
+)
 from sibyl_core.services.memory_expiry import captures_run_out
 from sibyl_core.services.memory_lifecycle import _project_correction_to_graph
 from sibyl_core.services.memory_lineage import discover_source_correction_descendants
@@ -39,6 +42,7 @@ from sibyl_core.services.memory_policy import (
     _metadata_str_values,
     _replacement_keeps_readers,
 )
+from sibyl_core.services.revised_entries import entries_left_behind
 from sibyl_core.services.surreal_content import (
     RawMemory,
     get_raw_memory,
@@ -278,7 +282,7 @@ async def preview_memory_correction(
     revised_content: str | None = None,
 ) -> MemoryCorrectionPreview:
     memory = await _load_correction_memory(organization_id=organization_id, source_id=source_id)
-    return await _preview_loaded_memory_correction(
+    preview = await _preview_loaded_memory_correction(
         memory=memory,
         organization_id=organization_id,
         source_id=source_id,
@@ -295,6 +299,41 @@ async def preview_memory_correction(
         duplicate_of_source_id=duplicate_of_source_id,
         revised_content=revised_content,
     )
+    if memory is None or not preview.allowed:
+        return preview
+    # Which entries would stay hidden, in the words of the answer to the correction.
+    try:
+        corrected = _corrected_memory(
+            memory=memory,
+            preview=preview,
+            reason=reason,
+            revised_content=revised_content,
+            principal_id=principal_id,
+        )
+        left = await entries_left_behind(
+            await memory_lifecycle.get_surreal_graph_runtime(organization_id),
+            memory=replace(corrected, revision=memory.revision + 1),
+            entity_ids=preview.affected_derived_ids,
+            reviser=principal_id,
+        )
+    except Exception as exc:
+        memory_lifecycle.log.warning(
+            "memory_correction_preview_lookup_failed",
+            source_id=memory.id,
+            error_type=type(exc).__name__,
+        )
+        return replace(
+            preview, metadata={**(preview.metadata or {}), "derived_lookup_complete": False}
+        )
+    if not left.entity_ids:
+        return preview
+    impact = {
+        **preview.recall_impact,
+        "outdated_entity_ids": left.entity_ids,
+        "note": left.note(memory),
+        "command_note": left.note(memory, as_command=True),
+    }
+    return replace(preview, recall_impact=impact)
 
 
 async def _preview_loaded_memory_correction(
@@ -696,6 +735,44 @@ def _correction_metadata(
     )
 
 
+def _corrected_memory(
+    *,
+    memory: RawMemory,
+    preview: MemoryCorrectionPreview,
+    reason: str | None,
+    revised_content: str | None,
+    principal_id: str | None,
+    replacement_source_id: str | None = None,
+    duplicate_of_source_id: str | None = None,
+    stamps: Mapping[str, object] | None = None,
+) -> RawMemory:
+    """The memory as a correction stores it."""
+    review_state = memory.review_state
+    if preview.action == "restore" and review_state not in _RECALLED_REVIEW_STATES:
+        prior = _metadata_str(memory.metadata, "prior_review_state")
+        review_state = prior if prior in _RECALLED_REVIEW_STATES else "pending"
+    metadata = _correction_metadata(
+        memory=memory,
+        preview=preview,
+        reason=reason,
+        replacement_source_id=replacement_source_id,
+        duplicate_of_source_id=duplicate_of_source_id,
+        revised_content=revised_content,
+        principal_id=principal_id,
+    )
+    if preview.action == "restore" and "review_state" in metadata:
+        # A review keeps a copy of its verdict here, and graph rows read it.
+        metadata["review_state"] = review_state
+    metadata |= stamps or {}
+    content = revised_content if preview.action == "revise" else None
+    return replace(
+        memory,
+        raw_content=memory.raw_content if content is None else content,
+        review_state=review_state,
+        metadata=metadata,
+    )
+
+
 async def apply_memory_correction(
     *,
     organization_id: str,
@@ -777,28 +854,15 @@ async def apply_memory_correction(
     canonical_duplicate_of_source_id = (
         _metadata_str(preview_metadata, "duplicate_of_source_id") or duplicate_of_source_id
     )
-    review_state = memory.review_state
-    if preview.action == "restore" and review_state not in _RECALLED_REVIEW_STATES:
-        prior = _metadata_str(memory.metadata, "prior_review_state")
-        review_state = prior if prior in _RECALLED_REVIEW_STATES else "pending"
-    metadata = _correction_metadata(
+    updated = _corrected_memory(
         memory=memory,
         preview=preview,
         reason=reason,
-        replacement_source_id=canonical_replacement_source_id,
-        duplicate_of_source_id=canonical_duplicate_of_source_id,
         revised_content=revised_content,
         principal_id=principal_id,
-    )
-    if preview.action == "restore" and "review_state" in metadata:
-        # A review keeps a copy of its verdict here, and graph rows read it.
-        metadata["review_state"] = review_state
-    metadata |= stamps or {}
-    updated = replace(
-        memory,
-        raw_content=revised_content if preview.action == "revise" else memory.raw_content,
-        review_state=review_state,
-        metadata=metadata,
+        replacement_source_id=canonical_replacement_source_id,
+        duplicate_of_source_id=canonical_duplicate_of_source_id,
+        stamps=stamps,
     )
     save_kwargs: dict[str, Any] = {"expected_revision": memory.observed_revision}
     if preview.action == "supersede" and canonical_replacement_source_id is not None:
@@ -847,4 +911,5 @@ async def apply_memory_correction(
         projection_walk_truncated=projection_walk_truncated,
         affected_raw_memory_ids=propagation.raw_memory_ids,
         propagation_complete=propagation.complete and not refused_entity_ids,
+        left_behind=propagation.left_behind,
     )

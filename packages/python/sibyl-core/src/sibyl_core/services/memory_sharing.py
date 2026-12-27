@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, cast
 
 from sibyl_core.auth.memory_policy import (
@@ -12,6 +13,7 @@ from sibyl_core.auth.memory_policy import (
     MemoryPolicyDecision,
     authorize_memory_read,
 )
+from sibyl_core.errors import OutdatedEvidenceError
 from sibyl_core.memory_pipeline.lifecycle import raw_memory_lifecycle_recallable
 from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.services.memory_contract import (
@@ -21,6 +23,7 @@ from sibyl_core.services.memory_contract import (
     ReflectionPromotionResult,
     _ReflectionPromotionPlan,
 )
+from sibyl_core.services.memory_identity import SHARED_STATE_KEY
 from sibyl_core.services.memory_policy import (
     _authorize_share_source_read,
     _authorize_share_target,
@@ -690,8 +693,8 @@ async def _apply_share_plan(
         frozenset(accessible_projects) if accessible_projects is not None else None
     )
     writable_projects = frozenset(writable_projects or ())
-    result = await persist_reflection_candidate(
-        candidate=plan.promotion_candidate,
+    store = partial(
+        persist_reflection_candidate,
         organization_id=organization_id,
         principal_id=principal_id,
         domain=domain or _metadata_str(plan.candidate_memory.metadata, "domain"),
@@ -710,6 +713,15 @@ async def _apply_share_plan(
         source_observations=plan.source_observations,
         source_authority=plan.source_authority,
     )
+    candidate = plan.promotion_candidate
+    try:
+        result = await store(candidate=candidate)
+    except OutdatedEvidenceError:
+        # The memory was hidden and restored since, with the same text. Its
+        # earlier copy stays hidden, so this one gets an ID of its own.
+        generations = [observation.generation for observation in plan.source_observations]
+        state = {**candidate.metadata, SHARED_STATE_KEY: generations}
+        result = await store(candidate=replace(candidate, metadata=state))
     if not result.response.success or result.metadata.get("promotion_state") == "partial":
         return _promotion_write_denied(plan=plan, result=result)
 

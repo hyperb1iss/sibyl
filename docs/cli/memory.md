@@ -132,6 +132,25 @@ Add `--action` and `--reason` to change it:
 | `delete`         | It should leave recall, and its text should be hidden                      |
 | `restore`        | It belongs in recall after all. This does not undo a `revise`              |
 
+After a `revise`, people find the memory by its new text and under the same ID. Two kinds of entries
+stay hidden, and `sibyl correct` tells you when there are any, also with `--preview`:
+
+- **The memory's own entry, if somebody edited or moved it.** It stays as it is, because an edited
+  text is nowhere else. To show the new one to the readers of the memory, share the memory with the
+  scope that it has. `sibyl correct` prints the complete command, which you can run in any
+  directory.
+- **Copies that were promoted or shared.** Sharing the memory again publishes the new text, so you
+  decide who can read it, and fill in the scope and the key yourself.
+
+```bash
+sibyl admin memory share <id> --scope project --scope-key <project-id> --apply
+sibyl admin memory share <id> --scope team --scope-key <team-uuid> --apply
+sibyl admin memory share <id> --scope private --apply
+```
+
+Always name the key. Without it, `--scope project` means the project that your directory is linked
+to, and its members would get the text.
+
 `redact` and `delete` ask first. Pass `--yes` with `--json` or without a terminal.
 
 ::: warning The server keeps the text

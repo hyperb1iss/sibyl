@@ -72,6 +72,8 @@ async def parent_lifecycle_as_stored(
     Only lifecycle is taken from storage. The body stays the caller's, because
     a re-projection derives from the text it was handed and a caller mid-update
     holds the newer copy.
+    A parent that got the text of a revised memory since is the exception: the
+    word that its text is current belongs to that text, so both are taken.
 
     A read that fails raises, and the caller decides. This is the pre-write
     half of a bracket: the post-write pass in `projection/reconcile.py` reads
@@ -99,6 +101,10 @@ async def parent_lifecycle_as_stored(
     if not isinstance(stored_metadata, Mapping):
         log.warning("projection_parent_metadata_unreadable", source_id=source_id)
         return source
+    if (stored_metadata.get(SOURCE_BINDINGS_KEY) or {}) != (
+        (source.metadata or {}).get(SOURCE_BINDINGS_KEY) or {}
+    ):
+        return stored
     carried = inherited_lifecycle_metadata(stored_metadata)
     if not carried:
         return source
