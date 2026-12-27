@@ -49,6 +49,8 @@ async def _make_graph(
     store = connection.graph if connection else {"url": "memory://"}
     client = SurrealGraphClient(group_id=group_id, **store)
     await client.connect()
+    # Every store starts empty, and preparing one is remembered per group.
+    mark_graph_schema_dirty(group_id)
     await prepare_graph_schema(client)
     return client, EntityManager(client, group_id=group_id)
 
@@ -346,8 +348,6 @@ async def test_what_changes_during_the_run_is_not_written_over(
     assert {final[name]["entity_type"] for name in kinds} == {new}
     assert final["edited"]["content"] == final[children["edited_child"]]["content"] == "new body"
     await client.close()
-    # The next store starts empty, and preparing one is remembered per group.
-    mark_graph_schema_dirty(client.group_id)
 
 
 @pytest.mark.asyncio

@@ -17,8 +17,9 @@ from sibyl_core.services.graph_entity_store import _execute_replace_entities_bul
 )
 async def test_bulk_projection_renders_object_checks_for_backend(url, expected, absent):
     client = SimpleNamespace(_url=url, execute_query=AsyncMock(return_value=[]))
-    await _execute_replace_entities_bulk_query(client, [])
+    rows = [{"uuid": "one", "entity_type": "pattern", "attributes": {}}]
+    await _execute_replace_entities_bulk_query(client, rows)
     query = client.execute_query.await_args.args[0]
     assert expected in query
     assert absent not in query
-    assert client.execute_query.await_args.kwargs == {"rows": []}
+    assert client.execute_query.await_args.kwargs == {"rows": rows, "row_uuids_0": ["one"]}
