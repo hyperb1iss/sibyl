@@ -8,6 +8,7 @@ the old one, so the entry gets the new text here and stays where it is found.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 import structlog
@@ -28,7 +29,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
 )
 from sibyl_core.memory_pipeline.structure import MemoryStructureError, edited_structure
 from sibyl_core.models.entities import Entity
-from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES
+from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES, project_memory_entity
 from sibyl_core.projection.passages import (
     plan_entity_passages,
     possible_passage_ids,
@@ -296,30 +297,67 @@ async def lacks_passages(
     )
 
 
-async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
-    """Make an entry's vector, passages and facts from its new text."""
+def _with_vectors(runtime: GraphRuntime) -> GraphRuntime:
+    """The same graph, written to with vectors.
+
+    A correction's own managers have no provider, and what they write without
+    a vector doesn't say that it is owed one.
+    """
     organization_id = runtime.client.group_id
-    await enqueue_owed_embedding(entity, organization_id)
-    # A correction's own managers have no provider, and what they write without
-    # a vector doesn't say that it is owed one.
     provider = configured_embedding_provider()
-    entities = EntityManager(runtime.client, group_id=organization_id, embedding_provider=provider)
-    # Nobody is shown the passages of the old text, so they can go first. A new one
-    # written over an old one would keep the metadata that it doesn't mention.
-    await retire_entity_passages(entity_manager=entities, source_id=entity.id)
-    cut = await reproject_entity_passages(
-        entity_manager=entities,
+    return replace(
+        runtime,
+        entity_manager=EntityManager(
+            runtime.client, group_id=organization_id, embedding_provider=provider
+        ),
         relationship_manager=RelationshipManager(
             runtime.client, group_id=organization_id, embedding_provider=provider
         ),
+    )
+
+
+async def _make_passages(runtime: GraphRuntime, entity: Entity) -> bool:
+    # Nobody is shown the passages of the old text, so they can go first. A new one
+    # written over an old one would keep the metadata that it doesn't mention.
+    await retire_entity_passages(entity_manager=runtime.entity_manager, source_id=entity.id)
+    cut = await reproject_entity_passages(
+        entity_manager=runtime.entity_manager,
+        relationship_manager=runtime.relationship_manager,
         source=entity,
-        group_id=organization_id,
+        group_id=runtime.client.group_id,
         created_source_id=entity.id,
     )
     if cut.errors:
         log.error("revised_entry_passages_failed", entity_id=entity.id, errors=cut.errors)
-    await queue_projection(organization_id, [entity])
     return not cut.errors
+
+
+async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
+    """Make an entry's passages from its new text, and queue its vector and facts."""
+    await enqueue_owed_embedding(entity, runtime.client.group_id)
+    made = await _make_passages(_with_vectors(runtime), entity)
+    await queue_projection(runtime.client.group_id, [entity])
+    return made
+
+
+async def rebuild_revised_entry_here(runtime: GraphRuntime, entity: Entity) -> bool:
+    """Make an entry's facts and passages from its new text, without a queue.
+
+    A command can't count on one: without Redis, only the server's own process
+    has it. The entry's vector is left to the server's embedding sweep. The
+    passages come last, because the next run looks for them.
+    """
+    graph = _with_vectors(runtime)
+    drawn = await project_memory_entity(
+        entity_manager=graph.entity_manager,
+        relationship_manager=graph.relationship_manager,
+        source=entity,
+        group_id=graph.client.group_id,
+    )
+    if drawn.errors:
+        log.error("revised_entry_facts_failed", entity_id=entity.id, errors=drawn.errors)
+        return False
+    return await _make_passages(graph, entity)
 
 
 async def queue_projection(organization_id: str, entries: Sequence[Entity]) -> None:
