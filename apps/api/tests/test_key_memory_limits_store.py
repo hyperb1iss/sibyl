@@ -148,7 +148,7 @@ async def test_a_duplicate_is_named_to_a_key_that_can_open_it(
         answer = await use(
             monkeypatch, token, "add", {**new, "entity_type": "rule", "project": read.shared}
         )
-        assert '"success": true' in answer, answer
+        assert '"success":true' in answer.replace(" ", ""), answer
         named[name] = row in answer
     assert named == {
         "her key for the project": False,
