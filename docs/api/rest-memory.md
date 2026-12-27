@@ -462,7 +462,8 @@ was shared is a memory of its own, and is deleted by its own ID.
 optional.
 
 After a `revise`, the memory's own entry has the new text, and the same people find it under the
-same ID. These stay hidden:
+same ID. The names and facts that Sibyl drew from the old text leave with it, and a job draws new
+ones from the new text. These stay hidden:
 
 - The memory's own entry, if somebody edited it who may not correct the memory, or moved it to
   people who can't read the memory. It stays as it is, because that text is nowhere else. To show

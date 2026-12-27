@@ -17,6 +17,7 @@ from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
+    correction_blocked,
     made_from_replaced_text,
 )
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
@@ -1056,7 +1057,7 @@ async def _missing_projected_entities(
     entity_manager: Any,
     entities: Sequence[Entity],
 ) -> list[Entity]:
-    """The rows to write: those that aren't stored, or are for a text that was replaced."""
+    """The rows to write: those that aren't stored, or quote a text that nobody gets any more."""
     get_entity = getattr(entity_manager, "get", None)
     if not callable(get_entity):
         return list(entities)
@@ -1074,13 +1075,15 @@ async def _missing_projected_entities(
         if existing is None:
             missing.append(entity)
             continue
-        # A row that quotes a replaced text is there for nobody, so whichever
-        # memory says the same now writes it again in its own words.
+        # A row that quotes a replaced or a revised text is there for nobody, so
+        # whichever memory says the same now writes it again in its own words.
         source_id = str((existing.metadata or {}).get("source_entity_id") or "")
         if source_id and source_id not in sources:
             sources[source_id] = await stored(source_id)
         source = sources.get(source_id)
-        if source is not None and made_from_replaced_text(existing.metadata, source.metadata):
+        if correction_blocked(existing.metadata) or (
+            source is not None and made_from_replaced_text(existing.metadata, source.metadata)
+        ):
             missing.append(entity)
     return missing
 

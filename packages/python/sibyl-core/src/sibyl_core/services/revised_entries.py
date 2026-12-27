@@ -28,12 +28,14 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
 )
 from sibyl_core.memory_pipeline.structure import MemoryStructureError, edited_structure
 from sibyl_core.models.entities import Entity
+from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES
 from sibyl_core.projection.passages import (
     plan_entity_passages,
     possible_passage_ids,
     reproject_entity_passages,
     retire_entity_passages,
 )
+from sibyl_core.runtime_ports import get_queue_port
 from sibyl_core.services.content_models import MemoryScope, RawMemory
 from sibyl_core.services.content_raw_persistence import get_raw_memory
 from sibyl_core.services.graph_capture_availability import _capture_ids, _projection_row
@@ -292,7 +294,7 @@ async def lacks_passages(
 
 
 async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
-    """Make an entry's vector and passages from its new text, as after an edit."""
+    """Make an entry's vector, passages and facts from its new text."""
     organization_id = runtime.client.group_id
     await enqueue_owed_embedding(entity, organization_id)
     # A correction's own managers have no provider, and what they write without
@@ -313,6 +315,17 @@ async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
     )
     if cut.errors:
         log.error("revised_entry_passages_failed", entity_id=entity.id, errors=cut.errors)
+    if entity.entity_type in PROJECTABLE_ENTITY_TYPES:
+        try:
+            await get_queue_port().enqueue_memory_projection(
+                sources_data=[entity.model_dump(mode="json")], group_id=organization_id
+            )
+        except Exception as exc:
+            log.warning(
+                "revised_entry_facts_not_queued",
+                entity_id=entity.id,
+                error_type=type(exc).__name__,
+            )
     return not cut.errors
 
 

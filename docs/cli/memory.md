@@ -132,8 +132,9 @@ Add `--action` and `--reason` to change it:
 | `delete`         | It should leave recall, and its text should be hidden                      |
 | `restore`        | It belongs in recall after all. This does not undo a `revise`              |
 
-After a `revise`, people find the memory by its new text and under the same ID. Two kinds of entries
-stay hidden, and `sibyl correct` tells you when there are any, also with `--preview`:
+After a `revise`, people find the memory by its new text and under the same ID. The names and facts
+that Sibyl drew from the old text leave with it, and new ones are drawn from the new text. Two kinds
+of entries stay hidden, and `sibyl correct` tells you when there are any, also with `--preview`:
 
 - **The memory's own entry, if it has a text or readers of its own.** Somebody edited it who may not
   correct the memory, or moved it. It stays as it is, because that text is nowhere else. To show the

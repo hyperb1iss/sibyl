@@ -67,6 +67,13 @@ class ApiQueuePort:
             completion_manifest=dict(completion_manifest) if completion_manifest else None,
         )
 
+    async def enqueue_memory_projection(
+        self, *, sources_data: Sequence[Mapping[str, Any]], group_id: str
+    ) -> str:
+        from sibyl.jobs.queue import enqueue_memory_projection
+
+        return await enqueue_memory_projection([dict(source) for source in sources_data], group_id)
+
     async def enqueue_create_learning_episode(
         self,
         task_data: Mapping[str, Any],

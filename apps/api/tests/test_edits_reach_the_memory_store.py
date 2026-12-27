@@ -821,3 +821,103 @@ async def test_an_edit_waits_a_moment_for_a_save_that_is_at_work_on_its_entry(
     assert (answer.status_code, len(waited)) == ((200, 1) if finishes else (404, 4)), answer.text
     now = (title, NEW_TEXT if finishes else OLD_TEXT)
     assert await words_of(ways, entry) == (now, now)
+
+
+@over_mcp
+async def test_a_revised_text_gets_its_own_facts(ways: SimpleNamespace, save: Save) -> None:
+    entry = await save("ada", f"Gate {uuid4().hex}", BOUGHT.format(OLD), kind="episode")
+    before = await drawn_from(ways, entry)
+    assert len(before) > 1
+
+    text = BOUGHT.format(NEW)
+    await correct(ways, await text_of(ways, entry), "revise", revised_content=text)
+
+    now = await drawn_from(ways, entry)
+    assert text in now.values()
+    assert OLD not in str(now)
+    # Both texts name the shop, so its name is there, with what the new one says of it.
+    assert before.keys() & now.keys()
+    for each in now:
+        assert NEW in (await opens(ways, "grace", each) or "")
+    for each in before.keys() - now.keys():
+        assert await opens(ways, "grace", each) is None
+    assert await ways_to_find(ways, "grace", LAMP, OLD) == set()
+
+
+@over_mcp
+async def test_a_name_that_left_with_a_revised_text_comes_back_with_another_memory(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, BOUGHT.format(OLD), kind="episode")
+    [shop] = [
+        each for each, fact in (await drawn_from(ways, entry)).items() if "mentions Z" in fact
+    ]
+    revised = {"revised_content": "The gate opens with a key."}
+    await correct(ways, await text_of(ways, entry), "revise", **revised)
+    assert await opens(ways, "grace", shop) is None
+
+    other = await save("grace", f"Shop {title}", BOUGHT.format(NEW), kind="episode")
+
+    assert shop in await drawn_from(ways, other)
+    opened = await opens(ways, "ada", shop) or ""
+    assert NEW in opened
+    assert OLD not in opened
+
+
+@over_mcp
+@pytest.mark.parametrize("action", ["delete", "redact"])
+async def test_the_facts_of_a_memory_that_is_gone_stay_away(
+    ways: SimpleNamespace, save: Save, action: str
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, BOUGHT.format(OLD), kind="episode")
+    facts = await drawn_from(ways, entry)
+    late = [(await ways.graph.entity_manager.get(entry)).model_dump(mode="json")]
+    await correct(ways, await text_of(ways, entry), action)
+
+    async def with_the_old_words() -> list[str]:
+        texts = {each: await opens(ways, "ada", each) or "" for each in facts}
+        texts |= {f"{each} for grace": await opens(ways, "grace", each) or "" for each in facts}
+        return [each for each, text in texts.items() if OLD in text]
+
+    # A job that was queued before the correction comes after it.
+    await RunsAtOnce().enqueue_memory_projection(late, ways.id)
+    assert await with_the_old_words() == []
+
+    # The other memory names the shop too, and only that comes back with it.
+    other = await save("grace", f"Shop {title}", BOUGHT.format(NEW), kind="episode")
+
+    [shop] = facts.keys() & (await drawn_from(ways, other)).keys()
+    assert NEW in (await opens(ways, "ada", shop) or "")
+    assert await with_the_old_words() == []
+    for each in facts.keys() - {shop}:
+        assert await opens(ways, "ada", each) is None
+    await RunsAtOnce().enqueue_memory_projection(late, ways.id)
+    assert await with_the_old_words() == []
+    for name in ("ada", "grace"):
+        assert await ways_to_find(ways, name, LAMP, OLD) == set()
+
+
+@over_mcp
+async def test_a_name_comes_back_only_for_the_readers_of_the_memory_that_says_it(
+    ways: SimpleNamespace, save: Save
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, BOUGHT.format(OLD), kind="episode")
+    facts = await drawn_from(ways, entry)
+    revised = {"revised_content": "The gate opens with a key."}
+    await correct(ways, await text_of(ways, entry), "revise", **revised)
+
+    # Ada isn't in the project of this one.
+    text = BOUGHT.format(NEW)
+    other = await save("grace", f"Shop {title}", text, kind="episode", project=ways.secret)
+
+    now = await drawn_from(ways, other)
+    assert now
+    assert not facts.keys() & now.keys()
+    for each in facts:
+        assert await opens(ways, "ada", each) is None
+    for each in now:
+        assert (await ways.member("ada").ask("GET", f"/entities/{each}")).status_code == 403
+        assert NEW in (await opens(ways, "grace", each) or "")
