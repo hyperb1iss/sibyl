@@ -674,46 +674,78 @@ jobs:
             task: api:test-live
             select: raw_repair_writes_stay_flat
             shard: 1/1
-          - part: runtime 1/10
+          - part: runtime 1/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 1/10
-          - part: runtime 2/10
+            shard: 1/18
+          - part: runtime 2/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 2/10
-          - part: runtime 3/10
+            shard: 2/18
+          - part: runtime 3/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 3/10
-          - part: runtime 4/10
+            shard: 3/18
+          - part: runtime 4/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 4/10
-          - part: runtime 5/10
+            shard: 4/18
+          - part: runtime 5/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 5/10
-          - part: runtime 6/10
+            shard: 5/18
+          - part: runtime 6/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 6/10
-          - part: runtime 7/10
+            shard: 6/18
+          - part: runtime 7/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 7/10
-          - part: runtime 8/10
+            shard: 7/18
+          - part: runtime 8/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 8/10
-          - part: runtime 9/10
+            shard: 8/18
+          - part: runtime 9/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 9/10
-          - part: runtime 10/10
+            shard: 9/18
+          - part: runtime 10/18
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 10/10
+            shard: 10/18
+          - part: runtime 11/18
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 11/18
+          - part: runtime 12/18
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 12/18
+          - part: runtime 13/18
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 13/18
+          - part: runtime 14/18
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 14/18
+          - part: runtime 15/18
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 15/18
+          - part: runtime 16/18
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 16/18
+          - part: runtime 17/18
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 17/18
+          - part: runtime 18/18
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 18/18
           - part: core 1/3
             task: core:test-live
             select: ""
@@ -800,7 +832,7 @@ jobs:
         run: moon run ${{ matrix.task }}
 
       - name: Run local embedding dimension backfill
-        if: matrix.part == 'runtime 1/10'
+        if: matrix.part == 'runtime 1/18'
         env:
           PYTEST_ADDOPTS: >-
             -k live_surreal_server_batches_fenced_entity_embedding_backfill -x
