@@ -89,6 +89,7 @@ async def _content_store(*, bootstrap: bool = True) -> AsyncIterator[SurrealCont
 def _runtime_snapshot() -> dict[str, object]:
     """What the running API would roll up: requests, queries and their labels."""
     registry = telemetry_registry()
+    registry.reset()
     registry.record_api_request(
         method="get", route="/api/health/ready", status_code=200, duration_ms=12.5
     )
