@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -25,6 +26,7 @@ from sibyl.mcp_tools import context as mcp_context
 from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.services.memory_expiry import capture_expiry_stamp, expire_due_captures
 from sibyl_core.services.surreal_content import get_raw_memory, save_raw_memory
+from sibyl_core.tools import context as context_module
 from tests.test_every_named_entry_store import Caller, Jobs, stored
 from tests.test_every_read_agrees_store import add, link, read as read  # noqa: PLC0414
 from tests.test_routes_net import (
@@ -366,6 +368,30 @@ async def test_an_answer_does_not_count_a_replacement_that_its_reader_cannot_ope
     assert await told("ada") == before["ada"]
     if path == "/search":
         assert await told("grace") != before["grace"]
+
+
+async def test_a_pack_made_by_plain_search_knows_every_project_of_its_reader(
+    ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pack for one project falls back on search, and the new entry is in another one."""
+    old = await decision(ways, "grace", "ledger")
+    new = await decision(ways, "grace", "canary", project_id=ways.secret)
+    await link(ways, new, old, RelationshipType.SUPERSEDES)
+    monkeypatch.setattr(
+        context_module, "_compile_native_sections", AsyncMock(side_effect=RuntimeError("away"))
+    )
+    asked = {"goal": "Quasarwombat", "project": ways.shared, "include_related": False}
+
+    async def told(name: str) -> str:
+        answer = await call(ways, "POST", "/context/pack", user=getattr(ways, name), json=asked)
+        assert answer.status_code == 200, answer.text
+        return found_in(answer.json())
+
+    # Ada can't open the project that the new entry is in.
+    assert old in await told("ada")
+    for_grace = await told("grace")
+    assert old not in for_grace
+    assert new not in for_grace
 
 
 async def test_an_entry_comes_back_when_the_new_one_moves_away_or_is_deleted(

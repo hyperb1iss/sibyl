@@ -997,6 +997,7 @@ async def _compile_fallback_sections(
     search_fn: SearchFn,
     principal_id: str | None = None,
     allowed_memory_scope_keys: set[str] | None = None,
+    readable_projects: set[str] | None = None,
     audit: bool = False,
     include_documents: bool = True,
 ) -> list[ContextSection]:
@@ -1009,6 +1010,7 @@ async def _compile_fallback_sections(
         "category": domain,
         "project": project,
         "accessible_projects": accessible_projects,
+        "readable_projects": readable_projects,
         "accessible_teams": accessible_teams,
         "accessible_delegations": accessible_delegations,
         "principal_id": principal_id,
@@ -1575,6 +1577,7 @@ async def compile_context(
                     domain=domain,
                     project=project,
                     accessible_projects=accessible_projects,
+                    readable_projects=readable_projects,
                     accessible_teams=accessible_teams,
                     accessible_delegations=accessible_delegations,
                     organization_id=organization_id,
