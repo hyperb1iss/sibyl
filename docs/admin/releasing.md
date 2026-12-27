@@ -94,8 +94,8 @@ one that is running, or dispatches Nightly Regression on the candidate and waits
 `nightly_run_id` only to cite one specific run. The workflow then validates that run and refuses it
 without falling back to a search.
 
-Allow an hour and a half. Recent runs took 52 to 73 minutes, and a slow runner can add 20. A dry run
-never waits for a real run or cancels one.
+Allow an hour. The first dry run with the RC gate in parts took 40 minutes, 32 of them for the
+nightly. Slow or busy runners make it longer. A dry run never waits for a real run or cancels one.
 
 You can also dispatch a dry run on another branch to rehearse. It then prints no command for the
 real run, which works only on `main`.
