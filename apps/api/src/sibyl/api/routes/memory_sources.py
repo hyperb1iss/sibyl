@@ -117,7 +117,6 @@ async def inspect_memory_source(
     policy_decision = await memory_auth.inspect_content_policy(ctx=ctx, memory=memory)
     audit_events = await serialization.source_audit_events(
         organization_id=str(org.id),
-        source_id=source_id,
         memory=memory,
     )
     response = serialization.memory_source_inspect_response(
@@ -230,7 +229,6 @@ async def blame_memory_source(
     )
     audit_events = await serialization.source_audit_events(
         organization_id=str(org.id),
-        source_id=source_id,
         memory=memory,
     )
     source = serialization.memory_source_inspect_response(

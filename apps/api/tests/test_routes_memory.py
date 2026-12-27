@@ -1536,7 +1536,7 @@ async def test_inspect_memory_source_returns_metadata_and_visible_content() -> N
 
     get_raw.assert_awaited_once_with(organization_id=str(org.id), memory_id="memory-1")
     get_by_source.assert_not_awaited()
-    assert audit_events.await_count == 2
+    assert audit_events.await_count == 4
     assert response.id == "memory-1"
     assert response.source_id == "source-1"
     assert response.project_id == "project_123"

@@ -619,16 +619,16 @@ For a memory you may not read, or one that was redacted or deleted, `inspect` se
 covers the text, title, tags, and provenance, the reasons given for corrections, and all `metadata`
 except its scope and state. `source_id` then holds the memory's own `id`.
 
-Administrators can't open other people's private memories, so the audit log has no words from any
-memory. A memory event holds what Sibyl itself makes: the action, record IDs, numbers, times, and
-codes. One code is `policy_reason`, the rule that allowed or refused the request. An allowed
-correction has none. An event also says who asked: the person, and the `agent_id` that was sent, if
-it is one word of up to 100 characters. Everything else that people or agents wrote is left out,
-such as titles, source names, labels, domains, search words, and the reason for a correction.
+The audit log names memories by ID and doesn't quote them. A memory event holds what Sibyl itself
+makes: the action, record IDs, numbers, times, and codes. One code is `policy_reason`, the rule that
+allowed or refused the request. An allowed correction has none. An event also says who asked: the
+person, and the `agent_id` that was sent. A preview of somebody's access says whose it was, as
+`target_principal_id`. Those two show if they are one word of up to 100 characters. Everything else
+that people or agents wrote is left out, such as titles, source names, labels, domains, search
+words, and the reason for a correction.
 
 The `metadata` that you send with a correction is an exception. If the memory belongs to a project,
-it is recorded for administrators to read, because they can open every project. For any other memory
-it is not recorded.
+it is recorded, and administrators can read it. For any other memory it is not recorded.
 
 `audit` filters by `action`, `actor_user_id`, `source_id`, `derived_id`, `memory_scope`,
 `project_id`, and `policy_allowed`, with a `limit` of 1 to 200 (default 50). A filter only matches

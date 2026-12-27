@@ -1,6 +1,5 @@
 """The audit log says who did what to which memory, and not what anybody wrote.
 
-Owners and admins read it, and they can't open other people's private memories. So
 Ada puts a word of its own into every field that takes text, and none of the words
 may come back, whether an event is listed, exported or searched for. Runs on the
 embedded engine and, with SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
@@ -18,6 +17,7 @@ import pytest
 
 from sibyl.api.routes import admin as admin_routes
 from tests.test_routes_net import (
+    api_key,
     live_namespace as live_namespace,  # noqa: PLC0414
     org as org,  # noqa: PLC0414
 )
@@ -31,6 +31,9 @@ from tests.test_who_may_replace_store import (
 
 class Words(dict[str, str]):
     """A word for every field, made when the field is filled in."""
+
+    def __init__(self) -> None:
+        super().__init__({"name like an ID": "person_491701234567"})
 
     def __missing__(self, field: str) -> str:
         self[field] = f"zq{field.replace(' ', '')}zq"
@@ -46,8 +49,10 @@ VIEWS = (
 )
 
 
-async def ask(app: SimpleNamespace, method: str, path: str, body: Any, *statuses: int) -> Any:
-    answer = await call(app, method, path, user=app.ada, json=body)
+async def ask(
+    app: SimpleNamespace, method: str, path: str, body: Any, *statuses: int, user: str | None = None
+) -> Any:
+    answer = await call(app, method, path, user=user or app.ada, json=body)
     assert answer.status_code in (statuses or (200, 201)), (path, answer.text)
     return answer.json()
 
@@ -79,6 +84,10 @@ async def everything(app: SimpleNamespace) -> Words:
     app.note = note["id"]
     diary = {**noted, "diary": True, "agent_id": agent, "source_id": said["diary"]}
     await ask(app, "POST", "/memory/raw", diary)
+    phoned = {**noted, "source_id": said["name like an ID"]}
+    phoned = await ask(app, "POST", "/memory/raw", phoned)
+    await ask(app, "GET", f"/memory/inspect/{phoned['id']}", None, user=app.owen)
+    await ask(app, "GET", f"/memory/blame/{phoned['id']}", None)
 
     session = {
         "content": f"Decision: {find} {said['decided']} stays.",
@@ -166,7 +175,7 @@ async def words_in_the_log(app: SimpleNamespace) -> Words:
     said = Words()
     agent = f"the helper of {said['agent']}"
     app.note = str(uuid4())
-    app.project = app.shared
+    app.project = f"proj_{uuid4().hex[:16]}"
 
     def event(action: str, scope: str | None = "private", **payload: Any) -> dict[str, Any]:
         return {
@@ -184,7 +193,7 @@ async def words_in_the_log(app: SimpleNamespace) -> Words:
         event(
             "memory.remember",
             source_surface=said["capture surface"],
-            source_ids=[f"reflection:{said['title']}"],
+            source_ids=[f"reflection:{said['title']}", said["name like an ID"]],
             details={
                 "agent_id": agent,
                 "capture_flags": {"basis": said["basis"], "pinned": said["pinned"]},
@@ -195,7 +204,7 @@ async def words_in_the_log(app: SimpleNamespace) -> Words:
         ),
         event(
             "memory.recall",
-            source_ids=[said["source name"], app.note],
+            source_ids=[said["source name"], said["name like an ID"], app.note],
             details={
                 "participants": [said["participant"]],
                 "labels": [said["label"]],
@@ -208,7 +217,7 @@ async def words_in_the_log(app: SimpleNamespace) -> Words:
             "project",
             scope_key=app.project,
             project_id=app.project,
-            source_ids=[said["source title"]],
+            source_ids=[said["source title"], said["name like an ID"]],
             details={"domain": said["domain"], "agent_id": agent, "result_count": 3},
         ),
         event(
@@ -216,6 +225,8 @@ async def words_in_the_log(app: SimpleNamespace) -> Words:
             **corrected,
             details={"metadata": {said["metadata key"]: said["metadata"]}, "applied": True},
         ),
+        event("memory.inspect", source_ids=[app.note, said["name like an ID"]]),
+        event("memory.blame", source_ids=[app.note, said["name like an ID"]]),
         # Without a scope there is no telling whose memory it was.
         event(
             "memory.correction.hide",
@@ -318,11 +329,12 @@ async def test_events_with_words_still_show_their_ids_and_numbers(log: SimpleNam
     assert shown["memory.remember"]["details"] == {"tag_count": 3}
     assert shown["memory.recall"]["source_ids"] == [log.note]
     assert shown["memory.context_pack"]["project_id"] == log.project
+    assert len(await events(log, VIEWS[0], project_id=log.project)) == 1
     assert shown["memory.cite"]["details"] == {"usage": {"cited_count": 3}}
     assert shown["memory.correction.unknown"]["memory_scope"] == "private"
 
 
-@pytest.mark.parametrize(("agent", "events_with_it"), [("night-shift", 4), ("plans a party", 0)])
+@pytest.mark.parametrize(("agent", "events_with_it"), [("night-shift", 5), ("plans a party", 0)])
 async def test_events_name_an_agent_that_goes_by_one_word(
     log: SimpleNamespace, agent: str, events_with_it: int
 ) -> None:
@@ -333,10 +345,13 @@ async def test_events_name_an_agent_that_goes_by_one_word(
     await ask(log, "POST", "/memory/raw/recall", {"query": "queue", **diary})
     await ask(log, "POST", "/context/pack", goal)
     await log.member("ada").use("context", {**goal, "all_projects": True})
+    space = await call(log, "POST", "/memory/spaces", user=log.owen, json={"name": "Queue"})
+    preview = f"/memory/spaces/{space.json()['id']}/members/preview"
+    await call(log, "POST", preview, user=log.owen, json={"target_principal_id": agent})
 
     for path in VIEWS:
         shown = (await read_log(log, path, log.owen)).text
-        assert shown.count("memory.") >= 4
+        assert "memory.access.preview" in shown
         assert shown.count(agent) == events_with_it, path
     for path in VIEWS[1:3]:
         assert len(await events(log, path, resource=agent)) == events_with_it, path
@@ -350,6 +365,34 @@ async def test_inspecting_a_memory_repeats_no_word_of_its_events(log: SimpleName
 
     assert log.note in shown
     assert [field for field, word in said.items() if word in shown] == []
+
+
+async def test_inspect_and_blame_list_the_events_of_a_search_result(log: SimpleNamespace) -> None:
+    note = {"title": "Queue", "raw_content": "The queue has one worker."}
+    note = await ask(log, "POST", "/memory/raw", note, user=log.owen)
+    pack = await ask(log, "POST", "/context/pack", {"goal": "queue worker"}, user=log.owen)
+    found = f"raw_memory:{note['id']}"
+    assert found in [item["id"] for part in pack["sections"] for item in part["items"]]
+    await ask(log, "POST", "/memory/cite", {"cited_ids": [found]}, user=log.owen)
+
+    inspected = await ask(log, "GET", f"/memory/inspect/{note['id']}", None, user=log.owen)
+    blamed = await ask(log, "GET", f"/memory/blame/{note['id']}", None, user=log.owen)
+
+    for source in (inspected, blamed["source"]):
+        actions = {event["action"] for event in source["recent_audit_events"]}
+        assert {"memory.remember", "memory.context_pack", "memory.cite"} <= actions
+
+
+async def test_a_refused_key_is_logged_with_the_reason_it_got(log: SimpleNamespace) -> None:
+    _, secret = await api_key(log, log.ada, projects=[log.shared])
+    asked = {"query": "queue", "project_id": log.other}
+    bound = {"Authorization": f"Bearer {secret}"}
+
+    answer = await call(log, "POST", "/memory/raw/recall", user=log.ada, json=asked, headers=bound)
+
+    assert answer.json() == {"detail": "project_scope_denied"}
+    [denied] = await events(log, VIEWS[0], action="memory.policy_deny")
+    assert denied["policy_reason"] == "project_scope_denied"
 
 
 async def test_administrators_read_the_metadata_of_corrections_in_projects(

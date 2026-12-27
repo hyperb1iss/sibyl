@@ -647,12 +647,12 @@ def _dedupe_audit_rows(rows: list[dict[str, object]], *, limit: int) -> list[dic
 async def source_audit_events(
     *,
     organization_id: str,
-    source_id: str,
     memory: RawMemory,
     limit: int = 20,
 ) -> list[MemoryAuditEventResponse]:
     rows: list[dict[str, object]] = []
-    for value in dict.fromkeys([source_id, memory.id]):
+    # A search result, and so a context pack, puts the kind before the ID.
+    for value in (memory.id, f"raw_memory:{memory.id}"):
         rows.extend(
             await list_memory_audit_events(
                 organization_id=organization_id,
@@ -660,13 +660,13 @@ async def source_audit_events(
                 limit=limit,
             )
         )
-    rows.extend(
-        await list_memory_audit_events(
-            organization_id=organization_id,
-            derived_id=memory.id,
-            limit=limit,
+        rows.extend(
+            await list_memory_audit_events(
+                organization_id=organization_id,
+                derived_id=value,
+                limit=limit,
+            )
         )
-    )
     return [audit_event_response(row) for row in _dedupe_audit_rows(rows, limit=limit)]
 
 

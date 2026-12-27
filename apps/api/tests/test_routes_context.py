@@ -88,6 +88,7 @@ def _pack_with_quality(
                         facet=ContextFacet.DECISIONS,
                         reason="decision records a choice",
                         source="Northstar",
+                        metadata={"raw_memory_id": "memory-1", "source_id": "Northstar"},
                         quality=ContextItemQualityMetadata(
                             origin="graph",
                             source="docs/architecture/SIBYL_NORTHSTAR.md",
@@ -912,7 +913,7 @@ class TestContextPackRoute:
         assert kwargs["scope_key"] == "proj_1"
         assert kwargs["project_id"] == "proj_1"
         assert kwargs["source_surface"] == "context_pack"
-        assert kwargs["source_ids"] == []
+        assert kwargs["source_ids"] == ["memory-1"]
         assert kwargs["derived_ids"] == ["decision_1"]
         assert kwargs["policy_allowed"] is True
         assert kwargs["policy_reason"] == "context_pack_rendered"

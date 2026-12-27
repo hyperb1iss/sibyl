@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 
 import structlog
 
+from sibyl.auth.authorization import ApiKeyProjectScopeError
 from sibyl.persistence.auth_runtime import log_memory_audit_event
 from sibyl_core.models.context import ContextPack
 from sibyl_core.models.reflection import ReflectionPack
@@ -40,11 +41,12 @@ def _append_unique_many(values: list[str], items: object | None) -> None:
 
 
 def _context_pack_source_ids(pack: ContextPack) -> list[str]:
+    """The memories that the pack's entities were made from."""
     source_ids: list[str] = []
     for item in pack.items:
         metadata = getattr(item, "metadata", {})
         if isinstance(metadata, Mapping):
-            _append_unique(source_ids, metadata.get("source_id") or metadata.get("raw_source_id"))
+            _append_unique(source_ids, metadata.get("raw_memory_id"))
     return source_ids
 
 
@@ -125,6 +127,8 @@ def refusal_code(exc: BaseException) -> str:
     detail = getattr(exc, "detail", None)
     if isinstance(detail, Mapping) and detail.get("error"):
         return str(detail["error"])
+    if isinstance(exc, ApiKeyProjectScopeError):
+        return str(detail)
     if getattr(exc, "status_code", None) == 404:
         return "project_not_found"
     return exc.__class__.__name__

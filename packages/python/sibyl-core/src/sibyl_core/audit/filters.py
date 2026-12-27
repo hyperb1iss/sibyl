@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import cast
 
-from sibyl_core.models.entities import EntityType
+from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.services.memory_correction import CORRECTION_ACTIONS
 
@@ -16,10 +16,16 @@ _CORRECTION = "memory.correction."
 _SCOPES = frozenset({*MemoryScope, "mixed"})
 # Memory actions whose ``source_surface`` is a name that the client gave itself.
 _CLIENT_NAMED = frozenset({"memory.cite", "memory.misled", "memory.remember"})
-# The details that hold words: Sibyl's own, and the name an agent goes by.
+# Memory actions whose ``source_ids`` may be the name that a memory was saved with.
+_NAMED_SOURCES = frozenset(
+    {"memory.blame", "memory.context_pack", "memory.inspect", "memory.recall", "memory.remember"}
+)
+# Who asked, and whose access was looked at. They go by names of their own.
+_WHO = frozenset({"agent_id", "target_principal_id"})
+# The details that hold words: Sibyl's own, and those names.
 _CODES = frozenset(
     {
-        "agent_id",
+        *_WHO,
         "archive_reasons",
         "as_of",
         "deleted_at",
@@ -55,11 +61,20 @@ _CODES = frozenset(
 _CODE = re.compile(r"[\w.:+,-]{1,500}", re.ASCII)
 # The details that hold more details.
 _PARTS = frozenset({"details", "recall_impact", "synthesis_impact", "usage"})
-_KIND = f"(?:{'|'.join([*EntityType, 'raw_memory', 'raw_capture', 'finding'])})[:_]"
-_RECORD_ID = re.compile(
-    rf"(?:{_KIND})*[0-9a-f]{{8}}(?:-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}"
-    rf"|(?:{_KIND})+(?:v\d_)?[0-9a-f]{{12,64}}"
+# The words in an ID: what kind of record it is, and how two records are linked.
+_WORD = "|".join(
+    [
+        *EntityType,
+        *(link.lower() for link in RelationshipType),
+        "duplicate_of|finding|guidance|inherit|proj|raw_memory|rel|v2|v3",
+    ]
 )
+_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_HASH = "(?:[0-9a-f]{64}|[0-9a-f]{32}|[0-9a-f]{16}|[0-9a-f]{12})"
+_ID = rf"(?:(?:{_WORD})_)*(?:(?:(?:{_WORD}):)?{_UUID}|(?<=_){_HASH})"
+_RECORD_ID = re.compile(rf"{_ID}(?:_{_ID})?(?:_procedure)?")
+# A name can look like a shorter ID, such as "person_" and a phone number.
+_SOURCE_ID = re.compile(rf"{_UUID}|(?:{_WORD})_v[23]_[0-9a-f]{{64}}")
 
 
 def audit_event_action(row: Mapping[str, object]) -> str:
@@ -72,12 +87,11 @@ def audit_event_action(row: Mapping[str, object]) -> str:
 
 
 def audit_event_details(row: Mapping[str, object]) -> dict[str, object]:
-    """An event's details, as the audit log keeps them and administrators see them.
+    """An event's details, as the audit log keeps and shows them.
 
-    A memory event may be about a memory that they can't open, so it has only
-    what Sibyl itself makes, numbers, record IDs and codes, and the name of the
-    agent that asked, if it is one word. The exception is the ``metadata`` of a
-    correction in a project, which every administrator can open.
+    A memory event names memories and doesn't quote them. It has what Sibyl itself
+    makes, numbers, record IDs and codes, and the names in ``_WHO``, if they are
+    one word. The exception is the ``metadata`` of a correction in a project.
     """
     details = row.get("details")
     if not isinstance(details, Mapping):
@@ -93,6 +107,8 @@ def audit_event_details(row: Mapping[str, object]) -> dict[str, object]:
     if corrected and kept.get("policy_allowed") is not False:
         # Only a refusal has a rule. Any other reason is what the author wrote.
         codes -= {"policy_reason"}
+    if action in _NAMED_SOURCES and isinstance(ids := kept.get("source_ids"), list):
+        kept["source_ids"] = [item for item in ids if _SOURCE_ID.fullmatch(str(item))]
     in_project = corrected and kept.get("memory_scope") == MemoryScope.PROJECT
     return _made_by_sibyl(kept, codes, whole="metadata" if in_project else None)
 
@@ -122,7 +138,7 @@ def _is_own(key: str, value: object, codes: frozenset[str]) -> bool:
         return False
     if key == "memory_scope":
         return value in _SCOPES
-    if key == "agent_id" and len(value) > 100:
+    if key in _WHO and len(value) > 100:
         return False
     return bool(_RECORD_ID.fullmatch(value) or (key in codes and _CODE.fullmatch(value)))
 

@@ -6,6 +6,8 @@ from sibyl_core.audit import (
     audit_event_matches_resource,
     audit_event_resource,
 )
+from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.memory_identity import reflection_entity_id
 
 
 def test_audit_event_resource_prefers_explicit_resource() -> None:
@@ -60,24 +62,6 @@ def test_a_refused_correction_still_says_which_rule_refused_it() -> None:
 
 
 @pytest.mark.parametrize(
-    "record_id",
-    [
-        "2f1c0a52-8a51-4a4e-9d3e-0f6f5f0f7a11",
-        "raw_memory:2f1c0a52-8a51-4a4e-9d3e-0f6f5f0f7a11",
-        "note_2f1c0a52-8a51-4a4e-9d3e-0f6f5f0f7a11",
-        "project_0123456789ab",
-        "episode_task_0123456789ab",
-        "claim_" + "0f" * 16,
-        "decision_v3_" + "0f" * 32,
-    ],
-)
-def test_an_event_shows_the_ids_that_sibyl_makes(record_id: str) -> None:
-    details = {"source_ids": [record_id], "scope_key": record_id}
-
-    assert audit_event_details({"action": "memory.recall", "details": details}) == details
-
-
-@pytest.mark.parametrize(
     "words",
     [
         "reflection:Salary talks",
@@ -85,7 +69,9 @@ def test_an_event_shows_the_ids_that_sibyl_makes(record_id: str) -> None:
         "salary",
         # A phone number is made of hex digits too.
         "491701234567",
+        "person:491701234567",
         "salary_0123456789ab",
+        "person_4917012345",
         "2f1c0a52-8a51-4a4e-9d3e-0f6f5f0f7a11 salary",
     ],
 )
@@ -98,7 +84,7 @@ def test_an_event_shows_nothing_in_place_of_an_id(words: str) -> None:
         "memory_scope": words,
         "details": {"task_id": words, "count": 1},
     }
-    row = {"action": "memory.recall", "details": details}
+    row = {"action": "memory.promote", "details": details}
 
     assert audit_event_details(row) == {"details": {"count": 1}}
     assert audit_event_matches_resource(row, words) is False
@@ -116,12 +102,22 @@ def test_an_event_shows_nothing_in_place_of_an_id(words: str) -> None:
         ("", False),
     ],
 )
-def test_an_agent_goes_by_one_word(name: str, shown: bool) -> None:
-    row = {"action": "memory.recall", "details": {"details": {"agent_id": name, "limit": 5}}}
+@pytest.mark.parametrize("who", ["agent_id", "target_principal_id"])
+def test_who_asked_goes_by_one_word(who: str, name: str, shown: bool) -> None:
+    row = {"action": "memory.access.preview", "details": {"details": {who: name, "limit": 5}}}
 
-    details = {"agent_id": name, "limit": 5} if shown else {"limit": 5}
+    details = {who: name, "limit": 5} if shown else {"limit": 5}
     assert audit_event_details(row) == {"details": details}
-    assert audit_event_matches_resource(row, name or "agent_id") is shown
+    assert audit_event_matches_resource(row, name or who) is shown
+
+
+@pytest.mark.parametrize("action", ["blame", "context_pack", "inspect", "recall", "remember"])
+def test_the_name_of_a_source_is_no_id(action: str) -> None:
+    session = Entity(id="", entity_type=EntityType.SESSION, name="Queue", content="One worker.")
+    made = ["2f1c0a52-8a51-4a4e-9d3e-0f6f5f0f7a11", reflection_entity_id(session)]
+    row = {"action": f"memory.{action}", "details": {"source_ids": ["person_491701234567", *made]}}
+
+    assert audit_event_details(row) == {"source_ids": made}
 
 
 def test_a_correction_without_a_known_name_is_unknown() -> None:
