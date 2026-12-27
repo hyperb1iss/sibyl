@@ -94,6 +94,7 @@ async def test_scheduled_cleanup_sweeps_old_archives_and_forgets_their_records(
     (tmp_path / ".staging-running").mkdir()
     forget = AsyncMock()
     monkeypatch.setattr(backup_jobs, "forget_backup_record", forget)
+    monkeypatch.setattr(backup_jobs, "list_org_ids_with_active_members", AsyncMock(return_value=[]))
 
     result = await backup_jobs.cleanup_old_backups({})
 
@@ -134,8 +135,8 @@ async def test_org_cleanup_removes_only_that_orgs_expired_archives(
     for backup_id in ("backup_mine_old", "backup_mine_new", "backup_theirs_old"):
         _publish(tmp_path, backup_id, b"archive", age_days=30)
     records = [
-        _record(org_id, "backup_mine_old", age_days=30, size=7),
         _record(org_id, "backup_mine_new", age_days=1),
+        _record(org_id, "backup_mine_old", age_days=30, size=7),
         _record(org_id, "backup_mine_failed", status="failed", age_days=30),
     ]
 
@@ -146,6 +147,7 @@ async def test_org_cleanup_removes_only_that_orgs_expired_archives(
     delete_record = AsyncMock()
     forget = AsyncMock()
     monkeypatch.setattr(backup_jobs, "list_backup_records", list_records)
+    _back_up(monkeypatch, org_id)
     monkeypatch.setattr(backup_jobs, "delete_backup_record", delete_record)
     monkeypatch.setattr(backup_jobs, "forget_backup_record", forget)
 
@@ -160,6 +162,187 @@ async def test_org_cleanup_removes_only_that_orgs_expired_archives(
         "sibyl_backup_mine_new.tar.gz",
         "sibyl_backup_theirs_old.tar.gz",
     ]
+
+
+def _back_up(monkeypatch: pytest.MonkeyPatch, *org_ids, off=()) -> None:
+    """Make these the organizations with an active member; those in ``off`` opted out."""
+
+    async def scheduled(organization_ids):
+        return [
+            SimpleNamespace(organization_id=org_id)
+            for org_id in org_ids
+            if org_id not in off and str(org_id) in {str(each) for each in organization_ids}
+        ]
+
+    monkeypatch.setattr(
+        backup_jobs,
+        "list_org_ids_with_active_members",
+        AsyncMock(return_value=[str(org_id) for org_id in org_ids]),
+    )
+    monkeypatch.setattr(backup_jobs, "list_scheduled_backup_settings", scheduled)
+
+
+@pytest.fixture
+def kept(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """A store whose records and archives a test fills, and what is in it afterwards."""
+    from sibyl.persistence.backups_common import BackupListResult
+
+    records: list[SimpleNamespace] = []
+
+    async def list_records(organization_id, *, limit, offset):
+        mine = [record for record in records if record.organization_id == organization_id]
+        mine.sort(key=lambda record: record.created_at, reverse=True)
+        return BackupListResult(backups=mine[offset : offset + limit], total=len(mine))
+
+    async def forget(backup_id):
+        records[:] = [record for record in records if record.backup_id != backup_id]
+
+    async def delete(_org_id, backup_id):
+        await forget(backup_id)
+
+    monkeypatch.setattr(backup_jobs.settings, "backup_archive_url", "")
+    monkeypatch.setattr(backup_jobs.settings, "backup_dir", tmp_path)
+    monkeypatch.setattr(backup_jobs.settings, "backup_retention_days", 30)
+    monkeypatch.setattr(backup_jobs.settings, "backup_enabled", True)
+    monkeypatch.setattr(backup_jobs, "list_backup_records", list_records)
+    monkeypatch.setattr(backup_jobs, "forget_backup_record", forget)
+    monkeypatch.setattr(backup_jobs, "delete_backup_record", delete)
+
+    def add(
+        org_id, name: str, *, age_days: float, failed=False, archive=None, status="completed"
+    ) -> None:
+        backup_id = f"backup_{name}"
+        status = "failed" if failed else status
+        records.append(_record(org_id, backup_id, status=status, age_days=age_days))
+        if not failed if archive is None else archive:
+            _publish(tmp_path, backup_id, b"archive", age_days=age_days)
+
+    def left() -> set[str]:
+        archives = {path.name for path in tmp_path.glob("sibyl_*")}
+        good = {f"sibyl_{r.backup_id}.tar.gz" for r in records if r.status != "failed"}
+        assert archives <= good, "an archive stayed without its record"
+        return {name[len("sibyl_backup_") : -len(".tar.gz")] for name in archives}
+
+    return SimpleNamespace(add=add, left=left)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by_request", [False, True], ids=["scheduled", "requested"])
+async def test_cleanup_keeps_the_last_good_backup_when_later_ones_failed(
+    monkeypatch: pytest.MonkeyPatch, kept, by_request: bool
+) -> None:
+    failing, healthy = uuid4(), uuid4()
+    _back_up(monkeypatch, failing, healthy)
+    kept.add(failing, "failing_older", age_days=41)
+    kept.add(failing, "failing_last_good", age_days=40)
+    # More failures than one page of records holds
+    for day in range(250):
+        kept.add(failing, f"failing_{day}", age_days=39 - day / 10, failed=True)
+    kept.add(healthy, "healthy_old", age_days=39)
+    kept.add(healthy, "healthy_new", age_days=1)
+
+    for org_id in (failing, healthy) if by_request else (None,):
+        await backup_jobs.cleanup_old_backups({}, org_id and str(org_id))
+
+    assert kept.left() == {"failing_last_good", "healthy_new"}
+
+
+@pytest.mark.asyncio
+async def test_cleanup_drops_the_kept_backup_once_a_newer_one_succeeded(
+    monkeypatch: pytest.MonkeyPatch, kept
+) -> None:
+    org_id = uuid4()
+    _back_up(monkeypatch, org_id)
+    kept.add(org_id, "last_good", age_days=40)
+    await backup_jobs.cleanup_old_backups({})
+    assert kept.left() == {"last_good"}
+
+    kept.add(org_id, "next_good", age_days=0)
+    await backup_jobs.cleanup_old_backups({})
+    assert kept.left() == {"next_good"}
+
+
+@pytest.mark.asyncio
+async def test_cleanup_keeps_nothing_for_organizations_that_are_not_backed_up(
+    monkeypatch: pytest.MonkeyPatch, kept
+) -> None:
+    opted_out, deleted = uuid4(), uuid4()
+    _back_up(monkeypatch, opted_out, off=(opted_out,))
+    kept.add(opted_out, "opted_out", age_days=31)
+    kept.add(deleted, "deleted", age_days=31)
+
+    result = await backup_jobs.cleanup_old_backups({})
+
+    assert kept.left() == set()
+    assert result["deleted"] == 2
+
+
+@pytest.mark.asyncio
+async def test_cleanup_only_takes_a_completed_backup_with_its_archive_for_a_good_one(
+    monkeypatch: pytest.MonkeyPatch, kept
+) -> None:
+    org_id = uuid4()
+    _back_up(monkeypatch, org_id)
+    kept.add(org_id, "good", age_days=50)
+    kept.add(org_id, "archive_is_gone", age_days=40, archive=False)
+    kept.add(org_id, "archive_is_damaged", age_days=35, failed=True, archive=True)
+
+    await backup_jobs.cleanup_old_backups({})
+
+    assert kept.left() == {"good"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["in_progress", "pending"])
+async def test_cleanup_keeps_a_stored_backup_whose_record_never_heard_that_it_finished(
+    monkeypatch: pytest.MonkeyPatch, kept, status: str
+) -> None:
+    # A backup holds its own record from while it ran, and restoring it brings that back.
+    org_id = uuid4()
+    _back_up(monkeypatch, org_id)
+    kept.add(org_id, "older", age_days=41)
+    kept.add(org_id, "restored", age_days=40, status=status)
+    kept.add(org_id, "still_running", age_days=0, status=status, archive=False)
+
+    await backup_jobs.cleanup_old_backups({})
+
+    assert kept.left() == {"restored"}
+
+
+@pytest.mark.asyncio
+async def test_a_requested_cleanup_goes_by_age_while_scheduled_backups_are_off(
+    monkeypatch: pytest.MonkeyPatch, kept
+) -> None:
+    org_id = uuid4()
+    _back_up(monkeypatch, org_id)
+    monkeypatch.setattr(backup_jobs.settings, "backup_enabled", False)
+    kept.add(org_id, "manual", age_days=40)
+
+    await backup_jobs.cleanup_old_backups({}, str(org_id))
+
+    assert kept.left() == set()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_deletes_no_archive_while_the_last_good_ones_are_unknown(
+    monkeypatch: pytest.MonkeyPatch, kept, tmp_path
+) -> None:
+    org_id = uuid4()
+    _back_up(monkeypatch, org_id)
+    monkeypatch.setattr(
+        backup_jobs, "list_scheduled_backup_settings", AsyncMock(side_effect=RuntimeError("down"))
+    )
+    kept.add(org_id, "old", age_days=50)
+    dead = tmp_path / ".staging-dead"
+    dead.mkdir()
+    stamp = (datetime.now(UTC) - timedelta(days=2)).timestamp()
+    os.utime(dead, (stamp, stamp))
+
+    result = await backup_jobs.cleanup_old_backups({})
+
+    assert kept.left() == {"old"}
+    # The plaintext of a killed run still goes.
+    assert (result["deleted"], result["staging_removed"]) == (0, 1)
 
 
 @pytest.mark.asyncio

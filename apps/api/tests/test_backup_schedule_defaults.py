@@ -12,9 +12,11 @@ Both stores run on the embedded engine, so the queries are the real ones.
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
@@ -215,3 +217,60 @@ async def test_the_scheduler_backs_up_an_organization_nobody_configured(
         "SELECT VALUE organization_id FROM backups WHERE triggered_by = 'scheduled';"
     )
     assert {str(org_id) for org_id in records or []} == queued
+
+
+def _stored_backups(root: Path) -> set[str]:
+    return {path.name.removeprefix("sibyl_").removesuffix(".tar.gz") for path in root.iterdir()}
+
+
+@pytest.mark.asyncio
+async def test_the_cleanup_keeps_the_last_good_backup_of_whoever_is_backed_up(
+    auth_client: SurrealAuthClient,
+    content_client: SurrealContentClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    del auth_client
+    monkeypatch.setattr(backup_jobs.settings, "backup_archive_url", "")
+    monkeypatch.setattr(backup_jobs.settings, "backup_dir", tmp_path)
+    monkeypatch.setattr(backup_jobs.settings, "backup_retention_days", 30)
+    monkeypatch.setattr(backup_jobs.settings, "backup_enabled", True)
+    orgs: dict[str, UUID] = {}
+    for org_id in _MEMBERS:
+        for name, status, age in (
+            ("older", "completed", 41),
+            ("good", "completed", 40),
+            ("bad", "failed", 1),
+        ):
+            backup_id = f"backup_{org_id.hex[-4:]}_{name}"
+            orgs[backup_id] = org_id
+            await surreal_backups.create_backup_record(
+                org_id=org_id,
+                backup_id=backup_id,
+                include_database_dump=True,
+                include_graph=True,
+                created_by_user_id=None,
+                triggered_by="scheduled",
+            )
+            made = datetime.now(UTC) - timedelta(days=age)
+            await surreal_backups.update_backup_record(backup_id, status=status, completed_at=made)
+            await content_client.execute_query(
+                "UPDATE backups SET created_at = $made WHERE backup_id = $id;",
+                made=made,
+                id=backup_id,
+            )
+            if status == "completed":
+                archive = tmp_path / f"sibyl_{backup_id}.tar.gz"
+                archive.write_bytes(b"archive")
+                os.utime(archive, (made.timestamp(), made.timestamp()))
+
+    await backup_jobs.cleanup_old_backups({})
+
+    left = _stored_backups(tmp_path)
+    assert {orgs[backup_id] for backup_id in left} == {FRESH, CONFIGURED, SHARED, LIVE_WITH_BOT}
+    assert all(backup_id.endswith("_good") for backup_id in left)
+    # The records of the archives that went are gone too.
+    completed = await content_client.execute_query(
+        "SELECT VALUE backup_id FROM backups WHERE status = 'completed';"
+    )
+    assert {str(backup_id) for backup_id in completed or []} == left
