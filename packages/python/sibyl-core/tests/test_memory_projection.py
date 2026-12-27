@@ -471,6 +471,61 @@ async def test_project_extracted_memory_entities_resolves_hnsw_duplicate_target(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["there", "its memory was corrected", "its memory is gone"])
+async def test_a_similar_name_is_taken_only_while_people_get_it(why: str) -> None:
+    source = _session("I bought a Samsung TV for the den.")
+    metadata: dict[str, object] = {"source_entity_id": "session_before"}
+    if why == "its memory was corrected":
+        metadata["correction_blockers"] = {"capture": {"revision": 2, "blocking": True}}
+    similar = Entity(
+        id="topic_existing_samsung",
+        entity_type=EntityType.TOPIC,
+        name="Samsung TVs",
+        metadata=metadata,
+    )
+    stored = {source.id: source, similar.id: similar}
+    if why != "its memory is gone":
+        stored["session_before"] = source.model_copy(update={"id": "session_before"})
+    entity_manager = SimpleNamespace(
+        _client=HnswResolutionClient(),
+        _group_id="org-123",
+        get=AsyncMock(side_effect=stored.__getitem__),
+        update=AsyncMock(),
+        prepare_entities_for_write=AsyncMock(
+            side_effect=lambda entities, **_: [
+                entity.model_copy(update={"embedding": [1.0, 0.0]}) for entity in entities
+            ]
+        ),
+        create_direct_bulk=AsyncMock(
+            side_effect=lambda entities, **_: [entity.id for entity in entities]
+        ),
+    )
+    relationship_manager = SimpleNamespace(create_bulk=AsyncMock(return_value=(1, 0)))
+
+    result = await project_extracted_memory_entities(
+        entity_manager=entity_manager,
+        relationship_manager=relationship_manager,
+        sources=[source],
+        group_id="org-123",
+        extractions_by_source_id={
+            source.id: [
+                ExtractedMemoryEntity(
+                    name="Samsung TV",
+                    entity_type="topic",
+                    summary="A television in the den",
+                    evidence="I bought a Samsung TV for the den.",
+                    confidence=0.92,
+                )
+            ]
+        },
+    )
+
+    [link] = relationship_manager.create_bulk.await_args.args[0]
+    assert (link.target_id == similar.id) == (why == "there")
+    assert result.projected_entities == (0 if why == "there" else 1)
+
+
+@pytest.mark.asyncio
 async def test_project_extracted_memory_entities_does_not_resolve_across_private_scopes() -> None:
     source = _document(
         "The Apollo dossier mentions Samsung TV preferences.",

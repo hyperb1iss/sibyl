@@ -162,6 +162,40 @@ def test_shared_candidate_keeps_all_parent_pending_state_before_insert(reverse):
     }
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_shared_name_quotes_the_memory_that_people_get(reverse):
+    from datetime import UTC, datetime
+
+    from sibyl_core.projection.memory import ProjectedMemoryEntity, _add_projection_candidates
+
+    gone = {"correction_blockers": {"capture": {"revision": 2, "blocking": True}}}
+    sources = [
+        Entity(
+            id=source_id,
+            name=source_id,
+            entity_type=EntityType.SESSION,
+            metadata={"memory_scope": "org", **marks},
+        )
+        for source_id, marks in (("gone", gone), ("there", {}))
+    ]
+    if reverse:
+        sources.reverse()
+    projected = {}
+    for source in sources:
+        _add_projection_candidates(
+            group_id="org",
+            now=datetime.now(UTC),
+            source=source,
+            source_id=source.id,
+            candidates=[ProjectedMemoryEntity(name="Shared topic", context=f"Said {source.id}")],
+            projected_by_id=projected,
+            relationships=[],
+        )
+    [row] = projected.values()
+    assert row.metadata["source_entity_id"] == "there"
+    assert row.content == "Said there"
+
+
 async def test_unreadable_capture_is_pending_before_insert(monkeypatch):
     from unittest.mock import AsyncMock
 
