@@ -1,16 +1,18 @@
 """What a stored row gains without being edited.
 
-Four kinds of write put down what happened around a row and leave its text,
+Five kinds of write put down what happened around a row and leave its text,
 scope and lifecycle as they were: a recall is counted (usage._STAMP_SET), a
 task moves its project (EntityManager.write_bookkeeping), a memory's probes
-are asked (rehearsal.store_probe_receipt), and a vector arrives. None of them
-raises the revision, and any of them can land between two reads of one row.
+are asked (rehearsal.store_probe_receipt), a vector arrives, and an entry gets
+another text than this one (content_raw_persistence.mark_texts_replaced). None
+of them raises the revision, and any of them can land between two reads of one
+row.
 
 A comparison that asks whether a row was edited leaves these fields out, as
 columns and inside the row's metadata. An edit moves the revision, which every
 such comparison keeps. That is also why updated_at may be left out for an
 entity: activity moves it alone, and an edit never does. Captures take no
-activity, so theirs are the counts and the vector only.
+activity, so theirs are the counts, the vector and the text that came after.
 
 A write that replaces a row leaves them as the row has them, since it read the
 row earlier, or not at all.
@@ -45,7 +47,13 @@ ENTITY_BOOKKEEPING: Final = (
 )
 # What an entity's metadata shows and no request may write.
 UNREQUESTED_ENTITY_FIELDS: Final = ENTITY_BOOKKEEPING | {"created_by", "organization_id"}
-CAPTURE_BOOKKEEPING: Final = USAGE_STAMP_FIELDS | {"embedding", "embedding_metadata"}
+# Since when the entry made from a capture has another text, and the capture of that one
+# when the same person wrote it for the same readers.
+TEXT_REPLACED_AT: Final = "text_replaced_at"
+TEXT_REPLACED_BY: Final = "text_replaced_by"
+# A save of a capture never writes these. Its own copy may be older than they are.
+KEPT_CAPTURE_FIELDS: Final = USAGE_STAMP_FIELDS | {TEXT_REPLACED_AT, TEXT_REPLACED_BY}
+CAPTURE_BOOKKEEPING: Final = KEPT_CAPTURE_FIELDS | {"embedding", "embedding_metadata"}
 
 
 def without_bookkeeping(

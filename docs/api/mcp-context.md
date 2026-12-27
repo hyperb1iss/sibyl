@@ -113,7 +113,9 @@ interface ContextItem {
 
 `metadata.raw_memory_id` is the ID that [corrects a memory](./mcp-manage.md#memory-corrections). One
 memory can come back twice, as an entry such as `decision_1f7b35da8d5d` and as `raw_memory:<uuid>`,
-when its saved text matches as well.
+when its saved text matches as well. That text stays away once its author remembers the same title
+with another one that all of its readers can read, and while an entry that you can read supersedes
+the one made from it.
 
 [The REST page](./rest-memory.md#compile-context-pack) has a real response.
 

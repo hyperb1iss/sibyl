@@ -736,7 +736,7 @@ async def test_a_mark_that_stays_names_a_memory_that_stays(
 ) -> None:
     grace = ways.member("grace")
     old, marked = await remember(grace, "ledger", project=ways.shared)
-    _, passing = await remember(grace, "canary", project=ways.shared, expires="1m")
+    passing_entry, passing = await remember(grace, "canary", project=ways.shared, expires="1m")
     made_from_it = await made_of(ways, passing)
 
     before = await stored(ways)
@@ -752,9 +752,16 @@ async def test_a_mark_that_stays_names_a_memory_that_stays(
         assert "with supersedes:<id> in related_to" in told
     assert await stored(ways) == before
 
+    # What it says to do instead hides the entry and its text, until the new one expires.
+    text = f"raw_memory:{marked}"
+    before_the_link = await found_by(ways, "ada", old, text)
+    assert all(old in one for one in before_the_link)
+    await link(ways, passing_entry, old, RelationshipType.SUPERSEDES)
+    assert await found_by(ways, "ada", old, text) == {()}
+
     await let_time_pass(ways, passing)
     assert len((await expire_due_captures()).expired) == 1
-    assert all(old in one for one in await found_by(ways, "ada", old))
+    assert await found_by(ways, "ada", old, text) == before_the_link
 
 
 async def made_of(app: SimpleNamespace, *notes: str) -> str:

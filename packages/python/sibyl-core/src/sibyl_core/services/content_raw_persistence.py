@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
@@ -26,6 +26,7 @@ from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
 )
 from sibyl_core.errors import RevisionConflictError, SourceObservationConflictError
+from sibyl_core.memory_pipeline.lifecycle import lifecycle_withholds_text
 from sibyl_core.memory_pipeline.quality import (
     expand_memory_quality_storage_metadata,
     normalize_memory_quality_metadata,
@@ -49,11 +50,13 @@ from sibyl_core.services import content_models as models
 from sibyl_core.services.bookkeeping import (
     CAPTURE_BOOKKEEPING,
     EDITED_CAPTURE_FIELDS,
+    KEPT_CAPTURE_FIELDS,
+    TEXT_REPLACED_AT,
+    TEXT_REPLACED_BY,
     without_bookkeeping,
 )
 from sibyl_core.services.content_models import RawMemory, RawMemoryDigest, RawMemoryWrite
 from sibyl_core.services.eval_publication_guards import PUBLICATION_ADMISSION_GUARD
-from sibyl_core.services.usage import USAGE_STAMP_FIELDS
 
 if TYPE_CHECKING:
     from sibyl_core.memory_pipeline.observations import SourceObservation
@@ -840,20 +843,93 @@ async def remember_reflection_candidate_review(
     )
 
 
+async def texts_taken_back(
+    organization_id: str, metadata_by_id: Mapping[str, Mapping[str, object]]
+) -> set[str]:
+    """Which of these texts led to one that was deleted or redacted since.
+
+    Whoever deletes a memory names the text that its entry has now, and means
+    the earlier ones too. That is asked at the read, so nothing more is written
+    and `restore` brings all of them back.
+    """
+    following = {
+        text: str(metadata[TEXT_REPLACED_BY])
+        for text, metadata in metadata_by_id.items()
+        if metadata.get(TEXT_REPLACED_BY)
+    }
+    if not following:
+        return set()
+    after: dict[str, str | None] = {}
+    asked = set(following.values())
+    async with content_client.surreal_content_client() as client:
+        while asked:
+            texts, ids = clumped(
+                "SELECT VALUE id FROM raw_captures WHERE uuid IN $ids", "ids", sorted(asked)
+            )
+            rows = await content_client.select_many(
+                client,
+                "SELECT uuid, organization_id, review_state, deleted_at, metadata "
+                "OMIT metadata.content_revisions, metadata.correction_history "
+                f"FROM {texts} WHERE organization_id = $organization_id;",
+                organization_id=organization_id,
+                **ids,
+            )
+            after |= dict.fromkeys(asked)
+            after |= {
+                memory.id: _follower(memory) for memory in map(models.raw_memory_from_record, rows)
+            }
+            asked = {text for text in after.values() if text} - after.keys()
+    return {text for text, follower in following.items() if _leads_nowhere(follower, after)}
+
+
+def taken_back_among(captures: Mapping[str, models.RawMemory]) -> frozenset[str]:
+    """What `texts_taken_back` says, for somebody who holds every capture of the organization."""
+    after = {identifier: _follower(memory) for identifier, memory in captures.items()}
+    return frozenset(text for text, by in after.items() if by and _leads_nowhere(by, after))
+
+
+def _follower(memory: models.RawMemory) -> str | None:
+    """The text after this one, empty for the last one, and None for one that was taken back."""
+    if memory.deleted_at is not None or lifecycle_withholds_text(memory):
+        return None
+    return str(memory.metadata.get(TEXT_REPLACED_BY) or "")
+
+
+def _leads_nowhere(text: str | None, after: Mapping[str, str | None]) -> bool:
+    passed: set[str] = set()
+    while text and text not in passed:
+        passed.add(text)
+        text = after.get(text)
+    return text is None
+
+
+async def raw_memories_from_rows(
+    organization_id: str, rows: Iterable[Mapping[str, object]]
+) -> list[RawMemory]:
+    memories = [models.raw_memory_from_record(row) for row in rows]
+    gone = await texts_taken_back(
+        organization_id, {memory.id: memory.metadata for memory in memories}
+    )
+    for memory in memories:
+        memory.taken_back = memory.id in gone
+    return memories
+
+
 async def get_raw_memory(
     *,
     organization_id: str,
     memory_id: str,
 ) -> RawMemory | None:
     async with content_client.surreal_content_client() as client:
-        record = await content_client.select_one(
+        rows = await content_client.select_many(
             client,
             "SELECT * FROM raw_captures "
             "WHERE uuid = $memory_id AND organization_id = $organization_id LIMIT 1;",
             memory_id=memory_id,
             organization_id=organization_id,
         )
-    return models.raw_memory_from_record(record) if record is not None else None
+        memories = await raw_memories_from_rows(organization_id, rows)
+    return memories[0] if memories else None
 
 
 async def list_archived_copy_writers(organization_id: str) -> dict[str, str]:
@@ -925,14 +1001,15 @@ async def get_raw_memory_by_source_id(
             params["scope_key"] = scope_key
 
     async with content_client.surreal_content_client() as client:
-        record = await content_client.select_one(
+        rows = await content_client.select_many(
             client,
             "SELECT * FROM raw_captures "
             f"WHERE {' AND '.join(filters)} "
             "ORDER BY captured_at DESC LIMIT 1;",
             **params,
         )
-    return models.raw_memory_from_record(record) if record is not None else None
+        memories = await raw_memories_from_rows(organization_id, rows)
+    return memories[0] if memories else None
 
 
 async def list_raw_memories_by_source_id(
@@ -1018,7 +1095,7 @@ async def resolve_raw_memory_prefix(
             prefix_upper=f"{normalized}\uffff",
             limit=limit,
         )
-    return [models.raw_memory_from_record(row) for row in rows]
+        return await raw_memories_from_rows(organization_id, rows)
 
 
 async def list_principal_raw_memory_digests(
@@ -1149,8 +1226,9 @@ def _kept_by_a_save(
 ) -> frozenset[str]:
     """What a save leaves as the row has it, since its own copy may be older.
 
-    Usage alone counts recalls. A vector stays while the text it describes
-    does, which only a save that names its revision can know.
+    Usage alone counts recalls, and only the entry's own save says that it has
+    another text. A vector stays while the text it describes does, which only
+    a save that names its revision can know.
     """
     if (
         fenced
@@ -1160,7 +1238,82 @@ def _kept_by_a_save(
         and _raw_memory_embedding_surface(memory) == _raw_memory_embedding_surface(existing)
     ):
         return CAPTURE_BOOKKEEPING
-    return USAGE_STAMP_FIELDS
+    return KEPT_CAPTURE_FIELDS
+
+
+def replaced_by(old: Mapping[str, object], new: Mapping[str, object]) -> tuple[bool, bool]:
+    """What it means for one capture that its entry has the text of another one now.
+
+    First, whether recall leaves the old text out: only if everybody who could
+    read it can read the new one. Then, whether a deletion of the new one takes
+    it along: only if one person wrote both for the same readers.
+    """
+    author = bool(old["principal_id"]) and old["principal_id"] == new["principal_id"]
+    readers = all(old[key] == new[key] for key in ("memory_scope", "scope_key"))
+    return (author if old["memory_scope"] == "private" else readers), author and readers
+
+
+async def mark_texts_replaced(
+    organization_id: str,
+    replaced: Mapping[str, str],
+    *,
+    current: Collection[str],
+    before: datetime,
+) -> None:
+    """Note which capture took the place of which in the entry that they were saved for.
+
+    ``replaced`` names the new one by the old one. Recall leaves the old text
+    out from now on, also when the entry is deleted later. It is no correction:
+    the capture keeps its lifecycle, and a summary that was made from it stays.
+    The facts of the entry follow its text by themselves (made_from_replaced_text).
+    The texts in ``current`` lose a mark from ``before``. A later one is from a
+    save that has replaced them since.
+
+    `replaced_by` decides whether there is a mark, and whether it names the
+    later text. Whoever deletes a memory takes the earlier texts along that the
+    marks lead back to. That is settled here and not at the read, because a
+    deleted capture is purged, and its author and readers with it.
+    """
+    if not (replaced or current):
+        return
+    captures, ids = clumped(
+        "SELECT VALUE id FROM raw_captures WHERE uuid IN $ids",
+        "ids",
+        [*replaced, *replaced.values(), *current],
+    )
+    async with content_client.surreal_content_client() as client:
+        rows = await content_client.select_many(
+            client,
+            f"SELECT uuid, principal_id, memory_scope, scope_key FROM {captures} "
+            "WHERE organization_id = $organization_id;",
+            organization_id=organization_id,
+            **ids,
+        )
+        stored = {str(row["uuid"]): row for row in rows}
+        now = datetime.now(UTC).isoformat()
+        marks = {}
+        for old, new in replaced.items():
+            if old in stored and new in stored:
+                leaves, goes_along = replaced_by(stored[old], stored[new])
+                if leaves:
+                    marks[old] = {"at": now, "by": new if goes_along else None}
+        await content_client.select_many(
+            client,
+            f"""
+            UPDATE {captures}
+            SET metadata.{TEXT_REPLACED_AT} = $marks[uuid].at,
+                metadata.{TEXT_REPLACED_BY} = $marks[uuid].by ?? NONE
+            WHERE organization_id = $organization_id
+            AND ($marks[uuid] != NONE OR (uuid IN $current
+                AND metadata.{TEXT_REPLACED_AT} != NONE AND metadata.{TEXT_REPLACED_AT} < $before))
+            RETURN uuid;
+            """,
+            organization_id=organization_id,
+            marks=marks,
+            current=list(current),
+            before=before.isoformat(),
+            **ids,
+        )
 
 
 async def save_raw_memory(

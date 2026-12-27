@@ -31,6 +31,7 @@ __all__ = [
     "declared_source_ids",
     "holds_back",
     "made_from_older_text",
+    "made_from_replaced_text",
     "merge_source_correction",
     "public_memory_metadata",
     "source_revision_bindings",
@@ -56,6 +57,8 @@ def public_memory_metadata(metadata: Mapping[str, object] | None) -> dict[str, o
             "content_revisions",
             "source_snapshot_sha256",
             "source_validation_context",
+            "text_replaced_at",
+            "text_replaced_by",
         }
     }
     identity = public.get("reflection_identity")
@@ -331,6 +334,20 @@ def made_from_older_text(metadata: Mapping[str, object] | None, event: SourceCor
     return event.content_revision > UNKNOWN_SOURCE_REVISION and (
         bound is None or bound < event.content_revision
     )
+
+
+def made_from_replaced_text(
+    metadata: Mapping[str, object] | None, entry: Mapping[str, object] | None
+) -> bool:
+    """Whether a row was made from a text that its entry doesn't have any more.
+
+    A row takes over the captures that its entry names. An entry that is saved
+    again names another one from then on, so the two have none in common.
+    """
+    own, now = ((each or {}).get(SOURCE_BINDINGS_KEY) for each in (metadata, entry))
+    if not (own and now and isinstance(own, Mapping) and isinstance(now, Mapping)):
+        return False
+    return own.keys().isdisjoint(now)
 
 
 def merge_source_correction(

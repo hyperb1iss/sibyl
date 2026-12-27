@@ -36,6 +36,7 @@ from sibyl_core.migrate.personal_archive_plan import (
     verify_checked_plan,
 )
 from sibyl_core.models import Entity
+from sibyl_core.services.bookkeeping import TEXT_REPLACED_AT, TEXT_REPLACED_BY
 from sibyl_core.services.content_models import RawMemory, raw_memory_from_record
 from sibyl_core.services.graph_entity_store import _entity_record
 from sibyl_core.services.graph_records import (
@@ -57,6 +58,9 @@ _PHYSICAL_METADATA = frozenset(
         "retrieval_count",
         "citation_count",
         "misled_count",
+        # An imported capture has a new ID, so the one that a mark names is another's.
+        TEXT_REPLACED_AT,
+        TEXT_REPLACED_BY,
     }
 )
 

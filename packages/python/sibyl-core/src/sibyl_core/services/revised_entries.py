@@ -27,7 +27,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     merge_source_correction,
 )
 from sibyl_core.memory_pipeline.structure import MemoryStructureError, edited_structure
-from sibyl_core.models.entities import Entity, RelationshipType
+from sibyl_core.models.entities import Entity
 from sibyl_core.projection.passages import (
     plan_entity_passages,
     possible_passage_ids,
@@ -37,7 +37,6 @@ from sibyl_core.projection.passages import (
 from sibyl_core.services.content_models import MemoryScope, RawMemory
 from sibyl_core.services.content_raw_persistence import get_raw_memory
 from sibyl_core.services.graph_capture_availability import _capture_ids, _projection_row
-from sibyl_core.services.graph_common import normalize_graph_records
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_entity_store import _enforce_entity_content_limit
 from sibyl_core.services.graph_relationships import RelationshipManager
@@ -186,17 +185,7 @@ async def entries_left_behind(
 
 
 async def _drop_links_from_old_text(runtime: GraphRuntime, entity_id: str) -> None:
-    """Delete the links that were drawn from an entry's text, for they quote it."""
-    rows = normalize_graph_records(
-        await runtime.client.execute_query(
-            "SELECT uuid FROM relates_to WHERE source_id = $entity_id AND name = $predicate "
-            "AND group_id = $group_id AND attributes.auto_projected = true;",
-            entity_id=entity_id,
-            predicate=RelationshipType.MENTIONS.value,
-            group_id=runtime.client.group_id,
-        )
-    )
-    await runtime.relationship_manager.delete_bulk([str(row["uuid"]) for row in rows])
+    await runtime.relationship_manager.delete_drawn_from([entity_id])
 
 
 async def follow_revised_text(

@@ -6,7 +6,7 @@ import asyncio
 import re
 from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol, cast
 from uuid import UUID, uuid4
@@ -48,6 +48,7 @@ from sibyl_core.models.reflection import (
 )
 from sibyl_core.services.content_client import ID_LOOKUP_BATCH_SIZE
 from sibyl_core.services.content_documents import invalidate_document_chunk_counts
+from sibyl_core.services.content_raw_persistence import texts_taken_back
 from sibyl_core.services.embedding_lane_readiness import chunk_vector_lane_readiness
 from sibyl_core.services.link_graph_status import LinkGraphSourceStatusData, LinkGraphStatusData
 from sibyl_core.utils.query import query_tokens
@@ -605,6 +606,16 @@ def _raw_capture_from_record(record: Mapping[str, object]) -> RawCaptureRecord:
         purge_after=_coerce_datetime(record.get("purge_after")),
         created_at=_coerce_datetime(record.get("created_at")) or now,
     )
+
+
+async def _raw_captures_from_rows(
+    organization_id: UUID, rows: list[SurrealRecord]
+) -> list[RawCaptureRecord]:
+    captures = [_raw_capture_from_record(row) for row in rows]
+    gone = await texts_taken_back(
+        str(organization_id), {str(capture.id): capture.metadata for capture in captures}
+    )
+    return [replace(capture, taken_back=str(capture.id) in gone) for capture in captures]
 
 
 def _raw_capture_record(capture: RawCaptureRecord) -> SurrealRecord:
@@ -1913,7 +1924,7 @@ async def list_raw_captures(
             **params,
         )
 
-    captures = [_raw_capture_from_record(row) for row in rows]
+        captures = await _raw_captures_from_rows(organization_id, rows)
     return captures[:limit], len(captures) > limit
 
 
@@ -2111,14 +2122,15 @@ async def get_raw_capture(
     capture_id: UUID,
 ) -> RawCaptureRecord | None:
     async with surreal_content_client() as client:
-        record = await _select_one(
+        rows = await _select_many(
             client,
             "SELECT * FROM raw_captures "
             "WHERE uuid = $capture_id AND organization_id = $organization_id LIMIT 1;",
             capture_id=str(capture_id),
             organization_id=str(organization_id),
         )
-    return _raw_capture_from_record(record) if record is not None else None
+        captures = await _raw_captures_from_rows(organization_id, rows)
+    return captures[0] if captures else None
 
 
 async def save_raw_capture_record(
@@ -2201,7 +2213,8 @@ async def update_raw_capture_review_state(
             },
             review_state=review_state,
         )
-    return _raw_capture_from_record(rows[0]) if rows else None
+        captures = await _raw_captures_from_rows(organization_id, rows[:1])
+    return captures[0] if captures else None
 
 
 async def soft_delete_private_raw_captures_for_user(

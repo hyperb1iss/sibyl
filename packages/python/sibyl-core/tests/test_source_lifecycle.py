@@ -27,6 +27,7 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     SourceCorrection,
     correction_blocked,
     correction_event,
+    made_from_replaced_text,
     merge_source_correction,
     source_revision_bindings,
 )
@@ -747,3 +748,27 @@ def test_a_freshly_bound_promotion_survives_a_revise_and_restore_of_its_source()
     assert promoted[SOURCE_BINDINGS_KEY] == {ROOT_A: 2}
     assert correction_blocked(after_revise) is False
     assert correction_blocked(after_restore) is False
+
+
+@pytest.mark.parametrize(
+    ("row", "entry", "replaced"),
+    [
+        ({"one": 1}, {"two": 1}, True),
+        ({"one": 1}, {"one": 1}, False),
+        # A revise keeps the capture, and counts the texts that it had instead.
+        ({"one": 1}, {"one": 2}, False),
+        ({"one": 1, "two": 1}, {"two": 3, "three": 1}, False),
+        # A row or an entry that names no capture says nothing about its text.
+        ({}, {"two": 1}, False),
+        (None, {"two": 1}, False),
+        ({"one": 1}, {}, False),
+        ({"one": 1}, None, False),
+    ],
+)
+def test_a_row_is_from_a_replaced_text_when_its_entry_names_none_of_its_captures(
+    row: dict[str, int] | None, entry: dict[str, int] | None, replaced: bool
+) -> None:
+    assert (
+        made_from_replaced_text({SOURCE_BINDINGS_KEY: row}, {SOURCE_BINDINGS_KEY: entry})
+        is replaced
+    )

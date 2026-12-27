@@ -96,6 +96,7 @@ async def store_graph(runtime) -> SimpleNamespace:
         )
 
     capture, source = await remember("note-capture"), await remember("shared-source")
+    rewrite = await remember("note-rewrite")
     published = await publish(runtime, await share_plan(runtime, source.id))
     assert published.success
     owned = {"memory_scope": "private", "principal_id": "user_a"}
@@ -104,13 +105,22 @@ async def store_graph(runtime) -> SimpleNamespace:
             id="note",
             name="Note on a capture",
             entity_type=EntityType.NOTE,
-            metadata={"raw_memory_id": capture.id, **owned},
+            metadata={
+                "raw_memory_id": capture.id,
+                "source_bindings": {capture.id: 1},
+                **owned,
+            },
         ),
         Entity(
             id="passage",
             name="Passage of the note",
             entity_type=EntityType.PASSAGE,
-            metadata={"parent_entity_id": "note", "projection_kind": "passage", **owned},
+            metadata={
+                "parent_entity_id": "note",
+                "projection_kind": "passage",
+                "source_bindings": {capture.id: 1},
+                **owned,
+            },
         ),
         Entity(
             id="topic",
@@ -152,6 +162,7 @@ async def store_graph(runtime) -> SimpleNamespace:
         client=runtime.client,
         organization_id=organization_id,
         capture=capture,
+        rewrite=rewrite,
         source=source,
         published=published.promoted_id,
         published_edges={
@@ -204,6 +215,15 @@ RETIREMENTS: dict[str, Retirement] = {
             "UPDATE entity SET attributes.review_state = 'archived' WHERE uuid = 'note';"
         ),
         lambda graph: ({"note", "passage"}, {"note-to-topic", "passage-to-note"}),
+    ),
+    "a parent is saved with another text": (
+        lambda graph: graph.graph_write(
+            "UPDATE entity SET attributes.raw_memory_id = $id,"
+            " attributes.source_bindings = $bindings WHERE uuid = 'note';",
+            id=graph.rewrite.id,
+            bindings={graph.rewrite.id: 1},
+        ),
+        lambda graph: ({"passage"}, {"passage-to-note"}),
     ),
     "a parent is deleted": (
         lambda graph: graph.graph_write("DELETE entity WHERE uuid = 'note';"),
@@ -318,6 +338,34 @@ async def test_refresh_shows_a_row_again_once_it_is_restored(runtime, content_st
     await graph.content_write(hide, hidden=False, id=graph.capture.id)
     held = await refresh_proven_graph(graph.client, held)
     assert drawn(view(held)) == whole
+
+
+async def test_refresh_drops_what_an_earlier_text_led_to_when_the_later_one_is_deleted(
+    runtime, content_store
+) -> None:
+    graph = await store_graph(runtime)
+    held = await refresh_proven_graph(graph.client, ProvenGraph(graph.organization_id))
+    nodes, edges = whole = drawn(view(held))
+    await graph.content_write(
+        "UPDATE raw_captures SET metadata.text_replaced_by = $later WHERE uuid = $id;",
+        later=graph.rewrite.id,
+        id=graph.capture.id,
+    )
+    held = await refresh_proven_graph(graph.client, held)
+    assert drawn(view(held)) == whole
+    delete = "UPDATE raw_captures SET deleted_at = $at WHERE uuid = $id;"
+
+    await graph.content_write(delete, at=datetime.now(UTC), id=graph.rewrite.id)
+    held = await refresh_proven_graph(graph.client, held)
+
+    assert drawn(view(held)) == (
+        nodes - {"note", "passage"},
+        edges - {"note-to-topic", "passage-to-note"},
+    )
+    rebuilt = await refresh_proven_graph(graph.client, ProvenGraph(graph.organization_id))
+    assert drawn(view(held)) == drawn(view(rebuilt))
+    await graph.content_write(delete, at=None, id=graph.rewrite.id)
+    assert drawn(view(await refresh_proven_graph(graph.client, held))) == whole
 
 
 async def test_refresh_reads_only_the_rows_that_moved(

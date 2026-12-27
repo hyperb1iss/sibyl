@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
+import structlog
 from pydantic import TypeAdapter, ValidationError
 
 from sibyl_core.auth.memory_policy import SERVER_OWNED_METADATA_KEYS
@@ -43,6 +44,7 @@ from sibyl_core.services.graph_entity_store import (
     _entity_record,
     _parsed_metadata_snapshot,
     entity_upsert,
+    entries_of_texts,
 )
 from sibyl_core.services.graph_records import (
     ENTITY_ROW_FIELDS_WITHOUT_VECTORS,
@@ -51,6 +53,8 @@ from sibyl_core.services.graph_records import (
 )
 from sibyl_core.services.graph_task_notes import insert_where_they_belong
 from sibyl_core.services.graph_visibility import every_reader_may_open, graph_row_only_reader
+
+log = structlog.get_logger()
 
 # How much of its content a new row takes for a description that nobody wrote.
 DESCRIPTION_EXCERPT_CHARS = 500
@@ -172,6 +176,7 @@ async def replace_authorized_entities(
                 if len(placed) > 1:
                     exc.args = (f"entities[{position}]: {exc}",)
                 raise
+        before = datetime.now(UTC)
         stored = await _replace_seen(
             client,
             [edit.record for edit in edits],
@@ -181,10 +186,67 @@ async def replace_authorized_entities(
             continue
         if any(own not in stored or stored[own].observed_revision is None for own in ids):
             raise RuntimeError("Protected entity write returned an invalid transaction receipt")
+        await _retire_replaced_texts(client, group_id, seen, stored, before)
         return [
             stored[own].model_copy(update={"left_out": dict(edit.left_out)})
             for own, edit in zip(ids, edits, strict=True)
         ]
+
+
+async def _retire_replaced_texts(
+    client: SurrealGraphClient,
+    group_id: str,
+    seen: Mapping[str, _Seen],
+    stored: Mapping[str, Entity],
+    since: datetime,
+) -> None:
+    """Take the texts out of recall that these entries had until this commit.
+
+    A capture is a row of its own, and recall would go on finding the old text
+    after the entry has the new one, or is deleted. It stays for those who
+    can't read the new one, and when another entry was made from it as well.
+    The links that were drawn from the old text go in any case, because they
+    quote it. ``since`` is a moment before the commit: another save can have
+    replaced this one's text by now, and that mark is a later one.
+    """
+    replaced = {}
+    changed = []
+    for own, entity in stored.items():
+        before = seen[own].entity
+        old = before.metadata.get("raw_memory_id") if before is not None else None
+        new = entity.metadata.get("raw_memory_id")
+        if old and new and old != new:
+            replaced[str(old)] = str(new)
+            changed.append(own)
+    if not replaced:
+        return
+    from sibyl_core.services.content_raw_persistence import mark_texts_replaced
+    from sibyl_core.services.graph_relationships import RelationshipManager
+
+    async def mark_the_texts() -> None:
+        in_use = await entries_of_texts(client, list(replaced), group_id=group_id)
+        await mark_texts_replaced(
+            group_id,
+            {old: new for old, new in replaced.items() if old not in in_use},
+            current=replaced.values(),
+            before=since,
+        )
+
+    async def drop_their_links() -> None:
+        links = RelationshipManager(client, group_id=group_id)
+        await links.delete_drawn_from(changed, captures=replaced.keys())
+
+    for step in (mark_the_texts, drop_their_links):
+        try:
+            await step()
+        except Exception as exc:
+            # The entries are stored by now, and their writer must hear that.
+            log.warning(
+                "replaced_texts_not_retired",
+                step=step.__name__,
+                raw_memory_ids=sorted(replaced),
+                error_type=type(exc).__name__,
+            )
 
 
 class _Edit(NamedTuple):

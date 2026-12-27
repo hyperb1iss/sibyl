@@ -39,6 +39,7 @@ from sibyl_core.models.entities import Entity, Relationship
 from sibyl_core.runtime_ports import RuntimePortUnavailable, get_source_authority_resolver
 from sibyl_core.services import content_client
 from sibyl_core.services.content_models import RawMemory, raw_memory_from_record
+from sibyl_core.services.content_raw_persistence import taken_back_among
 from sibyl_core.services.eval_publication_guards import (
     _publication_references,
     publication_operation,
@@ -293,6 +294,8 @@ class ProvenGraph:
     dependencies: Mapping[SourceIdentity, frozenset[SourceIdentity]] = field(default_factory=dict)
     authorities: Mapping[str, Any] = field(default_factory=dict)
     unpublished: frozenset[str] = frozenset()
+    # Captures that led to a text which was deleted or redacted since.
+    taken_back: frozenset[str] = frozenset()
 
     def reader_view(self, reader: GraphRowReader) -> GraphSnapshot:
         """The nodes and edges a reader may see, most recently changed first.
@@ -329,7 +332,11 @@ class ProvenGraph:
                 ),
                 legacy,
                 {identifier: sources for identifier, (_, sources) in self.captures.items()},
-                {identifier: memory for identifier, (memory, _) in self.captures.items()},
+                {
+                    identifier: memory
+                    for identifier, (memory, _) in self.captures.items()
+                    if identifier not in self.taken_back
+                },
                 reader,
             )
         )
@@ -447,6 +454,9 @@ async def refresh_proven_graph(client: Any, held: ProvenGraph) -> ProvenGraph:
         dependencies=_current_dependencies(held, digests, read),
         authorities=read.resolved_authorities(),
         unpublished=unpublished,
+        taken_back=await compute_rows(
+            len(captures), taken_back_among, {key: memory for key, (memory, _) in captures.items()}
+        ),
     )
     if (
         digests == held.digests

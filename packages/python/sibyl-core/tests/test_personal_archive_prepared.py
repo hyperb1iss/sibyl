@@ -20,6 +20,7 @@ from sibyl_core.migrate.personal_archive_prepared import (
     destination_semantic_digest,
     prepare_archive_body,
     prepare_archive_records,
+    semantic_archive_metadata,
 )
 from tests import test_personal_archive_candidates as fixtures
 
@@ -51,6 +52,12 @@ def checked_fixture(tmp_path, *, protected=False):
         counts=preview_counts(tuple(rows)),
     )
     return parsed, plan
+
+
+def test_an_imported_text_names_no_later_one_by_its_old_id():
+    """The import gives every capture a new ID, and a mark would name another's or nobody's."""
+    marked = {"text_replaced_at": "2026-01-01T00:00:00+00:00", "text_replaced_by": "capture-7"}
+    assert semantic_archive_metadata({"domain": "gates", **marked}) == {"domain": "gates"}
 
 
 def test_prepared_records_keep_independent_canonical_snapshots(tmp_path):

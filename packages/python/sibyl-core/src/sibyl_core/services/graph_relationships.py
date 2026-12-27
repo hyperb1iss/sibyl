@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +15,7 @@ from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.embeddings.providers import EmbeddingProvider
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.memory_pipeline.quality import expand_memory_quality_storage_metadata
+from sibyl_core.memory_pipeline.source_lifecycle import SOURCE_BINDINGS_KEY
 from sibyl_core.migrate.source_integrity import ArchiveDatetime, native_archive_parameters
 from sibyl_core.models.entities import Entity, Relationship, RelationshipType
 from sibyl_core.services.graph_client import (
@@ -232,6 +233,37 @@ class RelationshipManager:
 
     async def delete(self, relationship_id: str) -> bool:
         return bool(await self.delete_bulk([relationship_id]))
+
+    async def delete_drawn_from(
+        self, entity_ids: Sequence[str], *, captures: Collection[str] = ()
+    ) -> int:
+        """Delete the links that were drawn from the text of these entries, for they quote it.
+
+        With ``captures`` a link stays when it names other texts than these, as
+        one does that was drawn from the text that has taken their place.
+        """
+        links, clumps = clumped(
+            f"SELECT uuid, attributes.{SOURCE_BINDINGS_KEY} AS texts FROM relates_to "
+            "WHERE source_id IN $entity_ids AND name = $predicate AND group_id = $group_id "
+            "AND attributes.auto_projected = true",
+            "entity_ids",
+            entity_ids,
+        )
+        rows = normalize_records(
+            await self._client.execute_query(
+                f"RETURN {links};",
+                predicate=RelationshipType.MENTIONS.value,
+                group_id=self._group_id,
+                **clumps,
+            )
+        )
+        drawn = []
+        for row in rows:
+            texts = row.get("texts")
+            newer = captures and isinstance(texts, Mapping) and texts.keys().isdisjoint(captures)
+            if not (newer and texts):
+                drawn.append(str(row["uuid"]))
+        return await self.delete_bulk(drawn)
 
     async def delete_bulk(self, relationship_ids: Sequence[str]) -> int:
         unique_ids = list(

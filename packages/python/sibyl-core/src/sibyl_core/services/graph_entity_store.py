@@ -281,6 +281,29 @@ def _enforce_entity_limits(entities: Sequence[Entity]) -> None:
             enforce_title_limit(entity.name, title)
 
 
+async def entries_of_texts(
+    client: SurrealGraphClient, raw_memory_ids: Sequence[str], *, group_id: str
+) -> dict[str, tuple[str, ...]]:
+    """The IDs of the entries that have each of these captures for their text."""
+    lookup, clumps = clumped(
+        "SELECT uuid, attributes.raw_memory_id AS raw_memory_id "
+        "FROM entity WITH INDEX idx_entity_raw_memory "
+        "WHERE attributes.raw_memory_id IN $raw_memory_ids AND group_id = $group_id",
+        "raw_memory_ids",
+        raw_memory_ids,
+    )
+    if not clumps:
+        return {}
+    rows = normalize_records(
+        await client.execute_query(f"RETURN {lookup};", group_id=group_id, **clumps)
+    )
+    entries: dict[str, tuple[str, ...]] = {}
+    for row in rows:
+        text = str(row["raw_memory_id"])
+        entries[text] = (*entries.get(text, ()), str(row["uuid"]))
+    return entries
+
+
 async def _replace_entity(
     client: SurrealGraphClient,
     entity: Entity,

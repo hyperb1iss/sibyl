@@ -86,10 +86,12 @@ whole organization can read takes the right to edit it. In a project that is the
 outside one the organization's owner and admins. Without that right the call is refused, and nothing
 is saved.
 
-The old entry then leaves the searches and context packs of everyone who can read the new one.
-Everyone else keeps finding it. It comes back for all of its readers when the new one is deleted,
-marked wrong, or reaches its [expiry](./mcp-remember.md#options). It stays away when somebody marks
-the new one out of date or hides it, and while an entry that replaced the new one in turn holds.
+The old entry then leaves the searches and context packs of everyone who can read the new one, with
+the text it was saved with and the facts, passages and names taken from it. A text stays when
+another entry was made from it too. Everyone else keeps finding all of it. It comes back for all of
+its readers when the new one is deleted, marked wrong, or reaches its
+[expiry](./mcp-remember.md#options). It stays away when somebody marks the new one out of date or
+hides it, and while an entry that replaced the new one in turn holds.
 
 Sibyl adds links of its own. `depends_on` becomes `DEPENDS_ON`, and everything except a project gets
 `BELONGS_TO` to its project. After the entity is stored, Sibyl also links it to up to five existing

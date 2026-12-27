@@ -58,8 +58,9 @@ fits, say so, and do not fill the gap with a guess.
   for an error and what solved it, `rule`, `plan` or `idea`.
 - Use `add` only for projects and tasks. A memory saved with it cannot be corrected.
 
-It is saved when the answer has `success: true`. Keep its `raw_memory_id` for corrections. It can
-take a few seconds until a search by meaning finds a new memory.
+It is saved when the answer has `success: true`. Keep its `raw_memory_id` for corrections; if
+you save the title again, the new one. It can take a few seconds until a search by meaning finds a
+new memory.
 
 A title of more than 200 characters or a content of more than 50,000 gets `success: false` and a
 `raw_memory_id`: the text was stored all the same. `delete` that memory, then save a shorter one.

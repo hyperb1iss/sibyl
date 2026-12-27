@@ -22,11 +22,13 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
     correction_event,
     declared_source_ids,
+    made_from_replaced_text,
     merge_source_correction,
 )
 from sibyl_core.models.entities import Entity
 from sibyl_core.models.reflection import MemoryLifecycleState
 from sibyl_core.services import content_client, content_models
+from sibyl_core.services.content_raw_persistence import texts_taken_back
 from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_read_validation import entity_evidence_values
 from sibyl_core.services.graph_visibility import GraphRowReader
@@ -230,6 +232,15 @@ async def available_capture_projection_rows[T](
                             if error is not None:
                                 raise RuntimeError(error)
                             records = content_client.normalize_records(result)
+                        gone = await texts_taken_back(
+                            organization_id,
+                            {
+                                str(record.get("uuid")): content_models.coerce_dict(
+                                    record.get("metadata")
+                                )
+                                for record in records
+                            },
+                        )
                     except Exception as exc:
                         _lookup_failed(
                             "graph_capture_lifecycle_lookup_failed",
@@ -242,7 +253,7 @@ async def available_capture_projection_rows[T](
                         try:
                             memory = content_models.raw_memory_from_record(record)
                             if (
-                                memory.id not in requested
+                                memory.id not in requested - gone
                                 or memory.organization_id != organization_id
                                 or memory.observed_revision is None
                             ):
@@ -364,7 +375,8 @@ def _legacy_references(
 ) -> dict[str, set[str]]:
     """The capture roots each legacy row's graph ancestry stands on.
 
-    A row whose ancestry is unavailable, unreadable or cyclic is left out.
+    A row whose ancestry is unavailable, unreadable or cyclic is left out, and
+    so is a fact, a name or a passage of a text that its entry no longer has.
     """
     # Many rows share a parent, and the reader's rule is the costly part, so
     # each ancestor is judged once per pass.
@@ -392,6 +404,13 @@ def _legacy_references(
                     and readable(ancestor)
                 ):
                     raise ValueError("graph source is unavailable")
+                if not retired and _projection_row(row):
+                    entries = [graph_rows.get(parent) for parent in parents[ancestor] or ()]
+                    if any(
+                        made_from_replaced_text(row.metadata, getattr(entry, "metadata", None))
+                        for entry in entries
+                    ):
+                        raise ValueError("the entry has another text now")
                 roots.update(_capture_ids(getattr(row, "metadata", None) or {}))
             if identifier in dependent_ids and not roots and not parents.get(identifier):
                 raise ValueError("projection ancestry is unavailable")

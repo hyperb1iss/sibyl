@@ -56,6 +56,7 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.errors import EntityExistsError, SharedEntryError
 from sibyl_core.observability import elapsed_ms, telemetry_registry
+from sibyl_core.retrieval._search_lifecycle import without_replaced_texts
 from sibyl_core.services.memory_expiry import resolve_capture_expiry
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.surreal_content import (
@@ -511,6 +512,15 @@ async def recall_raw(
             else:
                 memories = recall_result
                 source_failures = []
+            # What was known at an earlier time had not been replaced by then.
+            if request.as_of is None:
+                memories, failure = await without_replaced_texts(
+                    memories,
+                    organization_id=str(org.id),
+                    reader=entity_policy.reader_of(ctx, set(source_projects or ())),
+                )
+                if failure:
+                    source_failures.append(failure.as_metadata())
         await memory_auth.log_memory_audit(
             action="memory.recall",
             ctx=ctx,

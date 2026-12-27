@@ -22,6 +22,7 @@ from sibyl_core.memory_pipeline.lifecycle import current_graph_memory_recallable
 from sibyl_core.memory_pipeline.retrieval import CandidateSourceFailure
 from sibyl_core.models.entities import EntityType
 from sibyl_core.retrieval import HybridConfig, hybrid_search, temporal_boost
+from sibyl_core.retrieval._search_lifecycle import replaced_texts
 from sibyl_core.retrieval.candidates import (
     UNTITLED_RAW_MEMORY,
     CandidateKind,
@@ -1090,6 +1091,19 @@ async def search(
     # =========================================================================
     graph_started_at = time.perf_counter()
     graph_retrieval_metadata: dict[str, Any] = {}
+    reader_projects = readable_projects if readable_projects is not None else accessible_projects
+    if reader_projects is None and project:
+        reader_projects = {project}
+    reader = ReaderScope(
+        user_id=principal_id,
+        accessible_projects=reader_projects,
+        memory_grants=allowed_memory_scope_keys,
+        accessible_teams=accessible_teams,
+        accessible_delegations=accessible_delegations,
+    )
+    # Every lifecycle gate on this request, inside hybrid search and the final
+    # passes below, proves each row once through this memo.
+    read_memo = GraphReadMemo(organization_id or "")
     if search_graph and (query or graph_list_filters):
         try:
             if not organization_id:
@@ -1099,9 +1113,6 @@ async def search(
             runtime = await get_graph_runtime(organization_id)
             client = runtime.client
             entity_manager = runtime.entity_manager
-            # Every lifecycle gate on this request, inside hybrid search and
-            # the final pass below, proves each row once through this memo.
-            read_memo = GraphReadMemo(organization_id)
 
             def graph_result_allowed(entity: Any) -> bool:
                 return _matches_graph_filters(
@@ -1120,19 +1131,6 @@ async def search(
                     accessible_teams=accessible_teams,
                     accessible_delegations=accessible_delegations,
                 )
-
-            reader_projects = (
-                readable_projects if readable_projects is not None else accessible_projects
-            )
-            if reader_projects is None and project:
-                reader_projects = {project}
-            reader = ReaderScope(
-                user_id=principal_id,
-                accessible_projects=reader_projects,
-                memory_grants=allowed_memory_scope_keys,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
-            )
 
             # Perform search - try enhanced hybrid first, then fall back to
             # the entity manager's direct search path.
@@ -1380,11 +1378,24 @@ async def search(
         try:
             raw_memory_fetch = await raw_memory_search_task
             raw_memory_results = raw_memory_fetch.results
+            # What was said at an earlier time had not been replaced by then.
+            if raw_memory_results and organization_id and resolved_as_of is None:
+                replaced = await replaced_texts(
+                    (await get_graph_runtime(organization_id)).client,
+                    group_id=organization_id,
+                    text_ids=[result.id for result in raw_memory_results],
+                    memo=read_memo,
+                    reader=reader,
+                )
+                raw_memory_results = [
+                    result for result in raw_memory_results if result.id not in replaced
+                ]
             source_failures.extend(raw_memory_fetch.failures)
             filters.update(raw_memory_fetch.metadata)
             log.debug("raw_memory_search_complete", results=len(raw_memory_results))
         except Exception as e:
             log.warning("raw_memory_search_failed", error_type=type(e).__name__)
+            raw_memory_results = []
             _record_source_failure(source_failures, source="raw_memory", error=e)
 
     # =========================================================================

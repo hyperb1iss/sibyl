@@ -6,12 +6,14 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 import structlog
 
 from sibyl_core.backends.surreal.in_clumps import IN_CLUMP, clumped
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
+from sibyl_core.memory_pipeline.retrieval import CandidateSourceFailure
 from sibyl_core.retrieval._search_candidates import (
     _candidate_allowed,
     _candidate_from_edge_record,
@@ -20,7 +22,9 @@ from sibyl_core.retrieval._search_candidates import (
 from sibyl_core.retrieval._search_database import _execute_query_records
 from sibyl_core.retrieval._search_plan import RetrievalPlan, RetrievalSignal
 from sibyl_core.retrieval.candidates import CandidateKind, RetrievalCandidate
+from sibyl_core.services.content_models import RawMemory
 from sibyl_core.services.graph_entities import EntityManager
+from sibyl_core.services.graph_entity_store import entries_of_texts
 from sibyl_core.services.graph_read_availability import (
     GraphReadMemo,
     available_graph_entities,
@@ -28,7 +32,7 @@ from sibyl_core.services.graph_read_availability import (
     standing_replacements,
 )
 from sibyl_core.services.graph_relationships import RelationshipManager
-from sibyl_core.services.graph_runtime import GraphRuntime
+from sibyl_core.services.graph_runtime import GraphRuntime, get_surreal_graph_runtime
 from sibyl_core.services.graph_visibility import GraphRowReader, ReaderByOneRule
 
 _SUPERSEDES_PREDICATE = "SUPERSEDES"
@@ -37,6 +41,7 @@ _SUPERSEDES_PREDICATE = "SUPERSEDES"
 _SUPERSESSION_LOOKUP_BATCH_SIZE = IN_CLUMP
 _SUPERSESSION_EDGE_PAGE_SIZE = 512
 _NON_ENTITY_CANDIDATE_TYPES = frozenset({"claim", "relationship", "raw_memory"})
+_RAW_MEMORY_PREFIX = "raw_memory:"
 log = structlog.get_logger()
 
 
@@ -45,10 +50,14 @@ async def _superseded_candidate_uuids(
     *,
     group_id: str,
     uuids: Sequence[str],
+    metadata: Mapping[str, Mapping[str, Any]] | None = None,
     memo: GraphReadMemo | None = None,
     reader: GraphRowReader | None = None,
 ) -> tuple[set[str], int]:
     """Resolve every inbound supersession edge for the candidate set.
+
+    With the candidates' ``metadata`` an entry takes along what was drawn from
+    it: its passages, facts and names. All of them quote it.
 
     With a ``reader`` an edge counts only while its source stands in for the
     candidate for them, as `standing_replacements` says. A source that ran out
@@ -72,6 +81,14 @@ async def _superseded_candidate_uuids(
         return set(), 0
     memo = memo or GraphReadMemo(group_id)
     memo._check_org(group_id)
+    drawn_from = {
+        piece: str(of.get("source_entity_id") or of.get("parent_entity_id") or piece)
+        for piece, of in (metadata or {}).items()
+        if of.get("projection_kind")
+    }
+
+    def with_what_quotes_them(superseded: set[str]) -> set[str]:
+        return superseded | {piece for piece, entry in drawn_from.items() if entry in superseded}
 
     async def load(missing: list[str]) -> dict[str, tuple[dict[str, object], ...]]:
         by_target: dict[str, list[dict[str, object]]] = {}
@@ -81,10 +98,11 @@ async def _superseded_candidate_uuids(
                 by_target.setdefault(target, []).append(row)
         return {target: tuple(rows) for target, rows in by_target.items()}
 
-    edges_by_target = await memo.once("supersession_edges", list(uuids), load, missing=())
+    targets = list(dict.fromkeys([*uuids, *drawn_from.values()]))
+    edges_by_target = await memo.once("supersession_edges", targets, load, missing=())
     rows = [row for edges in edges_by_target.values() for row in edges]
     if reader is None:
-        return _resolve_superseded(rows), len(rows)
+        return with_what_quotes_them(_resolve_superseded(rows)), len(rows)
 
     async def judge(missing: list[str]) -> dict[str, str]:
         manager = EntityManager(client, group_id=group_id)
@@ -115,7 +133,78 @@ async def _superseded_candidate_uuids(
             if (_edge_source(edge), target) not in seen
         ]
     # The count reaches the reader, so it is of the edges that counted for them.
-    return _resolve_superseded(counted), len(counted)
+    return with_what_quotes_them(_resolve_superseded(counted)), len(counted)
+
+
+async def _entries_behind(
+    client: Any, *, group_id: str, text_ids: Sequence[str], memo: GraphReadMemo
+) -> dict[str, tuple[str, ...]]:
+    """The entries made from each of these raw memories, named as recall names them."""
+    if not text_ids:
+        return {}
+    found = await memo.once(
+        "entries_of_texts",
+        [text.removeprefix(_RAW_MEMORY_PREFIX) for text in text_ids],
+        partial(entries_of_texts, client, group_id=group_id),
+        missing=(),
+    )
+    return {text: found[text.removeprefix(_RAW_MEMORY_PREFIX)] for text in text_ids}
+
+
+def _replaced_with_their_entries(
+    entries: Mapping[str, Sequence[str]], superseded: set[str]
+) -> set[str]:
+    """The raw memories whose text a reader has in no entry any more, because it was replaced.
+
+    A text that no entry was made from can't have been replaced, and one that
+    another entry still has is current.
+    """
+    return {text for text, made in entries.items() if made and superseded.issuperset(made)}
+
+
+async def replaced_texts(
+    client: Any,
+    *,
+    group_id: str,
+    text_ids: Sequence[str],
+    memo: GraphReadMemo,
+    reader: GraphRowReader,
+) -> set[str]:
+    """Which of these raw memories say only what this reader has a newer entry for."""
+    entries = await _entries_behind(client, group_id=group_id, text_ids=text_ids, memo=memo)
+    superseded, _edge_count = await _superseded_candidate_uuids(
+        client,
+        group_id=group_id,
+        uuids=list(dict.fromkeys(entry for made in entries.values() for entry in made)),
+        memo=memo,
+        reader=reader,
+    )
+    return _replaced_with_their_entries(entries, superseded)
+
+
+async def without_replaced_texts(
+    memories: Sequence[RawMemory], *, organization_id: str, reader: GraphRowReader
+) -> tuple[list[RawMemory], CandidateSourceFailure | None]:
+    """What raw recall found, without the texts that this reader has a newer entry for.
+
+    Recall doesn't need the graph. While that can't be read, the memories come
+    back as they are, with what failed.
+    """
+    if not memories:
+        return [], None
+    try:
+        replaced = await replaced_texts(
+            (await get_surreal_graph_runtime(organization_id)).client,
+            group_id=organization_id,
+            text_ids=[memory.id for memory in memories],
+            memo=GraphReadMemo(organization_id),
+            reader=reader,
+        )
+    except Exception as exc:
+        failure = CandidateSourceFailure("replaced_texts", type(exc).__name__)
+        log.warning("replaced_texts_lookup_failed", error_type=failure.error_type)
+        return list(memories), failure
+    return [memory for memory in memories if memory.id not in replaced], None
 
 
 def _edge_source(row: Mapping[str, object]) -> str:
@@ -513,17 +602,36 @@ async def _apply_supersession_gate(
             [*node_uuids, *(endpoint for pair in edge_endpoints.values() for endpoint in pair)]
         )
     )
+    # A raw memory isn't one either. It leaves with the entries made from it.
+    text_ids = [
+        candidate.id
+        for _signal, candidates in surviving
+        for candidate in candidates
+        if candidate.type == "raw_memory"
+    ]
     superseded: set[str] = set()
     edge_rows = 0
-    if node_uuids:
+    if node_uuids or text_ids:
         try:
+            entries = await _entries_behind(client, group_id=group_id, text_ids=text_ids, memo=memo)
+            node_uuids = list(
+                dict.fromkeys(
+                    [*node_uuids, *(entry for made in entries.values() for entry in made)]
+                )
+            )
             superseded, edge_rows = await _superseded_candidate_uuids(
                 client,
                 group_id=group_id,
                 uuids=node_uuids,
+                metadata={
+                    candidate.id: candidate.metadata
+                    for _signal, candidates in surviving
+                    for candidate in candidates
+                },
                 memo=memo,
                 reader=_plan_reader(plan, anywhere=True),
             )
+            superseded |= _replaced_with_their_entries(entries, superseded)
         except Exception as exc:
             error_type = type(exc).__name__
             log.error(

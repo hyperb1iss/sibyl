@@ -138,6 +138,8 @@ class RawCaptureRecord:
     purge_after: datetime | None = None
     id: UUID = field(default_factory=uuid4)
     created_at: datetime = field(default_factory=utcnow_naive)
+    # Read, never stored: the text that took this one's place was deleted or redacted.
+    taken_back: bool = False
 
 
 @dataclass(frozen=True)

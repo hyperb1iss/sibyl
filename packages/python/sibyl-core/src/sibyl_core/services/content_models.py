@@ -143,6 +143,8 @@ class RawMemory:
     legacy_content_checkpoint: dict[str, object] | None = field(default=None, repr=False)
     derivation_required: bool = field(default=False, repr=False, compare=False)
     observed_revision: int | None = field(default=None, repr=False, compare=False)
+    # Read, never stored: the text that took this one's place was deleted or redacted.
+    taken_back: bool = field(default=False, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,7 +212,7 @@ class ContentLineageBackfillResult:
 
 
 def raw_memory_recallable(memory: RawMemory) -> bool:
-    return raw_memory_lifecycle_recallable(memory)
+    return not memory.taken_back and raw_memory_lifecycle_recallable(memory)
 
 
 def raw_memory_currently_recallable(memory: RawMemory) -> bool:

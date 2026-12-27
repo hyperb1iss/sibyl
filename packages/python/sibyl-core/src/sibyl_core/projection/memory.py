@@ -15,7 +15,10 @@ import structlog
 from sibyl_core.auth.memory_policy import memory_row_names_audience
 from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
-from sibyl_core.memory_pipeline.source_lifecycle import SOURCE_BINDINGS_KEY
+from sibyl_core.memory_pipeline.source_lifecycle import (
+    SOURCE_BINDINGS_KEY,
+    made_from_replaced_text,
+)
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
 from sibyl_core.projection.inheritance import (
@@ -1053,18 +1056,31 @@ async def _missing_projected_entities(
     entity_manager: Any,
     entities: Sequence[Entity],
 ) -> list[Entity]:
+    """The rows to write: those that aren't stored, or are for a text that was replaced."""
     get_entity = getattr(entity_manager, "get", None)
     if not callable(get_entity):
         return list(entities)
 
-    missing: list[Entity] = []
-    for entity in entities:
+    async def stored(entity_id: str) -> Entity | None:
         try:
-            existing = await get_entity(entity.id)
+            return await get_entity(entity_id)
         except (EntityNotFoundError, KeyError):
+            return None
+
+    missing: list[Entity] = []
+    sources: dict[str, Entity | None] = {}
+    for entity in entities:
+        existing = await stored(entity.id)
+        if existing is None:
             missing.append(entity)
             continue
-        if existing is None:
+        # A row that quotes a replaced text is there for nobody, so whichever
+        # memory says the same now writes it again in its own words.
+        source_id = str((existing.metadata or {}).get("source_entity_id") or "")
+        if source_id and source_id not in sources:
+            sources[source_id] = await stored(source_id)
+        source = sources.get(source_id)
+        if source is not None and made_from_replaced_text(existing.metadata, source.metadata):
             missing.append(entity)
     return missing
 

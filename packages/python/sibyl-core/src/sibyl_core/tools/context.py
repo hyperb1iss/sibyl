@@ -489,6 +489,7 @@ async def _default_related_items_batch(
             runtime.client,
             group_id=organization_id,
             uuids=list(neighbours),
+            metadata={each: entity.metadata or {} for each, entity in neighbours.items()},
             memo=read_memo,
             reader=reader
             if readable_projects is None
