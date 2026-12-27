@@ -685,13 +685,15 @@ def _history_of(
     search names everything that it found, and a citation all that was cited.
     """
     forms = _id_forms(memory)
+    # A reflection keeps notes, which aren't graph entities.
+    made = {*_MAKING_ACTIONS, "memory.reflect"}
     history = []
     for event in events:
         shown: dict[str, Any] = {
             "source_ids": [memory.id for value in event.source_ids if value in forms],
             "source_ids_truncated": None,
         }
-        if event.action not in _MAKING_ACTIONS and not event.action.startswith("memory.correction"):
+        if event.action not in made and not event.action.startswith("memory.correction"):
             shown["derived_ids"] = [memory.id for value in event.derived_ids if value in forms]
             shown["derived_ids_truncated"] = None
         if not content_visible:

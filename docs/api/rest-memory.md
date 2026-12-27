@@ -619,6 +619,9 @@ For a memory you may not read, or one that was redacted or deleted, `inspect` se
 covers the text, title, tags, and provenance, the reasons given for corrections, and all `metadata`
 except its scope and state. `source_id` then holds the memory's own `id`.
 
+The events in `inspect` and `blame` name only the memory itself and what was made or corrected from
+it, not the other memories that a search found or a citation named.
+
 The audit log names memories by ID and doesn't quote them. A memory event holds what Sibyl itself
 makes: the action, record IDs, numbers, times, and codes. One code is `policy_reason`, the rule that
 allowed or refused the request. An allowed correction has none. An event also says who asked: the

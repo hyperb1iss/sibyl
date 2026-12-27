@@ -373,11 +373,12 @@ async def test_inspecting_a_memory_repeats_no_word_of_its_events(log: SimpleName
 async def test_inspect_and_blame_list_the_events_of_a_search_result(log: SimpleNamespace) -> None:
     note = {"title": "Queue", "raw_content": "The queue has one worker."}
     note = await ask(log, "POST", "/memory/raw", note, user=log.owen)
-    pack = await ask(log, "POST", "/context/pack", {"goal": "queue worker"}, user=log.owen)
-    found = f"raw_memory:{note['id']}"
-    assert found in [item["id"] for part in pack["sections"] for item in part["items"]]
     other = {"title": "Other", "raw_content": "Another queue worker."}
     other = await ask(log, "POST", "/memory/raw", other, user=log.owen)
+    pack = await ask(log, "POST", "/context/pack", {"goal": "queue worker"}, user=log.owen)
+    found = f"raw_memory:{note['id']}"
+    in_pack = {item["id"] for part in pack["sections"] for item in part["items"]}
+    assert in_pack >= {found, f"raw_memory:{other['id']}"}
     for form in (note["id"], found, f"raw_capture:{note['id']}"):
         cited = [form, other["id"]]
         await ask(log, "POST", "/memory/cite", {"cited_ids": cited}, user=log.owen)
