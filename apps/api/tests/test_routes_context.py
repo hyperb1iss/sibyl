@@ -912,16 +912,12 @@ class TestContextPackRoute:
         assert kwargs["scope_key"] == "proj_1"
         assert kwargs["project_id"] == "proj_1"
         assert kwargs["source_surface"] == "context_pack"
-        assert kwargs["source_ids"] == [
-            "Northstar",
-            "docs/architecture/SIBYL_NORTHSTAR.md",
-        ]
+        assert kwargs["source_ids"] == []
         assert kwargs["derived_ids"] == ["decision_1"]
         assert kwargs["policy_allowed"] is True
         assert kwargs["policy_reason"] == "context_pack_rendered"
         assert kwargs["details"] == {
             "agent_id": "nova",
-            "domain": None,
             "goal_length": 11,
             "include_related": False,
             "intent": "build",

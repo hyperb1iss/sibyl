@@ -97,7 +97,6 @@ async def preview_reflection_promotion(
         policy_allowed=result.allowed,
         policy_reason=result.reason,
         details={
-            "domain": request.domain,
             "preview": True,
             "related_to_count": len(request.related_to),
             "review_state": result.review_state,
@@ -183,7 +182,6 @@ async def preview_memory_promotion(
         policy_allowed=result.allowed,
         policy_reason=result.reason,
         details={
-            "domain": request.domain,
             "preview": True,
             "related_to_count": len(request.related_to),
             "review_state": result.review_state,
@@ -252,7 +250,6 @@ async def promote_reflection_candidate(
             policy_reason=result.reason,
             details={
                 "action_succeeded": result.success,
-                "domain": request.domain,
                 "related_to_count": len(request.related_to),
                 "review_state": result.review_state,
             },
@@ -357,7 +354,6 @@ async def promote_memory(
             policy_reason=result.reason,
             details={
                 "action_succeeded": result.success,
-                "domain": request.domain,
                 "related_to_count": len(request.related_to),
                 "review_state": result.review_state,
             },

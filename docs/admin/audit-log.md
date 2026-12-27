@@ -15,7 +15,7 @@ In the web app, open **settings**, **audit log**. Pick a person or an action to 
 events. **more filters** has the rest:
 
 - **from** and **until:** start and end time, both inclusive.
-- **done to:** text to look for in the event details, such as a project or source ID.
+- **done to:** text to look for in the event details, such as the ID of a project or a memory.
 - **person ID** and **action name:** for someone or something missing from the lists. The ID is a
   UUID, and an action name looks like `memory.recall`.
 
@@ -65,6 +65,12 @@ Set an `end_time` in the past, so that new events do not shift the pages while y
 | Access control | `org.member.update_role`, `org.member.remove`, `org.invitation.create`, `project.member.add`, `project.member.update_role`, `project.member.remove` |
 | Projects       | `project.create`, `project.update`, `project.delete`, `project.settings.update`                                                                     |
 | Bots           | `bot.create`, `bot.project.grant`, `bot.project.revoke`, `bot.transfer`, `bot.delete`                                                               |
+
+Memory events name memories by their ID only. They say which person and which agent asked, but hold
+no titles, search words, or other text that people or agents wrote, because you can't open
+everybody's private memories. An agent's name shows if it is one word. The `metadata` sent with a
+correction is recorded only for memories that belong to a project. See
+[Inspection and Audit](../api/rest-memory.md#inspection-and-audit).
 
 These are not recorded:
 

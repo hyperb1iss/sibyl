@@ -561,7 +561,6 @@ async def _manage_memory_correction(
         policy_allowed=result.preview.allowed and result.applied,
         policy_reason=result.preview.refusal,
         details={
-            "action": result.preview.action,
             "applied": result.applied,
             "target_lifecycle_state": result.preview.target_lifecycle_state,
             "target_lifecycle_flags": result.preview.target_lifecycle_flags,

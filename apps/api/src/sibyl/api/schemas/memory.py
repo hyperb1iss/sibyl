@@ -386,7 +386,7 @@ class MemoryCorrectionRequest(BaseModel):
     revised_content: str | None = Field(default=None, max_length=1_048_576)
     metadata: dict[str, Any] = Field(
         default_factory=dict,
-        description="Audit-only metadata recorded with the correction receipt",
+        description="Recorded in the audit log, if the memory belongs to a project",
     )
     expected_revision: int | None = Field(default=None, ge=1)
 

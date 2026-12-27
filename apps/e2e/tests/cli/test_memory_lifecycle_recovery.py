@@ -164,7 +164,7 @@ def test_capture_correction_delete_restore_recall_after_restart(
         canonical = require_json(cli.run("context", marker, "--raw", "--json", *scope_args))
         assert raw_ids(canonical) == {source_id}, canonical
         audit = client.get(
-            "/memory/audit", params={"action": "memory.remember", "source_id": source_key}
+            "/memory/audit", params={"action": "memory.remember", "derived_id": source_id}
         )
         assert audit.status_code == 200, audit.text
         assert len(audit.json()["events"]) == 1, audit.text

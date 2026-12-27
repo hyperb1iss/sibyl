@@ -755,7 +755,7 @@ def test_search_scope_policy_denies_bands_it_cannot_verify() -> None:
 _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
     "services/content_raw_persistence.py::save_raw_memory": "Reject creation or reclassification into the retired shared scope.",
     "services/memory_identity.py::reflection_identity": "binds evidence identity to its authorized scope",
-    "audit/filters.py::audit_event_matches_resource": "filters an audit log by a recorded value",
+    "audit/filters.py::audit_event_details": "tells which corrections were made in a project",
     "backends/surreal/schema_capture_project.py::_raw_memory_project": (
         "migration: reads a project-scoped memory's key as the project to file "
         "its private sidecar under; does not decide who may see either row"

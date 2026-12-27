@@ -279,7 +279,6 @@ async def _auto_review_reflection_candidate(
             "action_succeeded": promotion.success if promotion else False,
             "confidence": decision.confidence,
             "confidence_threshold": decision.confidence_threshold,
-            "domain": request.domain,
             "dry_run": request.dry_run,
             "exception_reasons": decision.exception_reasons,
             "outcome": decision.outcome.value,

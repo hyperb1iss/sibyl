@@ -39,7 +39,7 @@ from sibyl.persistence.auth_runtime import (
     list_memory_audit_events,
 )
 from sibyl.persistence.content_common import RawCaptureRecord
-from sibyl_core.audit import audit_event_details
+from sibyl_core.audit import audit_event_action, audit_event_details
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyDecision,
@@ -524,7 +524,7 @@ def audit_event_response(row: dict[str, object]) -> MemoryAuditEventResponse:
         id=str(row.get("uuid") or ""),
         organization_id=str(row["organization_id"]) if row.get("organization_id") else None,
         user_id=str(row["user_id"]) if row.get("user_id") else None,
-        action=str(row.get("action") or ""),
+        action=audit_event_action(row),
         memory_scope=payload.get("memory_scope")
         if isinstance(payload.get("memory_scope"), str)
         else None,
@@ -652,8 +652,7 @@ async def source_audit_events(
     limit: int = 20,
 ) -> list[MemoryAuditEventResponse]:
     rows: list[dict[str, object]] = []
-    source_filters = list(dict.fromkeys([source_id, memory.id, memory.source_id]))
-    for value in source_filters:
+    for value in dict.fromkeys([source_id, memory.id]):
         rows.extend(
             await list_memory_audit_events(
                 organization_id=organization_id,

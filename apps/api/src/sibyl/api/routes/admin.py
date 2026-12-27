@@ -56,7 +56,7 @@ from sibyl.persistence.content_runtime import (
     list_crawl_sources,
     reset_stuck_crawl_source,
 )
-from sibyl_core.audit import audit_event_details, audit_event_resource
+from sibyl_core.audit import audit_event_action, audit_event_details, audit_event_resource
 from sibyl_core.auth import AuthOrganization, AuthUser, OrganizationRole
 from sibyl_core.backends.surreal.url_schemes import (
     redact_surreal_url,
@@ -96,7 +96,7 @@ def _audit_event_response(row: dict[str, object]) -> AdminAuditEventResponse:
         organization_id=str(row["organization_id"]) if row.get("organization_id") else None,
         user_id=str(row["user_id"]) if row.get("user_id") else None,
         actor_kind=str(row["actor_kind"]) if row.get("actor_kind") else None,
-        action=str(row.get("action") or ""),
+        action=audit_event_action(row),
         resource=audit_event_resource(row),
         ip_address=str(row["ip_address"]) if row.get("ip_address") else None,
         user_agent=str(row["user_agent"]) if row.get("user_agent") else None,

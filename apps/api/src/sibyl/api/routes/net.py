@@ -345,17 +345,10 @@ async def _remember_decision(
         memory_scope=memory.memory_scope.value,
         scope_key=memory.scope_key,
         project_id=project_id,
-        source_surface=NET_CAPTURE_SURFACE,
-        source_ids=[memory.source_id],
         derived_ids=[memory.id],
         policy_allowed=write_decision.allowed,
         policy_reason=write_decision.reason,
-        details={
-            "channel": request.channel,
-            "thread": thread or None,
-            "message_id": message_id,
-            "scope_resolution": resolved.reason,
-        },
+        details={"message_id": message_id, "scope_resolution": resolved.reason},
     )
     await publish_raw_capture_changed(
         organization_id=memory.organization_id, raw_memory_ids=[memory.id]

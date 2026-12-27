@@ -231,10 +231,9 @@ async def test_compile_mcp_context_pack_audits_render_receipt() -> None:
     assert kwargs["scope_key"] == "project-a"
     assert kwargs["project_id"] == "project-a"
     assert kwargs["source_surface"] == "mcp_context"
-    assert kwargs["source_ids"] == ["Northstar"]
+    assert kwargs["source_ids"] == []
     assert kwargs["derived_ids"] == ["decision_1"]
     assert kwargs["details"]["agent_id"] == "nova"
-    assert kwargs["details"]["domain"] == "sibyl"
     assert kwargs["details"]["layer"] == "wake"
     assert kwargs["details"]["accessible_project_count"] == 1
 
