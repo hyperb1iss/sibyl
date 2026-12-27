@@ -307,7 +307,7 @@ async def test_rest_legacy_projection_uses_capture_history_after_failed_graph_st
         "update",
         AsyncMock(side_effect=RuntimeError("graph stamps unavailable")),
     )
-    for correction in (action, "restore"):
+    for correction in dict.fromkeys((action, "hide", "restore")):
         result = await apply_memory_correction(
             organization_id=str(store.org.id),
             source_id=store.root.id,

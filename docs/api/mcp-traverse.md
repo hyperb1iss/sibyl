@@ -18,6 +18,9 @@ part around one passage.
 }
 ```
 
+Where these tools and [`explore`](./mcp-explore.md) take an ID, `raw_memory:<uuid>` stands for the
+entry made from that memory. So does the `raw_memory_id` that `remember` returns.
+
 A **passage** is a piece of a long memory. Sibyl cuts long memories into passages so that search can
 match the part that answers a question. Each passage has its own ID.
 
@@ -130,7 +133,8 @@ interface FetchSliceOutput {
   passage goes stale.
 - `covers_parent` can be `false` even when you have everything, for memories recorded as
   [operational experience](./rest-memory.md#operational-experience-capture). It is never `true` when
-  something is missing.
+  something is missing, such as the end of a passage that `content_max_chars` cut. `truncated` marks
+  that passage.
 
 ## What You Can Read
 

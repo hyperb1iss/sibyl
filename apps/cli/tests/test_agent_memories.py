@@ -1307,9 +1307,12 @@ class TestWrites:
         assert f"{action} on " in failure["error"]
         assert "not applied: refused" in failure["error"]
 
-    @pytest.mark.parametrize("action", ["revise", "supersede", "restore"])
-    def test_a_correction_that_leaves_entries_readable_is_a_failure(
-        self, machine: Machine, action: str
+    @pytest.mark.parametrize(
+        ("action", "left"),
+        [("revise", "readable"), ("supersede", "readable"), ("restore", "hidden")],
+    )
+    def test_a_correction_that_misses_entries_is_a_failure(
+        self, machine: Machine, action: str, left: str
     ) -> None:
         machine.note("old")
         for project in ("project_1", "project_2"):
@@ -1323,7 +1326,7 @@ class TestWrites:
         assert result.exit_code == 1
         [failure] = _payload(result.output)["failures"]
         assert f"{action} on " in failure["error"]
-        assert "may still be readable" in failure["error"]
+        assert f"may still be {left}" in failure["error"]
 
 
 class TestRunStops:

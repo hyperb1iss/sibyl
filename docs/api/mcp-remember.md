@@ -35,10 +35,11 @@ interface RememberInput {
   kind?: MemoryKind; // Default "episode"
   domain?: string; // Subject area, e.g. "authentication"
   tags?: string[]; // For browsing. Tags do not affect search ranking
-  metadata?: Record<string, any>; // Your own data. A key named "metadata" in it is refused
+  // Your own data. A key named "metadata" is refused, and one that says who reads the memory
+  metadata?: Record<string, any>;
 
   // Links
-  related_to?: string[]; // IDs to link, such as "supersedes:decision_1f7b35da8d5d"
+  related_to?: string[]; // IDs to link, such as "supports:decision_1f7b35da8d5d"
   task_ids?: string[]; // Tasks this memory belongs to
   active_task?: boolean; // Link to the task in progress (default true)
 
@@ -66,6 +67,7 @@ interface RememberInput {
 | `idea`              | A possibility nobody has settled            |
 | `claim`             | One fact that can be checked                |
 | `procedure`         | Steps to follow again                       |
+| `error_pattern`     | An error, its cause, and what solved it     |
 | `pattern`           | A reusable approach                         |
 | `rule`              | Something that must always or never be done |
 | `artifact`          | A file, document, or other work product     |
@@ -76,7 +78,8 @@ interface RememberInput {
 
 `memory_scope` says who can read the memory:
 
-- `private`: only you.
+- `private`: only you find it. The organization's owners and whoever runs the server
+  [can still read it](../guide/sharing-memory.md#who-can-read-what).
 - `project`: every member of the organization. You need at least `project_contributor` in the
   project, or the call is refused.
 
@@ -164,11 +167,11 @@ an `idempotency_key`, call again with the same one, and the server finishes that
 
 ## Errors
 
-| [Reason](./index.md#errors-over-mcp)                           | Cause                                                        |
-| -------------------------------------------------------------- | ------------------------------------------------------------ |
-| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. You see this with any credential  |
-| `Related entity not found: <id>`                               | An ID in `related_to` does not exist, or you may not read it |
-| `Replacing <id> takes the right to correct it, ...`            | `supersedes:` names an entry that you may not correct        |
-| `unverified_membership`                                        | `memory_scope` is `project`, and you cannot write there      |
-| `organization_write_forbidden`                                 | You are a viewer in this organization                        |
-| `api_key_memory_space_denied`                                  | The API key is not allowed to write in this memory's scope   |
+| [Reason](./index.md#errors-over-mcp)                | Cause                                                        |
+| --------------------------------------------------- | ------------------------------------------------------------ |
+| `Project is required: pass project=<id>...`         | The call has no `project`. You see this with any credential  |
+| `Related entity not found: <id>`                    | An ID in `related_to` does not exist, or you may not read it |
+| `Replacing <id> takes the right to correct it, ...` | `supersedes:` names an entry that you may not correct        |
+| `unverified_membership`                             | `memory_scope` is `project`, and you cannot write there      |
+| `organization_write_forbidden`                      | You are a viewer in this organization                        |
+| `api_key_memory_space_denied`                       | The API key is not allowed to write in this memory's scope   |

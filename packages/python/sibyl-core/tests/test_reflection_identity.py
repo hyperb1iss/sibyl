@@ -1371,13 +1371,14 @@ async def test_source_restore_preserves_content_epoch_and_independent_verdict(
         action=action,
         revised_content="New rule" if action == "revise" else None,
     )
-    result = await apply_memory_correction(
-        organization_id=org,
-        source_id=source.id,
-        principal_id="user_a",
-        action="restore",
-    )
-    assert result.applied and result.propagation_complete
+    for step in ("hide", "restore"):
+        result = await apply_memory_correction(
+            organization_id=org,
+            source_id=source.id,
+            principal_id="user_a",
+            action=step,
+        )
+        assert result.applied and result.propagation_complete
     retained = await get_raw_memory(organization_id=org, memory_id=review.id)
     row = await runtime.entity_manager.get(publication.promoted_id)
     expected = action == "hide" and not independent_hide
@@ -1423,12 +1424,13 @@ async def test_new_review_binds_revised_source_without_reviving_old_review(
         raw_source_ids=[source.id],
         source_memories=[revised.updated_memory],
     )
-    await apply_memory_correction(
-        organization_id=org,
-        source_id=source.id,
-        principal_id="user_a",
-        action="restore",
-    )
+    for step in ("hide", "restore"):
+        await apply_memory_correction(
+            organization_id=org,
+            source_id=source.id,
+            principal_id="user_a",
+            action=step,
+        )
     old_current = await get_raw_memory(organization_id=org, memory_id=old_review.id)
     new_current = await get_raw_memory(organization_id=org, memory_id=new_review.id)
     assert not raw_memory_recallable(old_current)
@@ -1573,7 +1575,7 @@ async def test_revise_updates_the_direct_entry_and_serves_no_row_with_the_old_te
         generate_embedding=False,
     )
     revised_at = None
-    for action in ("revise", "restore"):
+    for action in ("revise", "hide", "restore"):
         result = await apply_memory_correction(
             organization_id=runtime.client.group_id,
             source_id=raw.id,
@@ -1586,8 +1588,8 @@ async def test_revise_updates_the_direct_entry_and_serves_no_row_with_the_old_te
 
         entry = await runtime.entity_manager.get("direct-copy")
         assert entry.content == "Corrected instructions"
-        assert graph_metadata_recallable(entry.metadata)
-        assert entry.metadata["correction_blockers"][raw.id]["blocking"] is False
+        assert graph_metadata_recallable(entry.metadata) is (action != "hide")
+        assert entry.metadata["correction_blockers"][raw.id]["blocking"] is (action == "hide")
         assert entry.metadata["source_bindings"] == {raw.id: revised_at}
 
         passage = await runtime.entity_manager.get("projected-copy")
@@ -1883,10 +1885,11 @@ async def test_capture_reconciliation_respects_the_derived_content_binding(
         revised_content="Corrected evidence",
     )
     assert revised.applied and revised.updated_memory is not None
-    restored = await apply_memory_correction(
-        organization_id=org, principal_id="user_a", source_id=source.id, action="restore"
-    )
-    assert restored.applied and restored.propagation_complete
+    for step in ("hide", "restore"):
+        restored = await apply_memory_correction(
+            organization_id=org, principal_id="user_a", source_id=source.id, action=step
+        )
+        assert restored.applied and restored.propagation_complete
     for name, binding in (("old", source.revision), ("current", revised.updated_memory.revision)):
         entity = Entity(
             id=f"reconciled-{name}-content",

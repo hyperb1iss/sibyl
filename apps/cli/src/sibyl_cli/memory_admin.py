@@ -444,8 +444,9 @@ def correct_memory(
                 success(f"Correction preview allowed: {normalized_action}")
                 return
             if applied and partial:
+                left = "hidden" if normalized_action == "restore" else "readable"
                 error(
-                    "Correction partially applied; derived records may still be readable. "
+                    f"Correction partially applied; derived records may still be {left}. "
                     "Inspect the memory before taking further action."
                 )
                 print_mutation_receipt(data)

@@ -35,8 +35,11 @@ class SearchResponse:
     limit: int = 10
     offset: int = 0
     has_more: bool = False
-    # Client guidance - tells assistants and scripts how to get full content
-    usage_hint: str = "Results show previews. To get full content, use: sibyl show <id>"
+    # Only MCP clients are shown this one, and all of them have that tool.
+    usage_hint: str = (
+        "Results show previews. Read one in full with "
+        "fetch_slice(entity_id=<id>, window=64, content_max_chars=50000)."
+    )
 
 
 @dataclass

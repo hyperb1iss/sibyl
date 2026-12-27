@@ -108,6 +108,16 @@ async def test_a_restored_memory_is_recalled_and_can_replace_another(
     assert await correct(other, "supersede", replacement_source_id=memory.id) == ""
 
 
+async def test_a_memory_that_was_never_hidden_is_left_alone_even_without_the_graph() -> None:
+    memory = await remember("first")
+    assert await correct(memory, "restore") == "nothing_to_restore"
+    assert await correct(memory, "revise", revised_content="edited") == ""
+    assert await correct(memory, "restore") == "nothing_to_restore"
+    stored = await get_raw_memory(organization_id=ORG, memory_id=memory.id)
+    assert stored is not None
+    assert [entry["action"] for entry in stored.metadata["correction_history"]] == ["revise"]
+
+
 def out_of_recall(memory: RawMemory, by: str, value: str, other: RawMemory) -> RawMemory:
     """The memory as it is stored once this one mark excludes it from recall."""
     metadata = dict(memory.metadata)

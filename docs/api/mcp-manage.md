@@ -34,14 +34,17 @@ interface ManageInput {
   action: string;
   entity_id?: string; // What to act on. Most actions need it
   data?: Record<string, any>; // Depends on the action
+
+  // Work in data too. Different values in both places are refused
+  idempotency_key?: string;
+  expected_revision?: number;
 }
 ```
 
-Two more things can go in `data`:
-
 - `idempotency_key`, up to 255 characters, for every action that changes something. Send the same
   key when you retry, and the change happens once. A refused call is not kept, so after
-  `is locked by another writer`, retry with the same key.
+  `is locked by another writer`, retry with the same key. Only a `restore` that found nothing hidden
+  is: its retry never brings back what somebody has hidden since.
 - `expected_revision`, for the actions that change a task (except `add_note`) and for
   `correct_memory`. If the record has changed since that revision, the call is refused. The epic
   actions ignore it.
@@ -61,10 +64,7 @@ interface ManageResponse {
 }
 ```
 
-Changes also return `data.mutation_receipt`, which records what was written. Task and epic actions
-return `data.deprecation`, which names the REST route that does the same thing. The actions work,
-and the note does not affect the result. New integrations that can call REST should use
-[the REST routes](./rest-tasks.md).
+Changes also return `data.mutation_receipt`, which records what was written.
 
 ## Task Workflow Actions
 
@@ -124,7 +124,8 @@ move a task to another epic, use [`PATCH /api/tasks/{task_id}`](./rest-tasks.md#
 ## Memory Corrections
 
 `correct_memory` marks a memory wrong or out of date, replaces it, hides it, or brings it back.
-`entity_id` is the **raw memory** ID, which `remember` returns as `raw_memory_id`.
+`entity_id` is the **raw memory** ID, which `remember` returns as `raw_memory_id`, and `context` and
+`search` as `metadata.raw_memory_id`. Here and in `data`, `raw_memory:<uuid>` works as well.
 
 ```json
 {
@@ -156,10 +157,18 @@ shares a memory, so it names the fields for
 filled in with the scope and the key of the memory. For copies, a person decides who can read the
 new text, and names `target_scope` and `target_scope_key`.
 
+`restore` brings back a memory that a correction hid, and never changes its text. Copies that were
+promoted or shared stay hidden until somebody shares the memory again. To undo a `revise`, `revise`
+again with the old text. If no correction hides the memory, `restore` changes nothing and returns
+`success: false`, with `nothing_to_restore` in `data.reason`. When search leaves such a memory out,
+a newer entry may have replaced it.
+
 A refused correction returns `success: false`, with the reason in `message`. A correction that
 changed the memory, but could not take out every entry made from it, returns `success: false` too,
 with `data.applied` and `data.partially_applied` both `true`. Those entries can still turn up in
-search. To see the effect before you apply it, use the preview over REST.
+search, or be missing from it after a `restore`. A second `restore` tries them again. Give it a new
+`idempotency_key`, because the old one returns the first answer. To see the effect before you apply
+it, use the preview over REST.
 
 ## Source Operations
 

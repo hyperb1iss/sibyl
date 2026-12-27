@@ -35,7 +35,7 @@ def test_related_to_schema_names_every_predicate(tool_name: str) -> None:
 @pytest.mark.parametrize("tool_name", DECLARING_TOOLS)
 def test_related_to_schema_states_the_direction(tool_name: str) -> None:
     description = str(_related_to_schema(tool_name).get("description", ""))
-    assert "subject" in description.lower()
+    assert "what this one does to the other" in description
 
 
 @pytest.mark.parametrize("tool_name", DECLARING_TOOLS)

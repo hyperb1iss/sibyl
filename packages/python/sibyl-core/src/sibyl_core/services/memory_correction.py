@@ -70,6 +70,8 @@ _CORRECTION_TARGET_FLAGS: dict[str, MemoryLifecycleFlag] = {
 
 # The store has not given the row a revision, so no write to it can be fenced.
 SOURCE_REVISION_UNAVAILABLE_REASON = "memory_source_revision_unavailable"
+# No correction hides the memory or anything made from it.
+NOTHING_TO_RESTORE_REASON = "nothing_to_restore"
 
 
 _CORRECTION_ACTIONS = frozenset({*_CORRECTION_TARGET_STATES, *_CORRECTION_TARGET_FLAGS, "revise"})
@@ -460,6 +462,18 @@ async def _preview_loaded_memory_correction(
             },
         )
 
+    nothing_to_restore = _correction_preview_denied(
+        source_id=memory.id,
+        action=normalized_action,
+        reason=NOTHING_TO_RESTORE_REASON,
+        target_lifecycle_state=target_lifecycle_state,
+        target_lifecycle_flags=target_lifecycle_flags,
+        policy_decisions=(write_decision,),
+    )
+    visible = normalized_action == "restore" and raw_memory_recallable(memory)
+    if visible and not memory.metadata.get("restored_at"):
+        return nothing_to_restore
+
     canonical_replacement_source_id = replacement_source_id
     canonical_duplicate_of_source_id = duplicate_of_source_id
     if replacement_source_id:
@@ -563,6 +577,18 @@ async def _preview_loaded_memory_correction(
             source_id=memory.id,
             entity_ids=[*targets.authorized, *targets.projections],
         )
+        if (
+            visible
+            and descendants.complete
+            and not targets.truncated
+            and not await memory_lifecycle.restore_left_something_hidden(
+                runtime,
+                memory=memory,
+                entity_ids=descendants.entity_ids,
+                raw_memory_ids=descendants.raw_memory_ids,
+            )
+        ):
+            return nothing_to_restore
         affected_derived_ids = await memory_lifecycle._readable_correction_targets(
             runtime,
             source_id=memory.id,

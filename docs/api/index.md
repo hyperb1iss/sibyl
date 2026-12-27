@@ -150,11 +150,11 @@ Each credential works in one organization, and no request reaches two.
 
 ## IDs
 
-| Entry                           | What its ID looks like                                                      |
-| ------------------------------- | --------------------------------------------------------------------------- |
-| Project, epic, decision, others | The type and 12 characters: `project_ff36e7926972`                          |
-| Task                            | A UUID from `POST /api/tasks`, `task_` and 12 characters from the MCP tools |
-| Raw memory                      | A UUID. Search and context write it as `raw_memory:<uuid>`                  |
+| Entry                           | What its ID looks like                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------------- |
+| Project, epic, decision, others | The type and 12 characters: `project_ff36e7926972`                                       |
+| Task                            | A UUID from `POST /api/tasks`, `task_` and 12 characters from the MCP tools              |
+| Raw memory                      | A UUID. Search and context write it as `raw_memory:<uuid>`, which the MCP tools take too |
 
 `GET /api/resolve/{prefix}` turns the first characters of an entity's ID into the full one.
 
@@ -212,6 +212,20 @@ Error executing tool search: Project access denied: project_ff36e7926972
 
 Each tool's page lists the reasons it gives. `add`, `remember`, and `manage` can also answer with
 `success: false` and a `message`.
+
+A tool ignores the arguments that it does not have, because some clients add their own to every
+call. `ignored_arguments` in the answer names them. A call that saves or changes something is
+refused, and nothing is done, if the tool does not know an argument of one of these kinds:
+
+- Who can read it: a name with `scope`, `visibility`, `private`, `public`, `shared`, `audience`, or
+  `reader` in it. To choose who can read a memory, use the `memory_scope` argument.
+- Only a trial: a name with `dry_run`, `dryRun`, `preview`, or `simulate` in it, unless its value is
+  `false`. Such a call has no trial run.
+
+Only REST reads the scope from `metadata`. So `add` and `remember` refuse `memory_scope` and
+`scope_key` there, and any other key with one of the words about readers if its value says who
+reads: `true`, `false`, or an audience such as `private`, `team`, or `everyone`. With any other
+value the key is yours, such as a `public_url` with an address or a `scope` of `frontend`.
 
 An entry that you may not read has the same answer as one that does not exist.
 

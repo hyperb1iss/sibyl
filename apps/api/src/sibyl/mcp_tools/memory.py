@@ -5,11 +5,12 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import replace
 from functools import partial
-from typing import Any, Literal, cast
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 import structlog
 from mcp.server import MCPServer
+from pydantic import Field
 
 import sibyl.mcp_tools.context as mcp_context
 import sibyl.mcp_tools.idempotency as mcp_idempotency
@@ -25,9 +26,17 @@ from sibyl.api.routes.task_notices import assignment_warnings, row_in_flight
 from sibyl.mcp_tools import serialization
 from sibyl.mcp_tools.completion import uninterruptible
 from sibyl.mcp_tools.contracts import (
+    LIST_PROJECTS,
+    SAVES,
+    ContextIntentName,
     DeclaredRelatedTo,
+    LinkActiveTask,
     MemoryKind,
+    ProjectToSaveIn,
+    SavedTitle,
     SaveScope,
+    TagsForBrowsing,
+    TaskLinks,
     ToolRefusedError,
 )
 from sibyl.persistence import content_runtime
@@ -401,9 +410,7 @@ async def _reflect_mcp_memory(
     *,
     content: str,
     source_title: str = "Session reflection",
-    intent: Literal[
-        "build", "plan", "ideate", "research", "debug", "decide", "learn", "general"
-    ] = "general",
+    intent: ContextIntentName = "general",
     domain: str | None = None,
     project: str | None = None,
     related_to: list[str] | None = None,
@@ -414,6 +421,7 @@ async def _reflect_mcp_memory(
     persist_review: bool = False,
     cited_ids: list[str] | str | None = None,
     limit: int = 12,
+    memory_scope: str | None = None,
 ) -> dict[str, Any]:
     from sibyl_core.tools.core import (
         reflect_memory,
@@ -435,7 +443,9 @@ async def _reflect_mcp_memory(
         active_task=active_task and persist,
         accessible_projects=accessible_projects,
     )
-    resolved_scope = await mcp_policy.resolve_capture_default_scope(ctx, project=project)
+    resolved_scope = await mcp_policy.resolve_capture_scope(
+        ctx, project=project, memory_scope=memory_scope
+    )
     memory_scope = resolved_scope.memory_scope.value
     scope_key = resolved_scope.scope_key
     if persist:
@@ -538,6 +548,7 @@ async def _add_mcp_entity(
     check_conflicts: bool = True,
     skip_conflicts: bool = False,
     conflict_threshold: float = 0.85,
+    memory_scope: str | None = None,
 ) -> dict[str, Any]:
     from sibyl_core.tools.core import add
 
@@ -553,6 +564,11 @@ async def _add_mcp_entity(
     if normalized_entity_type == "note" and (metadata or {}).get("task_id"):
         # Only that action checks the task and gives the note the task's readers.
         raise ToolRefusedError("Use manage with action add_note to write a note on a task.")
+    if memory_scope is not None and normalized_entity_type in PROJECT_ADDRESSED_TYPES:
+        raise ToolRefusedError(
+            "Nothing was saved. `memory_scope` is for memories only: everybody who can open a "
+            "project can read it, its epics and its tasks."
+        )
     accessible_projects = await mcp_context.resolve_project_scope(
         ctx,
         project,
@@ -583,9 +599,11 @@ async def _add_mcp_entity(
             project=project,
             accessible_projects=accessible_projects,
             surface="mcp_add",
+            memory_scope=memory_scope,
         )
         authorized_scope = resolved_scope.memory_scope.value
         scope_key = resolved_scope.scope_key
+    related_to = await mcp_policy.entry_ids(ctx, related_to or []) or None
     await mcp_policy.validate_relationship_targets_for_caller(
         ctx=ctx,
         related_to=related_to,
@@ -666,96 +684,67 @@ async def _add_mcp_entity(
 def register_memory_tools(mcp: MCPServer) -> None:
     """Register graph and durable-memory write tools."""
 
-    @mcp.tool()
+    @mcp.tool(title="Create a task or a project", annotations=SAVES)
     @uninterruptible
     async def add(
-        title: str,
-        content: str,
-        entity_type: str = "episode",
+        title: SavedTitle,
+        content: Annotated[str, Field(description="Up to 50,000 characters.")],
+        entity_type: Annotated[
+            str, Field(description="task, epic or project. For a memory, use `remember`.")
+        ] = "episode",
         category: str | None = None,
-        languages: list[str] | None = None,
-        tags: list[str] | None = None,
+        languages: Annotated[list[str] | None, Field(description="Programming languages.")] = None,
+        tags: TagsForBrowsing = None,
         related_to: DeclaredRelatedTo = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: Annotated[
+            dict[str, Any] | None,
+            Field(
+                description=(
+                    "Your own data. For a task also `epic_id`, `parent_task_id`, `status` and "
+                    "`complexity`."
+                )
+            ),
+        ] = None,
         # Task-specific parameters
-        project: str | None = None,
-        priority: str | None = None,
+        project: Annotated[
+            str | None,
+            Field(
+                description=f"ID of the project, from `{LIST_PROJECTS}`. A new project needs none."
+            ),
+        ] = None,
+        memory_scope: SaveScope = None,
+        priority: Annotated[
+            str | None, Field(description="critical, high, medium (the default), low or someday.")
+        ] = None,
         assignees: list[str] | None = None,
-        due_date: str | None = None,
+        due_date: Annotated[str | None, Field(description="ISO date, such as 2027-03-15.")] = None,
         technologies: list[str] | None = None,
-        depends_on: list[str] | None = None,
+        depends_on: Annotated[
+            list[str] | None, Field(description="IDs of tasks that have to be done first.")
+        ] = None,
         # Project-specific parameters
         repository_url: str | None = None,
         # Conflict detection
-        check_conflicts: bool = True,
-        skip_conflicts: bool = False,
-        conflict_threshold: float = 0.85,
+        check_conflicts: Annotated[
+            bool,
+            Field(
+                description="List similar entries in `conflicts`. The new one is saved either way."
+            ),
+        ] = True,
+        skip_conflicts: Annotated[bool, Field(description="Don't look for similar ones.")] = False,
+        conflict_threshold: Annotated[
+            float, Field(description="How similar, from 0.85 to 1.")
+        ] = 0.85,
     ) -> dict[str, Any]:
-        """Add new knowledge to the graph.
+        """Create a task, an epic or a project.
 
-        Creates a new knowledge entity that can be searched and explored.
-        Supports episodes, patterns, procedures, tasks, epics, projects, and
-        domain-general memories such as decisions, plans, ideas, claims,
-        artifacts, sessions, and domains.
+        Save memories with `remember`: one that is saved here can't be corrected. Only a memory
+        takes `memory_scope`. Every member of the organization can read a project and the tasks
+        that you add to it.
 
-        ENTITY TYPES:
-        - episode: Temporal knowledge (default) - insights, learnings, discoveries
-        - pattern: Coding pattern or best practice
-        - procedure: Repeatable workflow or runbook
-        - decision: Chosen direction with rationale
-        - plan: Strategy, sequencing, milestones, or project plan
-        - idea: Brainstormed concept or unresolved option
-        - claim: Atomic fact or assertion with provenance/confidence
-        - artifact: File, object, document, asset, system, or work product
-        - session: Conversation or work-session checkpoint
-        - domain: Any modeled problem space, software or otherwise
-        - task: Work item with workflow state machine (REQUIRES project)
-        - epic: Feature initiative grouping tasks (REQUIRES project)
-        - project: Container for related tasks
-
-        Args:
-            title: Short title for the knowledge (max 200 chars)
-            content: Full content/description (max 50000 chars)
-            entity_type: Type such as episode, decision, plan, idea, claim,
-                artifact, procedure, task, epic, or project
-            category: Category for organization (e.g., "debugging", "architecture")
-            languages: Applicable programming languages
-            tags: Browse-only metadata tags for filtering and organization.
-                Tags do not affect ranked recall.
-            related_to: IDs of related entities to link. A bare ID links
-                untyped; prefixing an ID with a predicate declares what this
-                memory does to that one and retrieval weights the declared
-                predicate: "supersedes:<id>", "contradicts:<id>",
-                "requires:<id>", "supports:<id>", "decides:<id>". The memory
-                being written is always the subject.
-            metadata: Additional structured metadata (stored as JSON)
-            project: Project ID, required for everything except a new project.
-                Use explore(types=["project"]) to find projects.
-            priority: Task priority - critical, high, medium (default), low, someday
-            assignees: List of assignee names for tasks
-            due_date: Due date for tasks (ISO format: 2024-03-15)
-            technologies: Technologies involved (for tasks)
-            depends_on: Task IDs this depends on (creates DEPENDS_ON edges)
-            repository_url: Repository URL for projects
-            check_conflicts: Check for semantically similar existing knowledge
-            skip_conflicts: Skip conflict detection for latency-sensitive captures
-            conflict_threshold: Similarity score required to flag a conflict
-
-        Returns:
-            Result with success status, entity ID, and message
-
-        Examples:
-            # Record a learning
-            add("Debug: Redis timeout", "Problem was connection pool exhaustion",
-                entity_type="pattern", category="debugging")
-
-            # Create a task (project is REQUIRED)
-            add("Implement OAuth", "Add OAuth2 login flow",
-                entity_type="task", project="sibyl-project", priority="high")
-
-            # Create a project
-            add("Auth System", "Authentication and authorization",
-                entity_type="project", repository_url="github.com/org/auth")
+        For a task, say in `content` what is wrong and how to tell that it is done. Its `id` is
+        final at once, but it can take a few seconds until the entry is found. `manage` changes it
+        later.
         """
         return await _add_mcp_entity(
             title=title,
@@ -776,92 +765,99 @@ def register_memory_tools(mcp: MCPServer) -> None:
             check_conflicts=check_conflicts,
             skip_conflicts=skip_conflicts,
             conflict_threshold=conflict_threshold,
+            memory_scope=memory_scope,
         )
 
     # =========================================================================
     # TOOL 10: remember
     # =========================================================================
 
-    @mcp.tool()
+    @mcp.tool(title="Save a memory", annotations=SAVES)
     @uninterruptible
     async def remember(
-        title: str,
-        content: str,
-        kind: MemoryKind = "episode",
-        domain: str | None = None,
-        project: str | None = None,
+        title: SavedTitle,
+        content: Annotated[
+            str,
+            Field(
+                description=(
+                    "What happened or was decided, why, and how to apply it, with full dates. "
+                    "Up to 50,000 characters."
+                )
+            ),
+        ],
+        kind: Annotated[
+            MemoryKind,
+            Field(
+                description=(
+                    "`episode` for something learned, `error_pattern` for an error and what "
+                    "solved it, `procedure` for steps to follow again."
+                )
+            ),
+        ] = "episode",
+        domain: Annotated[str | None, Field(description="A subject area.")] = None,
+        project: ProjectToSaveIn = None,
         memory_scope: SaveScope = None,
-        tags: list[str] | None = None,
+        tags: TagsForBrowsing = None,
         related_to: DeclaredRelatedTo = None,
-        task_ids: list[str] | None = None,
-        active_task: bool = True,
-        metadata: dict[str, Any] | None = None,
-        retrieval_keys: list[str] | None = None,
-        idempotency_key: str | None = None,
-        spans: list[dict[str, Any]] | None = None,
-        atomic: bool = False,
-        probes: list[str] | None = None,
-        expires: str | None = None,
+        task_ids: TaskLinks = None,
+        active_task: LinkActiveTask = True,
+        metadata: Annotated[dict[str, Any] | None, Field(description="Your own data.")] = None,
+        retrieval_keys: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "Exact strings that a search by meaning can miss, such as an error code. "
+                    "Up to 16, of 200 characters each."
+                )
+            ),
+        ] = None,
+        idempotency_key: Annotated[
+            str | None,
+            Field(description="Send the same one when you retry, and it is saved once."),
+        ] = None,
+        spans: Annotated[
+            list[dict[str, Any]] | None,
+            Field(
+                description=(
+                    "Where to cut a long text into passages, at least two: "
+                    '[{"start": 0, "end": 812, "label": "Cause"}, ...]. Positions in `content` '
+                    "without the space around it, with no gaps and no overlaps."
+                )
+            ),
+        ] = None,
+        atomic: Annotated[
+            bool, Field(description="Never cut it into passages. Not together with `spans`.")
+        ] = False,
+        probes: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "Up to 5 questions that this memory has to answer. Each is searched for after "
+                    "saving, and `probe_rehearsal` says where the memory came up."
+                )
+            ),
+        ] = None,
+        expires: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "For what is true only for a while: 30m, 2h or 1d, at most 30 days. After "
+                    "that it no longer comes up."
+                )
+            ),
+        ] = None,
     ) -> dict[str, Any]:
-        """Remember durable context from planning, ideation, building, or any domain.
+        """Save one thing that will be needed again: a decision, a rule, how a problem was solved.
 
-        Use this aggressively during agent work to capture decisions, plans,
-        ideas, claims, procedures, artifacts, sessions, and domain facts. This
-        is the capture companion to the context tool: context retrieves what
-        matters, remember stores what future agents should not have to relearn.
-        Provide task_ids for exact task context. With a project, active_task
-        links the memory to the single active doing task when one exists.
+        Save when the person asks, and offer it when something was decided or took effort to find
+        out. Look with `context` first: if it is there already, correct it with `manage`, and
+        don't save a second version. Never save passwords, keys or other credentials.
 
-        Use retrieval_keys for the exact strings a future agent will search by
-        and that similarity cannot reach: an error code, an env var, a symbol,
-        a commit SHA, a config flag, an alias. You know them now and the reader
-        will not, so declare them even when the body already mentions them, and
-        especially when it does not. A query containing one of these strings
-        matches this memory exactly, case-insensitively. Up to 16 keys, 200
-        characters each. Skip keys for a memory nobody would look up by name.
+        Always pass `memory_scope`, and tell the person who can read the memory. Use `private`
+        when they did not say.
 
-        Say what this memory does to the ones it relates to. A bare ID in
-        related_to links untyped, but prefixing an ID with a predicate is read
-        by retrieval when it walks the graph, and the declared predicate is
-        what decides how strongly a neighbor gets pulled in:
-        related_to=["supersedes:ep_0a1b"] says this memory replaces that one,
-        and the same shape works for "contradicts:", "requires:",
-        "supports:" (this is evidence for that), and "decides:" (this settles
-        that). The memory you are writing is always the subject, so read it as
-        "this new memory supersedes ep_0a1b". Nothing else is a predicate: any
-        other prefix is treated as part of the ID and links untyped.
-
-        You can describe the shape of what you are storing, and you know it
-        better than any cutter reading it afterwards.
-
-        spans: where this memory's sections begin and end, as
-            [{"start": 0, "end": 812, "label": "Root cause"}, ...]. Offsets are
-            character positions into content after stripping leading and
-            trailing whitespace, half-open so one span's end is the next one's
-            start. They must cover the whole body with no gap and no overlap,
-            first starting at 0 and last ending at the final character. Each
-            span becomes an independently retrievable passage holding exactly
-            that text; labels are indexed with it, so name the section the way
-            someone would ask for it. Without spans, long memories are cut by a
-            mechanical prose cutter that guesses at the seams. An invalid plan is
-            rejected with the offset that broke it, never silently ignored.
-        atomic: true when the body is one thing that must not be cut, such as a
-            single fact, a short rule, or a snippet that only reads whole. Not
-            combinable with spans.
-        probes: up to 5 questions this memory has to answer later, for example
-            ["why did the JWT refresh fail silently"]. Each is run through the
-            live search path the moment the write lands, and the response reports
-            the rank it came back at or that it did not come back at all. Use
-            them when it matters that a memory is findable and not merely stored:
-            an absent probe is telling you to rewrite the memory now, while you
-            still have the context, rather than discovering months later that
-            nothing could reach it.
-        expires: retire this memory after a duration such as "30m", "2h" or
-            "1d" (at most 30 days). Use it for live state that matters while it
-            is true and nobody needs later, like an active incident or a deploy
-            freeze, never for durable knowledge. When the time passes the
-            memory is marked stale and leaves every pack and search; resolve
-            it early with a stale correction.
+        It is saved when the answer has `success: true`, also when `message` says "Queued". It can
+        take a few seconds until it is found. Keep `raw_memory_id`, the ID that corrects it.
         """
 
         return await _remember_mcp_memory(
@@ -888,35 +884,41 @@ def register_memory_tools(mcp: MCPServer) -> None:
     # TOOL 11: reflect
     # =========================================================================
 
-    @mcp.tool()
+    @mcp.tool(title="Split notes into memories", annotations=SAVES)
     @uninterruptible
     async def reflect(
-        content: str,
+        content: Annotated[str, Field(description="Your notes, with one point on each line.")],
         source_title: str = "Session reflection",
-        intent: Literal[
-            "build", "plan", "ideate", "research", "debug", "decide", "learn", "general"
-        ] = "general",
-        domain: str | None = None,
-        project: str | None = None,
-        related_to: list[str] | None = None,
-        task_ids: list[str] | None = None,
-        active_task: bool = True,
-        persist: bool = False,
-        persist_source: bool = True,
-        persist_review: bool = False,
-        cited_ids: list[str] | str | None = None,
-        limit: int = 12,
+        intent: Annotated[ContextIntentName, Field(description="Only recorded.")] = "general",
+        domain: Annotated[str | None, Field(description="A subject area.")] = None,
+        project: Annotated[
+            str | None, Field(description="ID of the project. Required with `persist`.")
+        ] = None,
+        memory_scope: SaveScope = None,
+        related_to: Annotated[
+            list[str] | None, Field(description="IDs of entries to link each proposal to.")
+        ] = None,
+        task_ids: TaskLinks = None,
+        active_task: LinkActiveTask = True,
+        persist: Annotated[bool, Field(description="Save the proposals as memories.")] = False,
+        persist_source: Annotated[
+            bool, Field(description="With `persist`, save the notes as well.")
+        ] = True,
+        persist_review: Annotated[
+            bool,
+            Field(description="With `persist`, let the proposals wait for somebody's review."),
+        ] = False,
+        cited_ids: Annotated[
+            list[str] | str | None, Field(description="IDs of memories that helped you.")
+        ] = None,
+        limit: Annotated[int, Field(description="1 to 25 proposals.")] = 12,
     ) -> dict[str, Any]:
-        """Reflect raw notes into reviewable durable memory candidates.
+        """Split your notes into proposed memories: decisions, plans, ideas, steps.
 
-        Use this after planning, ideation, debugging, or building sessions to
-        extract decisions, plans, ideas, claims, artifacts, procedures, and
-        session checkpoints. Set persist=True when the candidates should be
-        written back into Sibyl. Set persist_review=True to store them in the
-        raw review queue instead of graph promotion. Provide task_ids for exact
-        task context. With persist=True and a project, active_task links
-        persisted output to the single active doing task when one exists. Use
-        cited_ids for context/search IDs that materially informed the reflection.
+        Nothing is saved unless `persist` is true. Then pass `memory_scope` too, as for
+        `remember`. If you know the one thing to keep, use that one. No language model reads the
+        notes: the words in each line decide what it becomes, and lines that fit nothing are left
+        out.
         """
         return await _reflect_mcp_memory(
             content=content,
@@ -932,4 +934,5 @@ def register_memory_tools(mcp: MCPServer) -> None:
             persist_review=persist_review,
             cited_ids=cited_ids,
             limit=limit,
+            memory_scope=memory_scope,
         )

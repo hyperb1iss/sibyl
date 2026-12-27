@@ -1,16 +1,28 @@
 """Retrieval and graph-navigation MCP tools."""
 
-from dataclasses import asdict
-from typing import Any, Literal
+from dataclasses import asdict, replace
+from typing import Annotated, Any, Literal
 
 import structlog
 from mcp.server import MCPServer
+from pydantic import Field
 
 import sibyl.mcp_tools.context as mcp_context
 import sibyl.mcp_tools.policy as mcp_policy
 from sibyl.api.context_audit import log_context_pack_audit
 from sibyl.mcp_tools import serialization
-from sibyl.mcp_tools.contracts import ToolRefusedError
+from sibyl.mcp_tools.contracts import (
+    AFTER_CONTEXT,
+    PROJECT_REQUIRED_TO_READ,
+    READ_ONLY,
+    AllProjects,
+    ContextIntentName,
+    ProgrammingLanguage,
+    ProjectToRead,
+    RelationshipTypes,
+    TaskStatuses,
+    ToolRefusedError,
+)
 from sibyl.services.recall_limits import (
     RecallConcurrencyLimitExceededError,
     recall_concurrency_slot,
@@ -28,16 +40,10 @@ from sibyl_core.tools.traverse import (
 log = structlog.get_logger()
 
 
-PROJECT_SCOPE_REQUIRED = (
-    "Memory retrieval reads one project. Pass project=<id> to scope it, or "
-    "all_projects=True to read every project you can access on purpose."
-)
-
-
 async def compile_context_pack(
     *,
     goal: str,
-    intent: Literal["build", "plan", "ideate", "research", "debug", "decide", "learn", "general"],
+    intent: ContextIntentName,
     layer: Literal["wake", "recall", "deep_search"],
     domain: str | None,
     project: str | None,
@@ -59,7 +65,7 @@ async def compile_context_pack(
     # from the scope rule. A pack then reads one project unless every project
     # was asked for by name.
     if project is None and not all_projects:
-        raise ToolRefusedError(PROJECT_SCOPE_REQUIRED)
+        raise ToolRefusedError(PROJECT_REQUIRED_TO_READ)
     accessible_projects = await mcp_context.resolve_project_scope(ctx, project)
     memory_scope = "project" if project else "private"
     scope_key = project
@@ -106,6 +112,7 @@ async def compile_context_pack(
             )
     except RecallConcurrencyLimitExceededError as exc:
         raise ToolRefusedError("recall_concurrency_limit_exceeded") from exc
+    pack = replace(pack, usage_hint=AFTER_CONTEXT)
     payload = context_pack_to_dict(pack)
     rendered = render_context_pack(pack, token_budget=markdown_token_budget)
     payload["markdown"] = rendered.markdown
@@ -128,92 +135,72 @@ async def compile_context_pack(
 def register_retrieval_tools(mcp: MCPServer) -> None:
     """Register search, context, and graph-navigation tools."""
 
-    @mcp.tool()
+    @mcp.tool(title="Search memories and documents", annotations=READ_ONLY)
     async def search(
-        query: str,
-        types: list[str] | None = None,
-        language: str | None = None,
+        query: Annotated[
+            str, Field(description="Plain words, or an exact string such as an error code.")
+        ],
+        types: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "Only these kinds, such as decision, rule, procedure, episode, "
+                    "error_pattern or task. `document` finds crawled pages."
+                )
+            ),
+        ] = None,
+        language: ProgrammingLanguage = None,
         category: str | None = None,
-        status: str | None = None,
-        project: str | None = None,
-        source: str | None = None,
-        source_id: str | None = None,
-        source_name: str | None = None,
+        status: TaskStatuses = None,
+        project: ProjectToRead = None,
+        source: Annotated[
+            str | None, Field(description="Entries imported from the source with this ID.")
+        ] = None,
+        source_id: Annotated[
+            str | None, Field(description="Documents from the source with this ID.")
+        ] = None,
+        source_name: Annotated[
+            str | None, Field(description="Documents whose source has this in its name.")
+        ] = None,
         assignee: str | None = None,
-        since: str | None = None,
-        limit: int = 10,
+        since: Annotated[
+            str | None,
+            Field(description="Made since: an age such as 24h, 7d or 2w, or an ISO date."),
+        ] = None,
+        limit: Annotated[int, Field(description="1 to 50.")] = 10,
         include_content: bool = True,
-        content_max_chars: int = 500,
+        content_max_chars: Annotated[
+            int, Field(description="Length of each preview, up to 50000.")
+        ] = 500,
         include_documents: bool = True,
         include_graph: bool = True,
-        use_enhanced: bool = True,
+        use_enhanced: Annotated[
+            bool, Field(description="Combine meaning, keywords and links.")
+        ] = True,
         boost_recent: bool = True,
-        temporal_decay_days: float | None = None,
-        all_projects: bool = False,
+        temporal_decay_days: Annotated[
+            float | None,
+            Field(description="Age in days at which the boost for recent ones has fallen to 37%."),
+        ] = None,
+        all_projects: AllProjects = False,
     ) -> dict[str, Any]:
-        """Unified semantic search across knowledge graph AND documentation.
+        """Find one particular thing: an error message, a name, a decision, a document.
 
-        Searches both Sibyl's knowledge graph (patterns, rules, episodes, tasks)
-        AND crawled documentation (Surreal-backed vector search). Results are
-        merged and ranked by relevance score.
+        For a question about the past, or before you start something, `context` gathers more.
 
-        IMPORTANT FOR AGENTS:
-        - Results contain PREVIEWS only (truncated content)
-        - To get FULL content, use: sibyl show <id>
-        - Do NOT try to read URLs directly - content is stored in Sibyl
-        - The 'id' field is the entity/chunk ID to fetch full content
-
-        Args:
-            query: Natural language search query
-            types: Entity types to search. Options: pattern, rule, template,
-                   topic, episode, task, project, document.
-                   Include 'document' to search crawled docs.
-            language: Filter by programming language (python, typescript, etc.)
-            category: Filter by category/domain (authentication, database, etc.)
-            status: Filter tasks by status (backlog, todo, doing, blocked, review, done)
-            project: Project ID to search. Required unless all_projects is True.
-            all_projects: Search every authorized project explicitly. Results label the scope.
-            source: Alias for source_name (for convenience)
-            source_id: Filter documents by source UUID
-            source_name: Filter documents by source name (partial match)
-            assignee: Filter tasks by assignee name
-            since: Filter by creation date (ISO format: 2024-03-15 or relative: 7d, 2w)
-            limit: Maximum results to return (1-50, default: 10)
-            include_content: Include content in results (default: True)
-            content_max_chars: Maximum content characters per result (default: 500)
-            include_documents: Search crawled documentation (default: True)
-            include_graph: Search knowledge graph entities (default: True)
-            use_enhanced: Use enhanced hybrid retrieval, vector + graph fusion (default: True)
-            boost_recent: Boost recent results in ranking (default: True)
-
-        Returns:
-            Search results with:
-            - id: Entity/chunk ID (use with 'sibyl show <id>' for full content)
-            - type: Entity type (pattern, rule, task, document, etc.)
-            - name: Title/name of the result
-            - content: PREVIEW only - truncated, use show for full content
-            - score: Relevance score (0-1)
-            - source: Source name for documentation results
-            - result_origin: "graph" or "document" indicating data source
-            - usage_hint: Instructions for getting full content
-
-        Examples:
-            # Search the chosen project
-            search("authentication patterns", project="project_abc")
-
-            # Search only documentation
-            search("Next.js middleware", include_graph=False, all_projects=True)
-
-            # Get full content of a result
-            # 1. search("OAuth", project="project_abc") -> returns results with IDs
-            # 2. sibyl show <id> -> returns full content
+        `content` is a preview, `content_max_chars` long, and nothing marks where it was cut.
+        Before you rely on a result, read it in full with
+        `fetch_slice(entity_id="<id>", window=64, content_max_chars=50000)`. A document can't be
+        opened that way: search again with a higher `content_max_chars`. `score` only orders the
+        results of one search. `metadata.raw_memory_id` is the ID that corrects a memory, and so is
+        the `id` if it starts with `raw_memory:`.
         """
         from sibyl_core.tools.core import search as _search
 
         # Get full context from authenticated MCP session
         ctx = await mcp_context.require_context()
         if not project and not all_projects:
-            raise ToolRefusedError(PROJECT_SCOPE_REQUIRED)
+            raise ToolRefusedError(PROJECT_REQUIRED_TO_READ)
         if project is not None and all_projects:
             raise ToolRefusedError("Choose project or all_projects, not both.")
         accessible_projects = await mcp_context.resolve_project_scope(ctx, project)
@@ -254,51 +241,50 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
         payload["filters"]["project"] = project
         return payload
 
-    @mcp.tool()
+    @mcp.tool(title="Gather what is known", annotations=READ_ONLY)
     async def context(
-        goal: str,
-        intent: Literal[
-            "build", "plan", "ideate", "research", "debug", "decide", "learn", "general"
+        goal: Annotated[
+            str, Field(description="What you are about to do, or the question, in plain words.")
+        ],
+        intent: Annotated[
+            ContextIntentName,
+            Field(description="Decides which sections come back, and their order."),
         ] = "build",
-        layer: Literal["wake", "recall", "deep_search"] = "recall",
-        domain: str | None = None,
-        project: str | None = None,
-        agent_id: str | None = None,
-        limit: int = 24,
+        layer: Annotated[
+            Literal["wake", "recall", "deep_search"],
+            Field(description="How much: `wake` up to 8 entries, `recall` 24, `deep_search` 50."),
+        ] = "recall",
+        domain: Annotated[str | None, Field(description="A subject area to favor.")] = None,
+        project: ProjectToRead = None,
+        agent_id: Annotated[
+            str | None, Field(description="Also read the diary that this agent keeps.")
+        ] = None,
+        limit: Annotated[int, Field(description="Entries, no more than `layer` allows.")] = 24,
         include_related: bool = True,
-        related_limit: int = 3,
-        audit: bool = False,
-        markdown_token_budget: int | None = DEFAULT_MARKDOWN_TOKEN_BUDGET,
-        all_projects: bool = False,
+        related_limit: Annotated[
+            int, Field(description="Linked entries for each entry, 0 to 5.")
+        ] = 3,
+        audit: Annotated[bool, Field(description="Return all metadata.")] = False,
+        markdown_token_budget: Annotated[
+            int | None,
+            Field(
+                description=(
+                    "Rough size of `markdown`, null for no limit. `sections` keeps everything."
+                )
+            ),
+        ] = DEFAULT_MARKDOWN_TOKEN_BUDGET,
+        all_projects: AllProjects = False,
     ) -> dict[str, Any]:
-        """Compile a precise context pack for an agent goal.
+        """Gather decisions, rules, tasks and memories about a goal or a question.
 
-        Context packs are structured for action, not generic search browsing.
-        They group relevant memories into facets like active work, decisions,
-        plans, ideas, constraints, artifacts, procedures, gotchas, and recent
-        sessions. Use this before dispatching or resuming agents.
+        Call this first: before you answer a question about the past, and before you start work
+        that others may have touched. `sections` holds the entries, and `markdown` is a shorter
+        version of the same. Unlike in `search`, `content` isn't cut down to a preview. An entry of
+        the type `passage` is a piece of a longer memory: `fetch_slice` reads around it.
 
-        Args:
-            goal: What the agent is trying to accomplish.
-            intent: Goal mode - build, plan, ideate, research, debug, decide,
-                learn, or general.
-            layer: Retrieval depth - wake for compact session start, recall for
-                working context, or deep_search for broad research.
-            domain: Optional domain/category to scope context. This can be
-                software, creative work, home projects, research, or any other
-                modeled domain.
-            project: Project ID to scope the pack. Required unless
-                all_projects is set; a pack never widens on its own.
-            all_projects: Read every project you can access, on purpose. The
-                pack reports scope "all_projects" so the reader can tell.
-            agent_id: Optional agent diary identity to include alongside normal
-                private/project raw memory.
-            limit: Maximum total context items, clamped to 1-50.
-            include_related: Include one-hop related graph context.
-            related_limit: Related items per selected context item.
-            audit: Include full retrieval metadata per item for pack auditing.
-            markdown_token_budget: Cap rendered markdown at roughly this many
-                tokens for small-context consumers.
+        `metadata.raw_memory_id` is the ID that corrects a memory, and so is the `id` if it starts
+        with `raw_memory:`. One memory can come back twice, under such an ID and under one like
+        `decision_...`. That is not a duplicate.
         """
         return await compile_context_pack(
             goal=goal,
@@ -315,54 +301,50 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
             all_projects=all_projects,
         )
 
-    @mcp.tool()
+    @mcp.tool(title="List entries and their links", annotations=READ_ONLY)
     async def explore(
-        mode: Literal["list", "related", "traverse", "dependencies"] = "list",
-        types: list[str] | None = None,
-        entity_id: str | None = None,
-        relationship_types: list[str] | None = None,
-        language: str | None = None,
+        mode: Annotated[
+            Literal["list", "related", "traverse", "dependencies"],
+            Field(description="`traverse` does the same as `related`."),
+        ] = "list",
+        types: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "For `list`: the kinds to list, such as project, epic, task or decision. "
+                    "Without it, only patterns, rules, templates and topics are listed."
+                )
+            ),
+        ] = None,
+        entity_id: Annotated[
+            str | None, Field(description="Where to start, in every mode but `list`.")
+        ] = None,
+        relationship_types: RelationshipTypes = None,
+        language: ProgrammingLanguage = None,
         category: str | None = None,
-        project: str | None = None,
-        status: str | None = None,
-        limit: int = 50,
+        project: Annotated[
+            str | None, Field(description="Only entries of the project with this ID.")
+        ] = None,
+        status: TaskStatuses = None,
+        limit: Annotated[int, Field(description="1 to 1000.")] = 50,
     ) -> dict[str, Any]:
-        """Explore and browse the knowledge graph.
+        """List entries by kind, or see what one entry is linked to.
 
-        Four modes of exploration:
-        - list: Browse entities by type with optional filters
-        - related: Find entities directly connected to a specific entity
-        - traverse: Same as related. Use expand_neighbors for links further out
-        - dependencies: Task dependency chains in topological order
+        - Projects: `explore(mode="list", types=["project"])`
+        - Open tasks: `explore(mode="list", types=["task"], status="todo,doing,blocked,review")`
+        - What an entry is linked to: `explore(mode="related", entity_id="decision_...")`
+        - What has to be done before a task: `explore(mode="dependencies", entity_id="task_...")`
 
-        Args:
-            mode: Exploration mode - "list", "related", "traverse", or "dependencies"
-            types: Entity types to explore (for list mode)
-            entity_id: Starting entity ID (required for related/traverse/dependencies modes)
-            relationship_types: Filter by relationship types
-                               (APPLIES_TO, REQUIRES, CONFLICTS_WITH, SUPERSEDES,
-                                DOCUMENTED_IN, ENABLES, BREAKS, PART_OF, RELATED_TO,
-                                DERIVED_FROM)
-            language: Filter by programming language
-            category: Filter by category
-            project: Filter tasks by project ID (for list mode with tasks)
-            status: Filter tasks by status (for list mode with tasks)
-            limit: Maximum results (1-1000, default: 50)
-
-        Returns:
-            Exploration results with entities and/or relationships
-
-        Examples:
-            explore(mode="list", types=["pattern"], language="typescript")
-            explore(mode="list", types=["task"], project="proj_abc", status="todo")
-            explore(mode="related", entity_id="pattern:error-handling")
-            explore(mode="dependencies", entity_id="task_xyz")
+        For links of links, use `expand_neighbors`. An ID that names nothing, or an entry that
+        this account may not open, gives an empty list. Archived tasks are left out.
         """
         from sibyl_core.tools.core import explore as _explore
 
         # Get full context from authenticated MCP session
         ctx = await mcp_context.require_context()
         accessible_projects = await mcp_context.get_accessible_projects(ctx)
+        if entity_id:
+            (entity_id,) = await mcp_policy.entry_ids(ctx, [entity_id])
 
         api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
         result = await _explore(
@@ -390,63 +372,40 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
     # TOOL 7: expand_neighbors
     # =========================================================================
 
-    @mcp.tool()
+    @mcp.tool(title="Follow links further", annotations=READ_ONLY)
     async def expand_neighbors(
-        entity_ids: list[str],
-        relationship_types: list[str] | None = None,
-        types: list[str] | None = None,
-        depth: int = DEFAULT_TRAVERSAL_DEPTH,
-        limit: int = DEFAULT_EXPAND_LIMIT,
-        content_max_chars: int = DEFAULT_NEIGHBOR_CONTENT_MAX_CHARS,
-        include_incoming: bool = True,
-        project: str | None = None,
+        entity_ids: Annotated[list[str], Field(description="Where to start, at most 8.")],
+        relationship_types: RelationshipTypes = None,
+        types: Annotated[
+            list[str] | None,
+            Field(description="Return only these kinds. Links still lead through the others."),
+        ] = None,
+        depth: Annotated[
+            int, Field(description="How many links away, 1 to 3. Start with 1.")
+        ] = DEFAULT_TRAVERSAL_DEPTH,
+        limit: Annotated[int, Field(description="1 to 24.")] = DEFAULT_EXPAND_LIMIT,
+        content_max_chars: Annotated[
+            int, Field(description="Length of each preview.")
+        ] = DEFAULT_NEIGHBOR_CONTENT_MAX_CHARS,
+        include_incoming: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Also follow links that point at the start, as passages do. SUPPORTS, REQUIRES "
+                    "and DECIDES are only followed forwards."
+                )
+            ),
+        ] = True,
+        project: Annotated[
+            str | None, Field(description="Stay inside the project with this ID.")
+        ] = None,
     ) -> dict[str, Any]:
-        """Widen memories you already found into their graph neighborhood.
+        """Find what is linked to entries that you already have, up to three links away.
 
-        TRAVERSAL CONTRACT (read this before calling):
-        This is a bounded step in a loop of AT MOST THREE ROUNDS. Round one is
-        `search` or `context`. Round two widens with `expand_neighbors` or
-        `fetch_slice`. Round three widens once more, and then you answer.
-        Two widening rounds capture nearly all of the available gain; a fourth
-        costs latency and buys noise.
-
-        SKIP THIS VERB when one hop answers the question. If you want "what do we
-        know about X", call `context` and read the pack it composed. Traversal is
-        for when you have specific memories in hand and need what sits next to
-        them: the tasks blocking this one, the decision a plan supersedes, the
-        spans of a memory a search only matched part of.
-
-        COMPOSITION IS NOT YOURS. This verb returns previews and adjacency so you
-        can choose what to gather. `context` still renders the evidence, and the
-        reserved note lane and evidence ordering stay under its control.
-
-        Every neighbor is authorized for you individually. A neighbor missing
-        from the result may exist and be someone else's private memory; that is
-        the system working, not a gap to route around.
-
-        Args:
-            entity_ids: Seed entity IDs, at most 8 of them.
-                Seeds that resolve to nothing you may read come back in
-                `unresolved` without saying which reason applied.
-            relationship_types: Restrict hops to these relationship names, e.g.
-                ["DEPENDS_ON"] or ["PART_OF"]. Empty walks every relationship.
-            types: Restrict neighbors to these entity types.
-            depth: Hops to walk, 1-3 (default 1). Depth 1 first; deepen only
-                when depth 1 came back thin.
-            limit: Neighbors returned, up to 24 (default 8).
-            content_max_chars: Preview characters per neighbor. These are
-                previews by design; widen a promising one with `fetch_slice`.
-            include_incoming: Follow edges pointing at the seeds too (default
-                True). Dependents and passages are only reachable inbound.
-            project: Scope the walk to one project you can read.
-
-        Returns:
-            Hop-tagged neighbors with relationship, direction, and distance,
-            highest path score first, plus `truncated` when more existed.
-
-        Examples:
-            expand_neighbors(["task_abc"], relationship_types=["DEPENDS_ON"])
-            expand_neighbors(["decision_1", "decision_2"], depth=2)
+        `search` or `context` comes first, and often is enough. Widen at most twice and then
+        answer, since a third round rarely finds more. The neighbors are previews, with the
+        strongest links first. `truncated` says that there were more, and `unresolved` lists the
+        IDs that name nothing or an entry that this account may not open.
         """
         from sibyl_core.tools.core import expand_neighbors as _expand_neighbors
 
@@ -454,7 +413,7 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
         accessible_projects = await mcp_context.resolve_project_scope(ctx, project)
         api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
         result = await _expand_neighbors(
-            entity_ids,
+            await mcp_policy.entry_ids(ctx, entity_ids),
             organization_id=ctx.org_id,
             relationship_types=relationship_types,
             types=types,
@@ -476,62 +435,39 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
     # TOOL 8: fetch_slice
     # =========================================================================
 
-    @mcp.tool()
+    @mcp.tool(title="Read a memory in full", annotations=READ_ONLY)
     async def fetch_slice(
-        entity_id: str,
-        window: int = DEFAULT_SLICE_WINDOW,
-        content_max_chars: int = DEFAULT_SLICE_CONTENT_MAX_CHARS,
-        project: str | None = None,
+        entity_id: Annotated[
+            str, Field(description="The ID of a memory or a task, as another answer has it.")
+        ],
+        window: Annotated[
+            int, Field(description="Passages to return, 1 to 64.")
+        ] = DEFAULT_SLICE_WINDOW,
+        content_max_chars: Annotated[
+            int, Field(description="Limit for the whole text, up to 50000.")
+        ] = DEFAULT_SLICE_CONTENT_MAX_CHARS,
+        project: Annotated[
+            str | None, Field(description="Read only inside the project with this ID.")
+        ] = None,
     ) -> dict[str, Any]:
-        """Read one memory at span granularity, centered where you point.
+        """Read one memory or task, in full or around one passage.
 
-        TRAVERSAL CONTRACT (read this before calling):
-        This is a bounded step in a loop of AT MOST THREE ROUNDS, the same budget
-        `expand_neighbors` spends from. Use it when a search hit is a passage, or
-        when a memory is long and you need the part around a match rather than
-        the whole body.
-
-        SKIP THIS VERB when the memory you found is already short enough to read.
-        A result whose content was not truncated needs no widening.
-
-        COMPOSITION IS NOT YOURS. This verb hands back spans, not an answer.
-        `context` composes the final evidence, and it keeps control of ordering
-        and the reserved note lane whatever you gather here.
-
-        CITE THE PARENT, NOT THE SPAN. The response names `parent_id`, and that
-        is the id a later reader can resolve. Span ids are re-minted whenever the
-        memory is edited, so a citation pointing at one goes stale silently.
-
-        A memory short enough never to have been cut comes back whole with
-        `sliced=false`. That is the answer, not an error to retry.
-
-        Args:
-            entity_id: A passage entity ID, or the ID of the memory it came from.
-                Given a passage, the window is centered on it. Given a memory,
-                the window starts at its first span.
-            window: Adjacent spans to return, 1-64. The default of
-                three is the measured adjacency: three spans reach the same
-                exposure as the whole memory, one span reaches noticeably less.
-            content_max_chars: Character budget for the whole window, spent in
-                span order. The span that exhausts it says `truncated`.
-            project: Scope the read to one project you can read.
-
-        Returns:
-            The ordered span window with per-span index and total, plus the
-            parent memory a citation resolves to.
-
-        Examples:
-            fetch_slice("passage_9f2c1b")
-            fetch_slice("decision_abc", window=5)
+        `search` returns previews, so open a result here before you rely on it. For the whole
+        text, pass `window=64` and `content_max_chars=50000`. Long memories are cut into passages:
+        with the ID of a passage, the window centers on it, otherwise it starts at the beginning.
+        `covers_parent: true` says that this is the whole text, and `truncated` that a passage was
+        cut at `content_max_chars`. Cite `parent_id`, because the IDs of passages change when their
+        memory does.
         """
         from sibyl_core.tools.core import fetch_slice as _fetch_slice
 
         ctx = await mcp_context.require_context()
         accessible_projects = await mcp_context.resolve_project_scope(ctx, project)
         api_key_memory_scope_keys = ctx.api_key_memory_scope_keys
+        (entry_id,) = await mcp_policy.entry_ids(ctx, [entity_id])
         try:
             result = await _fetch_slice(
-                entity_id,
+                entry_id,
                 organization_id=ctx.org_id,
                 window=window,
                 content_max_chars=content_max_chars,
@@ -547,5 +483,9 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
             )
         except KeyError as exc:
             # Missing and unreadable memories raise the same error on purpose.
-            raise ToolRefusedError(f"Entity not found: {entity_id}") from exc
+            refusal = f"Entity not found: {entity_id}"
+            if mcp_policy.may_name_a_memory(entity_id):
+                # A memory can be there without an entry of its own to open.
+                refusal += ". If that is the ID of a memory, look for its title with `context`."
+            raise ToolRefusedError(refusal) from exc
         return serialization.to_dict(result)

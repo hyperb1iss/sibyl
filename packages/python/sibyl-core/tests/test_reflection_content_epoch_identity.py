@@ -57,13 +57,14 @@ async def test_reextraction_after_text_roundtrip_keeps_historical_epoch_retired(
             revised_content=text,
         )
         assert revised.applied
-        restored = await apply_memory_correction(
-            organization_id=org,
-            principal_id="user_a",
-            source_id=source.id,
-            action="restore",
-        )
-        assert restored.applied and restored.updated_memory is not None
+        for action in ("hide", "restore"):
+            restored = await apply_memory_correction(
+                organization_id=org,
+                principal_id="user_a",
+                source_id=source.id,
+                action=action,
+            )
+            assert restored.applied and restored.updated_memory is not None
     current = await publish(restored.updated_memory)
     assert current.response.success
     assert current.response.id != original.response.id

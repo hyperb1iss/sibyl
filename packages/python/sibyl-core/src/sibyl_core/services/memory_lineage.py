@@ -50,6 +50,23 @@ class CorrectionPropagation:
     stamped_entity_ids: list[str] = field(default_factory=list, repr=False)
 
 
+async def entry_ids_of_memory(
+    runtime: GraphRuntime, *, organization_id: str, raw_memory_id: str
+) -> list[str]:
+    """The graph entries made from a memory, whoever may open them."""
+    rows = content_client.normalize_records(
+        await runtime.client.execute_query(
+            "SELECT uuid FROM entity WITH INDEX idx_entity_raw_memory "
+            "WHERE group_id = $group_id AND attributes.raw_memory_id = $raw_memory_id "
+            "ORDER BY uuid LIMIT $limit;",
+            group_id=organization_id,
+            raw_memory_id=raw_memory_id,
+            limit=_PAGE_SIZE,
+        )
+    )
+    return [str(row["uuid"]) for row in rows]
+
+
 async def _graph_descendant_ids(
     runtime: GraphRuntime,
     *,

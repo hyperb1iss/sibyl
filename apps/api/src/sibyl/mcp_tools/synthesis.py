@@ -1,13 +1,16 @@
 """Source-grounded synthesis MCP tools."""
 
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server import MCPServer
+from mcp.types import ToolAnnotations
+from pydantic import Field
 
 import sibyl.mcp_tools.context as mcp_context
 import sibyl.mcp_tools.policy as mcp_policy
 from sibyl.mcp_tools.completion import uninterruptible
 from sibyl.mcp_tools.contracts import (
+    READ_ONLY,
     SynthesisArtifactKind,
     SynthesisDepthKind,
     SynthesisOutputKind,
@@ -184,25 +187,52 @@ async def _synthesis_mcp_draft(
 def register_synthesis_tools(mcp: MCPServer) -> None:
     """Register synthesis planning, drafting, and verification tools."""
 
-    @mcp.tool()
+    # What the arguments mean is said here once, and the other two point to it.
+    @mcp.tool(title="Outline a document", annotations=READ_ONLY)
     async def synthesis_plan(
-        goal: str,
+        goal: Annotated[str, Field(description="What the document is about.")],
         output_type: SynthesisOutputKind = "documentation",
-        audience: str | None = None,
+        audience: Annotated[
+            str | None, Field(description="Who it is for. Printed at the top.")
+        ] = None,
         depth: SynthesisDepthKind = "standard",
-        seed_query: str | None = None,
-        project: str | None = None,
-        domain: str | None = None,
+        seed_query: Annotated[
+            str | None, Field(description="What to search for, in place of the goal.")
+        ] = None,
+        project: Annotated[
+            str | None,
+            Field(
+                description="ID of a project. Without it, every project that you can access is read."
+            ),
+        ] = None,
+        domain: Annotated[str | None, Field(description="A subject area.")] = None,
         entity_ids: list[str] | None = None,
         decision_ids: list[str] | None = None,
         task_ids: list[str] | None = None,
-        artifact_ids: list[str] | None = None,
-        required_sections: list[dict[str, Any] | str] | None = None,
+        artifact_ids: Annotated[
+            list[str] | None,
+            Field(description="Saved documents to use as sources. All others are skipped."),
+        ] = None,
+        required_sections: Annotated[
+            list[dict[str, Any] | str] | None,
+            Field(
+                description=(
+                    'Your own outline: "title::what it covers", or an object with `title`, '
+                    "`prompt` and `required_source_ids`."
+                )
+            ),
+        ] = None,
         constraints: list[str] | None = None,
-        max_sections: int = 6,
+        max_sections: Annotated[int, Field(description="1 to 12.")] = 6,
         include_neighborhoods: bool = True,
     ) -> dict[str, Any]:
-        """Plan source-grounded synthesis from authorized memory."""
+        """Outline a document from what Sibyl knows, with the sources for each section.
+
+        Start here to see which sections have sources, and pass the same arguments to
+        `synthesis_draft`. A section that doesn't use one of its `required_source_ids` is reported
+        as a gap. `entity_ids`, `decision_ids`, `task_ids`, `depth`, `constraints` and
+        `include_neighborhoods` are only recorded.
+        """
         return await _synthesis_mcp_plan(
             goal=goal,
             output_type=output_type,
@@ -225,7 +255,16 @@ def register_synthesis_tools(mcp: MCPServer) -> None:
     # TOOL 4: synthesis_draft
     # =========================================================================
 
-    @mcp.tool()
+    # Saving a draft adds a memory of its own each time.
+    @mcp.tool(
+        title="Put a document together",
+        annotations=ToolAnnotations(
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
+    )
     async def synthesis_draft(
         goal: str,
         output_type: SynthesisOutputKind = "documentation",
@@ -243,12 +282,31 @@ def register_synthesis_tools(mcp: MCPServer) -> None:
         max_sections: int = 6,
         include_neighborhoods: bool = True,
         output_format: SynthesisArtifactKind = "markdown",
-        remember: bool = False,
-        memory_scope: str = "private",
-        scope_key: str | None = None,
+        remember: Annotated[bool, Field(description="Save the document as a memory.")] = False,
+        memory_scope: Annotated[
+            str,
+            Field(
+                description=(
+                    "Who finds the saved document: `private` or `project`, as in the tool "
+                    "`remember`."
+                )
+            ),
+        ] = "private",
+        scope_key: Annotated[
+            str | None,
+            Field(
+                description="With `memory_scope` `project`: its ID, if not the one in `project`."
+            ),
+        ] = None,
         tags: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Draft, verify, and optionally remember a source-grounded artifact."""
+        """Put a document together from excerpts of what Sibyl knows, each with its source.
+
+        The arguments mean what they mean in `synthesis_plan`. No language model writes the
+        document, so turn the excerpts into flowing text yourself. It is only saved with
+        `remember`. The excerpts can come from memories that nobody but this account finds, so read
+        a draft before you save it for the `project`.
+        """
         # Only a remembering draft writes, so only that one must land whole.
         draft = uninterruptible(_synthesis_mcp_draft) if remember else _synthesis_mcp_draft
         return await draft(
@@ -278,7 +336,7 @@ def register_synthesis_tools(mcp: MCPServer) -> None:
     # TOOL 5: synthesis_verify
     # =========================================================================
 
-    @mcp.tool()
+    @mcp.tool(title="Check a document's sources", annotations=READ_ONLY)
     async def synthesis_verify(
         goal: str,
         output_type: SynthesisOutputKind = "documentation",
@@ -296,7 +354,10 @@ def register_synthesis_tools(mcp: MCPServer) -> None:
         max_sections: int = 6,
         include_neighborhoods: bool = True,
     ) -> dict[str, Any]:
-        """Verify citation, hidden-context, freshness, and gap coverage."""
+        """Say which sections of a planned document lack sources, dates or confirmed statements.
+
+        The arguments mean what they mean in `synthesis_plan`.
+        """
         return await _synthesis_mcp_verify(
             goal=goal,
             output_type=output_type,

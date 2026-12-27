@@ -1,11 +1,12 @@
 """Developer observability MCP tools."""
 
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server import MCPServer
+from pydantic import Field
 
 import sibyl.mcp_tools.context as mcp_context
-from sibyl.mcp_tools.contracts import ToolRefusedError
+from sibyl.mcp_tools.contracts import READ_ONLY, ToolRefusedError
 
 
 def require_server_admin(ctx: mcp_context.McpContext) -> None:
@@ -22,32 +23,21 @@ def require_server_admin(ctx: mcp_context.McpContext) -> None:
 def register_observability_tools(mcp: MCPServer) -> None:
     """Register observability tools for the server's administrator."""
 
-    @mcp.tool()
+    @mcp.tool(title="Read the server's log", annotations=READ_ONLY)
     async def logs(
-        limit: int = 50,
-        service: str | None = None,
-        level: str | None = None,
+        limit: Annotated[int, Field(description="1 to 500.")] = 50,
+        service: Annotated[
+            str | None, Field(description="The part that wrote the entry, such as api.")
+        ] = None,
+        level: Annotated[
+            str | None,
+            Field(description="debug, info, warning or error. Only this level, not those above."),
+        ] = None,
     ) -> list[dict[str, Any]]:
-        """Get recent server logs for debugging and development.
+        """Read recent entries of the server's log, newest last.
 
-        Returns log entries from the server's in-memory ring buffer.
-        Useful for debugging issues without needing direct server access.
-
-        Only the server's administrator can call it, and not with an API key that
-        is bound to projects or memory spaces.
-
-        Args:
-            limit: Maximum entries to return (default 50, max 500)
-            service: Filter by service name. A separate worker logs on its own host
-            level: Filter by log level (debug, info, warning, error)
-
-        Returns:
-            List of log entries with timestamp, service, level, event, context
-
-        Examples:
-            logs()                    # Last 50 entries
-            logs(limit=100)           # Last 100 entries
-            logs(level="error")       # Errors only
+        Only an administrator of the server can call it, and not with an API key that
+        is bound to projects or memory spaces. A separate worker keeps its own log.
         """
         from sibyl_core.logging import LogBuffer
 

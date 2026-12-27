@@ -4,6 +4,7 @@ Shared memory and tasks for AI coding tools, stored in SurrealDB.
 """
 
 import os
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from sibyl_core.logging import configure_logging
@@ -16,8 +17,8 @@ from sibyl.config import Settings  # noqa: E402 - must come after logging config
 
 def _read_version() -> str:
     """Read version from VERSION file in repo root."""
-    if version := os.environ.get("SIBYL_VERSION", "").strip():
-        return version
+    if named := os.environ.get("SIBYL_VERSION", "").strip():
+        return named
 
     # Try multiple locations for VERSION file
     for path in [
@@ -28,7 +29,11 @@ def _read_version() -> str:
     ]:
         if path.exists():
             return path.read_text().strip()
-    return "0.0.0"
+    # Installed from a wheel, which has no such file.
+    try:
+        return version("sibyld")
+    except PackageNotFoundError:
+        return "0.0.0"
 
 
 __version__ = _read_version()

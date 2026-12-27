@@ -29,6 +29,7 @@ interface AddInput {
   title: string; // Up to 200 characters
   content: string; // Up to 50,000 characters
   project?: string; // Project ID. Calls without it are refused, unless entity_type is "project"
+  memory_scope?: "private" | "project"; // Who can read a memory. Default: the project's setting
 
   // For any entity
   entity_type?: string; // Default "episode"
@@ -57,7 +58,8 @@ interface AddInput {
 
 `metadata` can hold a `status` for a task, epic, or project, and a `complexity` for a task. An
 `entity_type`, `status`, `priority`, `complexity`, or `due_date` that Sibyl cannot read is an error,
-and nothing is saved. So is a key named `metadata` inside it.
+and nothing is saved. So is a key named `metadata` inside it, and one that
+[says who can read the entity](./index.md#errors-over-mcp), such as `memory_scope`.
 [Knowledge Graph](../guide/knowledge-graph.md#entity-types) lists the types.
 
 To write a note on a task, use [`manage`](mcp-manage.md) with the action `add_note`. `add` refuses a
@@ -162,14 +164,16 @@ A project is stored before the call returns. To wait for any other entity, use R
   and content. For example, "pytest" adds `testing`, and a title with "fix" adds `bug`. Your own
   `tags` are kept.
 - **Who can read it.** Tasks, epics, and projects are visible to everyone with access to the
-  project. Other types follow the project's default memory scope, which is private to you unless the
-  project shares by default. See [Project Settings](./auth-authorization.md#project-settings).
+  project, and a call that sends `memory_scope` for one is refused. For other types, it does what it
+  does in [`remember`](./mcp-remember.md#memory-scope). Without it they follow the project's
+  default, which is private to you unless the project shares by default. See
+  [Project Settings](./auth-authorization.md#project-settings).
 
 ## Errors
 
-| [Reason](./index.md#errors-over-mcp)                           | Cause                                                                                        |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `Project is required when MCP credentials are project-scoped.` | The call has no `project`. An API key limited to projects needs one even to create a project |
-| `Title cannot be empty`, `Content cannot be empty`             | A required field is blank                                                                    |
-| `organization_write_forbidden`                                 | You are a viewer in this organization                                                        |
-| `bot_forbidden`                                                | A [bot](./auth-api-keys.md#bot-accounts) tried to create a project                           |
+| [Reason](./index.md#errors-over-mcp)               | Cause                                                                                        |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `Project is required: pass project=<id>...`        | The call has no `project`. An API key limited to projects needs one even to create a project |
+| `Title cannot be empty`, `Content cannot be empty` | A required field is blank                                                                    |
+| `organization_write_forbidden`                     | You are a viewer in this organization                                                        |
+| `bot_forbidden`                                    | A [bot](./auth-api-keys.md#bot-accounts) tried to create a project                           |

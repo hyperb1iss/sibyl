@@ -475,7 +475,10 @@ def values(app: SimpleNamespace, about: str, project: str) -> dict[str, Any]:
         "mcp.action": "correct_memory",
         "skip_conflicts": True,
         "expected_revision": 1,
-        **dict.fromkeys(("continuity.expected_revision", "tasks.expected_revision"), None),
+        **dict.fromkeys(
+            ("continuity.expected_revision", "tasks.expected_revision", "mcp.expected_revision"),
+            None,
+        ),
         # The rest is refused before anybody reads it, but it has to be there.
         **dict.fromkeys(("revision", "experiment_revision", "task_revision", "version"), "1"),
         **dict.fromkeys(("task_sha256", "memory_pack_sha256", "checker_sha256"), digest),

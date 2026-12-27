@@ -39,13 +39,14 @@ async def test_changed_promotion_source_preserves_authored_verdict(
         revised_content="Corrected evidence",
     )
     assert revised.applied
-    restored = await apply_memory_correction(
-        organization_id=org,
-        principal_id="user_a",
-        source_id=source.id,
-        action="restore",
-    )
-    assert restored.applied
+    for action in ("hide", "restore"):
+        corrected = await apply_memory_correction(
+            organization_id=org,
+            principal_id="user_a",
+            source_id=source.id,
+            action=action,
+        )
+        assert corrected.applied
     metadata = {
         "memory_scope": "private",
         "principal_id": "user_a",

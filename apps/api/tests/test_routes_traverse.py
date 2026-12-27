@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from sibyl.api.routes.search import expand_neighbors, fetch_slice
 from sibyl.api.schemas import ExpandNeighborsRequest, FetchSliceRequest
 from sibyl.auth.errors import ProjectAccessDeniedError
 from sibyl_core.auth import OrganizationRole, ProjectRole
+from sibyl_core.tools.responses import ExpandNeighborsResponse, FetchSliceResponse
 from tests.harness.auth import stub_auth_context
 
 ORG = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000111"))
@@ -469,21 +471,15 @@ class TestTraversalToolsAreRegistered:
         tools = {tool.name for tool in await mcp.list_tools()}
         assert {"expand_neighbors", "fetch_slice"} <= tools
 
-    @pytest.mark.asyncio
-    async def test_docstrings_state_the_round_budget(self) -> None:
-        """The docstring is the only place the bound is visible to an agent."""
-        from sibyl.server import create_mcp_server
-
-        mcp = create_mcp_server()
-        by_name = {tool.name: tool for tool in await mcp.list_tools()}
-        for name in ("expand_neighbors", "fetch_slice"):
-            description = by_name[name].description or ""
-            assert "THREE ROUNDS" in description
-            assert "context" in description
+    @pytest.mark.parametrize("answer", [ExpandNeighborsResponse, FetchSliceResponse])
+    def test_each_answer_states_the_round_budget(self, answer: type[Any]) -> None:
+        """An agent that is about to go on reads it there, just before the next round."""
+        assert "Stop after three rounds." in answer.usage_hint
+        assert "with context" in answer.usage_hint
 
 
 class TestAgentFacingBoundsAreNumbers:
-    """A docstring is the only place an agent can read a bound.
+    """An agent reads a bound in the text of its parameter.
 
     Writing the Python identifier there tells the model the name of a constant it
     cannot resolve. These assert the literal numbers and that they still match the
@@ -491,26 +487,30 @@ class TestAgentFacingBoundsAreNumbers:
     """
 
     @pytest.mark.asyncio
-    async def test_docstrings_state_literal_bounds_matching_the_constants(self) -> None:
+    async def test_parameters_state_literal_bounds_matching_the_constants(self) -> None:
         from sibyl.server import create_mcp_server
         from sibyl_core.tools.traverse import (
             MAX_EXPAND_LIMIT,
             MAX_EXPAND_ORIGINS,
             MAX_SLICE_WINDOW,
+            MAX_TRAVERSAL_CONTENT_MAX_CHARS,
             MAX_TRAVERSAL_DEPTH,
         )
 
-        mcp = create_mcp_server()
-        by_name = {tool.name: tool.description or "" for tool in await mcp.list_tools()}
-        expand = by_name["expand_neighbors"]
-        slice_doc = by_name["fetch_slice"]
+        texts = {
+            tool.name: {
+                name: parameter.get("description", "")
+                for name, parameter in tool.input_schema["properties"].items()
+            }
+            for tool in await create_mcp_server().list_tools()
+        }
+        expand, passages = texts["expand_neighbors"], texts["fetch_slice"]
 
-        assert f"at most {MAX_EXPAND_ORIGINS} of them" in expand
-        assert f"1-{MAX_TRAVERSAL_DEPTH}" in expand
-        assert f"up to {MAX_EXPAND_LIMIT}" in expand
-        assert f"1-{MAX_SLICE_WINDOW}" in slice_doc
+        assert f"at most {MAX_EXPAND_ORIGINS}." in expand["entity_ids"]
+        assert f"1 to {MAX_TRAVERSAL_DEPTH}." in expand["depth"]
+        assert f"1 to {MAX_EXPAND_LIMIT}." in expand["limit"]
+        assert f"1 to {MAX_SLICE_WINDOW}." in passages["window"]
+        assert f"up to {MAX_TRAVERSAL_CONTENT_MAX_CHARS}." in passages["content_max_chars"]
 
-        for text in (expand, slice_doc):
-            assert "MAX_EXPAND" not in text
-            assert "MAX_TRAVERSAL_DEPTH" not in text
-            assert "MAX_SLICE_WINDOW" not in text
+        for text in (*expand.values(), *passages.values()):
+            assert "MAX_" not in text

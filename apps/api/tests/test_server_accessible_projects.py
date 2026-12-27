@@ -1285,8 +1285,8 @@ async def test_manage_mcp_complete_task_routes_through_workflow_service(monkeypa
         "idempotency_key": "mcp-complete-1",
         "replayed": False,
     }
-    # Deprecation pointer is preserved for MCP clients.
-    assert result["data"]["deprecation"]["use_instead"] == "POST /tasks/{id}/complete"
+    # A client that has only tools can do nothing with the address of a REST route.
+    assert "deprecation" not in result["data"]
 
     noted, saved_record = [call.kwargs["record"] for call in save_idempotency.await_args_list]
     assert noted.response_body["transition"]["revision"] == 2

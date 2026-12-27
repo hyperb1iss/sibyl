@@ -33,6 +33,7 @@ interface ReflectInput {
   intent?: ContextIntent; // Recorded with the proposals, and changes nothing. Default "general"
   domain?: string; // Subject area
   project?: string; // Project ID. Required when persist is true
+  memory_scope?: "private" | "project"; // Who can read what is saved. Default: the project's setting
 
   // Links
   related_to?: string[];
@@ -59,7 +60,7 @@ The two saving modes:
 
 - When `persist` is true, `persist_source` also saves your notes, and each memory names them as its
   source.
-- Saved memories follow the project's default memory scope, as they do for
+- `memory_scope` says who can read the saved memories and notes, as it does for
   [`remember`](./mcp-remember.md#memory-scope).
 - With `persist` and `active_task` on, saved memories are linked to the project's task in `doing`
   status, if there is exactly one. Use `task_ids` to name tasks yourself.
@@ -108,8 +109,8 @@ and the reason in each one's `metadata`.
 
 ## Errors
 
-| [Reason](./index.md#errors-over-mcp)                           | Cause                                                                         |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `Project is required when MCP credentials are project-scoped.` | `persist` is true and there is no `project`. You see this with any credential |
-| `organization_write_forbidden`                                 | You are a viewer. Viewers cannot call `reflect`, even without `persist`       |
-| `api_key_memory_space_denied`                                  | The API key is not allowed to write in the target scope                       |
+| [Reason](./index.md#errors-over-mcp)        | Cause                                                                         |
+| ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `Project is required: pass project=<id>...` | `persist` is true and there is no `project`. You see this with any credential |
+| `organization_write_forbidden`              | You are a viewer. Viewers cannot call `reflect`, even without `persist`       |
+| `api_key_memory_space_denied`               | The API key is not allowed to write in the target scope                       |

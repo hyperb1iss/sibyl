@@ -1483,6 +1483,30 @@ class TestFetchSliceCoversParent:
         assert response.sliced is False
         assert response.covers_parent is True
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cut", [True, False])
+    @pytest.mark.parametrize("sliced", [True, False])
+    async def test_a_text_that_was_cut_is_not_the_whole_memory(
+        self, sliced: bool, cut: bool
+    ) -> None:
+        text = "forty characters of a text that was kept"
+        parent = _entity("decision_parent", content=text)
+        spans = [_span("decision_parent", index, 3) for index in range(3)] if sliced else []
+        runtime = TestFetchSliceWindow._sliced_runtime(parent, spans)
+        whole = sum(len(span.content) for span in spans) or len(text)
+
+        with _runtime_patch(runtime):
+            response = await fetch_slice(
+                "decision_parent",
+                organization_id=ORG,
+                content_max_chars=whole - cut,
+                principal_id=OWNER,
+            )
+
+        assert response.sliced is sliced
+        assert response.passages[-1].truncated is cut
+        assert response.covers_parent is not cut
+
 
 class TestFetchSliceAnchorNotInSpanSet:
     @pytest.mark.asyncio

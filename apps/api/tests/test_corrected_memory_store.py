@@ -565,6 +565,36 @@ async def test_a_restored_memory_can_be_shared_again(
     assert len(copies) == 2, "one for each time that it came back"
 
 
+@pytest.mark.parametrize("way", ["promoted", "shared"])
+@pytest.mark.parametrize("taken_away", ["mark_stale", "delete"])
+async def test_a_restore_leaves_the_copies_hidden(
+    ways: SimpleNamespace, way: str, taken_away: str
+) -> None:
+    """They have readers of their own, so a person shares the memory with them again."""
+    ada = ways.member("ada")
+    _, capture, word = await saved(ways, "ada", memory_scope="private")
+
+    async def finds(name: str) -> bool:
+        said = {
+            way: word in answer.replace(f'"{word}"', "")
+            for way, answer in (await found(ways, name, word)).items()
+        }
+        assert len(set(said.values())) == 1, said
+        return said["search"]
+
+    await (shared if way == "shared" else promoted)(ada, capture)
+    assert [await finds(name) for name in ("ada", "grace")] == [True, True]
+
+    await correct(ada, capture, taken_away)
+    assert [await finds(name) for name in ("ada", "grace")] == [False, False]
+
+    await correct(ada, capture, "restore")
+    assert [await finds(name) for name in ("ada", "grace")] == [True, False]
+
+    await shared(ada, capture)
+    assert [await finds(name) for name in ("ada", "grace")] == [True, True]
+
+
 class Waiting:
     """A queue that holds the saves back until the test runs them."""
 

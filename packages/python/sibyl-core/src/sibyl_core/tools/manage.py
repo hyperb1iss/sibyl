@@ -11,11 +11,6 @@ these transition bodies directly; ``apps/api`` intercepts transition actions and
 routes them through its shared ``work_item_workflow`` service, so the served MCP
 path gains locking, broadcasting, and project-activity by construction, exactly
 like REST. These bodies remain for direct/programmatic callers and tests.
-
-Task and epic workflow actions are soft-deprecated in favor of the RESTful
-``/tasks/{id}/*`` and ``/epics/{id}/*`` endpoints (see
-``DEPRECATED_ACTION_REPLACEMENTS`` and ``_deprecation_notice``). Source and
-analysis actions have no REST equivalent and are not deprecated.
 """
 
 import json
@@ -360,7 +355,7 @@ async def _record_task_completion_citations(
 # static call sites; the runtime frozensets below are derived from these so the
 # type and the validation surface can never drift apart.
 
-# Task workflow (soft-deprecated -> /tasks/{id}/*; still served for MCP clients)
+# Task workflow
 type TaskAction = Literal[
     "start_task",  # Move task to doing status
     "block_task",  # Mark task as blocked with reason
@@ -372,7 +367,7 @@ type TaskAction = Literal[
     "add_note",  # Add a note to a task
 ]
 
-# Epic workflow (soft-deprecated -> /epics/{id}/*; still served for MCP clients)
+# Epic workflow
 type EpicAction = Literal[
     "start_epic",  # Move epic to in_progress status
     "complete_epic",  # Mark epic as completed with learnings
@@ -406,49 +401,6 @@ SOURCE_ACTIONS: frozenset[str] = frozenset(get_args(SourceAction.__value__))
 ANALYSIS_ACTIONS: frozenset[str] = frozenset(get_args(AnalysisAction.__value__))
 
 ALL_ACTIONS: frozenset[str] = TASK_ACTIONS | EPIC_ACTIONS | SOURCE_ACTIONS | ANALYSIS_ACTIONS
-
-# Deprecated workflow actions -> the REST surface that supersedes them. Driving
-# the deprecation signal off this map keeps the "what replaces this" answer in
-# one place instead of scattered comments.
-DEPRECATED_ACTION_REPLACEMENTS: dict[str, str] = {
-    "start_task": "POST /tasks/{id}/start",
-    "block_task": "POST /tasks/{id}/block",
-    "unblock_task": "POST /tasks/{id}/unblock",
-    "submit_review": "POST /tasks/{id}/review",
-    "complete_task": "POST /tasks/{id}/complete",
-    "archive_task": "POST /tasks/{id}/archive",
-    "update_task": "PATCH /tasks/{id}",
-    "add_note": "POST /tasks/{id}/notes",
-    "start_epic": "POST /epics/{id}/start",
-    "complete_epic": "POST /epics/{id}/complete",
-    "archive_epic": "POST /epics/{id}/archive",
-    "update_epic": "PATCH /epics/{id}",
-}
-
-assert DEPRECATED_ACTION_REPLACEMENTS.keys() == (TASK_ACTIONS | EPIC_ACTIONS), (
-    "deprecation map must cover exactly the task and epic actions"
-)
-
-
-def _deprecation_notice(action: str) -> dict[str, str] | None:
-    """Structured deprecation pointer for an action, or None if not deprecated.
-
-    Emitting this on the wire (rather than a Python ``warnings.warn``) is what
-    lets an MCP client actually see the replacement, since stderr warnings never
-    cross the tool boundary.
-    """
-    replacement = DEPRECATED_ACTION_REPLACEMENTS.get(action)
-    if replacement is None:
-        return None
-    return {
-        "deprecated_action": action,
-        "use_instead": replacement,
-        "reason": (
-            "REST endpoints expose task/epic transitions with idempotency keys "
-            "and explicit per-action routes; prefer them over the manage() "
-            "grab-bag for lifecycle changes."
-        ),
-    }
 
 
 # =============================================================================
@@ -510,8 +462,6 @@ async def manage(
 
     Returns:
         ManageResponse with success status, message, and action-specific data.
-        Deprecated task/epic actions attach a ``deprecation`` block to ``data``
-        pointing at the REST replacement.
     """
     normalized = action.lower().strip()
     data = data or {}
@@ -533,14 +483,6 @@ async def manage(
             success=False,
             action=valid_action,
             message="organization_id required for this action",
-        )
-
-    deprecation = _deprecation_notice(valid_action)
-    if deprecation is not None:
-        log.warning(
-            "manage_action_deprecated",
-            action=valid_action,
-            use_instead=deprecation["use_instead"],
         )
 
     try:
@@ -579,8 +521,6 @@ async def manage(
             "before you repeat it.",
         )
 
-    if deprecation is not None:
-        response.data.setdefault("deprecation", deprecation)
     return response
 
 

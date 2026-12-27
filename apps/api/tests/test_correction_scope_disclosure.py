@@ -289,6 +289,54 @@ async def test_mcp_never_calls_a_partial_correction_done(
     assert ("may still be readable" in payload["message"]) is partial
 
 
+async def test_mcp_says_what_a_restore_did_to_the_text_before_what_is_left_to_do(
+    correction_disclosure_rows, monkeypatch
+):
+    from sibyl_core.services import memory as memory_service
+    from sibyl_core.services.memory_contract import (
+        LeftBehind,
+        MemoryCorrectionPreview,
+        MemoryCorrectionResult,
+    )
+
+    root = correction_disclosure_rows
+    preview = MemoryCorrectionPreview(
+        allowed=True,
+        source_id=root.id,
+        action="restore",
+        reason="still true",
+        target_lifecycle_state="active",
+        target_lifecycle_flags=[],
+        affected_source_ids=[root.id],
+        affected_derived_ids=[],
+        reversible=True,
+        audit_action="memory.correction.restore",
+        recall_impact={},
+        synthesis_impact={},
+    )
+    left = LeftBehind(["copy"], copies=True)
+    result = MemoryCorrectionResult(
+        applied=True, preview=preview, updated_memory=root, left_behind=left
+    )
+    monkeypatch.setattr(management, "get_raw_memory", AsyncMock(return_value=root))
+    monkeypatch.setattr(management, "log_memory_audit_event", AsyncMock())
+    monkeypatch.setattr(context, "get_writable_projects", AsyncMock(return_value={"project-a"}))
+    monkeypatch.setattr(context, "get_maintained_projects", AsyncMock(return_value=set()))
+    monkeypatch.setattr(memory_service, "apply_memory_correction", AsyncMock(return_value=result))
+    caller = McpContext(org_id=root.organization_id, user_id="owner", scopes=["mcp"])
+
+    payload = await management._manage_memory_correction(
+        ctx=caller,
+        entity_id=root.id,
+        data={"action": "restore", "reason": "still true"},
+        accessible_projects={"project-a"},
+        policy_decision=None,
+    )
+
+    done = "Memory correction applied: restore. Its text is the same as before."
+    assert payload["message"].startswith(f"{done} Copies of the memory")
+
+
 @pytest.mark.parametrize("applied", [True, False], ids=["left-copies-behind", "refused"])
 async def test_mcp_repeats_the_answer_to_a_correction_that_was_made(monkeypatch, applied):
     ctx = McpContext(org_id=str(uuid4()), user_id="owner", scopes=["mcp"])

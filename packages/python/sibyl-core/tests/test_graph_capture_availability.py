@@ -26,6 +26,7 @@ async def test_capture_read_preserves_content_epoch_after_failed_revision_and_re
     )
     for action, extra in (
         ("revise", {"revised_content": "New deployment advice"}),
+        ("hide", {}),
         ("restore", {}),
     ):
         result = await apply_memory_correction(

@@ -139,7 +139,9 @@ The client should list 13 tools from `sibyl`. Then ask it for something you have
 Use the Sibyl search tool, across all my projects, to find what we know about token refresh.
 ```
 
-A client does not call the tools by itself in every session. Add a few lines to the
+When a client connects, the server tells it how to work with Sibyl: find the project, ask before
+starting, read a memory in full, and choose who can read what it saves. Not every client hands that
+on to its model, and no client calls the tools by itself in every session. So add a few lines to the
 [instruction file](./skills.md#the-instruction-block) it reads, or to its custom instructions:
 
 ```text
@@ -201,6 +203,22 @@ A project is named by its ID, which `explore(mode="list", types=["project"])` li
 ask the agent, or use `sibyl project create` or the web app. What an agent saves over MCP is private
 to you, unless the [project shares new memories](./sharing-memory.md).
 
+### What a client knows about a tool {#hints}
+
+Each tool has a title, and says whether it only reads, whether it may take something away, and
+whether it reaches the internet. Some clients use that to decide when to ask you first.
+
+| Tools                                                                                                           | They say that they                                                  |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `context`, `search`, `explore`, `expand_neighbors`, `fetch_slice`, `synthesis_plan`, `synthesis_verify`, `logs` | Only read                                                           |
+| `synthesis_draft`                                                                                               | Can add a memory, with `remember`                                   |
+| `add`, `remember`, `reflect`                                                                                    | Save, and can hide an older entry that the new one replaces         |
+| `manage`                                                                                                        | Can change, delete and visit websites, whichever action you ask for |
+
+`context` and `search` also count how often an entry is shown, which has a small effect on ranking.
+The server doesn't enforce anything by these descriptions. What an agent may do depends on its
+account and its key.
+
 Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and the size of the
 graph. The third in the list is the text of [the skill](#skill).
 
@@ -215,7 +233,7 @@ reason, the server itself failed, and its log says why.
 | 401, or "Authentication required"                                | Sign in again. For a key, check that it has the `mcp` scope and has not expired or been revoked    |
 | "Method Not Allowed: this endpoint takes POST"                   | Choose streamable HTTP in the client, not SSE                                                      |
 | "Memory retrieval reads one project."                            | Name a project, or ask the agent to use all projects                                               |
-| "Project is required when MCP credentials are project-scoped."   | Name a project when you save. You see this with any credential                                     |
+| "Project is required: pass project=<id>..."                      | Name a project when you save. You see this with any credential                                     |
 | "API key is missing the scope required for this MCP write tool." | The key can only read. Create one with `--scopes mcp`                                              |
 | "Project access denied: ..."                                     | The key is limited to other projects, or you have no access to this one                            |
 | "... is locked by another writer; retry shortly"                 | Another agent is changing the same entry. Try again after a moment                                 |

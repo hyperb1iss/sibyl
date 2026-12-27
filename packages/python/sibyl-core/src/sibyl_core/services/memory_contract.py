@@ -166,9 +166,12 @@ class LeftBehind:
                 "they stay hidden",
                 "Sharing the memory again publishes the new text to the readers that you name: "
                 f"{request}",
-                "Name the key too, because without one the command takes the project of your "
-                "directory",
             ]
+            if as_command:
+                sentences.append(
+                    "Name the key too, because without one the command takes the project of your "
+                    "directory"
+                )
         return ". ".join(sentences) or None
 
 
@@ -239,18 +242,22 @@ class MemoryCorrectionResult:
         )
 
     @property
-    def summary(self) -> str:
-        """The outcome in one line, for a caller that reads a message."""
+    def outcome(self) -> str:
+        """What became of the correction, without what is left to do."""
         if not self.applied:
             return f"Memory correction denied: {correction_refusal(self.preview.reason)}"
         if self.partially_applied:
-            outcome = (
+            left = "hidden" if self.preview.action == "restore" else "readable"
+            return (
                 f"Memory correction only partly applied: {self.preview.action}. The memory "
-                "changed, but entries made from it may still be readable"
+                f"changed, but entries made from it may still be {left}"
             )
-        else:
-            outcome = f"Memory correction applied: {self.preview.action}"
-        return f"{outcome}. {self.note}." if self.note else outcome
+        return f"Memory correction applied: {self.preview.action}"
+
+    @property
+    def summary(self) -> str:
+        """The outcome in one line, for a caller that reads a message."""
+        return f"{self.outcome}. {self.note}." if self.note else self.outcome
 
 
 @dataclass(frozen=True, slots=True)

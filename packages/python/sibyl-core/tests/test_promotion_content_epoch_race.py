@@ -38,13 +38,14 @@ async def test_promotion_rejects_source_epoch_roundtrip_during_insert(
                 revised_content=text,
             )
             assert revised.applied
-            restored = await apply_memory_correction(
-                organization_id=org,
-                principal_id="user_a",
-                source_id=source.id,
-                action="restore",
-            )
-            assert restored.applied
+            for action in ("hide", "restore"):
+                corrected = await apply_memory_correction(
+                    organization_id=org,
+                    principal_id="user_a",
+                    source_id=source.id,
+                    action=action,
+                )
+                assert corrected.applied
         return await insert(entity)
 
     monkeypatch.setattr(runtime.entity_manager, "create_direct_if_absent", insert_after_roundtrip)
