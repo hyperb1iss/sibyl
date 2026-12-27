@@ -371,6 +371,7 @@ async def _apply_current_entity_gate(
                 group_id=group_id,
                 uuids=entity_ids,
                 memo=read_memo,
+                reader=reader,
             )
         except Exception as exc:
             error_type = type(exc).__name__

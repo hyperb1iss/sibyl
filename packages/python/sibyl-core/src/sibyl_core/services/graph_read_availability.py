@@ -232,6 +232,36 @@ async def named_entries(
     }
 
 
+async def standing_replacements(
+    organization_id: str,
+    rows: Sequence[Any],
+    reader: GraphRowReader,
+    *,
+    graph_client: Any = None,
+) -> tuple[set[str], set[str]]:
+    """The IDs of the rows that stand in for what they replaced, for this reader.
+
+    An entry leaves a reader's recall when they can open the one that replaced
+    it. Anybody else still needs the old one, and so does everybody once the
+    new one was deleted or marked wrong. One that somebody hid, marked out of
+    date or replaced in turn doesn't bring the old one back, which is no better
+    then.
+
+    The second set are those that this reader had and that ran out. Each hands
+    its place to whatever replaced it, so the caller asks about that next.
+    """
+    opened = await rows_for_reader(organization_id, rows, reader, graph_client=graph_client)
+    standing = {str(row.id) for row in opened}
+    ran_out: set[str] = set()
+    if closed := {str(row.id): row for row in rows if str(row.id) not in standing}:
+        right = await available_capture_projection_rows(
+            organization_id, closed, graph_client=graph_client, reader=reader, ran_out=ran_out
+        )
+        ran_out &= right.keys()
+        standing |= right.keys() - ran_out
+    return standing, ran_out
+
+
 async def _each_batch[T, R](
     client: Any, read_batch: Callable[[T], Awaitable[R]], batches: Sequence[T]
 ) -> list[R]:

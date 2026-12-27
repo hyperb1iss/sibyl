@@ -47,14 +47,20 @@ export const CORRECTIONS: CorrectionChoice[] = [
 ];
 
 const REFUSALS: Record<string, string> = {
+  duplicate_source_has_fewer_readers:
+    "Somebody who can read this note can't read the one it repeats.",
   duplicate_source_not_found: "The note it repeats isn't here, or you can't read it.",
   duplicate_source_not_recallable: 'The note it repeats is hidden or retired itself.',
+  duplicate_source_runs_out: 'The note it repeats expires, and this mark would stay.',
   duplicate_source_self_reference: 'That is this same note. Name the other one.',
   memory_source_not_found: "This note isn't here any more.",
   missing_duplicate_source: 'Say which note it repeats.',
   missing_replacement_source: 'Say which note replaces it.',
+  replacement_source_has_fewer_readers:
+    "Somebody who can read this note can't read the one that replaces it.",
   replacement_source_not_found: "The note that replaces it isn't here, or you can't read it.",
   replacement_source_not_recallable: 'The note that replaces it is hidden or retired itself.',
+  replacement_source_runs_out: 'The note that replaces it expires, and this mark would stay.',
   replacement_source_self_reference: 'That is this same note. Name the other one.',
 };
 

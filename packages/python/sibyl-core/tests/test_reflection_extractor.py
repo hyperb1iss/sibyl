@@ -302,6 +302,19 @@ def test_reflection_lifecycle_decisions_mark_duplicate_candidates() -> None:
     assert result.reflection_findings[-1].kind == "duplicate"
 
 
+def test_a_candidate_is_no_duplicate_of_a_memory_that_expires() -> None:
+    """The mark would keep the lasting one out of recall when the other has run out."""
+    passing = _raw_memory("memory-1", "Sibyl review is enabled.")
+    passing.metadata["expires_at"] = "2099-01-01T00:00:00Z"
+
+    [result] = apply_reflection_lifecycle_decisions(
+        [_grounded_candidate("Sibyl review is enabled.")], prior_memories=[passing]
+    )
+
+    assert "duplicate_of_source_id" not in result.metadata
+    assert "lifecycle_state" not in result.metadata
+
+
 def test_reflection_lifecycle_decisions_route_contradictions_to_review() -> None:
     candidate = _grounded_candidate("Sibyl review is disabled.")
 

@@ -168,6 +168,8 @@ POST /api/entities
 | `defer_embeddings` | boolean  | false     | Return before search by meaning is ready. Search by word works at once       |
 
 [The remember page](./mcp-remember.md#options) explains retrieval keys, probes, spans, and atomic.
+An ID in `related_to` that does not exist, or that you may not see, gets `404`. `supersedes:` for an
+entity that you may not [correct](./mcp-add.md#links) gets `403`.
 
 These `metadata` keys have a meaning:
 
@@ -309,7 +311,8 @@ Links an existing entity to others without changing its content.
 ```
 
 A stale `expected_revision` gets `409` `entity_links_conflict`. An ID that does not exist, or that
-you may not see, gets `404`.
+you may not see, gets `404`. `supersedes:` for an entity that you may not
+[correct](./mcp-add.md#links) gets `403`.
 
 ## Delete Entity
 

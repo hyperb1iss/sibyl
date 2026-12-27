@@ -10,6 +10,7 @@ import structlog
 import sibyl.mcp_tools.context as mcp_context
 from sibyl.auth import authorization
 from sibyl.auth.api_key_common import api_key_memory_scope_key
+from sibyl.auth.context import AuthContext
 from sibyl.auth.memory_targets import validate_relationship_targets
 from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.persistence.auth_runtime import get_project_default_memory_scope
@@ -58,15 +59,19 @@ def memory_scope_allowed(
     return api_key_memory_scope_key(memory_scope, effective_scope_key) in set(allowed)
 
 
-async def may_change_row(ctx: mcp_context.McpContext, row: Entity) -> bool:
-    """Whether the caller may save over a row, by the rule that REST applies."""
+def _rest_context(ctx: mcp_context.McpContext) -> AuthContext | None:
+    """The caller as the rules of REST know them, with the projects that their key is bound to."""
     if ctx.authority is None:
-        return False
+        return None
     bound = ctx.api_key_project_ids
     key_projects = frozenset(bound) if bound is not None else None
-    return await authorization.may_change_row(
-        replace(ctx.authority, api_key_project_ids=key_projects), row
-    )
+    return replace(ctx.authority, api_key_project_ids=key_projects)
+
+
+async def may_change_row(ctx: mcp_context.McpContext, row: Entity) -> bool:
+    """Whether the caller may save over a row, by the rule that REST applies."""
+    caller = _rest_context(ctx)
+    return caller is not None and await authorization.may_change_row(caller, row)
 
 
 async def authorize_save(
@@ -403,10 +408,18 @@ async def validate_relationship_targets_for_caller(
         return
     from sibyl_core.services.graph import get_surreal_graph_runtime
 
+    async def correction_grants() -> tuple[set[str], set[str]]:
+        return (
+            await mcp_context.get_writable_projects(ctx),
+            await mcp_context.get_maintained_projects(ctx),
+        )
+
     runtime = await get_surreal_graph_runtime(ctx.org_id)
     await validate_relationship_targets(
         organization_id=ctx.org_id,
         entity_manager=runtime.entity_manager,
         related_to=related_to,
         reader=reader_of(ctx, accessible_projects),
+        projects=correction_grants,
+        ctx=_rest_context(ctx),
     )

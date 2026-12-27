@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -12,6 +12,7 @@ from sibyl_core.errors import RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import (
     RECALL_EXCLUDED_METADATA_KEYS,
 )
+from sibyl_core.models.memory_scope import FEWER_READERS, RUNS_OUT
 from sibyl_core.models.reflection import (
     MemoryLifecycle,
     MemoryLifecycleFlag,
@@ -27,6 +28,7 @@ from sibyl_core.services.graph_cache_invalidation import invalidate_graph_caches
 from sibyl_core.services.graph_read_availability import named_entries
 from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_contract import MemoryCorrectionPreview, MemoryCorrectionResult
+from sibyl_core.services.memory_expiry import captures_run_out
 from sibyl_core.services.memory_lifecycle import _project_correction_to_graph
 from sibyl_core.services.memory_lineage import discover_source_correction_descendants
 from sibyl_core.services.memory_policy import (
@@ -35,6 +37,7 @@ from sibyl_core.services.memory_policy import (
     _metadata_dict_values,
     _metadata_str,
     _metadata_str_values,
+    _replacement_keeps_readers,
 )
 from sibyl_core.services.surreal_content import (
     RawMemory,
@@ -96,6 +99,7 @@ _RETIREMENT_METADATA_KEYS = (
     "archived_at",
     "deleted_at",
     "duplicate_at",
+    "expired_at",
     "hidden_at",
     "lifecycle_action",
     "lifecycle_reason",
@@ -208,6 +212,10 @@ async def _validate_correction_reference(
         return None, f"{reference_kind}_source_not_found"
     if not raw_memory_recallable(reference):
         return None, f"{reference_kind}_source_not_recallable"
+    if not _replacement_keeps_readers(reference, memory, principal_id=principal_id):
+        return None, f"{reference_kind}_source{FEWER_READERS}"
+    if await captures_run_out(organization_id, [reference.id]):
+        return None, f"{reference_kind}_source{RUNS_OUT}"
     return reference, None
 
 
@@ -705,7 +713,12 @@ async def apply_memory_correction(
     duplicate_of_source_id: str | None = None,
     revised_content: str | None = None,
     expected_revision: int | None = None,
+    stamps: Mapping[str, object] | None = None,
 ) -> MemoryCorrectionResult:
+    """Correct a memory and what was made from it.
+
+    ``stamps`` is metadata that the server writes in the same save.
+    """
     accessible_projects = None if accessible_projects is None else tuple(accessible_projects)
     writable_projects = None if writable_projects is None else tuple(writable_projects)
     maintained_projects = None if maintained_projects is None else tuple(maintained_projects)
@@ -780,6 +793,7 @@ async def apply_memory_correction(
     if preview.action == "restore" and "review_state" in metadata:
         # A review keeps a copy of its verdict here, and graph rows read it.
         metadata["review_state"] = review_state
+    metadata |= stamps or {}
     updated = replace(
         memory,
         raw_content=revised_content if preview.action == "revise" else memory.raw_content,

@@ -106,7 +106,10 @@ and others read that entry, the call is refused and nothing is saved. Use anothe
   leading and trailing spaces are removed. They must cover the whole text in order, with no gaps or
   overlaps. Set `atomic` for text that only makes sense whole. You cannot use both.
 - **Expiry.** Use `expires` for something true only for a while, such as an incident or a deploy
-  freeze. When the time passes, the memory is marked out of date and stops coming back.
+  freeze. When the time passes, the memory is marked out of date and stops coming back. An entry
+  that it replaced with `supersedes:` then comes back, unless somebody marked the new memory out of
+  date before its time. To prolong a freeze, replace it with a new one. The usual entry then stays
+  away until the last of them is over.
 - **Idempotency key.** Send the same key when you retry after a timeout. If the first call went
   through, you get its response again and nothing is saved twice.
 
@@ -161,5 +164,6 @@ an `idempotency_key`, call again with the same one, and the server finishes that
 | -------------------------------------------------------------- | ------------------------------------------------------------ |
 | `Project is required when MCP credentials are project-scoped.` | The call has no `project`. You see this with any credential  |
 | `Related entity not found: <id>`                               | An ID in `related_to` does not exist, or you may not read it |
+| `Replacing <id> takes the right to correct it, ...`            | `supersedes:` names an entry that you may not correct        |
 | `organization_write_forbidden`                                 | You are a viewer in this organization                        |
 | `api_key_memory_space_denied`                                  | The API key is not allowed to write in this memory's scope   |

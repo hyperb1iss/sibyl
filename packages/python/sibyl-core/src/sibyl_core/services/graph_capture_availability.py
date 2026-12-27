@@ -13,6 +13,8 @@ import structlog
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.memory_pipeline.lifecycle import (
     graph_metadata_recallable,
+    graph_metadata_retired,
+    memory_lifecycle_state,
     raw_memory_lifecycle_recallable,
 )
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
@@ -23,10 +25,12 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     merge_source_correction,
 )
 from sibyl_core.models.entities import Entity
+from sibyl_core.models.reflection import MemoryLifecycleState
 from sibyl_core.services import content_client, content_models
 from sibyl_core.services.graph_compute import compute_rows
 from sibyl_core.services.graph_read_validation import entity_evidence_values
 from sibyl_core.services.graph_visibility import GraphRowReader
+from sibyl_core.services.memory_expiry import capture_ran_out
 from sibyl_core.services.memory_source_validation import _stored_source_ids
 
 log = structlog.get_logger()
@@ -104,6 +108,7 @@ async def available_capture_projection_rows[T](
     reader: GraphRowReader | None = None,
     read=None,
     strict: bool = False,
+    ran_out: set[str] | None = None,
 ) -> dict[str, T]:
     """Apply current source verdicts virtually without updating rows or bindings.
 
@@ -114,9 +119,13 @@ async def available_capture_projection_rows[T](
     takes a row's absence as a fact about the row.
     A ``reader`` gets the rows that they could open: what a row was made from
     has to be theirs to read, and its own project has to be open to them too.
+    With ``ran_out`` a row also counts when only its own retirement or that of
+    a source keeps it from them, as long as nothing in it was taken back. The
+    set receives those that ran out, or that were made from something that did.
     Source bindings describe observed content, never audience authority.
     Audience expansion requires a verified protected publication association.
     """
+    retired = ran_out is not None
     if read is not None:
         read._check_org(organization_id)
         await read.record_entities([row for row in rows.values() if isinstance(row, Entity)])
@@ -135,9 +144,7 @@ async def available_capture_projection_rows[T](
     available: dict[str, T] = {
         identifier: row
         for identifier, row in candidates.items()
-        if verdicts.get(identifier) is True
-        and graph_metadata_recallable(getattr(row, "metadata", None))
-        and (reader is None or reader.may_open(row))
+        if verdicts.get(identifier) is True and _openable(row, reader, retired=retired)
     }
     # Protected publications use their typed durable observations. Legacy
     # metadata supplies ancestry only when no protected association exists.
@@ -146,11 +153,19 @@ async def available_capture_projection_rows[T](
         for identifier, row in candidates.items()
         if verdicts.get(identifier) is None
     }
+    # A publication can't be proven any more once a source of it was retired.
+    # Its readers never had to be the source's, so those aren't compared.
+    unproven = {
+        identifier: row
+        for identifier, row in candidates.items()
+        if retired and verdicts.get(identifier) is False and _openable(row, reader, retired=True)
+    }
+    walked = legacy_rows | unproven
     graph_rows, parents = await _graph_ancestry(
         organization_id,
-        legacy_rows,
+        walked,
         graph_client,
-        refresh_ids=dependent_ids & legacy_rows.keys(),
+        refresh_ids=dependent_ids & walked.keys(),
         read=read,
         strict=strict,
     )
@@ -163,6 +178,10 @@ async def available_capture_projection_rows[T](
         graph_rows,
         dependent_ids,
         reader,
+        retired,
+    )
+    unproven_references = _legacy_references(
+        organization_id, unproven, parents, graph_rows, dependent_ids, None, retired
     )
     if read is not None:
         for identifier, roots in references.items():
@@ -170,7 +189,7 @@ async def available_capture_projection_rows[T](
                 SourceIdentity(organization_id, SourceKind.GRAPH_ENTITY, identifier),
                 [SourceIdentity(organization_id, SourceKind.RAW_CAPTURE, root) for root in roots],
             )
-    frontier = set().union(*references.values()) if references else set()
+    frontier = set().union(*references.values(), *unproven_references.values())
     captures: dict[str, content_models.RawMemory | None] = {}
     dependencies: dict[str, set[str]] = {}
     while frontier:
@@ -262,9 +281,52 @@ async def available_capture_projection_rows[T](
             dependencies,
             captures,
             reader,
+            retired,
         )
     )
+    if unproven_references:
+        found = (unproven_references, unproven, dependencies, captures, None)
+        # One whose sources are all current is unproven for another reason.
+        current = _capture_available_rows(*found)
+        available |= {
+            identifier: row
+            for identifier, row in _capture_available_rows(*found, retired=True).items()
+            if identifier not in current
+        }
+    if ran_out is not None:
+        roots = references | unproven_references
+        for identifier in available.keys() & roots.keys():
+            behind = [
+                *(graph_rows[row] for row in _ancestry(identifier, parents, graph_rows)),
+                *(
+                    captures[key]
+                    for key in _capture_ancestry(roots[identifier], dependencies, captures)
+                ),
+            ]
+            if any(capture_ran_out(getattr(each, "metadata", None) or {}) for each in behind):
+                ran_out.add(identifier)
     return available
+
+
+def _stands(metadata: Mapping[str, object], *, review_state: str = "pending") -> bool:
+    """Whether a row or a capture still says that it was right, retired or not.
+
+    What is hidden, out of date or replaced does, and so does what ran out.
+    What somebody deleted or marked wrong doesn't, nor what waits for its own
+    work to finish, because nobody has it yet.
+    """
+    state = memory_lifecycle_state(metadata, review_state=review_state)
+    if state == MemoryLifecycleState.DELETED.value or metadata.get("wrong_at"):
+        return False
+    return graph_metadata_recallable(metadata) or graph_metadata_retired(metadata)
+
+
+def _openable(row: Any, reader: GraphRowReader | None, *, retired: bool) -> bool:
+    """Whether a row's own state and audience let this reader have it."""
+    metadata = getattr(row, "metadata", None) or {}
+    if retired:
+        return _stands(metadata) and (reader is None or reader.could_open(row))
+    return graph_metadata_recallable(metadata) and (reader is None or reader.may_open(row))
 
 
 def _dependent_rows(rows: Mapping[str, Any]) -> tuple[dict[str, Any], set[str]]:
@@ -298,6 +360,7 @@ def _legacy_references(
     graph_rows: Mapping[str, Any],
     dependent_ids: Set[str],
     reader: GraphRowReader | None,
+    retired: bool = False,
 ) -> dict[str, set[str]]:
     """The capture roots each legacy row's graph ancestry stands on.
 
@@ -310,16 +373,11 @@ def _legacy_references(
     def readable(ancestor: str) -> bool:
         if ancestor not in usable:
             row = graph_rows[ancestor]
-            usable[ancestor] = graph_metadata_recallable(getattr(row, "metadata", None)) and (
+            state = _stands if retired else graph_metadata_recallable
+            usable[ancestor] = state(getattr(row, "metadata", None) or {}) and (
                 reader is None or reader.can_read(row)
             )
         return usable[ancestor]
-
-    def openable(identifier: str) -> bool:
-        row = graph_rows[identifier]
-        return graph_metadata_recallable(getattr(row, "metadata", None)) and (
-            reader is None or reader.may_open(row)
-        )
 
     references: dict[str, set[str]] = {}
     for identifier in legacy_rows:
@@ -328,7 +386,7 @@ def _legacy_references(
             for ancestor in _ancestry(identifier, parents, graph_rows):
                 row = graph_rows[ancestor]
                 if not (
-                    openable(identifier)
+                    _openable(row, reader, retired=retired)
                     if ancestor == identifier
                     else getattr(row, "organization_id", None) == organization_id
                     and readable(ancestor)
@@ -349,8 +407,12 @@ def _capture_available_rows(
     dependencies: Mapping[str, set[str]],
     captures: Mapping[str, content_models.RawMemory | None],
     reader: GraphRowReader | None,
+    retired: bool = False,
 ) -> dict[str, Any]:
-    """The legacy rows whose every capture root is current and readable."""
+    """The legacy rows whose every capture root is current and readable.
+
+    With ``retired`` the roots only have to stand, and a revised one does.
+    """
     available: dict[str, Any] = {}
     for identifier, roots in references.items():
         row = legacy_rows[identifier]
@@ -361,6 +423,12 @@ def _capture_available_rows(
                 if memory is None or memory.deleted_at is not None:
                     raise ValueError("capture ancestry is unavailable")
                 source = _capture_policy_row(memory)
+                if retired:
+                    if not _stands(source.metadata, review_state=memory.review_state) or (
+                        reader is not None and not reader.can_read(source)
+                    ):
+                        raise ValueError("capture was taken back or is unreadable")
+                    continue
                 if reader is not None and not (
                     graph_metadata_recallable(source.metadata) and reader.can_read(source)
                 ):
@@ -374,7 +442,7 @@ def _capture_available_rows(
                 if event.blocking:
                     raise ValueError("capture is retired")
                 metadata = merge_source_correction(metadata, event)
-            if graph_metadata_recallable(metadata):
+            if retired or graph_metadata_recallable(metadata):
                 available[identifier] = row
         except (TypeError, ValueError):
             continue

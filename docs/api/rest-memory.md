@@ -476,18 +476,28 @@ See [Captures](./rest-entities.md#captures).
 }
 ```
 
-Who can correct what:
+| Answer                          | Cause                                                                          |
+| ------------------------------- | ------------------------------------------------------------------------------ |
+| `200` with `applied: false`     | Refused. `reason` says why, such as `project_maintainer_required`              |
+| `404` `memory_source_not_found` | No such memory, or you may not see it                                          |
+| `409` `revision_conflict`       | It has changed since `expected_revision`. `details.actual` is the new revision |
+
+### Who can correct what
 
 - A private memory: only the person who saved it.
 - A project memory you saved: you need `project_contributor`.
 - A project memory someone else saved: you need `project_maintainer`. Organization owners and admins
   have it on every project.
 
-| Answer                          | Cause                                                                          |
-| ------------------------------- | ------------------------------------------------------------------------------ |
-| `200` with `applied: false`     | Refused. `reason` says why, such as `project_maintainer_required`              |
-| `404` `memory_source_not_found` | No such memory, or you may not see it                                          |
-| `409` `revision_conflict`       | It has changed since `expected_revision`. `details.actual` is the new revision |
+`supersede` and `mark_duplicate` take the memory out of recall for everyone. So whoever can read it
+has to be able to read the other one too: name a memory with the same scope and project. Otherwise
+`reason` is `replacement_source_has_fewer_readers` or `duplicate_source_has_fewer_readers`, and
+nothing changes. For a memory that is private to you, any memory that you can read will do.
+
+The mark also stays until somebody restores the memory. So the other one can't have an expiry, nor
+be made from a memory that has one: `reason` is then `replacement_source_runs_out` or
+`duplicate_source_runs_out`. Link the two instead, with [`supersedes:`](./mcp-add.md#links) in
+`related_to`. The link ends when the new one expires.
 
 ## Cite Memories
 

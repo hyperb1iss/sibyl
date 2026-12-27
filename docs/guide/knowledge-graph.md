@@ -83,8 +83,8 @@ A relationship has a direction: it goes from A to B. Use these names, in capital
 | Type             | Meaning                                                 | Who creates it                                               |
 | ---------------- | ------------------------------------------------------- | ------------------------------------------------------------ |
 | `RELATED_TO`     | A and B are connected                                   | You, with `--related-to <id>`; the server, for close matches |
-| `SUPERSEDES`     | A replaces B, and B leaves recall                       | You, with `--related-to supersedes:<id>`                     |
-| `CONTRADICTS`    | A says that B is wrong, and B leaves recall             | You, with `--related-to contradicts:<id>`                    |
+| `SUPERSEDES`     | A replaces B in the recall of everyone who can read A   | You, with `--related-to supersedes:<id>`                     |
+| `CONTRADICTS`    | A says that B is wrong. Both stay in recall             | You, with `--related-to contradicts:<id>`                    |
 | `REQUIRES`       | A needs B                                               | You, with `--related-to requires:<id>`                       |
 | `SUPPORTS`       | A is evidence for B                                     | You, with `--related-to supports:<id>`                       |
 | `DECIDES`        | A settles B                                             | You, with `--related-to decides:<id>`                        |

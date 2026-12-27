@@ -170,6 +170,7 @@ async def _authorize_bulk_entries(
             )
         scope_keys.append(scope_key_by_audience[audience])
         await policy.validate_related_to_targets_for_write(
+            ctx=ctx,
             organization_id=str(ctx.organization_id),
             entity_manager=entity_manager,
             related_to=entity.related_to,

@@ -563,6 +563,9 @@ async def context_pack(
                 domain=request.domain,
                 project=request.project,
                 accessible_projects=accessible_projects,
+                readable_projects=accessible_projects
+                if request.project is None
+                else await _resolve_accessible_context_projects(ctx=ctx, project=None),
                 accessible_teams=set(ctx.accessible_teams),
                 accessible_delegations=set(ctx.accessible_delegations),
                 principal_id=ctx.user_id,

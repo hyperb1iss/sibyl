@@ -268,6 +268,7 @@ async def naive_search(
         client=client,
         group_id=search_plan.organization_id,
         source_lists=filtered_lists,
+        plan=search_plan,
     )
     # Recomputed from the authorized rows, never snapshotted from the raw fetch.
     # A count taken before the scope filter answers "does a row matching this

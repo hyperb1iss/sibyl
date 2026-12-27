@@ -5161,6 +5161,7 @@ async def test_search_native_absent_type_preserves_legacy_fallback_gates(
                 "score": 0.9,
             }
         )
+    replacement = {**rows[0], "uuid": "replacement", "record_id": "entity:replacement"}
     calls: list[tuple[str, dict[str, Any]]] = []
 
     async def execute_query(query: str, **params: Any) -> list[dict[str, Any]]:
@@ -5182,6 +5183,9 @@ async def test_search_native_absent_type_preserves_legacy_fallback_gates(
             return []
         if params.get("_query_label") == "entity.search.fulltext":
             return [] if params.get("entity_types") else rows
+        if "FROM entity WHERE uuid IN" in query:
+            named = {identifier for value in params.values() for identifier in value}
+            return [row for row in [*rows, replacement] if row["uuid"] in named]
         return []
 
     client = AsyncMock()

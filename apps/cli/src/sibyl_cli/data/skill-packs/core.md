@@ -58,6 +58,9 @@ sibyl remember "<title>" "<body>" --kind rule --pin --basis observed
   symbol. Use it for anything someone will paste.
 - `--related-to` links by whole ID; a shortened one is refused. Prefix one with `supersedes:`,
   `contradicts:`, `requires:`, `supports:` or `decides:` to say what this memory does to it.
+  `supersedes:` is for what you wrote, or what is in a project you maintain. It hides the old one
+  only from those who can read the new one, so save it with the old one's `--scope` and
+  `--scope-key`.
 - `--basis` says how you know: `observed`, `inferred`, `told` or `assumed`.
 - `--pin` keeps a memory from fading with age. Use it for rules, not for news.
 - Keep titles under 200 characters and bodies under 50,000.

@@ -36,6 +36,7 @@ from sibyl_cli.memory_views import (
     print_share_result,
     print_source_import_status,
 )
+from sibyl_core.models.memory_scope import correction_refusal
 
 app = typer.Typer(help="Audit, promote and share memory")
 
@@ -450,7 +451,8 @@ def correct_memory(
                 success(f"Memory corrected: {normalized_action}")
                 print_mutation_receipt(data)
                 return
-            error(f"Correction denied: {escape(str(data.get('reason') or 'unknown reason'))}")
+            reason = correction_refusal(str(data.get("reason") or "unknown reason"))
+            error(f"Correction denied: {escape(reason)}")
             print_mutation_receipt(data)
             raise typer.Exit(code=1)
         except SibylClientError as e:

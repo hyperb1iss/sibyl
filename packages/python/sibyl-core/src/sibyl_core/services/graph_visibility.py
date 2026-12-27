@@ -90,9 +90,8 @@ def graph_row_read_allowed(
     project too. Nobody is in a project that isn't text, so there the audience
     alone decides, and it closes a row that names no other one.
     """
-    project_id = _row_project_id(entity)
     return (
-        (project_id in (None, UNREADABLE_PROJECT_ID) or project_id in (accessible_projects or ()))
+        _row_project_open(entity, accessible_projects)
         and graph_metadata_recallable(getattr(entity, "metadata", None))
         and graph_row_scope_allowed(
             entity,
@@ -103,6 +102,11 @@ def graph_row_read_allowed(
             accessible_delegations=accessible_delegations,
         )
     )
+
+
+def _row_project_open(row: Entity | Relationship, accessible_projects: Set[str] | None) -> bool:
+    project_id = _row_project_id(row)
+    return project_id in (None, UNREADABLE_PROJECT_ID) or project_id in (accessible_projects or ())
 
 
 class GraphRowReader(Protocol):
@@ -119,6 +123,10 @@ class GraphRowReader(Protocol):
         An entry that was moved to another project still stands on a memory in
         the old one, which nobody has to be able to open there.
         """
+        ...
+
+    def could_open(self, row: Any) -> bool:
+        """Whether they could open the row, were it not retired."""
         ...
 
 
@@ -181,6 +189,9 @@ class ReaderScope:
             accessible_delegations=self.accessible_delegations,
         )
 
+    def could_open(self, row: Any) -> bool:
+        return _row_project_open(row, self.accessible_projects) and self.can_read(row)
+
 
 @dataclass(frozen=True, slots=True)
 class ReaderByOneRule:
@@ -192,4 +203,7 @@ class ReaderByOneRule:
         return self.rule(row)
 
     def can_read(self, row: Any) -> bool:
+        return self.rule(row)
+
+    def could_open(self, row: Any) -> bool:
         return self.rule(row)

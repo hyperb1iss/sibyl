@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -446,6 +446,7 @@ async def _default_related_items_batch(
     allowed_memory_scope_keys: set[str] | None = None,
     limit: int = 3,
     read_memo: GraphReadMemo | None = None,
+    readable_projects: Set[str] | None = None,
 ) -> dict[str, list[ContextRelatedItem]]:
     ids = list(dict.fromkeys(str(entity_id) for entity_id in entity_ids if entity_id))
     if not ids:
@@ -476,23 +477,27 @@ async def _default_related_items_batch(
     # already holds a verdict for every neighbour the pack admitted as an item.
     # Related items ride inside an admitted item, so its own checks never see
     # them.
+    reader = ReaderScope(
+        user_id=principal_id,
+        accessible_projects=accessible_projects,
+        memory_grants=allowed_memory_scope_keys,
+        accessible_teams=accessible_teams,
+        accessible_delegations=accessible_delegations,
+    )
     (superseded, _edge_count), readable = await asyncio.gather(
         _superseded_candidate_uuids(
             runtime.client,
             group_id=organization_id,
             uuids=list(neighbours),
             memo=read_memo,
+            reader=reader
+            if readable_projects is None
+            else replace(reader, accessible_projects=readable_projects),
         ),
         rows_for_reader(
             organization_id,
             neighbours.values(),
-            ReaderScope(
-                user_id=principal_id,
-                accessible_projects=accessible_projects,
-                memory_grants=allowed_memory_scope_keys,
-                accessible_teams=accessible_teams,
-                accessible_delegations=accessible_delegations,
-            ),
+            reader,
             graph_client=runtime.client,
             memo=read_memo,
         ),
@@ -992,6 +997,7 @@ async def _compile_fallback_sections(
     search_fn: SearchFn,
     principal_id: str | None = None,
     allowed_memory_scope_keys: set[str] | None = None,
+    readable_projects: set[str] | None = None,
     audit: bool = False,
     include_documents: bool = True,
 ) -> list[ContextSection]:
@@ -1004,6 +1010,7 @@ async def _compile_fallback_sections(
         "category": domain,
         "project": project,
         "accessible_projects": accessible_projects,
+        "readable_projects": readable_projects,
         "accessible_teams": accessible_teams,
         "accessible_delegations": accessible_delegations,
         "principal_id": principal_id,
@@ -1432,6 +1439,7 @@ async def compile_context(
     knn_type_overfetch: int = 0,
     naive_retrieval: bool = False,
     include_documents: bool = True,
+    readable_projects: set[str] | None = None,
 ) -> ContextPack:
     """Build a small, structured context pack for an agent goal.
 
@@ -1445,6 +1453,10 @@ async def compile_context(
     `allowed_memory_scope_keys` is what the reader's key is held to, and None is a
     reader without such limits. It has no default, because a call that forgot it
     would build the pack as if the key had none.
+
+    `readable_projects` holds every project the reader can open, when
+    `accessible_projects` holds only those that were asked for. An entry here
+    can have been replaced by one there.
     """
 
     goal = goal.strip()
@@ -1475,6 +1487,7 @@ async def compile_context(
         limit=limit,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
         knn_type_overfetch=knn_type_overfetch,
+        readable_projects=readable_projects,
     )
 
     # One memo for the whole pack: the native lane, the admission check and
@@ -1564,6 +1577,7 @@ async def compile_context(
                     domain=domain,
                     project=project,
                     accessible_projects=accessible_projects,
+                    readable_projects=readable_projects,
                     accessible_teams=accessible_teams,
                     accessible_delegations=accessible_delegations,
                     organization_id=organization_id,
@@ -1596,7 +1610,11 @@ async def compile_context(
             related_fn=related_fn,
             principal_id=principal_id,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
-            related_batch_fn=partial(_default_related_items_batch, read_memo=read_memo),
+            related_batch_fn=partial(
+                _default_related_items_batch,
+                read_memo=read_memo,
+                readable_projects=plan.readable_projects,
+            ),
         )
     usage_metadata: dict[str, Any] = {}
     if sections and record_exposure:

@@ -15,7 +15,9 @@ from sibyl.auth.api_key_common import api_key_memory_scope_key
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.memory_targets import (
+    ProjectGrants,
     RelatedTargetNotFoundError,
+    ReplacementRefusedError,
     validate_relationship_targets,
 )
 from sibyl.persistence.auth_runtime import (
@@ -463,8 +465,21 @@ async def authorized_graph_scope_key(
     return verified_project_id if project_keyed else decision.scope_key
 
 
+def correction_grants(ctx: AuthContext) -> ProjectGrants:
+    """How to load the projects that decide what the caller may correct."""
+
+    async def load() -> tuple[set[str], set[str]]:
+        return (
+            await memory_auth.writable_projects_for_memory(ctx=ctx),
+            await memory_auth.maintained_projects_for_memory(ctx=ctx),
+        )
+
+    return load
+
+
 async def validate_related_to_targets_for_write(
     *,
+    ctx: AuthContext,
     organization_id: str,
     entity_manager: Any,
     related_to: list[str] | None,
@@ -477,10 +492,9 @@ async def validate_related_to_targets_for_write(
     parameter into an existence oracle over other principals' private
     memories, since ids are guessable and a 404 would confirm absence.
 
-    Opening a row is the whole requirement. Naming an entity as an edge target
-    does not mutate it, so demanding write authority over it refused a member
-    who can retrieve a project's decisions from ever saying one was superseded,
-    which is exactly the person best placed to say it.
+    Opening a row is the whole requirement for a link, because naming an entity
+    as an edge target does not change it. Replacing one takes it out of recall,
+    so that needs the right to correct it.
     """
     try:
         await validate_relationship_targets(
@@ -488,9 +502,13 @@ async def validate_related_to_targets_for_write(
             entity_manager=entity_manager,
             related_to=related_to,
             reader=scope,
+            projects=correction_grants(ctx),
+            ctx=ctx,
         )
     except RelatedTargetNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ReplacementRefusedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 def _entity_matches_project_filter(

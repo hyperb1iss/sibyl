@@ -185,9 +185,11 @@ async def test_correction_scope_grants_gate_private_references(
         allowed_memory_scope_keys=iter(grants(private)),
         **{reference_key: reference.id},
     )
-    assert result.allowed is private
-    if not private:
-        assert result.reason.endswith("_source_not_found")
+    assert result.allowed is False
+    # A private memory can't stand in for one that the project reads, and a key
+    # without a grant for it doesn't hear that it is there.
+    refusal = "_source_has_fewer_readers" if private else "_source_not_found"
+    assert result.reason.endswith(refusal)
 
 
 @pytest.mark.parametrize("private", [False, True])

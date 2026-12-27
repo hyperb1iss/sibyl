@@ -147,6 +147,18 @@ async def _with_the_readers_of_its_entry(
     project = memory_auth.capture_project_hint(request)
     readers = await entity_policy.reader_scope(ctx)
     runtime = await entity_policy.get_entity_graph_runtime(organization_id)
+    related = request.provenance["related_to"]
+    try:
+        await entity_policy.validate_related_to_targets_for_write(
+            ctx=ctx,
+            organization_id=organization_id,
+            entity_manager=runtime.entity_manager,
+            related_to=related if isinstance(related, list) else None,
+            scope=readers,
+        )
+    except HTTPException:
+        await release_refused_request(http_request)
+        raise
     try:
         row = await row_a_save_edits(
             runtime.entity_manager,
