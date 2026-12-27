@@ -71,6 +71,7 @@ from sibyl_core.services.memory_source_validation import (
     SourceReadAuthority,
     repair_raw_source_lifecycle,
 )
+from sibyl_core.services.unfinished_corrections import finish_corrections
 
 log = structlog.get_logger()
 
@@ -226,6 +227,9 @@ async def _repair_graph(
 ) -> tuple[object, ...]:
     """Settle both verdicts, then run the graph repairs beside both sweeps.
 
+    Interrupted corrections are finished before all of that, so that what
+    follows sees the rows as they left them. A failure there holds nothing up.
+
     One background runtime serves the whole organization pass. A plane whose
     verdict could not be settled, or was deferred until every organization
     has published its evidence, skips its sweep this pass rather than
@@ -236,7 +240,11 @@ async def _repair_graph(
     graph repairs run.
     """
     async with background_graph_runtime(organization_id) as runtime:
-        reported: list[object] = []
+        reported: list[object] = [
+            *await asyncio.gather(
+                finish_corrections(organization_id, runtime), return_exceptions=True
+            )
+        ]
         graph_settled = chunks_settled = False
         if sweeping:
             verdicts = (
@@ -443,6 +451,12 @@ async def _repair_organization(
     """
     if sweeping and chunk_inputs is None:
         chunk_inputs = await _chunk_sweep_inputs()
+    outcomes: list[object] = [chunk_inputs] if isinstance(chunk_inputs, BaseException) else []
+    # Drafts first: they need no graph, and the raw repair below reads them.
+    try:
+        await finish_corrections(organization_id)
+    except Exception as exc:
+        outcomes.append(exc)
     repairs: list[Awaitable[object]] = [
         _repair_graph(
             organization_id,
@@ -455,7 +469,6 @@ async def _repair_organization(
     ]
     if sweeping:
         repairs.append(repair_raw_capture_embeddings(organization_id))
-    outcomes: list[object] = [chunk_inputs] if isinstance(chunk_inputs, BaseException) else []
     outcomes.extend(await asyncio.gather(*repairs, return_exceptions=True))
     return outcomes
 

@@ -2284,6 +2284,9 @@ async def soft_delete_private_raw_captures_for_user(
 async def purge_due_deleted_raw_captures(*, now: datetime | None = None) -> int:
     """Delete captures whose retention window has elapsed, leaving a pending receipt for each.
 
+    A capture whose correction still has rows to reach waits until it has,
+    because nothing could tell those rows afterwards.
+
     The audit receipt belongs to the auth store, which no content transaction
     reaches, so one statement deletes each due capture and records its receipt
     fields in pending_purge_receipts: both happen or neither does. Each row
@@ -2302,6 +2305,7 @@ async def purge_due_deleted_raw_captures(*, now: datetime | None = None) -> int:
                     WHERE deleted_at != NONE
                         AND purge_after != NONE
                         AND purge_after <= $now
+                        AND correction_due_at = NONE
                     RETURN $before.uuid AS uuid,
                         $before.organization_id AS organization_id,
                         $before.principal_id AS principal_id,

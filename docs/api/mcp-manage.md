@@ -163,11 +163,11 @@ again with the old text. If no correction hides the memory, `restore` changes no
 a newer entry may have replaced it.
 
 A refused correction returns `success: false`, with the reason in `message`. A correction that
-changed the memory, but could not take out every entry made from it, returns `success: false` too,
+changed the memory, but could not change every entry made from it, returns `success: false` too,
 with `data.applied` and `data.partially_applied` both `true`. Those entries can still turn up in
-search, or be missing from it after a `restore`. A second `restore` tries them again. Give it a new
-`idempotency_key`, because the old one returns the first answer. To see the effect before you apply
-it, use the preview over REST.
+search, or be missing from it after a `restore` or a `revise`. The server finishes the correction by
+itself, usually within a minute, and tries again every ten minutes if that fails. To see the effect
+before you apply it, use the preview over REST.
 
 ## Source Operations
 

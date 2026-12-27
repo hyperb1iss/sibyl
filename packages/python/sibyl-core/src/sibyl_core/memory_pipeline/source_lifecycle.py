@@ -55,6 +55,7 @@ def public_memory_metadata(metadata: Mapping[str, object] | None) -> dict[str, o
             CORRECTION_BLOCKERS_KEY,
             SOURCE_BINDINGS_KEY,
             "content_revisions",
+            "facts_due",
             "source_snapshot_sha256",
             "source_validation_context",
             "text_replaced_at",

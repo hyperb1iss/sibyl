@@ -1,0 +1,587 @@
+"""The server finishes a correction that was interrupted.
+
+A correction saves the memory first and then changes every row that was made
+from it. Whatever stops it in between, the minute job leaves the rows as an
+undisturbed correction does. Runs on the embedded engine and, with
+SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from structlog.testing import capture_logs
+
+from sibyl.coordination._local.broker import LocalQueueBroker
+from sibyl.coordination.broker import JobStatus
+from sibyl.core_runtime_ports import ApiQueuePort
+from sibyl.jobs import lifecycle_repair
+from sibyl.jobs.entities import project_memory_batch
+from sibyl.persistence import content_archive
+from sibyl.persistence.content_runtime import purge_due_deleted_raw_captures
+from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
+from sibyl_core.memory_pipeline.source_lifecycle import correction_blocked
+from sibyl_core.projection import project_memory_entity
+from sibyl_core.services import (
+    memory_correction,
+    memory_embedding,
+    memory_lifecycle,
+    memory_lineage,
+    revised_entries,
+    unfinished_corrections,
+)
+from sibyl_core.services.bookkeeping import CORRECTION_DUE_AT, FACTS_DUE
+from sibyl_core.services.content_raw_persistence import get_raw_memory, remember_raw_memory
+from sibyl_core.services.graph import EntityManager, RelationshipManager
+from sibyl_core.services.memory_source_validation import reconcile_raw_source_lifecycle
+from tests.test_corrected_memory_store import found, rows_with
+from tests.test_every_named_entry_store import Jobs
+from tests.test_routes_net import (
+    live_namespace as live_namespace,  # noqa: PLC0414
+    org as org,  # noqa: PLC0414
+)
+from tests.test_routes_stored_values import app as app, call  # noqa: PLC0414
+from tests.test_routes_task_notes_store import world as world  # noqa: PLC0414
+from tests.test_who_may_replace_store import (
+    correct,
+    read as read,  # noqa: PLC0414
+    ways as ways,  # noqa: PLC0414
+)
+
+ACTIONS = ["delete", "redact", "mark_wrong", "hide", "mark_stale", "revise", "restore"]
+PARTS = [f"part {n}: " + "the kiln cools overnight, " * 34 for n in range(4)]
+# The new text is cut into fewer passages than the old one.
+OLD, NEW = "\n\n".join(PARTS), "\n\n".join(PARTS[:3])
+
+
+class Died(BaseException):
+    """The process is gone, so nothing after this runs."""
+
+
+@pytest.fixture
+def minute(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The world with its minute job, and a queue that keeps what it is given."""
+    monkeypatch.setattr(lifecycle_repair, "list_org_ids", AsyncMock(return_value=[ways.id]))
+    ways.jobs = Jobs()
+    for module in (revised_entries, memory_embedding):
+        monkeypatch.setattr(module, "get_queue_port", lambda: ways.jobs)
+
+    async def tick() -> dict[str, int]:
+        return await lifecycle_repair.repair_lifecycle_all_orgs({})
+
+    ways.tick = tick
+    return ways
+
+
+@contextmanager
+def failing(how: str) -> Iterator[None]:
+    refuses = AsyncMock(side_effect=RuntimeError("no"))
+    dies = AsyncMock(side_effect=Died)
+    queue = SimpleNamespace(enqueue_memory_projection=refuses)
+    owner, stand_ins = {
+        "the process dies": (memory_correction, {"_project_correction_to_graph": dies}),
+        "the graph is down": (memory_lifecycle, {"get_surreal_graph_runtime": refuses}),
+        "the graph takes no change": (EntityManager, {"update": refuses}),
+        "the queue refuses": (revised_entries, {"get_queue_port": lambda: queue}),
+        "old passages stay": (EntityManager, {"delete": refuses, "delete_many": refuses}),
+        "passages get no links": (RelationshipManager, {"create_direct_bulk": refuses}),
+    }[how]
+    with pytest.MonkeyPatch.context() as patch:
+        for name, stand_in in stand_ins.items():
+            patch.setattr(owner, name, stand_in)
+        yield
+
+
+async def corrected(
+    app: SimpleNamespace, capture: str, action: str, who: str = "Ada Lovelace"
+) -> bool | None:
+    """Correct a memory as Ada, and return whether the answer says that it is finished."""
+    revised = {"revised_content": f"{NEW}\n\n{who} moved to Lisbon."}
+    fields = revised if action == "revise" else {}
+    try:
+        answer = await correct(app.member("ada"), capture, action, **fields)
+    except BaseExceptionGroup as gone:
+        if gone.subgroup(Died) is None:
+            raise
+        return None
+    assert answer["applied"] is True
+    return answer["recall_impact"]["propagation_complete"]
+
+
+async def remembered(
+    app: SimpleNamespace, project: str, action: str = "", who: str = "Ada Lovelace"
+) -> str:
+    """A memory with passages, facts and names, ready for a correction."""
+    asked = {
+        "title": f"Trip of {who}",
+        "content": f"{OLD}\n\n{who} moved to Berlin.",
+        "kind": "episode",
+        "project": project,
+        "memory_scope": "project",
+    }
+    status, answer = await app.member("ada").use("remember", asked)
+    assert status == 200, answer
+    entry = re.search(r"episode_\w+", answer)
+    assert entry is not None, answer
+    row = await app.graph.entity_manager.get(entry.group(0))
+    capture = row.metadata["raw_memory_id"]
+    await project_memory_entity(
+        source=row,
+        entity_manager=app.graph.entity_manager,
+        relationship_manager=app.graph.relationship_manager,
+        group_id=app.id,
+        generate_embeddings=False,
+    )
+    if action == "restore":
+        assert await corrected(app, capture, "hide") is True
+        app.jobs.given.clear()
+    return capture
+
+
+async def everything(app: SimpleNamespace) -> list[list[dict[str, Any]]]:
+    return [
+        await app.graph.client.execute_query("SELECT * FROM entity ORDER BY uuid;"),
+        await app.graph.client.execute_query("SELECT * FROM relates_to ORDER BY uuid;"),
+        await app.content.execute_query("SELECT * FROM raw_captures ORDER BY uuid;"),
+    ]
+
+
+async def made_from(app: SimpleNamespace, capture: str) -> list[str]:
+    """The rows of a memory, without what tells it from another one with the same text."""
+    entities, links, captures = await everything(app)
+    rows = [row for row in entities if capture in json.dumps(row, default=str)]
+    ids = {row["uuid"] for row in rows}
+    rows += [row for row in links if ids & {row["source_id"], row["target_id"]}]
+    rows += [row for row in captures if capture in json.dumps(row, default=str)]
+    own = {"id", "in", "out", "revision"}
+    kept = [{key: value for key, value in row.items() if key not in own} for row in rows]
+    text = "\n".join(sorted(json.dumps(row, default=str, sort_keys=True) for row in kept))
+    # The memory's history has the entries that the graph named when it was saved.
+    text = re.sub(r'"derived_ids": \[[^]]*\]', "", text)
+    # A row that is written twice has counters at zero, and another one has none.
+    text = re.sub(r'"\w+_count": 0, ', "", text)
+    text = re.sub(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(\+00:00|Z)?", "<time>", text)
+    return sorted(re.sub(r"[0-9a-f]{8}[0-9a-f-]*", "<id>", text).split("\n"))
+
+
+async def marked(app: SimpleNamespace) -> set[str]:
+    rows = await app.content.execute_query(
+        "SELECT uuid FROM raw_captures WHERE correction_due_at != NONE;"
+    )
+    return {row["uuid"] for row in rows}
+
+
+async def pair(app: SimpleNamespace, action: str) -> list[str]:
+    """The same memory in two projects of Ada's, one to correct undisturbed."""
+    return [await remembered(app, project, action) for project in (app.shared, app.other)]
+
+
+def failures(logs: list[Any]) -> list[Any]:
+    """What was logged as gone wrong, without the usual words on new passages and slow queries."""
+    usual = {"passage_projection_lifecycle_reconciled", "surreal_query_slow"}
+    warned = [line for line in logs if line["log_level"] in {"warning", "error"}]
+    return [line for line in warned if line["event"] not in usual]
+
+
+def drawn(app: SimpleNamespace) -> list[str]:
+    """The texts whose facts are asked for."""
+    asked = [job for job in app.jobs.given if job.startswith("enqueue_memory_projection")]
+    return [city for job in asked for city in ("Berlin", "Lisbon") if city in job]
+
+
+@pytest.mark.parametrize(
+    "failure", ["the process dies", "the graph is down", "the graph takes no change"]
+)
+@pytest.mark.parametrize("action", ACTIONS)
+async def test_the_next_minute_finishes_what_was_interrupted(
+    minute: SimpleNamespace, action: str, failure: str
+) -> None:
+    healthy, broken = await pair(minute, action)
+    assert await corrected(minute, healthy, action) is True
+    assert await marked(minute) == set()
+    asked = drawn(minute)
+
+    with failing(failure):
+        assert not await corrected(minute, broken, action)
+
+    assert await made_from(minute, broken) != await made_from(minute, healthy)
+    assert await marked(minute) == {broken}
+
+    with capture_logs() as logs:
+        assert (await minute.tick())["failed_organizations"] == 0
+
+    assert await made_from(minute, broken) == await made_from(minute, healthy)
+    assert await marked(minute) == set()
+    assert drawn(minute) == asked * 2
+    assert failures(logs) == []
+
+
+@pytest.mark.parametrize(
+    "failure", ["the queue refuses", "old passages stay", "passages get no links"]
+)
+async def test_a_revise_is_finished_when_everything_is_made_from_the_new_text(
+    minute: SimpleNamespace, failure: str
+) -> None:
+    healthy, broken = await pair(minute, "revise")
+    assert await corrected(minute, healthy, "revise") is True
+
+    with failing(failure):
+        assert await corrected(minute, broken, "revise") is False
+        assert await marked(minute) == {broken}
+        await minute.tick()
+        assert await marked(minute) == {broken}, "it fails again"
+    await due_again(minute)
+    await minute.tick()
+
+    assert await marked(minute) == set()
+    assert await made_from(minute, broken) == await made_from(minute, healthy)
+    assert "Berlin" not in drawn(minute)
+    assert len(drawn(minute)) >= 2, "one job for each memory"
+
+
+async def due_again(app: SimpleNamespace) -> None:
+    """Let the time pass after which a correction that failed is tried again."""
+    await app.content.execute_query(
+        "UPDATE raw_captures SET correction_due_at = $now WHERE correction_due_at != NONE;",
+        now=datetime.now(UTC),
+    )
+
+
+async def test_a_new_text_gets_its_facts_from_the_queue_of_a_server_that_was_starting(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server's own queue refuses every job until it has started."""
+    queue = LocalQueueBroker(functions={"project_memory_batch": project_memory_batch})
+    monkeypatch.setattr("sibyl.jobs.queue.get_queue", lambda: queue)
+    for module in (revised_entries, memory_embedding):
+        monkeypatch.setattr(module, "get_queue_port", ApiQueuePort)
+    capture = await remembered(minute, minute.shared)
+    assert "MENTIONS" in await rows_with(minute, "Berlin")
+
+    assert await corrected(minute, capture, "revise") is False
+    assert await marked(minute) == {capture}
+    assert "MENTIONS" not in await rows_with(minute, "Berlin")
+
+    await queue.startup()
+    try:
+        await minute.tick()
+        assert await marked(minute) == set()
+        [job] = await queue.list_jobs(function="project_memory_batch")
+        for _ in range(1200):
+            if (await queue.get_job_status(job.job_id)).status == JobStatus.COMPLETE:
+                break
+            await asyncio.sleep(0.05)
+    finally:
+        await queue.shutdown()
+    assert "MENTIONS" in await rows_with(minute, "Lisbon")
+    assert "MENTIONS" not in await rows_with(minute, "Berlin")
+
+
+async def test_a_name_goes_to_the_other_memory_that_has_it_once_the_queue_takes_the_job(
+    minute: SimpleNamespace,
+) -> None:
+    capture = await remembered(minute, minute.shared)
+    await remembered(minute, minute.shared, who="Ada Lovelace in May")
+
+    with failing("the queue refuses"):
+        assert await corrected(minute, capture, "hide") is False
+    assert drawn(minute) == []
+    await minute.tick()
+
+    assert drawn(minute) == ["Berlin"]
+    assert await marked(minute) == set()
+
+
+async def test_a_finished_correction_stays_as_it_is(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An upgrade and a restore mark every corrected memory, whatever became of it."""
+    provider = AsyncMock(side_effect=AssertionError("nothing to embed"))
+    for number, action in enumerate(ACTIONS):
+        who = f"Person{chr(65 + number)} Lovelace"
+        capture = await remembered(minute, minute.shared, action, who=who)
+        assert await corrected(minute, capture, action, who=who) is True
+    await minute.tick()
+    before, jobs = await everything(minute), list(minute.jobs.given)
+    monkeypatch.setattr(revised_entries, "configured_embedding_provider", provider)
+
+    await mark_corrected_captures(minute.content.execute_query)
+    assert len(await marked(minute)) == len(ACTIONS)
+    with capture_logs() as logs:
+        await minute.tick()
+
+    assert await everything(minute) == before
+    assert minute.jobs.given == jobs
+    assert failures(logs) == []
+    provider.assert_not_called()
+
+
+async def test_a_later_correction_keeps_its_own_mark(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is interrupted as well, while the server finishes the first one."""
+    healthy, broken = await pair(minute, "restore")
+    assert await corrected(minute, healthy, "restore") is True
+    settle = unfinished_corrections.settle_mark
+    with failing("the process dies"):
+        assert await corrected(minute, broken, "mark_stale") is None
+
+    async def after_another(*arguments: Any, **named: Any) -> None:
+        monkeypatch.setattr(unfinished_corrections, "settle_mark", settle)
+        with failing("the process dies"):
+            assert await corrected(minute, broken, "restore") is None
+        await settle(*arguments, **named)
+
+    monkeypatch.setattr(unfinished_corrections, "settle_mark", after_another)
+    await minute.tick()
+
+    assert await marked(minute) == {broken}
+    await minute.tick()
+    assert await marked(minute) == set()
+    links = [row for row in await shown(minute, broken) if row]
+    assert links == [row for row in await shown(minute, healthy) if row]
+
+
+async def shown(app: SimpleNamespace, capture: str) -> list[str]:
+    """What the members find of a memory, without its IDs."""
+    entities, _, _ = await everything(app)
+    rows = [row for row in entities if capture in json.dumps(row, default=str)]
+    return sorted(
+        f"{row['entity_type']} {row['name'][:20]} {correction_blocked(row['attributes'])}"
+        for row in rows
+        if row["entity_type"] != "passage"
+    )
+
+
+@pytest.mark.parametrize("action", ["hide", "revise", "restore"])
+@pytest.mark.parametrize(
+    "moment", ["before the walk", "in the walk", "at the end of the walk", "before the passages"]
+)
+async def test_a_correction_and_the_minute_job_at_once(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, action: str, moment: str
+) -> None:
+    """Both take the same change to the same rows, and neither is in the way."""
+    healthy, broken = await pair(minute, action)
+    assert await corrected(minute, healthy, action) is True
+    owner, name = {
+        "before the walk": (memory_correction, "_project_correction_to_graph"),
+        "in the walk": (EntityManager, "update"),
+        "at the end of the walk": (memory_lineage, "redraw_shared_names"),
+        "before the passages": (revised_entries, "reproject_entity_passages"),
+    }[moment]
+    original, ticks = getattr(owner, name), []
+
+    async def meanwhile(*arguments: Any, **named: Any) -> Any:
+        monkeypatch.setattr(owner, name, original)
+        ticks.append(await minute.tick())
+        return await original(*arguments, **named)
+
+    monkeypatch.setattr(owner, name, meanwhile)
+    with capture_logs() as logs:
+        assert await corrected(minute, broken, action) is True
+
+    assert [tick["failed_organizations"] for tick in ticks] == (
+        [] if moment == "before the passages" and action != "revise" else [0]
+    )
+    assert failures(logs) == []
+    assert await marked(minute) == set()
+    await minute.tick()
+    assert await made_from(minute, broken) == await made_from(minute, healthy)
+
+
+async def test_one_that_cannot_be_finished_holds_nothing_up(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captures = [
+        await remembered(minute, minute.shared, who=f"Person{letter} Lovelace") for letter in "ABC"
+    ]
+    with failing("the process dies"):
+        for capture in captures:
+            assert await corrected(minute, capture, "hide") is None
+    stuck, *others = captures
+    walk = unfinished_corrections.propagate_source_correction
+
+    async def stumbles(runtime: Any, *, memory: Any, **named: Any) -> Any:
+        if memory.id == stuck:
+            raise ValueError(memory.raw_content)
+        return await walk(runtime, memory=memory, **named)
+
+    sweeps = AsyncMock(wraps=lifecycle_repair.repair_raw_capture_embeddings)
+    monkeypatch.setattr(lifecycle_repair, "repair_raw_capture_embeddings", sweeps)
+    with monkeypatch.context() as patch:
+        # There is room for one, so the one that is stuck has to leave it to the others.
+        patch.setattr(unfinished_corrections, "CORRECTIONS_PER_PASS", 1)
+        patch.setattr(unfinished_corrections, "propagate_source_correction", stumbles)
+        with capture_logs() as logs:
+            left = []
+            for _ in range(3):
+                assert (await minute.tick())["failed_organizations"] == 0
+                left.append(await marked(minute))
+
+    assert left == [{stuck, others[1]}, {stuck}, {stuck}]
+    assert sweeps.await_count == 2, "the third minute has nothing to do"
+    (warning,) = [line for line in logs if line["event"] == "correction_not_finished"]
+    assert (warning["source_id"], warning["error_type"]) == (stuck, "ValueError")
+    assert "kiln" not in str(logs)
+
+    await due_again(minute)
+    await minute.tick()
+    assert await marked(minute) == set()
+
+
+async def test_a_draft_does_not_wait_for_the_graph(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = await remembered(minute, minute.shared)
+    draft = await remember_raw_memory(
+        organization_id=minute.id,
+        principal_id=minute.ada,
+        source_id="draft",
+        raw_content="Berlin is where Ada Lovelace went.",
+        metadata={"raw_source_ids": [capture]},
+        embedding_provider=None,
+    )
+    await reconcile_raw_source_lifecycle(
+        draft,
+        principal_id=minute.ada,
+        accessible_projects={minute.shared},
+        embedding_provider=None,
+    )
+    with failing("the process dies"):
+        assert await corrected(minute, capture, "hide") is None
+
+    async def blocked() -> bool:
+        row = await get_raw_memory(organization_id=minute.id, memory_id=draft.id)
+        return correction_blocked(row.metadata)
+
+    assert not await blocked()
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            lifecycle_repair,
+            "background_graph_runtime",
+            Mock(side_effect=ConnectionError("the graph is down")),
+        )
+        await minute.tick()
+
+    assert await blocked()
+    assert await marked(minute) == {capture}
+    await minute.tick()
+    assert await marked(minute) == set()
+
+
+async def test_a_deleted_memory_is_purged_after_its_correction_is_finished(
+    minute: SimpleNamespace,
+) -> None:
+    capture = await remembered(minute, minute.shared)
+    with failing("the process dies"):
+        assert await corrected(minute, capture, "delete") is None
+    much_later = datetime.now(UTC) + timedelta(days=3650)
+    await minute.content.execute_query(
+        "UPDATE raw_captures SET deleted_at = time::now(), purge_after = time::now() "
+        "WHERE uuid = $uuid;",
+        uuid=capture,
+    )
+
+    assert await purge_due_deleted_raw_captures(now=much_later) == 0
+    await minute.tick()
+    assert await purge_due_deleted_raw_captures(now=much_later) == 1
+
+    assert await get_raw_memory(organization_id=minute.id, memory_id=capture) is None
+
+
+async def test_a_restored_archive_finishes_what_was_interrupted_when_it_was_made(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    healthy, broken = await pair(minute, "hide")
+    assert await corrected(minute, healthy, "hide") is True
+    with failing("the process dies"):
+        assert await corrected(minute, broken, "hide") is None
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: minute.content)
+    monkeypatch.setattr(minute.content, "close", AsyncMock())
+    archive = await content_archive.export_content_archive_payload(minute.id)
+    written = json.dumps(archive, default=str)
+    assert healthy in written
+    assert broken in written
+    assert CORRECTION_DUE_AT not in written
+
+    restored = await content_archive.restore_content_archive_payload(archive, clean=True)
+
+    assert not restored.errors
+    again = await content_archive.export_content_archive_payload(minute.id)
+    assert again["tables"] == archive["tables"]
+    assert await marked(minute) == {healthy, broken}
+    await minute.tick()
+    assert await marked(minute) == set()
+    assert await made_from(minute, broken) == await made_from(minute, healthy)
+
+
+async def test_nobody_is_shown_what_a_correction_still_owes(minute: SimpleNamespace) -> None:
+    capture = await remembered(minute, minute.shared)
+    with failing("the queue refuses"):
+        assert await corrected(minute, capture, "revise") is False
+    entities, _, captures = await everything(minute)
+    (entry,) = [row["uuid"] for row in entities if row["attributes"].get(FACTS_DUE)]
+    assert any(row.get(CORRECTION_DUE_AT) for row in captures)
+
+    ada = minute.member("ada")
+    told = [str(await found(minute, "ada", "Lisbon"))]
+    assert entry in told[0]
+    for method, path, body in (
+        ("GET", f"/entities/{entry}", {}),
+        ("GET", "/entities", {}),
+        ("GET", f"/memory/inspect/{capture}", {"user": minute.owen}),
+        ("POST", "/search/explore", {"json": {"mode": "list", "types": ["episode"]}}),
+        ("POST", "/memory/raw/recall", {"json": {"query": "Lisbon"}}),
+        ("PATCH", f"/entities/{entry}", {"json": {"metadata": {"seen": "yes", FACTS_DUE: 99}}}),
+    ):
+        answer = await call(minute, method, path, **body)
+        assert answer.status_code == 200, (path, answer.text)
+        told.append(answer.text)
+    for tool, arguments in (
+        ("search", {"query": "Lisbon", "project": minute.shared}),
+        ("context", {"goal": "Lisbon", "project": minute.shared}),
+        ("explore", {"mode": "list", "types": ["episode"], "project": minute.shared}),
+    ):
+        status, answer = await ada.use(tool, arguments)
+        assert status == 200, answer
+        told.append(answer)
+    for answer in told:
+        assert FACTS_DUE not in answer
+        assert CORRECTION_DUE_AT not in answer
+
+    stored = await minute.graph.entity_manager.get(entry)
+    assert stored.metadata["seen"] == "yes"
+    assert stored.metadata[FACTS_DUE] == 2, "a request can't write it"
+
+
+async def test_a_text_that_is_too_long_for_an_entry_leaves_nothing_to_finish(
+    minute: SimpleNamespace,
+) -> None:
+    """Waiting doesn't make it shorter, so the answer says what stays hidden, as the preview."""
+    ada = minute.member("ada")
+    capture = await remembered(minute, minute.shared)
+    asked = {
+        "action": "revise",
+        "reason": "Everything.",
+        "revised_content": "Lisbon. " + "the kiln cools overnight, " * 2000,
+    }
+
+    preview = await ada.ask("POST", f"/memory/inspect/{capture}/corrections/preview", json=asked)
+    answer = await ada.ask("POST", f"/memory/inspect/{capture}/corrections", json=asked)
+
+    told = answer.json()["recall_impact"]
+    assert told["propagation_complete"] is True
+    assert "longer than the 50,000 characters" in told["note"]
+    for key in ("outdated_entity_ids", "note", "command_note"):
+        assert preview.json()["recall_impact"][key] == told[key]
+    assert await marked(minute) == set()
+    assert "Lisbon" not in str((await everything(minute))[0])

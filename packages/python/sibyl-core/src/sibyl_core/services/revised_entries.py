@@ -13,8 +13,9 @@ from typing import Any
 
 import structlog
 
+from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.embeddings.providers import configured_embedding_provider
-from sibyl_core.errors import RevisionConflictError
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import (
     graph_metadata_recallable,
     raw_memory_lifecycle_recallable,
@@ -37,12 +38,13 @@ from sibyl_core.projection.passages import (
     retire_entity_passages,
 )
 from sibyl_core.runtime_ports import get_queue_port
+from sibyl_core.services.bookkeeping import FACTS_DUE
 from sibyl_core.services.content_models import MemoryScope, RawMemory
 from sibyl_core.services.content_raw_persistence import get_raw_memory
 from sibyl_core.services.graph_capture_availability import _capture_ids, _projection_row
 from sibyl_core.services.graph_common import select_one
 from sibyl_core.services.graph_entities import EntityManager
-from sibyl_core.services.graph_entity_store import _enforce_entity_content_limit
+from sibyl_core.services.graph_entity_store import MAX_ENTITY_CONTENT_CHARS
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.graph_runtime import GraphRuntime, get_surreal_graph_runtime
 from sibyl_core.services.graph_write_authority import (
@@ -163,8 +165,11 @@ def _with_new_text(
 ) -> dict[str, Any] | None:
     """The edit that brings an entry up to date, or None if it isn't due one."""
     metadata = dict(row.metadata or {})
-    if not made_from_older_text(metadata, event) or not follows_memory(
-        row, memory, reviser=reviser
+    content = memory.raw_content.strip()
+    if (
+        not made_from_older_text(metadata, event)
+        or not follows_memory(row, memory, reviser=reviser)
+        or len(content) > MAX_ENTITY_CONTENT_CHARS
     ):
         return None
     # The entry was kept from everybody for its old text. What the memory's own
@@ -179,7 +184,6 @@ def _with_new_text(
     }
     merged = merge_source_correction(metadata, event)
 
-    content = memory.raw_content.strip()
     changed = content != row.content.strip()
     try:
         structure = edited_structure(metadata, content=content, content_changed=changed)
@@ -194,6 +198,7 @@ def _with_new_text(
             **structure,
             CORRECTION_BLOCKERS_KEY: merged[CORRECTION_BLOCKERS_KEY],
             SOURCE_BINDINGS_KEY: merged[SOURCE_BINDINGS_KEY],
+            FACTS_DUE: event.revision,
         },
     }
     if description_is_filled_in(row):
@@ -253,11 +258,13 @@ async def follow_revised_text(
         return followed
     for entity_id in dict.fromkeys(entity_ids):
         while True:
-            row = await runtime.entity_manager.get(entity_id)
+            try:
+                row = await runtime.entity_manager.get(entity_id)
+            except EntityNotFoundError:
+                break
             edit = _with_new_text(row, memory, event, reviser=reviser)
             if edit is None or row.observed_revision is None:
                 break
-            _enforce_entity_content_limit([row.model_copy(update={"content": edit["content"]})])
             if dry_run:
                 followed.append(row)
                 break
@@ -280,7 +287,7 @@ async def follow_revised_text(
 async def lacks_passages(
     runtime: GraphRuntime, row: Entity, memory: RawMemory, *, reviser: str | None
 ) -> bool:
-    """Whether an entry has its revised memory's text, but not every passage of it."""
+    """Whether an entry has its revised memory's text, but not every passage of it, linked."""
     event = correction_of(memory)
     if (
         not event.content_revision
@@ -288,13 +295,47 @@ async def lacks_passages(
         or not follows_memory(row, memory, reviser=reviser)
     ):
         return False
-    planned, _ = plan_entity_passages(row, source_id=row.id, group_id=runtime.client.group_id)
+    planned, links = plan_entity_passages(row, source_id=row.id, group_id=runtime.client.group_id)
     stored = await runtime.entity_manager.get_many(
         possible_passage_ids(row.id), include_embeddings=False
     )
-    return {passage.id for passage in planned} != {passage.id for passage in stored} or any(
+    if {passage.id for passage in planned} != {passage.id for passage in stored} or any(
         made_from_older_text(passage.metadata, event) for passage in stored
+    ):
+        return True
+    linked, clumps = clumped(
+        "SELECT VALUE uuid FROM relates_to WHERE uuid IN $links",
+        "links",
+        [link.id for link in links],
     )
+    found = await runtime.client.execute_query(f"RETURN {linked};", **clumps)
+    return not isinstance(found, list) or len(found) < len(links)
+
+
+async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
+    """Make an entry's passages from its new text, and queue its facts and vector."""
+    made = await make_passages(runtime, entity)
+    return await queue_facts(runtime, [entity]) and made
+
+
+async def rebuild_revised_entry_here(runtime: GraphRuntime, entity: Entity) -> bool:
+    """Make an entry's facts and passages from its new text, without a queue.
+
+    A command can't count on one: without Redis, only the server's own process
+    has it. The entry's vector is left to the server's embedding sweep. The
+    passages come last, because the next run looks for them.
+    """
+    graph = _with_vectors(runtime)
+    drawn = await project_memory_entity(
+        entity_manager=graph.entity_manager,
+        relationship_manager=graph.relationship_manager,
+        source=entity,
+        group_id=graph.client.group_id,
+    )
+    if drawn.errors:
+        log.error("revised_entry_facts_failed", entity_id=entity.id, errors=drawn.errors)
+        return False
+    return await make_passages(runtime, entity)
 
 
 def _with_vectors(runtime: GraphRuntime) -> GraphRuntime:
@@ -316,69 +357,67 @@ def _with_vectors(runtime: GraphRuntime) -> GraphRuntime:
     )
 
 
-async def _make_passages(runtime: GraphRuntime, entity: Entity) -> bool:
+async def make_passages(runtime: GraphRuntime, entity: Entity) -> bool:
+    """Cut an entry's new text into passages, and take those of the old one away."""
+    graph = _with_vectors(runtime)
     # Nobody is shown the passages of the old text, so they can go first. A new one
     # written over an old one would keep the metadata that it doesn't mention.
-    await retire_entity_passages(entity_manager=runtime.entity_manager, source_id=entity.id)
+    retired = await retire_entity_passages(entity_manager=graph.entity_manager, source_id=entity.id)
     cut = await reproject_entity_passages(
-        entity_manager=runtime.entity_manager,
-        relationship_manager=runtime.relationship_manager,
-        source=entity,
-        group_id=runtime.client.group_id,
-        created_source_id=entity.id,
-    )
-    if cut.errors:
-        log.error("revised_entry_passages_failed", entity_id=entity.id, errors=cut.errors)
-    return not cut.errors
-
-
-async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
-    """Make an entry's passages from its new text, and queue its vector and facts."""
-    await enqueue_owed_embedding(entity, runtime.client.group_id)
-    made = await _make_passages(_with_vectors(runtime), entity)
-    await queue_projection(runtime.client.group_id, [entity])
-    return made
-
-
-async def rebuild_revised_entry_here(runtime: GraphRuntime, entity: Entity) -> bool:
-    """Make an entry's facts and passages from its new text, without a queue.
-
-    A command can't count on one: without Redis, only the server's own process
-    has it. The entry's vector is left to the server's embedding sweep. The
-    passages come last, because the next run looks for them.
-    """
-    graph = _with_vectors(runtime)
-    drawn = await project_memory_entity(
         entity_manager=graph.entity_manager,
         relationship_manager=graph.relationship_manager,
         source=entity,
         group_id=graph.client.group_id,
+        created_source_id=entity.id,
     )
-    if drawn.errors:
-        log.error("revised_entry_facts_failed", entity_id=entity.id, errors=drawn.errors)
-        return False
-    return await _make_passages(graph, entity)
+    if cut.errors:
+        log.error("revised_entry_passages_failed", entity_id=entity.id, errors=cut.errors)
+    return retired.complete and not cut.errors
 
 
-async def queue_projection(organization_id: str, entries: Sequence[Entity]) -> None:
-    """Have the facts and names of these entries drawn, all in one job."""
+async def queue_facts(runtime: GraphRuntime, entries: Sequence[Entity]) -> bool:
+    """Queue the facts and the vector of entries that are due theirs.
+
+    An entry stays due until the queue has taken all of its jobs.
+    """
+    organization_id = runtime.client.group_id
+    queued = await queue_projection(organization_id, entries)
+    for entry in entries:
+        if await enqueue_owed_embedding(entry, organization_id) and queued:
+            await runtime.client.execute_query(
+                "UPDATE (SELECT VALUE id FROM entity WHERE uuid = $uuid) "
+                f"SET attributes.{FACTS_DUE} = NONE WHERE group_id = $group_id "
+                f"AND attributes.{FACTS_DUE} = $due RETURN NONE;",
+                uuid=entry.id,
+                group_id=organization_id,
+                due=entry.metadata.get(FACTS_DUE),
+                _query_label="entity.bookkeeping",
+            )
+        else:
+            queued = False
+    return queued
+
+
+async def queue_projection(organization_id: str, entries: Sequence[Entity]) -> bool:
+    """Have the facts and names of these entries drawn, and tell whether the queue agreed."""
     drawn = [entry for entry in entries if entry.entity_type in PROJECTABLE_ENTITY_TYPES]
-    if not drawn:
-        return
     try:
-        await get_queue_port().enqueue_memory_projection(
-            sources_data=[
-                entry.model_dump(mode="json", exclude={"embedding"})
-                for entry in drawn[:_DRAWN_TOGETHER]
-            ],
-            group_id=organization_id,
-        )
+        for start in range(0, len(drawn), _DRAWN_TOGETHER):
+            await get_queue_port().enqueue_memory_projection(
+                sources_data=[
+                    entry.model_dump(mode="json", exclude={"embedding"})
+                    for entry in drawn[start : start + _DRAWN_TOGETHER]
+                ],
+                group_id=organization_id,
+            )
     except Exception as exc:
         log.warning(
             "entry_facts_not_queued",
             entity_ids=[entry.id for entry in drawn],
             error_type=type(exc).__name__,
         )
+        return False
+    return True
 
 
 async def catch_up_with_memory(

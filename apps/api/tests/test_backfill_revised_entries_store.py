@@ -262,10 +262,10 @@ async def test_an_entry_gets_the_facts_of_its_new_text_and_later_its_vector(
     assert (await graph.entity_manager.get(entry.id)).embedding
 
 
-async def test_one_memory_that_fails_does_not_keep_the_others_back(
+async def test_a_text_that_is_too_long_does_not_keep_the_others_back(
     earlier: SimpleNamespace, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A text that is too long for an entry, which the author has to shorten."""
+    """The author has to shorten it, and until then its entry stays as it is."""
     _, much, _ = await saved(earlier, "ada")
     word = await earlier.revise(much, "It is {word} now. " + "We deploy on Fridays. " * 2500)
     entry, capture, old = await saved(earlier, "ada")
@@ -273,11 +273,10 @@ async def test_one_memory_that_fails_does_not_keep_the_others_back(
 
     finished, told = await run(earlier, capsys, dry_run=False)
 
-    assert not finished
-    assert f"failed: {much}: entity content exceeds the 50,000 character limit" in told
+    assert finished
+    assert "entries that stay as they are 1" in told
     assert word not in told
     assert "Updated entries: 1." in told
-    assert "Run it again" not in told
     assert await rows_with(earlier, word) == set()
     await assert_found(earlier, entry, new=new, old=old)
 

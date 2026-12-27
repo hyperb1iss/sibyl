@@ -35,6 +35,7 @@ from sibyl_core.services.content_raw_embedding_repair import (
     raw_plane_current,
 )
 from sibyl_core.services.embedding_sweep import STATE_PROJECTION, plane_current
+from sibyl_core.services.unfinished_corrections import MARKED_ORGANIZATIONS_STATEMENT
 
 type EmbeddingStamp = Mapping[str, Any]
 
@@ -171,6 +172,7 @@ class ContentWork:
 
     planes: Mapping[tuple[str, str], PlaneFacts]
     validation_pending: frozenset[str]
+    corrections_marked: frozenset[str] = frozenset()
 
     def facts(self, organization_id: str, plane: str) -> PlaneFacts | None:
         return self.planes.get((organization_id, plane))
@@ -179,9 +181,10 @@ class ContentWork:
         """Whether the organization owes nothing on the content side.
 
         ``planes`` names the content planes with a configured embedder; each
-        must be current. Source validation must have nothing pending.
+        must be current. Source validation must have nothing pending, and
+        every correction must be finished.
         """
-        if organization_id in self.validation_pending:
+        if organization_id in self.validation_pending | self.corrections_marked:
             return False
         return all(
             (facts := self.planes.get((organization_id, plane))) is not None and facts.current
@@ -192,14 +195,14 @@ class ContentWork:
 async def probe_content_work(
     client: Any, *, stamps: Mapping[str, EmbeddingStamp], verify_interval: float
 ) -> ContentWork:
-    """One round trip for every organization: content plane facts and pending source checks.
+    """One round trip for every organization: plane facts, source checks and marked corrections.
 
     ``stamps`` maps each content plane to the stamp its writes carry today;
     a plane without a configured embedder is left out and never counts as
     owed.
     """
     planes = list(stamps)
-    statements = [VALIDATION_PENDING_STATEMENT]
+    statements = [VALIDATION_PENDING_STATEMENT, MARKED_ORGANIZATIONS_STATEMENT]
     params: dict[str, Any] = {}
     if planes:
         statements.insert(0, CONTENT_STATES_STATEMENT)
@@ -217,12 +220,15 @@ async def probe_content_work(
             facts[(str(row.get("organization_id") or ""), plane)] = plane_facts(
                 row, plane=plane, stamp=stamp, verify_interval=verify_interval
             )
-    pending = {
-        str(row["organization_id"])
-        for row in normalize_records(results[-1])
-        if row.get("organization_id")
-    }
-    return ContentWork(planes=facts, validation_pending=frozenset(pending))
+    pending, marked = (
+        frozenset(
+            str(row["organization_id"])
+            for row in normalize_records(result)
+            if row.get("organization_id")
+        )
+        for result in results[-2:]
+    )
+    return ContentWork(planes=facts, validation_pending=pending, corrections_marked=marked)
 
 
 def _statement_results(response: object, expected: int) -> list[object]:

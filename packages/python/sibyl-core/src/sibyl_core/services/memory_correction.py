@@ -51,6 +51,7 @@ from sibyl_core.services.surreal_content import (
     raw_memory_recallable,
     save_raw_memory,
 )
+from sibyl_core.services.unfinished_corrections import settle_mark
 
 _CORRECTION_TARGET_STATES: dict[str, MemoryLifecycleState] = {
     "delete": MemoryLifecycleState.DELETED,
@@ -333,8 +334,8 @@ async def preview_memory_correction(
     impact = {
         **preview.recall_impact,
         "outdated_entity_ids": left.entity_ids,
-        "note": left.note(memory),
-        "command_note": left.note(memory, as_command=True),
+        "note": left.note(corrected),
+        "command_note": left.note(corrected, as_command=True),
     }
     return replace(preview, recall_impact=impact)
 
@@ -913,7 +914,11 @@ async def apply_memory_correction(
         stamps=stamps,
         entry_edit=entry_edit,
     )
-    save_kwargs: dict[str, Any] = {"expected_revision": memory.observed_revision}
+    due_at = datetime.now(UTC)
+    save_kwargs: dict[str, Any] = {
+        "expected_revision": memory.observed_revision,
+        "correction_due_at": due_at,
+    }
     if preview.action == "supersede" and canonical_replacement_source_id is not None:
         save_kwargs["superseded_by_memory_id"] = canonical_replacement_source_id
     if preview.action == "restore":
@@ -938,6 +943,8 @@ async def apply_memory_correction(
         accessible_delegations=accessible_delegations,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
     )
+    if propagation.complete:
+        await settle_mark(organization_id, saved.id, due_at)
     # A correction can retire graph descendants through content-side state
     # alone, which the graph client's write seam never sees.
     invalidate_graph_caches(organization_id)

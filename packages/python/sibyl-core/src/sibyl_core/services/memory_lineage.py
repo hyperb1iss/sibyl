@@ -24,10 +24,11 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     merge_source_correction,
 )
 from sibyl_core.models.entities import Entity
-from sibyl_core.projection.memory import _projection_identity_scope
+from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES, _projection_identity_scope
 from sibyl_core.projection.pending import pending_patch
 from sibyl_core.projection.reconcile import RECONCILE_PENDING_KEY
 from sibyl_core.services import content_client, content_models
+from sibyl_core.services.bookkeeping import FACTS_DUE
 from sibyl_core.services.content_raw_persistence import get_raw_memory, save_raw_memory
 from sibyl_core.services.graph_capture_availability import (
     _capture_ids,
@@ -47,8 +48,9 @@ from sibyl_core.services.revised_entries import (
     keeps_old_text,
     lacks_passages,
     leave_behind,
+    make_passages,
+    queue_facts,
     queue_projection,
-    rebuild_revised_entry,
 )
 
 log = structlog.get_logger()
@@ -261,16 +263,17 @@ async def _current_memories(
 
 async def redraw_shared_names(
     client: SurrealGraphClient, organization_id: str, left: Sequence[str]
-) -> None:
+) -> bool:
     """Have the names that these entries leave behind drawn from other memories.
 
     A name has one row in its scope, which quotes the first memory that has it
     and goes with that one. If another memory mentions it as well, the usual
-    job writes the row again from there. One job gets all of those memories,
-    and it draws a name only from a memory of the same scope.
+    job writes the row again from there. A job gets 25 of those memories at
+    most, and it draws a name only from a memory of the same scope.
 
     The change that made the entries leave is stored by now, so a failure here
-    is only logged. The names come back with the next memory that says them.
+    is only logged and answered with False. The names come back with the next
+    memory that says them, or when a correction asks again.
     """
     try:
         rows: list[dict[str, Any]] = []
@@ -288,7 +291,7 @@ async def redraw_shared_names(
             )
         names = {name.id: name for name in entities_from_rows(rows[:_NAMES_REDRAWN])}
         if not names:
-            return
+            return True
         links, clumps = clumped(
             "SELECT source_id, target_id, created_at, "
             f"in.attributes.{CORRECTION_BLOCKERS_KEY} AS {CORRECTION_BLOCKERS_KEY} "
@@ -310,9 +313,10 @@ async def redraw_shared_names(
         for entries in sorted(able.values(), key=len):
             if entries and chosen.keys().isdisjoint(entry.id for entry in entries):
                 chosen[entries[0].id] = entries[0]
-        await queue_projection(organization_id, list(chosen.values()))
+        return await queue_projection(organization_id, list(chosen.values()))
     except Exception as exc:
         log.warning("shared_names_not_redrawn", error_type=type(exc).__name__)
+        return False
 
 
 async def propagate_source_correction(
@@ -354,7 +358,7 @@ async def propagate_source_correction(
     raw_frontier = [memory.id]
     graph_frontier: list[str] = list(projected_entity_ids)
     left: list[str] = []
-    returned: list[Entity] = []
+    due_facts: list[Entity] = []
     # Direct projections also contain source-era text. The flat source stamp
     # alone cannot retire an old copy after a content revision.
     seeds = list(dict.fromkeys([*projected_entity_ids, *declared_entity_ids]))
@@ -395,11 +399,13 @@ async def propagate_source_correction(
         if runtime is None:
             return None
         while True:
-            row = await runtime.entity_manager.get(entity_id)
-            if row is None:
-                receipt.complete = False
+            try:
+                row = await runtime.entity_manager.get(entity_id)
+            except EntityNotFoundError:
+                # The same correction can be finished by the server meanwhile, and a
+                # new text that is cut into fewer passages leaves some of them out.
                 return None
-            if row.observed_revision is None:
+            if row is None or row.observed_revision is None:
                 receipt.complete = False
                 return None
             if await taken_over(runtime, row):
@@ -433,8 +439,18 @@ async def propagate_source_correction(
                 resolved = pending_patch(row.metadata, {}, authority=f"capture:{memory.id}")
                 if RECONCILE_PENDING_KEY in resolved:
                     patch[RECONCILE_PENDING_KEY] = resolved[RECONCILE_PENDING_KEY]
+            blocked = correction_blocked(metadata)
             if metadata == row.metadata and RECONCILE_PENDING_KEY not in patch:
+                if row.metadata.get(FACTS_DUE) and not blocked:
+                    due_facts.append(row)
                 return readable
+            if (
+                correction_blocked(row.metadata)
+                and not blocked
+                and row.entity_type in PROJECTABLE_ENTITY_TYPES
+            ):
+                # A name can quote another memory by now, and that one can have left as well.
+                patch[FACTS_DUE] = event.revision
             try:
                 updated = await runtime.entity_manager.update(
                     entity_id,
@@ -445,8 +461,8 @@ async def propagate_source_correction(
                 if updated is None:
                     receipt.complete = False
                     return None
-                if correction_blocked(row.metadata) and not correction_blocked(metadata):
-                    returned.append(updated)
+                if updated.metadata.get(FACTS_DUE) and not blocked:
+                    due_facts.append(updated)
                 return readable
             except RevisionConflictError:
                 continue
@@ -542,15 +558,13 @@ async def propagate_source_correction(
             source_id=memory.id,
             error_type=type(exc).__name__,
         )
-    if runtime is not None and left:
-        await redraw_shared_names(runtime.client, memory.organization_id, left)
-    # A name can quote another memory by now, and that one can have left as well.
-    await queue_projection(memory.organization_id, returned)
-    if runtime is None or not event.content_revision:
+    if runtime is None:
         return receipt
+    if left and not await redraw_shared_names(runtime.client, memory.organization_id, left):
+        receipt.complete = False
     # After the walk, which stamps the passages of the old text that this retires.
     # An entry whose passages failed at an earlier correction gets them here too.
-    for entity_id in projected_entity_ids:
+    for entity_id in projected_entity_ids if event.content_revision else ():
         try:
             entity = followed.get(entity_id)
             if entity is None:
@@ -561,8 +575,19 @@ async def propagate_source_correction(
                     continue
                 if not await lacks_passages(runtime, entity, memory, reviser=principal_id):
                     continue
-            if not await rebuild_revised_entry(runtime, entity):
+                noted = entity.id in {entry.id for entry in due_facts}
+                if not noted and not await queue_facts(runtime, [entity]):
+                    # Without a note, only the missing passages tell the next try
+                    # what is still owed, so they wait for the queue.
+                    receipt.complete = False
+                    continue
+            if not await make_passages(runtime, entity):
                 receipt.complete = False
         except Exception as exc:
             failed_row("entity", exc)
+    try:
+        if due_facts and not await queue_facts(runtime, due_facts):
+            receipt.complete = False
+    except Exception as exc:
+        failed_row("entity", exc)
     return receipt

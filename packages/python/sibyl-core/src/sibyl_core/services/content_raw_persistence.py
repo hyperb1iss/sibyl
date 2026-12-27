@@ -49,6 +49,7 @@ from sibyl_core.services import content_lineage as lineage
 from sibyl_core.services import content_models as models
 from sibyl_core.services.bookkeeping import (
     CAPTURE_BOOKKEEPING,
+    CORRECTION_DUE_AT,
     EDITED_CAPTURE_FIELDS,
     KEPT_CAPTURE_FIELDS,
     TEXT_REPLACED_AT,
@@ -1323,6 +1324,7 @@ async def save_raw_memory(
     expected_revision: int | None = None,
     superseded_by_memory_id: str | None = None,
     cleared_metadata_keys: Sequence[str] = (),
+    correction_due_at: datetime | None = None,
     source_observations: Sequence[RawMemory] = (),
     publication_operation_id: str | None = None,
     validation_promotion: ValidatedPromotion | None = None,
@@ -1390,6 +1392,8 @@ async def save_raw_memory(
                 **dict.fromkeys(cleared_metadata_keys),
                 **without_bookkeeping(models.coerce_dict(update_record["metadata"]), kept),
             }
+            if correction_due_at is not None:
+                update_record[CORRECTION_DUE_AT] = correction_due_at
             supersession = None
             if superseded_by_memory_id is not None:
                 edge_uuid = lineage.lineage_edge_id(

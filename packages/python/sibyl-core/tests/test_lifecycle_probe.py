@@ -137,8 +137,11 @@ async def test_content_probe_answers_every_organization_in_one_round_trip() -> N
         {"organization_id": "b", "plane": "raw_captures", **_current(OTHER)},
         {"organization_id": "d", "plane": "document_chunks", **_current(CHUNK)},
         {"organization_id": "d", "plane": "raw_captures", **_current(RAW)},
+        {"organization_id": "e", "plane": "document_chunks", **_current(CHUNK)},
+        {"organization_id": "e", "plane": "raw_captures", **_current(RAW)},
     ]
-    client = FakeClient("content", [rows, [{"organization_id": "d"}]])
+    pending, marked = [{"organization_id": "d"}], [{"organization_id": "e"}]
+    client = FakeClient("content", [rows, pending, marked])
 
     work = await probe_content_work(
         client, stamps={"document_chunks": CHUNK, "raw_captures": RAW}, verify_interval=3600.0
@@ -146,8 +149,9 @@ async def test_content_probe_answers_every_organization_in_one_round_trip() -> N
 
     assert len(client.calls) == 1
     query, params = client.calls[0]
-    assert query.count(";") == 2
+    assert query.count(";") == 3
     assert "WITH INDEX idx_raw_captures_validation_pending" in query
+    assert "WITH INDEX idx_raw_captures_correction_due" in query
     assert "last_run.pass_deferred AS pass_deferred" in query
     assert params == {"planes": PLANES}
     assert work.idle("a", planes=PLANES)
@@ -156,6 +160,7 @@ async def test_content_probe_answers_every_organization_in_one_round_trip() -> N
     assert not work.idle("c", planes=PLANES), "an organization with no state owes a pass"
     assert work.idle("c", planes=[])
     assert not work.idle("d", planes=PLANES), "source validation is pending"
+    assert not work.idle("e", planes=PLANES), "a correction still has rows to reach"
 
 
 @pytest.mark.parametrize(
@@ -173,7 +178,7 @@ async def test_a_raw_plane_holding_a_set_aside_capture_is_never_idle(
         {"organization_id": "a", "plane": "raw_captures", **_current(RAW, **receipt)},
         {"organization_id": "a", "plane": "document_chunks", **_current(CHUNK)},
     ]
-    client = FakeClient("content", [rows, []])
+    client = FakeClient("content", [rows, [], []])
 
     work = await probe_content_work(
         client, stamps={"document_chunks": CHUNK, "raw_captures": RAW}, verify_interval=3600.0
@@ -203,7 +208,7 @@ async def test_a_provisional_chunk_plane_is_never_idle_and_its_warning_is_report
             **_current(CHUNK, legacy_decision="adopt", legacy_warning="adopted_without_evidence"),
         },
     ]
-    client = FakeClient("content", [rows, []])
+    client = FakeClient("content", [rows, [], []])
 
     work = await probe_content_work(
         client, stamps={"document_chunks": CHUNK}, verify_interval=3600.0
@@ -226,14 +231,16 @@ def test_plane_facts_judges_the_raw_plane_by_its_receipt() -> None:
     assert not plane_facts(held, plane="raw_captures", stamp=RAW, verify_interval=3600.0).current
 
 
-async def test_content_probe_without_embedders_asks_only_about_source_validation() -> None:
-    client = FakeClient("content", [[{"organization_id": "x"}]])
+async def test_content_probe_without_embedders_asks_about_sources_and_corrections() -> None:
+    client = FakeClient("content", [[{"organization_id": "x"}], [{"organization_id": "y"}]])
 
     work = await probe_content_work(client, stamps={}, verify_interval=3600.0)
 
     query, params = client.calls[0]
-    assert query.count(";") == 1 and params == {}
-    assert work == ContentWork(planes={}, validation_pending=frozenset({"x"}))
+    assert query.count(";") == 2 and params == {}
+    assert work == ContentWork(
+        planes={}, validation_pending=frozenset({"x"}), corrections_marked=frozenset({"y"})
+    )
 
 
 async def test_probes_refuse_a_response_with_the_wrong_statement_count() -> None:

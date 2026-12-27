@@ -23,7 +23,9 @@ from sibyl.api.routes import memory as memory_routes
 from sibyl.jobs import queue
 from sibyl.jobs.lifecycle_repair import resolve_source_authority
 from sibyl.mcp_tools import context as mcp_context
+from sibyl_core import runtime_ports
 from sibyl_core.models.entities import EntityType, RelationshipType
+from sibyl_core.services import memory_embedding, revised_entries
 from sibyl_core.services.memory_expiry import capture_expiry_stamp, expire_due_captures
 from sibyl_core.services.surreal_content import get_raw_memory, save_raw_memory
 from sibyl_core.tools import context as context_module
@@ -56,6 +58,10 @@ def ways(read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamesp
     monkeypatch.setattr(
         "sibyl_core.runtime_ports._source_authority_resolver", resolve_source_authority
     )
+    # A correction isn't finished until a queue has the jobs for new facts and vectors.
+    jobs = Jobs()
+    for module in (memory_embedding, revised_entries):
+        monkeypatch.setattr(module, "get_queue_port", lambda: runtime_ports._queue_port or jobs)
     read.member = member
     read.in_project = {"project_id": read.shared}
     return read

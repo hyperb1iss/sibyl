@@ -472,6 +472,8 @@ ones from the new text. These stay hidden:
   has, also when that is `private`.
 - Copies that were promoted or shared. Sharing the memory again publishes the new text, so a person
   decides who can read it.
+- Every entry of the memory, if the new text is longer than the 50,000 characters that an entry can
+  have. Revise the memory to a shorter one.
 
 `recall_impact` then lists the ones you may read in `outdated_entity_ids`, and `note` says what to
 do with [`POST /api/memory/share`](#share-memories). For the memory's own entry it has every field
@@ -485,9 +487,12 @@ until you [share the memory](#share-memories) again.
 If no correction hides the memory, `restore` changes nothing. The response has `"applied": false`
 and the `reason` `nothing_to_restore`.
 
-When the server could not take out every entry made from the memory, `recall_impact` has
-`"partially_applied": true`. The memory changed, but those entries can still turn up in search, or
-be missing from it after a `restore`.
+When the server could not change every entry made from the memory, `recall_impact` has
+`"propagation_complete": false` and `"partially_applied": true`. The memory changed, but those
+entries can still turn up in search, or be missing from it after a `restore` or a `revise`. The
+server finishes the correction by itself, usually within a minute, and tries again every ten minutes
+if that fails. You don't have to send it again. Entries in `refused_entity_ids` are ones that you
+may not change, and they stay as they are.
 
 Whoever saved the memory with the CLI has a private copy, which `redact` and `delete` do not reach.
 See [Captures](./rest-entities.md#captures).

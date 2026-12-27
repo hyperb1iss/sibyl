@@ -1684,6 +1684,7 @@ async def _restore_content_sources_and_rows(
 
     Returns the restored source ids and the integrity conflicts.
     """
+    from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
     from sibyl_core.memory_pipeline.observations import SourceKind
     from sibyl_core.services.source_archive_store import (
         UniqueWrite,
@@ -1742,6 +1743,9 @@ async def _restore_content_sources_and_rows(
                 f"BEGIN TRANSACTION;\n{statements}\nCOMMIT TRANSACTION;", **parameters
             )
         await _reconcile_restored_threads(client, auxiliary_restores)
+        # The archive can be older than the way corrections work now, or have been
+        # made while one was under way.
+        await mark_corrected_captures(client.execute_query, scope)
     except Exception as exc:
         raise RuntimeError(interrupted_restore(exc)) from exc
     return plan.restored, plan.conflicts

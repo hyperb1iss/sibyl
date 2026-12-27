@@ -136,9 +136,10 @@ async def visible(org):
 
 
 async def source_fingerprint(client, source_id):
+    # A restore has the server look at every correction once more, and marks it for that.
     return await client.execute_query(
         "RETURN crypto::sha256(type::string({"
-        "row: (SELECT * FROM raw_captures WHERE uuid=$source_id),"
+        "row: (SELECT * OMIT correction_due_at FROM raw_captures WHERE uuid=$source_id),"
         "state: (SELECT * FROM source_states WHERE source_id=$source_id)}));",
         source_id=source_id,
     )

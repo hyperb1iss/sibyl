@@ -46,7 +46,10 @@ class _Runtime:
 
 @pytest.fixture(autouse=True)
 def quiet_embedding_sweeps(monkeypatch):
-    """Keep the sweeps out of tests about the other repairs."""
+    """Keep the sweeps and interrupted corrections out of tests about the other repairs."""
+    monkeypatch.setattr(
+        lifecycle_repair, "finish_corrections", AsyncMock(return_value=LifecycleRepairResult())
+    )
     monkeypatch.setattr(
         lifecycle_repair,
         "document_chunk_sweep_inputs",
@@ -280,6 +283,36 @@ async def test_both_verdicts_settle_together_before_either_sweep(monkeypatch):
         "embedding_deferred": 0,
         "embedding_schema_pending": 0,
     }
+
+
+@pytest.mark.parametrize("fails", [None, "drafts", "graph"])
+async def test_interrupted_corrections_are_finished_before_what_reads_the_rows(monkeypatch, fails):
+    """And when that fails, the repairs and sweeps run as always."""
+    order: list[str] = []
+    _quiet_repairs(monkeypatch, order)
+    graph = EmbeddingSweepResult(plane="graph", status=SWEEP_CURRENT)
+    monkeypatch.setattr(
+        lifecycle_repair, "sweep_graph_embeddings", _record(order, "graph_sweep", graph)
+    )
+
+    async def finish(_organization_id, runtime=None):
+        side = "graph" if runtime else "drafts"
+        order.append(side)
+        if side == fails:
+            raise ConnectionError("unavailable")
+        return LifecycleRepairResult(checked=3, recovered=2, pending=1)
+
+    monkeypatch.setattr(lifecycle_repair, "finish_corrections", finish)
+
+    result = await lifecycle_repair.repair_lifecycle_all_orgs({})
+
+    assert order[0] == "drafts"
+    assert order.index("graph") < order.index("graph_sweep")
+    assert order.index("graph") < order.index("repair_graph_lifecycle")
+    assert {"repair_raw_source_lifecycle", "repair_raw_capture_embeddings"} <= set(order)
+    assert result["failed_organizations"] == (1 if fails else 0)
+    counted = (0, 0, 0) if fails == "graph" else (3, 2, 1)
+    assert (result["checked"], result["recovered"], result["pending"]) == counted
 
 
 async def test_unproven_verdicts_settle_only_after_every_organization_published(monkeypatch):
