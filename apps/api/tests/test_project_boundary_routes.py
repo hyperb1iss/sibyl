@@ -334,6 +334,21 @@ async def test_a_bound_key_reaches_its_project_and_not_another(
 
 
 @pytest.mark.asyncio
+async def test_a_bound_key_gets_one_answer_for_every_other_project(org: SimpleNamespace) -> None:
+    """The metrics of a project that isn't there are refused like those of one that is."""
+    async with _client(org, BOUND) as client:
+        there = await client.get(f"/metrics/projects/{OUTSIDE}")
+        not_there = await client.get("/metrics/projects/project_000000000000")
+
+    assert (there.status_code, there.json()) == (not_there.status_code, not_there.json())
+    assert there.status_code == 403
+
+    # Without a binding, a wrong ID is still told apart from a closed project.
+    async with _client(org) as client:
+        assert (await client.get("/metrics/projects/project_000000000000")).status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_lists_leave_out_rows_of_projects_the_key_does_not_reach(
     org: SimpleNamespace,
 ) -> None:
