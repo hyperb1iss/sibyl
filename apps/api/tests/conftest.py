@@ -1,5 +1,6 @@
 """Pytest configuration and fixtures."""
 
+import os
 import re
 import subprocess
 from collections import defaultdict
@@ -13,6 +14,49 @@ from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
 
 # Raw SDK connections opened by tests speak the wire format Sibyl's own do.
 install_compact_cbor()
+
+
+_SHARED_STATE = pytest.StashKey[dict[str, tuple[object, dict[str, object]]]]()
+
+
+def _shared_state() -> dict[str, tuple[object, dict[str, object]]]:
+    """The settings and the environment that every test in this process shares."""
+    from sibyl import config
+    from sibyl_core import config as core_config
+
+    environment = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
+    return {
+        "sibyl.config.settings": (config.settings, dict(vars(config.settings))),
+        "sibyl_core.config.core_config": (
+            core_config.core_config,
+            dict(vars(core_config.core_config)),
+        ),
+        "os.environ": (os.environ, environment),
+    }
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> Generator[None]:
+    item.stash[_SHARED_STATE] = _shared_state()
+    return (yield)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Generator[None]:
+    """Fail a test that leaves changed settings behind, not the tests that then meet them."""
+    result = yield
+    before, after = item.stash[_SHARED_STATE], _shared_state()
+    left = [
+        f"{name} ({', '.join(sorted(changed)) or 'another object'})"
+        for name, (instance, values) in before.items()
+        if (changed := _changed(values, after[name][1])) or instance is not after[name][0]
+    ]
+    assert not left, f"the test changed {'; '.join(left)} for every later test: use monkeypatch"
+    return result
+
+
+def _changed(before: dict[str, object], after: dict[str, object]) -> set[str]:
+    return {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
 
 
 @pytest.fixture(autouse=True)

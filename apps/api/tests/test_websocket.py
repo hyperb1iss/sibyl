@@ -496,9 +496,7 @@ class TestExtractOrgFromToken:
             auth_websocket_module, "validate_access_session", validate_access_session
         )
 
-        from sibyl import config as config_module
-
-        config_module.settings = Settings(_env_file=None)  # type: ignore[assignment]
+        monkeypatch.setattr("sibyl.config.settings", Settings(_env_file=None))
 
         org_id = uuid4()
         token = create_access_token(user_id=uuid4(), organization_id=org_id)
@@ -519,9 +517,7 @@ class TestExtractOrgFromToken:
             auth_websocket_module, "validate_access_session", validate_access_session
         )
 
-        from sibyl import config as config_module
-
-        config_module.settings = Settings(_env_file=None)  # type: ignore[assignment]
+        monkeypatch.setattr("sibyl.config.settings", Settings(_env_file=None))
 
         org_id = uuid4()
         token = create_access_token(user_id=uuid4(), organization_id=org_id)
@@ -554,9 +550,7 @@ class TestExtractOrgFromToken:
             auth_websocket_module, "validate_access_session", validate_access_session
         )
 
-        from sibyl import config as config_module
-
-        config_module.settings = Settings(_env_file=None)  # type: ignore[assignment]
+        monkeypatch.setattr("sibyl.config.settings", Settings(_env_file=None))
 
         token = create_access_token(user_id=uuid4(), organization_id=None)
 
@@ -578,9 +572,7 @@ class TestExtractOrgFromToken:
             auth_websocket_module, "validate_access_session", validate_access_session
         )
 
-        from sibyl import config as config_module
-
-        config_module.settings = Settings(_env_file=None)  # type: ignore[assignment]
+        monkeypatch.setattr("sibyl.config.settings", Settings(_env_file=None))
 
         token = create_access_token(user_id=uuid4(), organization_id=uuid4())
 
@@ -601,9 +593,7 @@ class TestExtractOrgFromToken:
             auth_websocket_module, "validate_access_session", validate_access_session
         )
 
-        from sibyl import config as config_module
-
-        config_module.settings = Settings(_env_file=None)  # type: ignore[assignment]
+        monkeypatch.setattr("sibyl.config.settings", Settings(_env_file=None))
 
         token = create_access_token(user_id=uuid4(), organization_id=uuid4())
 
