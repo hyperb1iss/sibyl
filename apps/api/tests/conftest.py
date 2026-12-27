@@ -37,21 +37,29 @@ def _shared_state() -> dict[str, tuple[object, dict[str, object]]]:
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> Generator[None]:
-    item.stash[_SHARED_STATE] = _shared_state()
+    if _SHARED_STATE not in item.config.stash:
+        item.config.stash[_SHARED_STATE] = _shared_state()
     return (yield)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_runtest_teardown(item: pytest.Item) -> Generator[None]:
-    """Fail a test that leaves changed settings behind, not the tests that then meet them."""
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> Generator[None]:
+    """Fail the file that leaves changed settings behind, not the tests that then meet them.
+
+    A fixture of a whole file may change them until its last test is done.
+    """
+    if nextitem is not None and nextitem.path == item.path:
+        return (yield)
+    before = item.config.stash[_SHARED_STATE]
+    del item.config.stash[_SHARED_STATE]
     result = yield
-    before, after = item.stash[_SHARED_STATE], _shared_state()
+    after = _shared_state()
     left = [
         f"{name} ({', '.join(sorted(changed)) or 'another object'})"
         for name, (instance, values) in before.items()
         if (changed := _changed(values, after[name][1])) or instance is not after[name][0]
     ]
-    assert not left, f"the test changed {'; '.join(left)} for every later test: use monkeypatch"
+    assert not left, f"{item.path.name} left {'; '.join(left)} changed: use monkeypatch"
     return result
 
 
