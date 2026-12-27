@@ -922,6 +922,7 @@ tasks:
       - .github/workflows/ci.yml
       - apps/web/moon.yml
       - .github/workflows/image-cve-gate.yml
+      - .github/workflows/rc-gate.yml
       - .github/actions/trivy-image-gate/action.yml
       - .trivyignore
       - moon.yml

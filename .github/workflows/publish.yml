@@ -35,45 +35,11 @@ jobs:
   # =========================================================================
   rc-gate:
     name: "◇ RC Gate"
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
     permissions:
       contents: read
-    steps:
-      - name: "◆ Checkout"
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag }}
-
-      - name: "◇ Install system dependencies"
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
-
-      - name: "◇ Setup moonrepo toolchain"
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          proto-version: "0.61.1"
-          auto-install: true
-          auto-setup: true
-          cache-version: publish-rc-gate-v1
-
-      - name: "◇ Verify toolchain"
-        run: |
-          chmod +x "$HOME/.proto/shims"/* 2>/dev/null || true
-          chmod +x "$HOME/.proto/bin"/* 2>/dev/null || true
-          moon --version
-          proto --version
-          uv --version
-
-      - name: "◇ Install Node dependencies"
-        run: cd apps/web && pnpm install --frozen-lockfile
-
-      - name: "◇ Sync Python workspace"
-        run: uv sync --locked --all-packages
-
-      - name: "◇ Run RC gate bundle"
-        run: moon run :check
+    uses: ./.github/workflows/rc-gate.yml
+    with:
+      ref: ${{ inputs.tag }}
 
   # =========================================================================
   # Registry preflight: fail before native builds when live publishing is not ready

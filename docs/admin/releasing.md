@@ -22,17 +22,20 @@ Each dispatch runs these gates on the candidate:
 | Release notes key           | The provider accepts the release notes key and still serves its model. The notes step itself runs only on the real cut.                |
 | Image CVE gate              | The `api` and `web` images, built for `amd64` and `arm64`, carry no fixable high or critical advisory.                                 |
 | E2E gate                    | The API, CLI and browser end-to-end suites pass against a production-shaped fixture (SurrealDB, API, worker, seeded corpus, frontend). |
+| RC gate                     | `moon run :check` passes. It runs in parts, each on a machine of its own.                                                              |
 | Nightly Regression evidence | A Nightly Regression run on the candidate finished with every job green. The job finds one, or dispatches one and waits for it.        |
 | CI evidence                 | The candidate's own CI run finished green, including the dependency audit, which runs on every commit.                                 |
 | Determine version and bump  | The version parses, its tag does not exist, and the bump commit touches only generated pins.                                           |
-| Run RC gate bundle          | `moon run :check`, the LongMemEval V2 release CI test and the doc claim gate pass, all forced past the moon cache.                     |
+| Gates on version commit     | The trust gates, the LongMemEval V2 release CI test and the doc claim gate pass with the new version number.                           |
 | Release notes               | On the real run, the generated notes pass the public claim gate.                                                                       |
 | Validate same-SHA Nightly   | The cited nightly is checked once more, as the last gate before the tag, and must still be the newest verdict on the candidate.        |
 | Tag, release, publish       | On the real run only: the tag and version commit are pushed together, a prerelease is created, and `publish.yml` starts.               |
 
-**RC gate bundle.** It runs with `--force`, because moon keeps results between runs and could
-otherwise replay a pass from another commit. `:check` covers lint, type checks, and tests of every
-project, the repository's own checks, and the Helm chart tests.
+**RC gate.** `:check` covers lint, type checks, and tests of every project, the repository's own
+checks, and the Helm chart tests. `.github/workflows/rc-gate.yml` splits it into parts, and a test
+checks that no part is missing. The publish workflow runs the same gate on the tag. Everything runs
+with `--force`, because moon keeps results between runs and could otherwise replay a pass from
+another commit.
 
 **CI evidence.** CI skips jobs whose files did not change, and the release accepts that. The
 workflow waits for a CI run that is still going and stops on a failed one. CI cannot be started by
@@ -105,12 +108,13 @@ candidate, and it needs its own dry run.
 Confirm each of these before reading the result as a pass:
 
 - the run's head SHA is the candidate (`gh run view <run-id> --json headSha`)
-- the Preflight, Image CVE gate, E2E gate, Nightly Regression evidence, CI evidence and Release jobs
-  all passed, including all four image scans (`api` and `web` on `amd64` and `arm64`)
+- the Preflight, Image CVE gate, E2E gate, RC gate, Nightly Regression evidence, CI evidence and
+  Release jobs all passed, including every part of the RC gate and all four image scans (`api` and
+  `web` on `amd64` and `arm64`)
 - the Nightly Regression evidence summary names a run on the candidate with Baseline Parity, every
   part of Live Graph Regression and Restore To Scratch all `success`
 - the `Determine version` step reports the expected version change and no existing tag
-- the `Run RC gate bundle` step passed
+- the `Run gates on the version commit` step passed
 - the step summary says "No version commit, tag, release, or publish was created." and prints the
   real-run command for this exact commit
 - the `rc-gate-receipt-<sha>` artifact records `dry_run: true`, a `base_sha` equal to the candidate,
@@ -124,6 +128,14 @@ gh run download <run-id> --pattern 'rc-gate-receipt-*'
 A dry run that fails at any step blocks the release. Read the failing job's log, fix the cause on
 `main`, and dispatch a new dry run on the new head. Do not start the real cut on the strength of a
 partial dry run. The appendix maps each gate to the moon task that reproduces it locally.
+
+A job can also fail because of its machine: a download that got no answer, or a time limit on a slow
+runner. If the log shows that and `main` still points at the candidate, repeat only the jobs that
+failed, once the run has ended. The same goes for the real run, as long as it has pushed nothing.
+
+```bash
+gh run rerun <run-id> --failed
+```
 
 ## Approval gate
 
@@ -146,8 +158,8 @@ The real run refuses to start without `expected_sha`, or when `main` no longer p
 
 Once the real run has started, others can keep merging to `main`. The landing step merges the
 version commit into whatever `main` has become. Some merges still stop it, with nothing pushed:
-those that touch `tools/release/` or `publish.yml`, and those that edit a version pin or a line next
-to one.
+those that touch `tools/release/`, `publish.yml` or `rc-gate.yml`, and those that edit a version pin
+or a line next to one.
 
 The real run repeats every gate on the same commit. It uses the same nightly if that is still the
 latest result for the commit. Then it changes things, in this order:
@@ -243,7 +255,8 @@ of replaying a cached result.
 
 | Failing gate                | Reproduce with                                                                                       |
 | --------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Run RC gate bundle          | `moon run :check --force`, or the failing project task, such as `moon run core:test --force`         |
+| RC gate                     | `moon run :check --force`, or the failing project task, such as `moon run core:test --force`         |
+| Gates on version commit     | `moon run trust-gates --force`, and the two gates below                                              |
 | LongMemEval V2 release CI   | `moon run bench-longmemeval-v2-release-ci-test --force`                                              |
 | Doc claim gate              | `moon run doc-claim-gate --force`                                                                    |
 | Helm contracts              | `moon run helm-test --force`, with Helm 3 on `PATH` (the tests skip without it)                      |

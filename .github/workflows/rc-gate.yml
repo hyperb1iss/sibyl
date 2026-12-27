@@ -1,0 +1,122 @@
+name: RC Gate
+
+# Runs everything `moon run :check` covers, in parts on machines of their own.
+#
+# Release runs it on the candidate before it names anything, and Publish runs
+# it on the tag before it ships anything. Each used to run :check in one job,
+# where the API and core suites shared a runner. The first real 1.9.0 cut hit
+# that job's limit of 100 minutes on a slow runner, with every test passing.
+#
+# tools/tests/test_release_workflow.py checks that the parts add up to :check,
+# so a gate that joins :check has to join a part here.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit or tag to check."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: "◇ Check ${{ matrix.part }}"
+    runs-on: ubuntu-latest
+    # When a part comes near this limit, split it further instead of raising
+    # the limit. The same part can take half as long again on a slow runner.
+    timeout-minutes: 40
+    strategy:
+      # Every part reports, so one failure does not hide another.
+      fail-fast: false
+      matrix:
+        # Everything is forced, so no result from another commit can replay.
+        # The shard is an argument, not PYTEST_ADDOPTS, so that moon never
+        # takes one part's result for another's.
+        include:
+          - part: api 1/6
+            shard: 1/6
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: api 2/6
+            shard: 2/6
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: api 3/6
+            shard: 3/6
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: api 4/6
+            shard: 4/6
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: api 5/6
+            shard: 5/6
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: api 6/6
+            shard: 6/6
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: core 1/4
+            shard: 1/4
+            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: core 2/4
+            shard: 2/4
+            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: core 3/4
+            shard: 3/4
+            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: core 4/4
+            shard: 4/4
+            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          # The targets are listed here and not in a moon task, because Publish
+          # may check out a tag that is older than this file.
+          - part: everything else
+            command: >-
+              moon run trust-gates inventory-lint inventory-typecheck
+              bench-gate-test core:lint core:typecheck api:lint api:typecheck
+              cli:check web:check hooks:check docs:lint skills:lint infra:lint
+              --force
+    steps:
+      - name: "◆ Checkout"
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: "◇ Install system dependencies"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxml2-dev libxslt-dev
+
+      - name: "◇ Setup moonrepo toolchain"
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          proto-version: "0.61.1"
+          auto-install: true
+          auto-setup: true
+          cache-version: rc-gate-v1
+
+      - name: "◇ Verify toolchain"
+        run: |
+          chmod +x "$HOME/.proto/shims"/* 2>/dev/null || true
+          chmod +x "$HOME/.proto/bin"/* 2>/dev/null || true
+          moon --version
+          proto --version
+          uv --version
+
+      - name: "◇ Install Node dependencies"
+        run: cd apps/web && pnpm install --frozen-lockfile
+
+      - name: "◇ Sync Python workspace"
+        run: uv sync --locked --all-packages
+
+      # The Helm contract tests skip themselves when no helm binary exists.
+      # Installing the pinned version makes them run every time instead of
+      # depending on what the runner image happens to ship.
+      - name: "◇ Setup Helm"
+        uses: azure/setup-helm@v5.1.0
+        with:
+          version: v3.20.2
+
+      - name: "◇ Run ${{ matrix.part }}"
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: ${{ matrix.command }}
