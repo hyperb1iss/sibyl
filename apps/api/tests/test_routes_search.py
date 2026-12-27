@@ -367,6 +367,10 @@ class TestExploreRoute:
                 "sibyl.api.routes.search.verify_entity_project_access",
                 AsyncMock(return_value=ProjectRole.VIEWER),
             ) as verify_project,
+            patch(
+                "sibyl.api.routes.search.list_accessible_project_graph_ids",
+                AsyncMock(return_value=set()),
+            ),
             patch("sibyl_core.tools.core.explore", AsyncMock(return_value=result)) as core_explore,
         ):
             response = await explore(
@@ -410,6 +414,10 @@ class TestExploreRoute:
                 "sibyl.api.routes.search.verify_entity_project_access",
                 AsyncMock(return_value=ProjectRole.VIEWER),
             ),
+            patch(
+                "sibyl.api.routes.search.list_accessible_project_graph_ids",
+                AsyncMock(return_value={"proj_1", "proj_open"}),
+            ),
             patch("sibyl_core.tools.core.explore", AsyncMock(return_value=result)) as core_explore,
         ):
             await explore(
@@ -419,7 +427,8 @@ class TestExploreRoute:
             )
 
         assert core_explore.await_args.kwargs["project_ids"] == ["proj_1"]
-        assert core_explore.await_args.kwargs["accessible_projects"] == {"proj_1"}
+        # What the caller can open decides about links, so the filter doesn't narrow it.
+        assert core_explore.await_args.kwargs["accessible_projects"] == {"proj_1", "proj_open"}
 
     @pytest.mark.asyncio
     async def test_explore_related_with_project_ids_preserves_accessible_filter(self) -> None:
