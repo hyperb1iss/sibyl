@@ -758,7 +758,9 @@ Three things around it:
   leaves that version on the server, still out of sight, so that the next restore knows of it too.
 - **With `--clean`, edited entries go back to the backup's version.** That includes a status, a
   priority, tags, and other fields beside the text. How often an entry was recalled since is no
-  reason to replace it.
+  reason to replace it. An entry keeps the version it shows on the server if the one from the
+  backup, or one between the two, was deleted or hidden by itself. The command reports that as
+  `existing source preserved`.
 - **Who can read an entry stays as it is on the server.** When an entry was moved to another
   project, person, or scope since the backup, or hidden, the import leaves the whole entry as it is
   and reports it. A task that was moved to another project therefore stays there with its current

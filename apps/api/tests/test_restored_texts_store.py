@@ -289,3 +289,42 @@ async def test_a_new_graph_gets_a_hidden_entry_back_so_that_it_can_be_shown_agai
     page = await ways.member("grace").ask("GET", f"/entities/{entry}")
     assert page.status_code == 200
     assert {"pack", "search"} <= await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD)
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+@pytest.mark.parametrize(
+    ("corrected", "action"), [("first", "hide"), ("second", "hide"), ("second", "delete")]
+)
+async def test_an_entry_stays_with_its_text_when_an_earlier_one_was_corrected(
+    ways: SimpleNamespace,
+    save: Save,
+    backups: SimpleNamespace,
+    mode: dict[str, bool],
+    corrected: str,
+    action: str,
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    texts = {"first": await text_of(ways, entry)}
+    backup = await backups.take()
+    assert await save("ada", title, "The gate opens with a third code.") == entry
+    texts["second"] = await text_of(ways, entry)
+    assert await save("ada", title, NEW_TEXT) == entry
+    last = await text_of(ways, entry)
+    before = await ways_to_find(ways, "grace", title, NEW)
+    assert {"pack", "search", "raw recall"} <= before
+    await correct(ways, texts[corrected], action)
+
+    for _run in range(2):
+        result = await backups.restore(backup, mode)
+        await finish_corrections(ways.id, ways.graph)
+
+        # It can be read, so the report doesn't call it hidden.
+        assert [row["reason"] for row in result.integrity_conflicts] == [
+            "existing_source_preserved"
+        ]
+        assert await text_of(ways, entry) == last
+        page = await ways.member("grace").ask("GET", f"/entities/{entry}")
+        assert page.status_code == 200
+        assert await ways_to_find(ways, "grace", title, NEW) == before
+        assert await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD) == set()

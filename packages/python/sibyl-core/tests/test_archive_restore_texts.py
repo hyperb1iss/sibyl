@@ -338,19 +338,19 @@ async def test_the_marks_lead_to_a_withheld_text(graph, content_store):
         await content.execute_query("DELETE raw_captures WHERE raw_content = 'h';")
 
         async def withheld(asked: str, **how: bool) -> list[str]:
-            """The withheld texts, and those before one."""
+            """The withheld texts, those before one, and those after one."""
             found = await source_archive_store.withheld_since(
                 content.execute_query, [texts[name] for name in asked], organizations=[org], **how
             )
             return [
                 "".join(sorted(names[text] for text in part))
-                for part in (found.texts, found.before)
+                for part in (found.texts, found.before, found.after)
             ]
 
-        assert await withheld("adegik") == ["ckl", "abdk"]
-        assert await withheld("adegik", gone=True) == ["chkl", "abdgk"]
-        assert await withheld("bch", gone=True) == ["c", "b"]
-        assert await withheld("") == ["", ""]
+        assert await withheld("adegik") == ["ckl", "abdk", "lm"]
+        assert await withheld("adegik", gone=True) == ["chkl", "abdgk", "lm"]
+        assert await withheld("bch", gone=True) == ["c", "b", ""]
+        assert await withheld("") == ["", "", ""]
 
 
 @pytest.mark.parametrize(("asked", "sizes"), [("first", [1] * 12), ("all", [12])])

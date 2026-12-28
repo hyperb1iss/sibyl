@@ -851,6 +851,7 @@ class WithheldTexts:
 
     texts: Set[str] = frozenset()
     before: Set[str] = frozenset()
+    after: Set[str] = frozenset()
 
 
 def _reached(start: Set[str], steps: Mapping[str, Sequence[str]]) -> set[str]:
@@ -880,6 +881,7 @@ async def withheld_since(
     first = set(texts)
     seen: set[str] = set()
     withheld: set[str] = set()
+    later: dict[str, list[str]] = {}
     earlier: dict[str, list[str]] = {}
     ahead = first
     while ahead:
@@ -902,9 +904,10 @@ async def withheld_since(
             if not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]:
                 withheld.add(text)
             if following:
+                later[text] = [following]
                 earlier.setdefault(following, []).append(text)
                 ahead |= {following} - seen
-    return WithheldTexts(withheld, _reached(withheld, earlier))
+    return WithheldTexts(withheld, _reached(withheld, earlier), _reached(withheld, later))
 
 
 async def _still_closing(execute_query: SurrealExecute) -> set[tuple[object, object]]:
@@ -934,6 +937,7 @@ async def plan_source_restore(
     skip_existing: bool = True,
     keep_edited: bool = False,
     taken_back: Set[str] = frozenset(),
+    left_alone: Set[str] = frozenset(),
     global_scope: bool = False,
     clean_graph_auxiliary: bool = False,
 ) -> SourceRestorePlan:
@@ -942,7 +946,8 @@ async def plan_source_restore(
     Nothing is written. An archive the destination refuses, such as one whose
     row lands on a physical key another source holds, fails here.
     ``keep_edited`` leaves a row alone unless the archive has a newer text of
-    it, or another incarnation. The rows in ``taken_back`` count as hidden.
+    it, or another incarnation. The rows in ``taken_back`` count as hidden, and
+    those in ``left_alone`` stay as they are.
     """
     from sibyl_core.migrate.source_integrity import validate_integrity_archive
 
@@ -1043,7 +1048,7 @@ async def plan_source_restore(
                 previous=held_states.get(key),
                 previous_row=previous_row,
                 prior_association=held_associations.get(key),
-                skip_existing=skip_existing,
+                skip_existing=skip_existing or key[1] in left_alone,
                 keep_edited=keep_edited,
                 taken_back=key[1] in taken_back,
             )
@@ -1111,9 +1116,10 @@ async def plan_source_restore(
         kept = set(incoming_states)
         if kind is SourceKind.RAW_CAPTURE:
             kept |= await _still_closing(execute_query)
-            # Without the withheld text nobody would know why the earlier ones stay out.
+            # Without the withheld text nobody would know why the earlier ones stay
+            # out, and an entry that has a later one stays as it is.
             since = await withheld_since(execute_query, replaced_texts, organizations=organizations)
-            stay = since.texts | since.before
+            stay = since.texts | since.before | since.after
             kept |= {(organization, text) for organization in organizations for text in stay}
         plan.cleanup += await plan_cleanup(
             execute_query,

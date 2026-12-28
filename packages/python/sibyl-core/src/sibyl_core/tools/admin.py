@@ -583,27 +583,31 @@ async def _raw_memories(
 
 async def _taken_back_since(
     graph: Any, organization_id: str, made_from: dict[str, str], *, clean: bool
-) -> set[str]:
-    """Those of these entries whose text was taken back since the backup.
+) -> tuple[set[str], set[str]]:
+    """Those of these entries that count as hidden, and those that stay as they are.
 
-    That can be the text that the entry has now. The entry itself may not say so
+    Hidden is one whose present text is withheld. The entry itself may not say so
     yet, when the correction was interrupted, and with an earlier text it would
-    never be found again. Or it is a later one of the text from the backup. When
-    the graph is new, only the texts know of that.
+    never be found again. So is one that isn't there, when a later one of its text
+    from the backup is withheld. When the graph is new, only the texts know of
+    that. An entry that shows another text by now stays, if the one from the
+    backup is withheld or led to a withheld one.
     """
     from sibyl_core.services.source_archive_store import restore_batches
 
-    held: set[str] = set()
+    hidden: set[str] = set()
+    left_alone: set[str] = set()
     for batch in restore_batches(list(made_from)):
         has = {entry["uuid"]: str(entry["text"]) for entry in await _with_their_texts(graph, batch)}
         texts = {made_from[entry] for entry in batch} | set(has.values())
         _, withheld = await _raw_memories(organization_id, texts, clean=clean)
         for entry in batch:
             was, now = made_from[entry], has.get(entry)
-            # The correction of a text itself still reaches an entry that gets it back.
-            if now in withheld.texts or (was != now and was in withheld.before):
-                held.add(entry)
-    return held
+            if now in withheld.texts or (now is None and was in withheld.before):
+                hidden.add(entry)
+            elif now not in (None, was) and was in withheld.texts | withheld.before:
+                left_alone.add(entry)
+    return hidden, left_alone
 
 
 async def _settle_texts(
@@ -780,6 +784,9 @@ async def restore_backup(
             for row in (integrity or {}).get("source_rows", [])
             if (text := (row["record"].get("attributes") or {}).get("raw_memory_id"))
         }
+        taken_back, left_alone = await _taken_back_since(
+            driver, organization_id, made_from, clean=clean
+        )
         # Every write is decided, and every refusal raised, before the first
         # one is sent. The writes then go out in bounded transactions.
         plan = await plan_source_restore(
@@ -788,7 +795,8 @@ async def restore_backup(
             kind=SourceKind.GRAPH_ENTITY,
             organizations=[organization_id],
             skip_existing=skip_existing,
-            taken_back=await _taken_back_since(driver, organization_id, made_from, clean=clean),
+            taken_back=taken_back,
+            left_alone=left_alone,
             clean=clean,
             clean_graph_auxiliary=clean,
         )
