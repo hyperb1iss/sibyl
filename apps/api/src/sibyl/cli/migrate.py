@@ -1690,13 +1690,16 @@ async def _org_ids_to_migrate(requested_org_id: str) -> list[str]:
 
 
 @contextmanager
-def _no_server_on_an_embedded_store() -> Generator[None]:
-    """Refuse to work on the files of an embedded database that a server has open."""
+def _no_server_on_an_embedded_store() -> Generator[Path | None]:
+    """Refuse to work on the files of an embedded database that a server has open.
+
+    Gives the folder of the files, or None for a database behind a server.
+    """
     from sibyl.embedded import EmbeddedStoreInUseError, embedded_store_lock
 
     try:
-        with embedded_store_lock(settings.resolved_surreal_url):
-            yield
+        with embedded_store_lock(settings.resolved_surreal_url) as folder:
+            yield folder
     except EmbeddedStoreInUseError as refused:
         error(str(refused))
         raise typer.Exit(code=1) from None

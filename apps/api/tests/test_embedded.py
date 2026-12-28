@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 from typer.testing import CliRunner
 
+from sibyl.cli.common import info
 from sibyl.embedded import (
     EmbeddedStoreInUseError,
     default_embedded_lock_path,
@@ -136,6 +137,15 @@ def test_a_process_that_was_killed_leaves_no_lock(url: str) -> None:
         assert tomllib.loads(default_embedded_lock_path().read_text())["pid"] == os.getpid()
 
 
+@pytest.fixture
+def repaired(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    repair = MagicMock()
+    monkeypatch.setattr(
+        "sibyl_core.backends.surreal.embedded_indexes.repair_embedded_database", repair
+    )
+    return repair
+
+
 @pytest.mark.parametrize("url", ["memory://", "ws://localhost:8000/rpc"])
 def test_a_database_without_files_needs_no_lock(url: str) -> None:
     with embedded_store_lock(url) as folder, embedded_store_lock(url):
@@ -145,7 +155,11 @@ def test_a_database_without_files_needs_no_lock(url: str) -> None:
 
 @pytest.mark.parametrize("options", [[], ["--embedded"], ["--reload"]])
 def test_every_start_takes_the_lock_and_says_who_is_in_the_way(
-    tmp_path: Path, url: str, options: list[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    url: str,
+    options: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    repaired: MagicMock,
 ) -> None:
     ran = MagicMock()
     monkeypatch.setattr("sibyl.main.run_server", ran)
@@ -157,10 +171,17 @@ def test_every_start_takes_the_lock_and_says_who_is_in_the_way(
         with pytest.raises(EmbeddedStoreInUseError), embedded_store_lock(url):
             pass
 
+    def comes_first(*_: object, **__: object) -> None:
+        is_held()
+        ran.assert_not_called()
+
     ran.side_effect = is_held
+    repaired.side_effect = comes_first
     started = CliRunner().invoke(cli_main.app, ["serve", *options])
     assert started.exit_code == 0, started.output
     ran.assert_called_once()
+    # A large database is for `sibyld db rebuild-search`, so the limit stays.
+    repaired.assert_called_once_with(url, tmp_path / "data", say=info)
 
     with embedded_store_lock(url):
         refused = CliRunner().invoke(cli_main.app, ["serve", *options])
@@ -168,3 +189,70 @@ def test_every_start_takes_the_lock_and_says_who_is_in_the_way(
     assert "Another process has the embedded database" in refused.output
     assert "Traceback" not in refused.output
     ran.assert_called_once()
+    repaired.assert_called_once()
+
+
+def test_a_database_behind_a_server_is_not_repaired(
+    monkeypatch: pytest.MonkeyPatch, repaired: MagicMock
+) -> None:
+    ran = MagicMock()
+    monkeypatch.setattr("sibyl.main.run_server", ran)
+    monkeypatch.setattr("sibyl.config.settings.surreal_url", "ws://localhost:8000/rpc")
+
+    started = CliRunner().invoke(cli_main.app, ["serve"])
+
+    assert started.exit_code == 0, started.output
+    ran.assert_called_once()
+    repaired.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "code", "said"),
+    [
+        ("done", 0, ""),
+        ("nothing", 0, "Nothing to rebuild. The search indexes in"),
+        ("failed", 1, "Run this again to build the rest"),
+    ],
+)
+def test_rebuild_search_repairs_a_database_of_any_size(
+    tmp_path: Path,
+    url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    repaired: MagicMock,
+    outcome: str,
+    code: int,
+    said: str,
+) -> None:
+    monkeypatch.setattr("sibyl.config.settings.surreal_url", url)
+    repaired.return_value = outcome
+
+    with embedded_store_lock(url):
+        refused = CliRunner().invoke(cli_main.app, ["db", "rebuild-search"])
+    assert refused.exit_code == 1
+    assert "Another process has the embedded database" in refused.output
+    repaired.assert_not_called()
+
+    result = CliRunner().invoke(cli_main.app, ["db", "rebuild-search"])
+    assert result.exit_code == code, result.output
+    assert said in result.output
+    repaired.assert_called_once_with(url, tmp_path / "data", say=info, up_to=None)
+
+
+@pytest.mark.parametrize(
+    ("address", "code", "said"),
+    [
+        ("ws://localhost:8000/rpc", 0, "Nothing to rebuild"),
+        ("memory://", 1, "/.sibyl/data/surreal sibyld db rebuild-search"),
+    ],
+)
+def test_rebuild_search_without_an_embedded_database(
+    monkeypatch: pytest.MonkeyPatch, repaired: MagicMock, address: str, code: int, said: str
+) -> None:
+    """`sibyl serve` keeps its database where no other command looks unless it is told."""
+    monkeypatch.setattr("sibyl.config.settings.surreal_url", address)
+
+    result = CliRunner().invoke(cli_main.app, ["db", "rebuild-search"])
+
+    assert result.exit_code == code, result.output
+    assert said in result.output
+    repaired.assert_not_called()

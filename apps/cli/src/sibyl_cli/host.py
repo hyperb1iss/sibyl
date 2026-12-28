@@ -216,6 +216,8 @@ def start_in_background(command: list[str], host: str, port: int) -> None:
         console.print("\n".join(said.splitlines()[-10:]), markup=False, highlight=False)
         raise typer.Exit(1)
     success(f"Started sibyld as pid {process.pid}")
+    if not _listens(host, port):
+        notice("It doesn't answer yet. The first start after an upgrade can take minutes.")
     console.print(f"  [{NEON_CYAN}]Logs:[/{NEON_CYAN}] {SIBYLD_LOG_FILE}")
 
 

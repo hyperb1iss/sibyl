@@ -1925,6 +1925,44 @@ def backfill_revised_entries(
         raise typer.Exit(code=1)
 
 
+@app.command("rebuild-search")
+def rebuild_search() -> None:
+    """Build the search indexes of an embedded database again.
+
+    Sibyl 1.9.0 and earlier left entries out of them that were saved together.
+    A server repairs a small database by itself when it starts. For a large one
+    it logs embedded_search_incomplete with this command, because the server
+    can't answer in the meantime. Stop it first. Ctrl-C is safe: search finds
+    less until you run this again, and then it goes on with the rest.
+
+    A database that needs no repair stays as it is.
+    """
+    from sibyl.cli.migrate import _no_server_on_an_embedded_store
+    from sibyl.config import settings
+    from sibyl.embedded import default_embedded_data_dir
+    from sibyl_core.backends.surreal.embedded_indexes import repair_embedded_database
+    from sibyl_core.backends.surreal.url_schemes import is_memory_surreal_url
+
+    url = settings.resolved_surreal_url
+    with _no_server_on_an_embedded_store() as folder:
+        if is_memory_surreal_url(url):
+            error("No database is configured. For the one of `sibyl serve`, run")
+            command = (
+                f"SIBYL_SURREAL_DATA_DIR={default_embedded_data_dir()} sibyld db rebuild-search"
+            )
+            console.print(f"  {command}", soft_wrap=True, markup=False, highlight=False)
+            raise typer.Exit(code=1)
+        if folder is None:
+            success("Nothing to rebuild. Only an embedded database can need it, not a server's")
+            return
+        outcome = repair_embedded_database(url, folder, say=info, up_to=None)
+    if outcome == "failed":
+        error("Not every search index was built. Run this again to build the rest")
+        raise typer.Exit(code=1)
+    if outcome == "nothing":
+        success(f"Nothing to rebuild. The search indexes in {folder} are whole")
+
+
 # =============================================================================
 # Graph runtime restore helpers
 # =============================================================================

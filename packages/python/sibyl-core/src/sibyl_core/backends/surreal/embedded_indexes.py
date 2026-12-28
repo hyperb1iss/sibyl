@@ -1,0 +1,302 @@
+"""Put an embedded database right once, after Sibyl 1.9.0 or an earlier release wrote it.
+
+Those releases opened it without letting the bundled engine (surrealkv 0.9) keep
+the versions of a key. The engine then read the first of two writes back when a
+transaction had written a key twice. The rows of a bulk save share the keys of
+their text and vector indexes, so a search missed most of them. Later writes built
+on what was read, and only a new index is whole again. This can go with the move
+to SDK 3.0, whose engine has other files.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shlex
+import time
+from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Literal, NamedTuple
+
+import structlog
+
+from sibyl_core.backends.surreal.content_schema import _content_schema_migrations
+from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
+from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.backends.surreal.schema import (
+    EDGE_DEFINITIONS,
+    NODE_DEFINITIONS,
+    render_fulltext_compatible_sql,
+)
+from sibyl_core.backends.surreal.schema_helpers import split_statements
+from sibyl_core.backends.surreal.schema_invariants import (
+    fetch_table_definitions,
+    fetch_table_indexes,
+    fetch_vector_field_dimension,
+    surviving_indexes,
+)
+from sibyl_core.backends.surreal.schema_version import (
+    SurrealExecute,
+    _with_concurrently,
+    get_index_build_status,
+)
+
+log = structlog.get_logger()
+
+_SEARCH = re.compile(r"\b(?:SEARCH ANALYZER|HNSW)\b")
+_AFTER_A_FAILURE = "A search can miss entries. The next run tries again."
+_POLL_SECONDS = 0.2
+_PROGRESS_SECONDS = 15
+
+# With more rows than this, a start doesn't wait for the indexes. With real text on an
+# Apple M3 Pro, they took half a minute of CPU for 750 entries, 3 minutes for 2,850 and
+# 14 for 10,000, so this is about two minutes.
+ROWS_BEFORE_A_START = 2_000
+
+
+class _Index(NamedTuple):
+    namespace: str
+    database: str
+    table: str
+    name: str
+    definition: str
+    rows: int
+
+    @property
+    def what(self) -> str:
+        field = self.definition.partition(" FIELDS ")[2]
+        kind = "vectors" if " HNSW " in field else "text"
+        return f"{kind} of {self.table}.{field.split()[0]}"
+
+
+Outcome = Literal["nothing", "done", "waits", "failed"]
+
+
+def repair_embedded_database(
+    url: str,
+    folder: Path,
+    *,
+    say: Callable[[str], None],
+    up_to: int | None = ROWS_BEFORE_A_START,
+) -> Outcome:
+    """Build the search indexes again if the database was opened without versions since.
+
+    With more rows than `up_to` that waits for somebody to ask for it, and the
+    database works as it did before. The caller holds the lock of the database,
+    and no server runs yet: the engine gives an index up when somebody else
+    writes to its table. A failure is logged, and a server can start after it.
+    """
+    try:
+        return asyncio.run(_repair(url, folder, say, up_to))
+    except Exception as exc:
+        log.error(
+            "embedded_database_repair_failed", error_type=type(exc).__name__, hint=_AFTER_A_FAILURE
+        )
+        return "failed"
+
+
+async def _repair(url: str, folder: Path, say: Callable[[str], None], up_to: int | None) -> Outcome:
+    openings = _openings_without_versions(folder)
+    progress = folder / "sibyl-indexes-built"
+    noted: dict[str, Any] = json.loads(progress.read_text()) if progress.exists() else {}
+    if noted.get("openings", 0) != openings:
+        # Going back to an earlier release leaves new gaps in what was built before.
+        noted = {"openings": openings, "raised": False, "built": []}
+    if "built" not in noted:
+        return "nothing"
+    started = time.monotonic()
+    # One client stays open, so that the engine opens the files once.
+    async with _connected(url, "sibyl_auth", "auth") as root:
+        databases = await _databases(url, root)
+        if not noted["raised"]:
+            for namespace, database in databases:
+                async with _connected(url, namespace, database) as client:
+                    await _raise_rows_to_their_ledger(client.execute_query)
+            noted["raised"] = True
+            _note(progress, noted)
+        indexes = await _search_indexes(url, databases)
+        left = [index for index in indexes if [*index[:4]] not in noted["built"]]
+        rows = sum({index[:3]: index.rows for index in left}.values())
+        if up_to is not None and rows > up_to:
+            log.warning(
+                "embedded_search_incomplete",
+                rows=rows,
+                minutes=max(1, round(0.7 * (rows / 1000) ** 1.3)),
+                hint="Search can miss entries that Sibyl 1.9.0 or earlier saved together, and "
+                "find some that don't match. To repair it, stop the server and run the command "
+                "once. It takes about as many minutes as it says here.",
+                command=f"SIBYL_SURREAL_DATA_DIR={shlex.quote(str(folder.absolute()))} "
+                "sibyld db rebuild-search",
+            )
+            return "waits"
+        say(
+            f"Building the search indexes again, once, for {rows:,} rows. Sibyl 1.9.0 and earlier "
+            "left entries out of them. Sibyl answers when this is done. If you stop it, the next "
+            "run goes on with the rest."
+        )
+        for number, index in enumerate(left, len(indexes) - len(left) + 1):
+            say(f"{number} of {len(indexes)}: {index.what}")
+            if await _build(url, index, say):
+                noted["built"].append([*index[:4]])
+                _note(progress, noted)
+    if missing := sum([*index[:4]] not in noted["built"] for index in left):
+        log.error("embedded_database_repair_incomplete", missing=missing, hint=_AFTER_A_FAILURE)
+        return "failed"
+    _note(progress, {"openings": openings})
+    say(f"The search indexes are whole again after {time.monotonic() - started:,.0f} seconds.")
+    return "done"
+
+
+def _note(progress: Path, content: dict[str, Any]) -> None:
+    """Write down what is done, once it would survive a power cut."""
+    new = progress.with_suffix(".new")
+    new.write_text(json.dumps(content))
+    for place in (*(progress.parent / "clog").iterdir(), new):
+        with place.open() as handle:
+            os.fsync(handle.fileno())
+    new.replace(progress)
+
+
+def _openings_without_versions(folder: Path) -> int:
+    """How often the database changed over to being opened without versions.
+
+    The engine adds its options to the manifest when they are other than the last
+    time, and the last byte of them says whether it keeps versions.
+    """
+    count = 0
+    for file in sorted((folder / "manifest").glob("*.manifest")):
+        data = file.read_bytes()
+        end = 4 + int.from_bytes(data[:4])
+        while end < len(data):
+            end += 4 + int.from_bytes(data[end : end + 4])
+            count += data[end - 1] == 0
+    return count
+
+
+@asynccontextmanager
+async def _connected(
+    url: str, namespace: str, database: str
+) -> AsyncGenerator[DedicatedSurrealClient]:
+    client = DedicatedSurrealClient(url=url, namespace=namespace, database=database)
+    try:
+        yield client
+    finally:
+        await client.close()
+
+
+async def _raise_rows_to_their_ledger(read: SurrealExecute) -> None:
+    """Give rows the revision of their last edit, without which every backup is refused.
+
+    An edit writes a row and its ledger twice, and without versions both were read
+    back from before the edit was counted. A write that is no edit, such as the
+    stamp of a recall, then saved the row that way and left the ledger alone. The
+    ledger has the number of the edit that happened.
+    """
+    rows = normalize_records(await read("SELECT uuid, revision FROM entity;"))
+    revisions: dict[Any, Any] = {row["uuid"]: row["revision"] or 0 for row in rows}
+    ledger: list[dict[str, Any]] = normalize_records(
+        await read(
+            "SELECT source_id, revision FROM source_states"
+            " WHERE source_kind = 'graph_entity' AND deleted = false;"
+        )
+    )
+    # Compared here, because the engine would hold every whole row in memory.
+    behind = [
+        state
+        for state in ledger
+        if revisions.get(state["source_id"], state["revision"]) < state["revision"]
+    ]
+    await read(
+        "FOR $state IN $behind { UPDATE entity SET revision = $state.revision"
+        " WHERE uuid = $state.source_id RETURN NONE; };",
+        behind=behind,
+    )
+
+
+async def _databases(url: str, root: DedicatedSurrealClient) -> list[tuple[str, str]]:
+    found = []
+    for namespace in await _names(root, "ROOT", "namespaces"):
+        async with _connected(url, namespace, "graph") as client:
+            found += [(namespace, name) for name in await _names(client, "NS", "databases")]
+    return found
+
+
+async def _search_indexes(url: str, databases: list[tuple[str, str]]) -> list[_Index]:
+    """The text and vector indexes that the schema has for the tables of every database.
+
+    They come from the code: when a repair was killed, the database can lack one.
+    """
+    graph = _defined(url, split_statements(NODE_DEFINITIONS) + split_statements(EDGE_DEFINITIONS))
+    content = _defined(
+        url, (text for step in _content_schema_migrations(url=url) for text in step.statements)
+    )
+    found = []
+    for namespace, database in databases:
+        async with _connected(url, namespace, database) as client:
+            read = client.execute_query
+            tables = await fetch_table_definitions(read)
+            known = content if "raw_captures" in tables else graph
+            for table in tables:
+                ours = {name: known[table, name] for on, name in known if on == table}
+                for name, definition in (await fetch_table_indexes(read, table)).items():
+                    if name not in ours and _SEARCH.search(definition):
+                        log.warning("embedded_index_left_alone", table=table, index=name)
+                if not ours:
+                    continue
+                counted = normalize_records(await read(f"SELECT count() FROM {table} GROUP ALL;"))
+                rows = int(str(counted[0]["count"])) if counted else 0
+                for name, definition in ours.items():
+                    body = definition["body"]
+                    # The column, not the setting, says how long its vectors are.
+                    size = await fetch_vector_field_dimension(read, table, body.split()[0])
+                    if size is not None:
+                        body = re.sub(r"DIMENSION \d+", f"DIMENSION {size}", body)
+                    text = _with_concurrently(f"DEFINE INDEX {name} ON {table} FIELDS {body}")
+                    found.append(_Index(namespace, database, table, name, text, rows))
+    return found
+
+
+def _defined(url: str, statements: Iterable[str]) -> dict[tuple[str, str], re.Match[str]]:
+    """The text and vector indexes that the statements leave behind."""
+    rendered = (render_fulltext_compatible_sql(statement, url=url) for statement in statements)
+    indexes = surviving_indexes(rendered)
+    return {key: index for key, index in indexes.items() if _SEARCH.search(index["body"])}
+
+
+async def _names(client: DedicatedSurrealClient, level: str, kind: str) -> list[str]:
+    [info] = normalize_records(await client.execute_query(f"INFO FOR {level};"))
+    names = info[kind]
+    return list(names) if isinstance(names, Mapping) else []
+
+
+async def _build(url: str, index: _Index, say: Callable[[str], None]) -> bool:
+    """Build one index from the rows, and say whether it has them all."""
+    on = f"{index.name} ON {index.table}"
+    named = {"table": index.table, "index": index.name, "rows": index.rows}
+    try:
+        async with _connected(url, index.namespace, index.database) as client:
+            # Without its index every search fails, so Ctrl-C must not come in between.
+            # Not in one transaction: the build would begin before the old index is
+            # gone, and what it reads of it makes the engine abort the process.
+            await client.execute_query(f"REMOVE INDEX IF EXISTS {on}; {index.definition}")
+            told = time.monotonic()
+            while (
+                state := await get_index_build_status(
+                    client.execute_query, name=index.name, table=index.table
+                )
+            ) and state.status in {"started", "indexing"}:
+                if time.monotonic() - told > _PROGRESS_SECONDS:
+                    told = time.monotonic()
+                    say(f"  {state.initial or 0:,} of {index.rows:,} rows")
+                await asyncio.sleep(_POLL_SECONDS)
+            if state is None or (state.status, state.initial) != ("ready", index.rows):
+                log.error("embedded_index_not_built", **named, state=str(state))
+                return False
+    except Exception as exc:
+        # The message can quote a row.
+        log.error("embedded_index_not_built", **named, error_type=type(exc).__name__)
+        return False
+    return True

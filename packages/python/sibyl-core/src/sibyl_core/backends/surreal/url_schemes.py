@@ -78,8 +78,8 @@ def surreal_engine_url(url: str) -> str:
     When a transaction writes a row, upserts another and writes the first one
     again, the bundled engine (surrealkv 0.9) reads the earlier of the two
     writes back, unless it keeps versions. Both are in the files either way, so
-    a store that was opened without versions is read whole from the first time
-    it is opened with them.
+    versions bring back what nothing was written on top of since. The rest is
+    for `repair_embedded_database`.
     """
     if not is_file_backed_surreal_url(url):
         return normalize_surreal_url(url)

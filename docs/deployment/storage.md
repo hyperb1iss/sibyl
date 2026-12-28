@@ -42,11 +42,37 @@ The database runs inside the Sibyl process and keeps its files in the directory 
 - **Only one Sibyl process may use the directory.** The embedded engine does not notice two writes
   that conflict, so Sibyl also limits itself to one connection. A server locks the directory while
   it runs, and so do the commands `sibyld migrate scope-backfill` and `collapse-epics`, and
-  `sibyld db backfill-revised-entries`. Whoever comes second is refused. To run several processes or
-  serve many people, run SurrealDB as a server.
+  `sibyld db backfill-revised-entries` and `rebuild-search`. Whoever comes second is refused. To run
+  several processes or serve many people, run SurrealDB as a server.
 - **Give it a directory of its own.** Never point it at the files of a SurrealDB server. The
   embedded engine is a different SurrealDB release.
 - **In production** it also needs `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER=1`. Without it, startup fails.
+- **After Sibyl 1.9.0 or an earlier version, its search indexes are built again, once.** See below.
+
+#### Repair the Search Indexes
+
+Sibyl 1.9.0 and earlier versions left entries out of the search indexes of an embedded database when
+they saved many at once. A search misses those entries, and can find some that don't match. The
+entries themselves are all there.
+
+With up to 2,000 entries, counting links, raw memories and document passages, the server builds the
+indexes again at its first start after the upgrade. It answers when that is done, after about two
+minutes with 2,000 entries. If a service or a container gives up on a slow start, run the server by
+hand once.
+
+With more entries, the server starts right away and works as it did before. At every start it logs
+`embedded_search_incomplete`, with the number of rows, about how many minutes the repair takes, and
+the command for it. Run that when you can do without Sibyl for as long:
+
+```bash
+sibyl down    # or stop the service that you installed
+SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld db rebuild-search
+sibyl serve --background
+```
+
+It takes about 3 minutes for 3,000 entries, and 15 minutes and 1 GB of memory for 10,000. On a busy
+machine it takes longer. It shows how far it is, and you can stop it with Ctrl-C. Search then finds
+less than before until you run it again, and it goes on with the rest.
 
 ### Memory
 
