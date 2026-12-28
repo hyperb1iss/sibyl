@@ -4,8 +4,9 @@ Those releases opened it without letting the bundled engine (surrealkv 0.9) keep
 the versions of a key. The engine then read the first of two writes back when a
 transaction had written a key twice. The rows of a bulk save share the keys of
 their text and vector indexes, so a search missed most of them. Later writes built
-on what was read, and only a new index is whole again. This can go with the move
-to SDK 3.0, whose engine has other files.
+on what was read, and only a new index is whole again. An edit writes its row twice,
+so a row could lose the second half of it. This can go with the move to SDK 3.0,
+whose engine has other files.
 """
 
 from __future__ import annotations
@@ -38,11 +39,13 @@ from sibyl_core.backends.surreal.schema_invariants import (
     fetch_vector_field_dimension,
     surviving_indexes,
 )
+from sibyl_core.backends.surreal.schema_source_states import _SOURCE_TABLES
 from sibyl_core.backends.surreal.schema_version import (
     SurrealExecute,
     _with_concurrently,
     get_index_build_status,
 )
+from sibyl_core.memory_pipeline.observations import SourceKind
 
 log = structlog.get_logger()
 
@@ -114,7 +117,7 @@ async def _repair(url: str, folder: Path, say: Callable[[str], None], up_to: int
         if not noted["raised"]:
             for namespace, database in databases:
                 async with _connected(url, namespace, database) as client:
-                    await _raise_rows_to_their_ledger(client.execute_query)
+                    await _bring_rows_and_ledgers_together(client.execute_query)
             noted["raised"] = True
             _note(progress, noted)
         indexes = await _search_indexes(url, databases)
@@ -187,32 +190,76 @@ async def _connected(
         await client.close()
 
 
-async def _raise_rows_to_their_ledger(read: SurrealExecute) -> None:
-    """Give rows the revision of their last edit, without which every backup is refused.
+async def _bring_rows_and_ledgers_together(read: SurrealExecute) -> None:
+    """Give a row and its ledger the revision of the last edit, or no backup is made.
 
-    An edit writes a row and its ledger twice, and without versions both were read
-    back from before the edit was counted. A write that is no edit, such as the
-    stamp of a recall, then saved the row that way and left the ledger alone. The
-    ledger has the number of the edit that happened.
+    A transaction that writes one of the two twice was read back as of its first
+    write. A later write that is no edit, such as the stamp of a recall, then saved
+    it that way for good. The other one still has the number of the edit.
     """
-    rows = normalize_records(await read("SELECT uuid, revision FROM entity;"))
-    revisions: dict[Any, Any] = {row["uuid"]: row["revision"] or 0 for row in rows}
-    ledger: list[dict[str, Any]] = normalize_records(
-        await read(
-            "SELECT source_id, revision FROM source_states"
-            " WHERE source_kind = 'graph_entity' AND deleted = false;"
+    for kind, (table, _) in _SOURCE_TABLES.items():
+        rows = normalize_records(await read(f"SELECT id AS record, uuid, revision FROM {table};"))
+        states = normalize_records(
+            await read(
+                "SELECT id AS record, source_id, revision FROM source_states"
+                " WHERE source_kind = $kind;",
+                kind=kind.value,
+            )
         )
+        # Compared here, because the engine would hold every whole row in memory.
+        ledger: dict[Any, dict[str, Any]] = {state["source_id"]: state for state in states}
+        half_edited, half_counted = [], []
+        for row in rows:
+            state = ledger.get(row["uuid"])
+            if state is None:
+                continue
+            number: Any = row["revision"] or 0
+            if number < state["revision"]:
+                half_edited.append({"record": row["record"], "revision": state["revision"]})
+            elif number > state["revision"]:
+                half_counted.append({"record": state["record"], "revision": number})
+        await read(
+            "FOR $state IN $states { UPDATE $state.record SET revision = $state.revision"
+            " RETURN NONE; };",
+            states=half_counted,
+        )
+        # Only the edit of an entry writes a row twice.
+        if kind is SourceKind.GRAPH_ENTITY:
+            await _finish_edits(read, half_edited)
+
+
+async def _finish_edits(read: SurrealExecute, rows: list[dict[str, Any]]) -> None:
+    """Write what the second half of an edit writes, for rows that have only the first.
+
+    ``EntityManager.update`` first writes the new values, and then the revision and
+    what follows from the values. A summary that doesn't fit its description says
+    that the description was edited. The text of a task repeats the description, so
+    it is written again, unless somebody gave the task another text. The vector is
+    of the old text. It goes if the embedding sweep makes a new one, and the sweep
+    looks for rows that name a model and have no vector.
+    """
+    from sibyl_core.services.graph_entity_store import (
+        _CONTENT_MIRRORS_DESCRIPTION_TYPES,
+        ENTITY_SUMMARY,
     )
-    # Compared here, because the engine would hold every whole row in memory.
-    behind = [
-        state
-        for state in ledger
-        if revisions.get(state["source_id"], state["revision"]) < state["revision"]
-    ]
+
     await read(
-        "FOR $state IN $behind { UPDATE entity SET revision = $state.revision"
-        " WHERE uuid = $state.source_id RETURN NONE; };",
-        behind=behind,
+        f"""
+        FOR $row IN $rows {{
+            UPDATE $row.record SET
+                content = IF entity_type IN $mirrors AND (description ?? '') != ''
+                    AND summary != {ENTITY_SUMMARY}
+                    AND string::slice(content ?? '', 0, 500) IN ['', summary]
+                    THEN description ELSE content END,
+                summary = {ENTITY_SUMMARY},
+                name_embedding = IF attributes.embedding_metadata IN [NONE, NULL]
+                    THEN name_embedding ELSE NONE END,
+                revision = $row.revision
+            RETURN NONE;
+        }};
+        """,
+        rows=rows,
+        mirrors=list(_CONTENT_MIRRORS_DESCRIPTION_TYPES),
     )
 
 

@@ -74,6 +74,13 @@ It takes about 3 minutes for 3,000 entries, and 15 minutes and 1 GB of memory fo
 machine it takes longer. It shows how far it is, and you can stop it with Ctrl-C. Search then finds
 less than before until you run it again, and it goes on with the rest.
 
+When the server restarted, those versions could also lose a part of an edit. A task could show its
+new description while search still found the old text, and a backup could fail with
+`archive source revision does not match retained ledger`. The first start after the upgrade puts
+this right, whatever the size of the database. The server then gives these entries new vectors
+within about an hour. A task that somebody edited again in the meantime can still have its old text.
+To replace that, save its description once more.
+
 ### Memory
 
 With neither setting, or with `memory://`, the database lives in memory. Sibyl refuses to start this

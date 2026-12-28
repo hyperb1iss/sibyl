@@ -21,10 +21,15 @@ from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
 from sibyl_core.backends.surreal.embedded_indexes import Outcome, repair_embedded_database
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.backends.surreal.url_schemes import normalize_surreal_url
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import content_client, memory_lifecycle, usage
+from sibyl_core.services.content_raw_persistence import save_raw_memory
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient
 from sibyl_core.services.graph_client import mark_graph_schema_dirty
+from sibyl_core.services.graph_link_writes import (
+    add_entity_links_if_revision,
+    load_entity_link_snapshot,
+)
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.graph_runtime import GraphRuntime, prepare_graph_schema
 from sibyl_core.services.memory_correction import apply_memory_correction
@@ -424,6 +429,190 @@ async def test_what_a_killed_repair_built_is_void_after_going_back(
 # -- Rows
 
 
+async def recall(entries: EntityManager, *ids: str) -> None:
+    """Save the rows as they were read, which leaves their ledgers alone."""
+    for item in ids:
+        stamp = usage.MemoryUsageStamp(
+            item_kind=usage.MemoryUsageItemKind.GRAPH_ENTITY,
+            item_id=item,
+            retrieval_count=1,
+            citation_count=0,
+            last_recalled_at=datetime(2026, 1, 1, tzinfo=UTC),
+            last_used_at=None,
+        )
+        client: Any = entries._client
+        await usage._stamp_graph_entity(client, organization_id=client.group_id, stamp=stamp)
+
+
+def task(name: str, description: str = "first", **fields: Any) -> Entity:
+    stamp = {"embedding_metadata": {"provider": "somebody", "model": "one"}}
+    fields = {"entity_type": EntityType.TASK, "metadata": stamp, "content": description, **fields}
+    vector = entry(0).embedding
+    return Entity(id=name, name=name, description=description, embedding=vector, **fields)
+
+
+async def test_an_edit_that_was_read_back_half_is_finished(
+    store: Path, organization: str, earlier: Any, tmp_path: Path
+) -> None:
+    """The rows are then as they are in a database that never lost anything."""
+    old, new = "old" * 200, "new" * 200
+    entities = [
+        task("task", old),
+        task("without a text", content=""),
+        task("without a stamp", metadata={}),
+        task("with its own text", content="mine"),
+        task("without a description", "", content="without a description"),
+        task("not described again", content=""),
+        task("pattern", entity_type=EntityType.PATTERN),
+        task("not recalled"),
+        task("not edited"),
+    ]
+    edits: dict[str, dict[str, Any]] = {
+        entity.id: {"description": new} for entity in entities if entity.id != "not edited"
+    }
+    for renamed in ("without a description", "not described again"):
+        edits[renamed] = {"name": "renamed"}
+
+    async def edit(place: Path) -> None:
+        async with graph(place, organization) as entries:
+            for entity in entities:
+                await entries.create_direct(entity, generate_embedding=False)
+            query: Any = entries._client.execute_query
+            # As no edit leaves it, to see that nobody touches the row.
+            await query("UPDATE entity SET summary = 'odd' WHERE uuid = 'not edited';")
+            for entity_id, edited in edits.items():
+                await entries.update(entity_id, edited)
+
+    async def rows(place: Path) -> dict[str, dict[str, Any]]:
+        fields = "uuid, name, summary, description, content, revision, name_embedding"
+        async with graph(place, organization) as entries:
+            query: Any = entries._client.execute_query
+            found = await query(f"SELECT {fields} FROM entity;")
+            states = await query("SELECT source_id, revision FROM source_states;")
+        assert {row["uuid"]: row["revision"] for row in found} == {
+            state["source_id"]: state["revision"] for state in states
+        }
+        return {row["uuid"]: row for row in found}
+
+    with earlier():
+        await edit(store)
+        async with graph(store, organization) as entries:
+            await recall(entries, *(key for key in edits if key != "not recalled"))
+    async with graph(store, organization) as entries:
+        half = {key: await entries.get(key) for key in edits}
+    assert (half["task"].description, half["task"].content) == (new, old)
+    assert half["task"].revision < half["not recalled"].revision
+
+    assert (await repair(store)).outcome == "done"
+
+    whole = tmp_path / "whole"
+    await repair(whole)
+    mark_graph_schema_dirty(organization)
+    await edit(whole)
+    expected, found = await rows(whole), await rows(store)
+    # Somebody set it, so it isn't taken for the text from before the edit.
+    assert expected["with its own text"]["content"] == new
+    expected["with its own text"]["content"] = "mine"
+    # Nothing would make this one a new vector.
+    assert expected["without a stamp"]["name_embedding"] is None
+    expected["without a stamp"]["name_embedding"] = entry(0).embedding
+    assert found == expected
+
+
+async def test_a_ledger_that_was_read_back_half_gets_the_number_of_its_row(
+    store: Path, organization: str, earlier: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link or a published memory writes the ledgers of its sources twice, and the
+    next one that names the same source saves its ledger as it was read."""
+    monkeypatch.setattr(
+        content_client.settings, "surreal_url", f"surrealkv://{store}", raising=False
+    )
+
+    @asynccontextmanager
+    async def opened() -> AsyncGenerator[tuple[Any, EntityManager]]:
+        client = await content_client.get_shared_surreal_content_client()
+        try:
+            await bootstrap_content_schema(client)
+            async with graph(store, organization) as entries:
+                yield client, entries
+        finally:
+            await content_client.close_shared_surreal_content_client()
+
+    async def link(entries: EntityManager, source: str, target: str) -> None:
+        client: Any = entries._client
+        ends = [
+            await load_entity_link_snapshot(client, end, group_id=organization)
+            for end in (source, target)
+        ]
+        assert ends[0] and ends[1]
+        await add_entity_links_if_revision(
+            client,
+            group_id=organization,
+            source=ends[0],
+            targets=[ends[1]],
+            expected_revision=1,
+            relationships=[
+                Relationship(
+                    id=f"{source}-{target}",
+                    source_id=source,
+                    target_id=target,
+                    relationship_type=RelationshipType.RELATED_TO,
+                )
+            ],
+        )
+
+    async def publish(source: str, memory_id: str) -> None:
+        memories = [
+            await get_raw_memory(organization_id=organization, memory_id=key)
+            for key in (memory_id, source)
+        ]
+        assert memories[0] and memories[1]
+        await save_raw_memory(
+            memories[0],
+            embedding_provider=None,
+            expected_revision=memories[0].revision,
+            source_observations=[memories[1]],
+        )
+
+    async def numbers() -> list[dict[str, int]]:
+        async with opened() as (content, entries):
+            found = []
+            for client, table in ((content, "raw_captures"), (entries._client, "entity")):
+                query: Any = client.execute_query
+                for asked in (
+                    f"SELECT uuid, revision FROM {table};",
+                    "SELECT source_id AS uuid, revision FROM source_states;",
+                ):
+                    found.append({row["uuid"]: row["revision"] for row in await query(asked)})
+        return found
+
+    with earlier():
+        async with opened() as (_, entries):
+            await entries.create_direct_bulk([entry(number) for number in range(3)])
+            await link(entries, "entry-0", "entry-1")
+            first, second = [
+                await remember_raw_memory(
+                    organization_id=organization,
+                    principal_id="me",
+                    source_id=text,
+                    raw_content=text,
+                    embedding_provider=None,
+                )
+                for text in ("first", "second")
+            ]
+            await publish(first.id, first.id)
+        async with opened() as (_, entries):
+            await link(entries, "entry-2", "entry-0")
+            await publish(first.id, second.id)
+    memories, their_ledger, rows, ledger = await numbers()
+    assert (memories[first.id], their_ledger[first.id]) == (2, 1)
+    assert (rows["entry-0"], ledger["entry-0"]) == (2, 1)
+
+    assert (await repair(store)).outcome == "done"
+
+    assert await numbers() == [memories, memories, rows, rows]
+
+
 @pytest.mark.parametrize(("up_to", "outcome"), [(2, "done"), (1, "waits")])
 async def test_a_backup_works_again_after_an_edit_that_was_read_back_half(
     store: Path,
@@ -460,29 +649,10 @@ async def test_a_backup_works_again_after_an_edit_that_was_read_back_half(
             await entries.create_direct_bulk([entry(0), entry(1)])
             await entries.update("entry-0", {"content": "changed"})
         async with graph(store, organization) as entries:
-            recalled = usage.MemoryUsageStamp(
-                item_kind=usage.MemoryUsageItemKind.GRAPH_ENTITY,
-                item_id="entry-0",
-                retrieval_count=1,
-                citation_count=0,
-                last_recalled_at=datetime(2026, 1, 1, tzinfo=UTC),
-                last_used_at=None,
-            )
-            client: Any = entries._client
-            await usage._stamp_graph_entity(client, organization_id=organization, stamp=recalled)
-    before = await everything_in(store, organization)
+            await recall(entries, "entry-0")
     assert "revision does not match" in (await back_up()).message
 
     assert (await repair(store, up_to)).outcome == outcome
-
-    after = await everything_in(store, organization)
-    revisions = {row["uuid"]: row.pop("revision") for row in after["entity"]}
-    ledger = {row["source_id"]: row["revision"] for row in after["source_states"]}
-    assert revisions == ledger == {"entry-0": 2, "entry-1": 1}
-    for row in before["entity"]:
-        row.pop("revision")
-    # Not the ledger, nor when it was changed, nor what waits for its vector.
-    assert after == before
 
     backup = await back_up()
     assert backup.success, backup.message
