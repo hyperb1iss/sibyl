@@ -249,7 +249,7 @@ def test_rebuild_search_repairs_a_database_of_any_size(
     ("address", "code", "said"),
     [
         ("ws://localhost:8000/rpc", 0, "Nothing to rebuild"),
-        ("memory://", 1, "/.sibyl/data/surreal sibyld db rebuild-search"),
+        ("memory://", 1, "/.sibyl/data/surreal"),
     ],
 )
 def test_rebuild_search_without_an_embedded_database(

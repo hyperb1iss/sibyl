@@ -282,8 +282,8 @@ memories are waiting.
 
 :::
 
-These commands run the new version while the server is stopped. Each block counts first and then
-applies. Go on when the count looks right to you:
+These commands run the new version while the server is stopped. Run them one by one, and stop when
+one fails. Each block counts first and then applies. Go on when the count looks right to you:
 
 ::: code-group
 

@@ -75,7 +75,7 @@ def test_a_background_server_that_takes_longer_keeps_running(
 
     assert result.exit_code == 0, result.output
     assert "It doesn't answer yet." in result.output
-    assert str(host.SIBYLD_LOG_FILE) in "".join(result.output.split())
+    assert "".join(str(host.SIBYLD_LOG_FILE).split()) in "".join(result.output.split())
     assert host.SIBYLD_PID_FILE.read_text() == "4242\n"
 
 
