@@ -532,6 +532,36 @@ async def _reopen_graph_embedding_plane(driver: Any, organization_id: str) -> No
         )
 
 
+async def _mark_later_corrections(organization_id: str) -> str | None:
+    """Have the memories' corrections finished again, because restored rows can be older.
+
+    A content store below version 64 needs no mark: a new one has no memories,
+    and an older one gets its marks when it is upgraded. Returns what a failure
+    leaves undone.
+    """
+    from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
+    from sibyl_core.services.content_client import (
+        content_schema_version_at_least,
+        surreal_content_client,
+    )
+
+    try:
+        async with surreal_content_client() as content:
+            if await content_schema_version_at_least(content, 64):
+                await mark_corrected_captures(content.execute_query, [organization_id])
+    except Exception as exc:
+        log.warning(
+            "graph_restore_corrections_not_marked",
+            organization_id=organization_id,
+            error_type=type(exc).__name__,
+        )
+        return (
+            "corrections that are newer than the backup were not applied to the restored rows; "
+            f"running the same restore again does that: {exc}"
+        )
+    return None
+
+
 async def restore_backup(
     backup_data: BackupData,
     *,
@@ -575,7 +605,6 @@ async def restore_backup(
     try:
         from dataclasses import asdict
 
-        from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
         from sibyl_core.memory_pipeline.observations import SourceKind
         from sibyl_core.migrate.archive import (
             normalize_mention_payloads,
@@ -589,7 +618,6 @@ async def restore_backup(
         )
         from sibyl_core.migrate.graph_companions import relationship_from_archive
         from sibyl_core.migrate.legacy_source_archive import build_legacy_source_archive
-        from sibyl_core.services.content_client import surreal_content_client
         from sibyl_core.services.graph_entity_store import _entity_record
         from sibyl_core.services.source_archive_store import (
             apply_source_restore,
@@ -667,9 +695,6 @@ async def restore_backup(
         companion_counts = companion_writes.counts
         restored_ids = plan.restored
         await _reopen_graph_embedding_plane(driver, organization_id)
-        # The graph can be older than the last corrections of its memories.
-        async with surreal_content_client() as content:
-            await mark_corrected_captures(content.execute_query, [organization_id])
         entities_restored = len(restored_ids)
         entities_skipped = backup_data.entity_count - entities_restored
         integrity_conflicts = plan.conflicts
@@ -688,6 +713,8 @@ async def restore_backup(
         relationships_skipped = companion_counts.relationships_skipped
         mentions_restored = companion_counts.mentions_restored
         mentions_skipped = companion_counts.mentions_skipped
+        if undone := await _mark_later_corrections(organization_id):
+            errors.append(f"the graph was restored, but {undone}")
 
         duration = time.time() - start_time
         log.info(
@@ -727,6 +754,8 @@ async def restore_backup(
             from sibyl_core.services.source_archive_store import interrupted_restore
 
             message = interrupted_restore(e)
+            if undone := await _mark_later_corrections(organization_id):
+                errors.append(undone)
         return RestoreResult(
             success=False,
             entities_restored=entities_restored,

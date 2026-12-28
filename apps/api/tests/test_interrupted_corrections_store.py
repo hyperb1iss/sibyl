@@ -30,6 +30,7 @@ from sibyl.persistence import content_archive
 from sibyl.persistence.content_runtime import purge_due_deleted_raw_captures
 from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
 from sibyl_core.memory_pipeline.source_lifecycle import correction_blocked
+from sibyl_core.migrate import graph_companion_restore
 from sibyl_core.projection import project_memory_entity
 from sibyl_core.services import (
     content_client,
@@ -790,6 +791,37 @@ async def test_an_older_graph_gets_the_corrections_that_came_after_it(
     assert await marked(minute) == set()
     assert await stored() == before
     assert ("Lisbon" in drawn(minute)) is (action == "revise")
+
+
+async def test_a_graph_restore_that_stops_partway_leaves_no_old_text(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rows that it wrote before it stopped are kept."""
+    capture = await remembered(minute, minute.shared)
+    backup = await create_backup(organization_id=minute.id)
+    await correct(minute.member("ada"), capture, "revise", revised_content=f"{OLD}\n\n{REVISED}")
+    (entry,) = await minute.graph.client.execute_query(
+        "SELECT uuid FROM entity WHERE attributes.raw_memory_id = $capture "
+        "AND entity_type = 'episode';",
+        capture=capture,
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            graph_companion_restore, "apply_companions", AsyncMock(side_effect=RuntimeError("no"))
+        )
+        result = await restore_backup(
+            backup.backup_data, organization_id=minute.id, skip_existing=False, clean=True
+        )
+    assert not result.success
+    assert len(result.errors) == 1
+    assert "Berlin" in (await minute.graph.entity_manager.get(entry["uuid"])).content
+
+    await minute.tick()
+
+    row = await minute.graph.entity_manager.get(entry["uuid"])
+    assert "Lisbon" in row.content
+    assert "Berlin" not in row.content
+    assert await marked(minute) == set()
 
 
 async def test_nobody_is_shown_what_a_correction_still_owes(minute: SimpleNamespace) -> None:
