@@ -278,6 +278,26 @@ class _UnitDecision:
     conflict: str | None = None
 
 
+def _saved_again(
+    row: dict[str, Any], state: dict[str, Any], stored: dict[str, Any], held: dict[str, Any]
+) -> bool:
+    """Whether the stored row was deleted since the archive was made, and then saved again.
+
+    An ID can come from a title, so the new row has the old one's. It goes on with
+    the same history, which outlives a deletion, but its record is new. A row from
+    another server has another history. A server of another version can write the
+    same record in other quotes.
+    """
+    record, stored_record = (
+        re.sub("[`⟨⟩]", "", each["archive_record_key"]) for each in (row, stored)
+    )
+    return (
+        held["incarnation"] == state["incarnation"]
+        and held["generation"] > state["generation"]
+        and stored_record != record
+    )
+
+
 def _decide_unit(
     *,
     kind: SourceKind,
@@ -311,8 +331,11 @@ def _decide_unit(
         and not previous["deleted"]
     )
     trusted = fresh or ((same_state or forward) and (row is None or previous_row is not None))
-    if previous is not None and previous["deleted"] and row is not None:
-        return _UnitDecision(conflict=_DELETED_SINCE)
+    if previous is not None and row is not None:
+        if previous["deleted"]:
+            return _UnitDecision(conflict=_DELETED_SINCE)
+        if previous_row is not None and _saved_again(row, incoming_state, previous_row, previous):
+            return _UnitDecision(conflict=_DELETED_SINCE)
     preserved = skip_existing or (keep_edited and same_incarnation and not forward)
     # The generation stands still when a status, a tag or a project changes, so
     # an equal one doesn't say that the row still has the archive's values.

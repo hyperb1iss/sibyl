@@ -752,8 +752,9 @@ Three things around it:
   [an export](#restore-an-export) or [a snapshot](#restore-a-volume-snapshot). On the server the
   backup came from, the links are still there and nothing is lost.
 - **Deleted memory stays deleted.** An old backup cannot make memory readable that was deleted or
-  hidden on the server since. Links to a deleted entry stay out as well. The command reports the
-  records it held back, so its counts can be lower than the archive's.
+  hidden on the server since, not even when an entry with the same title was saved after that. Links
+  to a deleted entry stay out as well. The command reports the records it held back, so its counts
+  can be lower than the archive's.
 - **With `--clean`, edited entries go back to the backup's version.** That includes a status, a
   priority, tags, and other fields beside the text. How often an entry was recalled since is no
   reason to replace it.

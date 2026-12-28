@@ -342,3 +342,94 @@ async def test_an_older_task_is_in_its_project_on_an_empty_server(
     assert await listed(destination) == ["older"]
     task = (await rows(destination))["older"]
     assert (task["project_id"], task["status"], task["priority"]) == ("project_a", "todo", "high")
+
+
+@pytest.fixture
+async def saved_again(graph):
+    """A decision that was deleted since the backup, and saved again under its title."""
+    entry = Entity(
+        id="decision",
+        entity_type=EntityType.DECISION,
+        name="Where the gate is",
+        content="The words from before",
+    )
+    other = entry.model_copy(update={"id": "other", "name": "Where the key is"})
+    await graph.entity_manager.create_direct_bulk([entry, other])
+    await graph.relationship_manager.create_direct_bulk(
+        [
+            Relationship(
+                id="mentions",
+                source_id="other",
+                target_id="decision",
+                relationship_type=RelationshipType.RELATED_TO,
+            )
+        ]
+    )
+    archive = await archive_of(graph)
+    await graph.entity_manager.delete("decision")
+    await graph.entity_manager.create_direct(
+        entry.model_copy(update={"content": "The words from after"})
+    )
+    return archive
+
+
+async def linked(graph) -> int:
+    found = await graph.client.execute_query("SELECT uuid FROM relates_to WHERE uuid = 'mentions';")
+    return len(normalize_records(found))
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+async def test_an_entry_that_was_deleted_stays_deleted_when_its_title_is_used_again(
+    graph, saved_again, mode
+):
+    # Edits don't make the new row the old one.
+    for status in ("open", "closed", "open"):
+        await graph.entity_manager.update("decision", {"metadata": {"status": status}})
+    before = await rows(graph)
+
+    for _run in range(2):
+        result = await restore(graph, saved_again, mode)
+
+        assert await rows(graph) == before
+        assert await linked(graph) == 0
+        kept = [row for row in result.integrity_conflicts if row["source_id"] == "decision"]
+        assert [row["reason"] for row in kept] == ["retained_tombstone"]
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
+async def test_an_entry_from_another_server_replaces_the_one_with_its_title(
+    graph, saved_again, mode
+):
+    await graph.client.execute_query(
+        "UPDATE source_states SET incarnation = 'here' WHERE source_id = 'decision';"
+    )
+
+    result = await restore(graph, saved_again, mode)
+
+    assert result.entities_restored == 1
+    assert (await rows(graph))["decision"]["content"] == "The words from before"
+    assert await linked(graph) == 1
+
+
+@pytest.mark.parametrize(
+    ("archived", "stored", "again"),
+    [
+        ("entity:one", "entity:one", False),
+        ("entity:one", "entity:two", True),
+        # SurrealDB 3 and 4 quote the same ID in different ways.
+        ("entity:⟨on-e⟩", "entity:`on-e`", False),
+        ("entity:⟨on-e⟩", "entity:`tw-o`", True),
+    ],
+)
+def test_a_row_that_was_saved_again_has_a_record_of_its_own(archived, stored, again):
+    history = {"incarnation": "here", "generation": 1}
+
+    assert (
+        source_archive_store._saved_again(
+            {"archive_record_key": archived},
+            history,
+            {"archive_record_key": stored},
+            history | {"generation": 4},
+        )
+        is again
+    )

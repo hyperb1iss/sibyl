@@ -120,7 +120,9 @@ async def test_a_memory_that_was_saved_again_is_found_by_its_text_from_the_backu
 
 
 @pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
-@pytest.mark.parametrize("since", ["entry deleted", "text deleted", "text redacted", "entry moved"])
+@pytest.mark.parametrize(
+    "since", ["entry deleted", "title used again", "text deleted", "text redacted", "entry moved"]
+)
 async def test_a_restore_keeps_the_mark_when_the_entry_does_not_get_the_text_back(
     ways: SimpleNamespace,
     save: Save,
@@ -134,8 +136,10 @@ async def test_a_restore_keeps_the_mark_when_the_entry_does_not_get_the_text_bac
     backup = await backups.take()
     assert await save("ada", title, NEW_TEXT) == entry
     second = await text_of(ways, entry)
-    if since == "entry deleted":
+    if since in {"entry deleted", "title used again"}:
         await ways.graph.entity_manager.delete(entry)
+        if since == "title used again":
+            assert await save("ada", title, "The gate opens with a third code.") == entry
     elif since == "entry moved":
         place = {"project_id": ways.secret, "scope_key": ways.secret}
         await ways.graph.entity_manager.update(entry, {"metadata": place})
