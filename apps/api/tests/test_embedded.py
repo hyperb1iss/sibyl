@@ -269,6 +269,7 @@ def test_rebuild_search_without_an_embedded_database(
 def migrated(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     """What the commands of a migration call first on the database."""
     called = AsyncMock(return_value=[])
+    monkeypatch.setattr("sibyl.core_runtime_ports.install_core_runtime_ports", lambda: None)
     monkeypatch.setattr("sibyl.cli.migrate._org_ids_to_migrate", called)
     return called
 
