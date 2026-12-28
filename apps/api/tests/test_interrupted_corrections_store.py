@@ -25,7 +25,7 @@ from sibyl.coordination._local.broker import LocalQueueBroker
 from sibyl.coordination.broker import JobStatus
 from sibyl.core_runtime_ports import ApiQueuePort
 from sibyl.jobs import lifecycle_repair
-from sibyl.jobs.entities import project_memory_batch
+from sibyl.jobs.entities import backfill_entity_embeddings, project_memory_batch
 from sibyl.persistence import content_archive
 from sibyl.persistence.content_runtime import purge_due_deleted_raw_captures
 from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
@@ -69,7 +69,8 @@ class Died(BaseException):
 
 @pytest.fixture
 def minute(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """The world with its minute job, and a queue that keeps what it is given."""
+    """The world with its minute job, vectors, and a queue that keeps what it is given."""
+    monkeypatch.setenv("SIBYL_MOCK_LLM", "1")
     monkeypatch.setattr(lifecycle_repair, "list_org_ids", AsyncMock(return_value=[ways.id]))
     ways.jobs = Jobs()
     for module in (revised_entries, memory_embedding):
@@ -160,7 +161,13 @@ async def made_from(app: SimpleNamespace, capture: str) -> list[str]:
     entities, links, captures = await everything(app)
     rows = [row for row in entities if capture in json.dumps(row, default=str)]
     ids = {row["uuid"] for row in rows}
-    rows += [row for row in links if ids & {row["source_id"], row["target_id"]}]
+    for link in links:
+        if ids & {link["source_id"], link["target_id"]}:
+            # A link without a sentence of its own gets its vector from the IDs at its ends.
+            said = link["attributes"].get("fact")
+            rows.append(
+                link if said else link | {"fact_embedding": bool(link.get("fact_embedding"))}
+            )
     rows += [row for row in captures if capture in json.dumps(row, default=str)]
     own = {"id", "in", "out", "revision"}
     kept = [{key: value for key, value in row.items() if key not in own} for row in rows]
@@ -260,7 +267,8 @@ async def test_a_new_text_gets_its_facts_from_the_queue_of_a_server_that_was_sta
     minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The server's own queue refuses every job until it has started."""
-    queue = LocalQueueBroker(functions={"project_memory_batch": project_memory_batch})
+    jobs = (project_memory_batch, backfill_entity_embeddings)
+    queue = LocalQueueBroker(functions={job.__name__: job for job in jobs})
     monkeypatch.setattr("sibyl.jobs.queue.get_queue", lambda: queue)
     for module in (revised_entries, memory_embedding):
         monkeypatch.setattr(module, "get_queue_port", ApiQueuePort)
