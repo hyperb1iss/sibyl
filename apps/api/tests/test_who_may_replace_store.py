@@ -491,6 +491,7 @@ async def correct(caller: Caller, capture: str, action: str, **fields: Any) -> d
         json={"action": action, "reason": "Seen since.", **fields},
     )
     assert answer.status_code == 200, answer.text
+    assert answer.json()["applied"] is True, answer.text
     return answer.json()
 
 
