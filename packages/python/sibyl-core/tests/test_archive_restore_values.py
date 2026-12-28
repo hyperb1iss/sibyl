@@ -4,18 +4,23 @@ An edit of a status, a tag or other metadata leaves the generation of a row
 alone, so equal generations don't say that a row still is what the archive has.
 """
 
+import json
 from unittest.mock import AsyncMock
 
 import pytest
 
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
+from sibyl_core.backends.surreal.schema_work_item_columns import (
+    canonicalize_entity_work_item_columns,
+)
 from sibyl_core.embeddings.provenance import is_unverified_embedding_metadata
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import source_archive_store
 from sibyl_core.tools.admin import create_backup, restore_backup
 from tests.test_archive_restore_batching import record_requests
 from tests.test_reflection_identity import runtime as runtime
+from tests.test_source_integrity_archive import destination as destination
 
 CLEAN = {"clean": True, "skip_existing": False}
 OVERWRITE = {"clean": False, "skip_existing": False}
@@ -286,3 +291,54 @@ async def test_an_interrupted_restore_goes_on_where_it_stopped(graph, monkeypatc
     assert without_revision(await rows(graph)) == without_revision(before)
     for task in TASKS:
         assert await links(graph, task) == ["project_a"]
+
+
+async def older_row(graph) -> None:
+    """A task as it was stored before a project, a status and a priority had columns."""
+    copy = {"project_id": "project_a", "status": "todo", "priority": "high"}
+    await graph.entity_manager.create_direct(
+        Entity(id="older", entity_type=EntityType.TASK, name="Older task", content="Words")
+    )
+    await graph.client.execute_query(
+        "UPDATE entity SET attributes = { entity_type: 'task', description: '', metadata: $copy }, "
+        "project_id = NONE, status = NONE, priority = NONE WHERE uuid = 'older';",
+        copy=json.dumps(copy),
+    )
+
+
+async def listed(graph) -> list[str]:
+    found = await graph.entity_manager.list_by_type(EntityType.TASK, project_id="project_a")
+    return [task.id for task in found]
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+async def test_an_older_task_stays_in_its_project_on_an_upgraded_server(graph, monkeypatch, mode):
+    await older_row(graph)
+    archive = await archive_of(graph)
+    await canonicalize_entity_work_item_columns(graph.client.execute_query)
+    before = await rows(graph)
+    assert await listed(graph) == ["older"]
+    sent = record_requests(monkeypatch, graph.client)
+
+    result = await restore(graph, archive, mode)
+
+    assert (result.entities_restored, written(sent)) == (0, [])
+    assert await rows(graph) == before
+    assert await listed(graph) == ["older"]
+
+
+async def test_an_older_task_is_in_its_project_on_an_empty_server(
+    runtime, destination, monkeypatch
+):
+    await older_row(runtime)
+    monkeypatch.setattr("sibyl_core.tools.admin.get_graph_runtime", AsyncMock(return_value=runtime))
+    archive = await archive_of(runtime)
+    monkeypatch.setattr(
+        "sibyl_core.tools.admin.get_graph_runtime", AsyncMock(return_value=destination)
+    )
+
+    await restore(destination, archive, CLEAN)
+
+    assert await listed(destination) == ["older"]
+    task = (await rows(destination))["older"]
+    assert (task["project_id"], task["status"], task["priority"]) == ("project_a", "todo", "high")

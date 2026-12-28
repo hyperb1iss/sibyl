@@ -13,6 +13,7 @@ from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema_derivations import DERIVATION_TARGET_ID_INDEX
 from sibyl_core.backends.surreal.schema_invariants import fetch_vector_field_dimension
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
+from sibyl_core.backends.surreal.schema_work_item_columns import missing_work_item_columns
 from sibyl_core.embeddings.provenance import leave_out_misfit_vector, mark_unverified_vector
 from sibyl_core.memory_pipeline.observations import SourceKind
 from sibyl_core.migrate.source_integrity import (
@@ -831,6 +832,11 @@ async def plan_source_restore(
     rows, states, associations = validate_integrity_archive(
         payload, kind=kind, organizations=organizations
     )
+    if kind is SourceKind.GRAPH_ENTITY:
+        # The upgrade that added these columns filled the server's rows the same way.
+        for row in rows:
+            snapshot = (row.get("attributes") or {}).get("metadata")
+            row.update(missing_work_item_columns({**row, "snapshot": snapshot}))
     table, org_field = source_table(kind)
     vector_field = "name_embedding" if kind is SourceKind.GRAPH_ENTITY else "embedding"
     vector_size = await fetch_vector_field_dimension(execute_query, table, vector_field)
