@@ -18,7 +18,7 @@ import re
 import shlex
 import time
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
@@ -50,7 +50,10 @@ from sibyl_core.memory_pipeline.observations import SourceKind
 log = structlog.get_logger()
 
 _SEARCH = re.compile(r"\b(?:SEARCH ANALYZER|HNSW)\b")
-_AFTER_A_FAILURE = "A search can miss entries. The next run tries again."
+_PROGRESS = "sibyl-indexes-built"
+_AFTER_A_FAILURE = (
+    "A search can miss entries, and saving an entry or a backup can fail. The next run tries again."
+)
 _POLL_SECONDS = 0.2
 _PROGRESS_SECONDS = 15
 
@@ -87,10 +90,11 @@ def repair_embedded_database(
 ) -> Outcome:
     """Build the search indexes again if the database was opened without versions since.
 
-    With more rows than `up_to` that waits for somebody to ask for it, and the
-    database works as it did before. The caller holds the lock of the database,
-    and no server runs yet: the engine gives an index up when somebody else
-    writes to its table. A failure is logged, and a server can start after it.
+    With more rows than `up_to` that waits for somebody to ask for it. Until then
+    a search can miss entries, and a broken index can refuse what somebody saves.
+    The caller holds the lock of the database, and no server runs yet: the engine
+    gives an index up when somebody else writes to its table. A failure is logged,
+    and a server can start after it.
     """
     try:
         return asyncio.run(_repair(url, folder, say, up_to))
@@ -102,54 +106,71 @@ def repair_embedded_database(
 
 
 async def _repair(url: str, folder: Path, say: Callable[[str], None], up_to: int | None) -> Outcome:
-    openings = _openings_without_versions(folder)
-    progress = folder / "sibyl-indexes-built"
-    noted: dict[str, Any] = json.loads(progress.read_text()) if progress.exists() else {}
-    if noted.get("openings", 0) != openings:
-        # Going back to an earlier release leaves new gaps in what was built before.
-        noted = {"openings": openings, "raised": False, "built": []}
-    if "built" not in noted:
+    noted = _left_to_do(folder)
+    if noted is None:
         return "nothing"
     started = time.monotonic()
     # One client stays open, so that the engine opens the files once.
     async with _connected(url, "sibyl_auth", "auth") as root:
         databases = await _databases(url, root)
-        if not noted["raised"]:
-            for namespace, database in databases:
-                async with _connected(url, namespace, database) as client:
-                    await _bring_rows_and_ledgers_together(client.execute_query)
-            noted["raised"] = True
-            _note(progress, noted)
         indexes = await _search_indexes(url, databases)
         left = [index for index in indexes if [*index[:4]] not in noted["built"]]
         rows = sum({index[:3]: index.rows for index in left}.values())
-        if up_to is not None and rows > up_to:
+        waits = up_to is not None and rows > up_to
+        if waits:
             log.warning(
                 "embedded_search_incomplete",
                 rows=rows,
                 minutes=max(1, round(0.7 * (rows / 1000) ** 1.3)),
-                hint="Search can miss entries that Sibyl 1.9.0 or earlier saved together, and "
-                "find some that don't match. To repair it, stop the server and run the command "
-                "once. It takes about as many minutes as it says here.",
+                hint="Sibyl 1.9.0 or earlier damaged the search indexes. Search can miss entries "
+                "and find some that don't match, and saving an entry can fail. To repair it, stop "
+                "the server and run the command once. It takes about as many minutes as it says "
+                "here.",
                 command=rebuild_command(folder),
             )
-            return "waits"
-        say(
-            f"Building the search indexes again, once, for {rows:,} rows. Sibyl 1.9.0 and earlier "
-            "left entries out of them. Sibyl answers when this is done. If you stop it, the next "
-            "run goes on with the rest."
-        )
-        for number, index in enumerate(left, len(indexes) - len(left) + 1):
-            say(f"{number} of {len(indexes)}: {index.what}")
-            if await _build(url, index, say):
-                noted["built"].append([*index[:4]])
-                _note(progress, noted)
-    if missing := sum([*index[:4]] not in noted["built"] for index in left):
+        elif left:
+            say(
+                f"Building the search indexes again, once, for {rows:,} rows. Sibyl 1.9.0 and "
+                "earlier left entries out of them. Sibyl answers when this is done. If you stop "
+                "it, the next run goes on with the rest."
+            )
+            for number, index in enumerate(left, len(indexes) - len(left) + 1):
+                say(f"{number} of {len(indexes)}: {index.what}")
+                if await _build(url, index, say):
+                    noted["built"].append([*index[:4]])
+                    _note(folder, noted)
+        # After the indexes, because a broken one refuses the rows.
+        if not noted["raised"] and await _finish_rows(url, databases):
+            noted["raised"] = True
+            _note(folder, noted)
+    if waits:
+        return "waits"
+    missing = sum([*index[:4]] not in noted["built"] for index in left)
+    if missing or not noted["raised"]:
         log.error("embedded_database_repair_incomplete", missing=missing, hint=_AFTER_A_FAILURE)
         return "failed"
-    _note(progress, {"openings": openings})
+    _note(folder, {"openings": noted["openings"]})
     say(f"The search indexes are whole again after {time.monotonic() - started:,.0f} seconds.")
     return "done"
+
+
+def repair_is_due(folder: Path) -> bool:
+    """Whether an earlier version left something to repair. This doesn't open the database."""
+    return _left_to_do(folder) is not None
+
+
+def _left_to_do(folder: Path) -> dict[str, Any] | None:
+    """How far the repair of a database is, or None if there is nothing to repair."""
+    openings = _openings_without_versions(folder)
+    noted: Any = {}
+    with suppress(FileNotFoundError, ValueError):
+        noted = json.loads((folder / _PROGRESS).read_text())
+    if not isinstance(noted, dict):
+        noted = {}
+    if noted.get("openings", 0) != openings:
+        # Going back to an earlier release leaves new gaps in what was built before.
+        return {"openings": openings, "raised": False, "built": []}
+    return noted if "built" in noted else None
 
 
 def rebuild_command(folder: Path) -> str:
@@ -161,14 +182,14 @@ def rebuild_command(folder: Path) -> str:
     )
 
 
-def _note(progress: Path, content: dict[str, Any]) -> None:
+def _note(folder: Path, content: dict[str, Any]) -> None:
     """Write down what is done, once it would survive a power cut."""
-    new = progress.with_suffix(".new")
+    new = folder / f"{_PROGRESS}.new"
     new.write_text(json.dumps(content))
-    for place in (*(progress.parent / "clog").iterdir(), new):
+    for place in (*(folder / "clog").iterdir(), new):
         with place.open() as handle:
             os.fsync(handle.fileno())
-    new.replace(progress)
+    new.replace(folder / _PROGRESS)
 
 
 def _openings_without_versions(folder: Path) -> int:
@@ -196,6 +217,27 @@ async def _connected(
         yield client
     finally:
         await client.close()
+
+
+async def _finish_rows(url: str, databases: list[tuple[str, str]]) -> bool:
+    """Bring rows and ledgers together, and say whether that worked in every database."""
+    finished = True
+    for namespace, database in databases:
+        try:
+            async with _connected(url, namespace, database) as client:
+                await _bring_rows_and_ledgers_together(client.execute_query)
+        except Exception as exc:
+            finished = False
+            # The message can quote a row.
+            log.warning(
+                "embedded_rows_not_finished",
+                namespace=namespace,
+                database=database,
+                error_type=type(exc).__name__,
+                hint="Some entries still have their text from before an edit, and a backup can "
+                "fail. The repair of the search indexes puts this right, too.",
+            )
+    return finished
 
 
 async def _bring_rows_and_ledgers_together(read: SurrealExecute) -> None:
@@ -257,10 +299,12 @@ async def _finish_edits(read: SurrealExecute, rows: list[dict[str, Any]]) -> Non
         ENTITY_SUMMARY,
     )
 
-    await read(
-        f"""
-        FOR $row IN $rows {{
-            UPDATE $row.record SET
+    # Each in a transaction of its own: to take many vectors out of their index in
+    # one needs a lot of memory, and a stop would undo them all.
+    for row in rows:
+        await read(
+            f"""
+            UPDATE $record SET
                 content = IF entity_type IN $mirrors AND (description ?? '') != ''
                     AND summary != {ENTITY_SUMMARY}
                     AND string::slice(content ?? '', 0, 500) IN ['', summary]
@@ -268,13 +312,12 @@ async def _finish_edits(read: SurrealExecute, rows: list[dict[str, Any]]) -> Non
                 summary = {ENTITY_SUMMARY},
                 name_embedding = IF attributes.embedding_metadata IN [NONE, NULL]
                     THEN name_embedding ELSE NONE END,
-                revision = $row.revision
+                revision = $revision
             RETURN NONE;
-        }};
-        """,
-        rows=rows,
-        mirrors=list(_CONTENT_MIRRORS_DESCRIPTION_TYPES),
-    )
+            """,
+            **row,
+            mirrors=list(_CONTENT_MIRRORS_DESCRIPTION_TYPES),
+        )
 
 
 async def _databases(url: str, root: DedicatedSurrealClient) -> list[tuple[str, str]]:
@@ -339,22 +382,31 @@ async def _build(url: str, index: _Index, say: Callable[[str], None]) -> bool:
     named = {"table": index.table, "index": index.name, "rows": index.rows}
     try:
         async with _connected(url, index.namespace, index.database) as client:
-            # Without its index every search fails, so Ctrl-C must not come in between.
-            # Not in one transaction: the build would begin before the old index is
-            # gone, and what it reads of it makes the engine abort the process.
-            await client.execute_query(f"REMOVE INDEX IF EXISTS {on}; {index.definition}")
-            told = time.monotonic()
-            while (
-                state := await get_index_build_status(
-                    client.execute_query, name=index.name, table=index.table
-                )
-            ) and state.status in {"started", "indexing"}:
-                if time.monotonic() - told > _PROGRESS_SECONDS:
-                    told = time.monotonic()
-                    say(f"  {state.initial or 0:,} of {index.rows:,} rows")
-                await asyncio.sleep(_POLL_SECONDS)
-            if state is None or (state.status, state.initial) != ("ready", index.rows):
-                log.error("embedded_index_not_built", **named, state=str(state))
+            for statements in (
+                # A removal that was written in part, for example to a full disk, leaves
+                # data behind that no definition names. REMOVE INDEX then does nothing,
+                # and a new index has gaps where the data is. With a definition of the
+                # name, whatever it says, the rest goes as well.
+                f"DEFINE INDEX IF NOT EXISTS {on} FIELDS uuid CONCURRENTLY;",
+                # Without its index every search fails, so Ctrl-C must not come in between.
+                # Not in one transaction: the build would begin before the old index is
+                # gone, and what it reads of it makes the engine abort the process.
+                f"REMOVE INDEX IF EXISTS {on}; {index.definition}",
+            ):
+                await client.execute_query(statements)
+                told = time.monotonic()
+                while (
+                    state := await get_index_build_status(
+                        client.execute_query, name=index.name, table=index.table
+                    )
+                ) and state.status in {"started", "indexing"}:
+                    if time.monotonic() - told > _PROGRESS_SECONDS:
+                        told = time.monotonic()
+                        say(f"  {state.initial or 0:,} of {index.rows:,} rows")
+                    await asyncio.sleep(_POLL_SECONDS)
+            status, built = (state.status, state.initial) if state else (None, None)
+            if (status, built) != ("ready", index.rows):
+                log.error("embedded_index_not_built", **named, status=status, built=built)
                 return False
     except Exception as exc:
         # The message can quote a row.

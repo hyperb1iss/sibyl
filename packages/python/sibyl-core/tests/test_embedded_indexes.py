@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import shutil
 import subprocess
 import sys
 from collections.abc import AsyncGenerator, Callable, Generator
@@ -16,6 +18,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from sibyl_core.backends.surreal import dedicated_client, embedded_indexes
+from sibyl_core.backends.surreal.connection import SurrealQueryError, SurrealTransportError
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
 from sibyl_core.backends.surreal.embedded_indexes import (
@@ -228,8 +231,8 @@ async def test_only_a_repair_stops_the_next_start_from_repairing(
     assert (await repair(store)).outcome == "nothing"
 
 
-async def test_a_large_database_works_as_before_until_somebody_repairs_it(
-    store: Path, organization: str, earlier: Any
+async def test_a_large_database_starts_without_the_repair_until_somebody_runs_it(
+    store: Path, organization: str, earlier: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with earlier():
         for save in range(2):
@@ -258,7 +261,10 @@ async def test_a_large_database_works_as_before_until_somebody_repairs_it(
     assert {"entry-0", "entry-12", "entry-13"} <= set(common)
     assert "entry-1" not in common
 
-    assert (await repair(store, up_to=11)).events == ["search_incomplete"]
+    with monkeypatch.context() as patch:
+        # The first start read the rows, so the next one doesn't.
+        patch.setattr(embedded_indexes, "_finish_rows", None)
+        assert (await repair(store, up_to=11)).events == ["search_incomplete"]
     assert (await repair(store)).outcome == "done"
     assert (await repair(store, up_to=11)).outcome == "nothing"
     async with graph(store, organization) as entries:
@@ -299,6 +305,104 @@ async def test_the_column_says_how_long_the_vectors_of_an_index_are(
     assert near == mine == ["entry-0"]
 
 
+async def break_an_index(store: Path, organization: str) -> list[str]:
+    """Save entries as 1.9.0 did until an index refuses edits, and name those that an edit
+    was read back half of."""
+    numbers = iter(range(10_000))
+
+    def text() -> str:
+        return " ".join(f"word{next(numbers)}" for _ in range(80))
+
+    def tasks(names: list[str]) -> list[Entity]:
+        return [task(name, text()) for name in names]
+
+    names = [f"task-{number}" for number in range(10)]
+    async with graph(store, organization) as entries:
+        await entries.create_direct_bulk(tasks(names))
+        for name in names:
+            await entries.update(name, {"description": text()})
+    async with graph(store, organization) as entries:
+        await recall(entries, *names)
+    for _ in range(2):
+        async with graph(store, organization) as entries:
+            await entries.create_direct_bulk(tasks(names[:5]))
+    return names[5:]
+
+
+async def test_a_broken_index_does_not_stop_its_own_repair(
+    store: Path, organization: str, earlier: Any, tmp_path: Path
+) -> None:
+    with earlier():
+        half = await break_an_index(store, organization)
+    assert await behind(store, organization) == half
+    copy = shutil.copytree(store, tmp_path / "copy")
+    async with graph(copy, organization) as entries:
+        with pytest.raises((SurrealQueryError, SurrealTransportError)):
+            for name in half:
+                await entries.update(name, {"description": "another"})
+
+    # A large database starts without the repair, and names the command every time.
+    for _ in range(2):
+        start = await repair(store, up_to=1)
+        assert (start.outcome, start.said) == ("waits", [])
+        assert start.events == ["search_incomplete", "rows_not_finished"]
+        assert start.logs[0]["command"] == rebuild_command(store)
+        assert "word" not in str(start.logs[1])
+    assert await behind(store, organization) == half
+
+    done = await repair(store)
+
+    assert (done.outcome, done.counted, done.logs) == ("done", ALL, [])
+    assert await behind(store, organization) == []
+    async with graph(store, organization) as entries:
+        query: Any = entries._client.execute_query
+        rows = await query("SELECT uuid, description, content FROM entity;")
+        assert len(rows) == 10
+        for row in rows:
+            assert row["content"] == row["description"]
+            # The index is whole after the rows were written, too.
+            for field in ("content", "description", "summary"):
+                word = row["description"].split()[0]
+                found = await query(
+                    f"SELECT VALUE uuid FROM entity WHERE {field} @@ $word;", word=word
+                )
+                assert found == [row["uuid"]]
+    assert await repair(store) == ("nothing", [], [])
+
+
+async def test_a_new_index_has_no_gaps_where_a_removal_was_written_in_part(
+    store: Path, organization: str, earlier: Any
+) -> None:
+    """A full disk or a power cut can end the write anywhere. The definition goes first."""
+    with earlier():
+        await bulk_save(store, organization, *range(14))
+    [log] = (store / "clog").iterdir()
+    before = log.stat().st_size
+    async with graph(store, organization) as entries:
+        await entries._client.execute_query("REMOVE INDEX idx_entity_embedding ON entity;")
+    os.truncate(log, (before + log.stat().st_size) // 2)
+    left = await everything_in(store, organization)
+    assert "idx_entity_embedding" not in str(left["definitions"]["entity"])
+
+    assert (await repair(store)).outcome == "done"
+
+    assert set((await found_in(store, organization)).values()) == {14}
+
+
+@pytest.mark.parametrize("content", [b"", b"\0\0\0\0", b"\xff", b'{"openings": 1', b"null", b"[1]"])
+async def test_a_damaged_note_of_the_progress_starts_the_repair_again(
+    store: Path, organization: str, earlier: Any, content: bytes
+) -> None:
+    with earlier():
+        await bulk_save(store, organization, *range(8))
+    (store / "sibyl-indexes-built").write_bytes(content)
+
+    done = await repair(store)
+
+    assert (done.outcome, done.counted, done.logs) == ("done", ALL, [])
+    assert set((await found_in(store, organization)).values()) == {8}
+
+
 @pytest.mark.parametrize("ending", ["error", "too few rows", "refused"])
 async def test_an_index_that_is_not_built_is_left_for_the_next_run(
     store: Path, organization: str, earlier: Any, monkeypatch: pytest.MonkeyPatch, ending: str
@@ -334,6 +438,37 @@ async def test_an_index_that_is_not_built_is_left_for_the_next_run(
     assert first.logs[0]["index"] == "idx_entity_content_text_ft"
     assert (await repair(store)).counted == ["8 of 8"]
     assert set((await found_in(store, organization)).values()) == {8}
+
+
+async def test_rows_that_are_refused_are_left_for_the_next_run(
+    store: Path, organization: str, earlier: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with earlier():
+        await bulk_save(store, organization, *range(8))
+        for entry_id in ("entry-0", "entry-1"):
+            await half_edit(store, organization, entry_id, {"name": "changed"})
+    assert await behind(store, organization) == ["entry-0", "entry-1"]
+    ask, asked = DedicatedSurrealClient.execute_query, []
+
+    async def refused(self: Any, query: str, **params: Any) -> Any:
+        if "UPDATE $record" in query:
+            asked.append(query)
+            if len(asked) == 2:
+                raise RuntimeError("the text of a row")
+        return await ask(self, query, **params)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DedicatedSurrealClient, "execute_query", refused)
+        first = await repair(store)
+    assert (first.outcome, first.counted) == ("failed", ALL)
+    assert first.events == ["rows_not_finished", "database_repair_incomplete"]
+    assert "the text of a row" not in str(first)
+
+    # What is finished stays, and the indexes are built, so one row is left.
+    assert len(await behind(store, organization)) == 1
+    rest = await repair(store, up_to=0)
+    assert (rest.outcome, rest.counted, rest.logs) == ("done", [], [])
+    assert await behind(store, organization) == []
 
 
 async def test_a_repair_that_cannot_begin_does_not_stop_the_server(
@@ -381,21 +516,23 @@ async def killed_repair(store: Path, word: str, *, after: bool) -> None:
     [
         ("DEFINE INDEX idx_entity_content_text_ft", True, 5),
         ("REMOVE INDEX IF EXISTS idx_entity_embedding", False, 4),
-        ("FOR $state IN", True, 8),
+        ("UPDATE $record", False, 0),
     ],
-    ids=["within a build", "between two builds", "before the first build"],
+    ids=["within a build", "between two builds", "between the indexes and the rows"],
 )
 async def test_a_repair_that_was_killed_goes_on_with_the_rest(
     store: Path, organization: str, earlier: Any, word: str, after: bool, left: int
 ) -> None:
     with earlier():
         await bulk_save(store, organization, *range(8))
+        await half_edit(store, organization, "entry-0", {"name": "changed"})
         before = await everything_in(store, organization)
     await killed_repair(store, word, after=after)
 
     rest = await repair(store)
 
     assert (rest.outcome, rest.counted, rest.logs) == ("done", ALL[8 - left :], [])
+    assert await behind(store, organization) == []
     assert set((await found_in(store, organization)).values()) == {8}
     after_all = await everything_in(store, organization)
     assert after_all["definitions"] == before["definitions"]
@@ -432,6 +569,23 @@ async def test_what_a_killed_repair_built_is_void_after_going_back(
 
 
 # -- Rows
+
+
+async def behind(store: Path, organization: str) -> list[str]:
+    """The entries whose number is not that of their ledger, so that no backup is made."""
+    async with graph(store, organization) as entries:
+        query: Any = entries._client.execute_query
+        rows = await query("SELECT uuid, revision FROM entity ORDER BY uuid;")
+        states = await query("SELECT source_id, revision FROM source_states;")
+    ledger = {state["source_id"]: state["revision"] for state in states}
+    return [row["uuid"] for row in rows if row["revision"] != ledger[row["uuid"]]]
+
+
+async def half_edit(store: Path, organization: str, item: str, edit: dict[str, Any]) -> None:
+    async with graph(store, organization) as entries:
+        await entries.update(item, edit)
+    async with graph(store, organization) as entries:
+        await recall(entries, item)
 
 
 async def recall(entries: EntityManager, *ids: str) -> None:
