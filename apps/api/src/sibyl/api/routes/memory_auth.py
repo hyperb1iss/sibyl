@@ -7,6 +7,7 @@ from typing import cast
 import structlog
 from fastapi import HTTPException, Request
 
+from sibyl.api.context_audit import refusal_code
 from sibyl.api.routes import memory_serialization as serialization
 from sibyl.api.schemas import (
     MemorySharePreviewRequest,
@@ -100,7 +101,7 @@ async def log_memory_audit(
     request: Request | None = None,
     memory_scope: str | None,
     scope_key: str | None,
-    source_surface: str,
+    source_surface: str | None = None,
     policy_allowed: bool | None,
     policy_reason: str | None,
     project_id: str | None = None,
@@ -472,7 +473,7 @@ async def authorize_project_filter(
             project_id=project_id,
             source_surface=surface,
             policy_allowed=False,
-            policy_reason=str(exc.detail),
+            policy_reason=refusal_code(exc),
             details={
                 "policy_action": policy_action,
                 "required_project_role": required_project_role.value,
@@ -520,12 +521,6 @@ def raw_recall_audit_details(
         "limit": request.limit,
         "result_count": result_count,
     }
-    if request.participants:
-        details["participants"] = list(request.participants)
-    if request.labels:
-        details["labels"] = list(request.labels)
-    if request.thread_id:
-        details["thread_id"] = request.thread_id
     if request.occurred_after:
         details["occurred_after"] = request.occurred_after.isoformat()
     if request.occurred_before:

@@ -117,7 +117,6 @@ async def inspect_memory_source(
     policy_decision = await memory_auth.inspect_content_policy(ctx=ctx, memory=memory)
     audit_events = await serialization.source_audit_events(
         organization_id=str(org.id),
-        source_id=source_id,
         memory=memory,
     )
     response = serialization.memory_source_inspect_response(
@@ -133,7 +132,7 @@ async def inspect_memory_source(
         scope_key=memory.scope_key,
         project_id=response.project_id,
         source_surface="memory_inspect",
-        source_ids=[memory.id, memory.source_id],
+        source_ids=[memory.id],
         derived_ids=[],
         policy_allowed=policy_decision.allowed,
         policy_reason=policy_decision.reason,
@@ -230,7 +229,6 @@ async def blame_memory_source(
     )
     audit_events = await serialization.source_audit_events(
         organization_id=str(org.id),
-        source_id=source_id,
         memory=memory,
     )
     source = serialization.memory_source_inspect_response(
@@ -260,7 +258,7 @@ async def blame_memory_source(
         scope_key=memory.scope_key,
         project_id=source.project_id,
         source_surface="memory_blame",
-        source_ids=[memory.id, memory.source_id],
+        source_ids=[memory.id],
         derived_ids=[],
         policy_allowed=True,
         policy_reason=policy_decision.reason,
@@ -360,7 +358,6 @@ async def preview_memory_correction_route(
         policy_allowed=preview.allowed,
         policy_reason=preview.refusal,
         details={
-            "action": preview.action,
             "metadata": dict(request.metadata),
             "recall_impact": dict(preview.recall_impact),
             "synthesis_impact": dict(preview.synthesis_impact),
@@ -501,7 +498,6 @@ async def apply_memory_correction_route(
         policy_allowed=result.preview.allowed and result.applied,
         policy_reason=result.preview.refusal,
         details={
-            "action": result.preview.action,
             "applied": result.applied,
             "metadata": dict(request.metadata),
             "recall_impact": dict(result.preview.recall_impact),

@@ -32,7 +32,7 @@ async def expire_time_boxed_captures(ctx: dict[str, Any]) -> dict[str, int]:
                 derived_ids=list(item.affected_entity_ids),
                 policy_allowed=True,
                 policy_reason=CAPTURE_EXPIRY_REASON,
-                details={"action": "mark_stale", "expires_at": item.expires_at},
+                details={"expires_at": item.expires_at},
             )
         except Exception as exc:
             # The captures are already retired and leave the next sweep, so

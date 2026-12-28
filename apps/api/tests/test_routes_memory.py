@@ -56,6 +56,7 @@ from sibyl.api.schemas import (
     ReflectionReviewDrainRequest,
 )
 from sibyl.auth.api_key_common import api_key_memory_scope_key
+from sibyl.auth.authorization import ProjectAuthorizationError
 from sibyl.jobs import source_imports
 from sibyl.services.recall_limits import RecallConcurrencyLimitExceededError
 from sibyl_core.auth import OrganizationRole, ProjectRole
@@ -258,18 +259,13 @@ async def test_remember_raw_uses_current_org_and_principal() -> None:
         memory_scope="private",
         scope_key=None,
         project_id=None,
-        source_surface="cli",
-        source_ids=["source-1"],
+        source_surface=None,
+        source_ids=None,
         derived_ids=["memory-1"],
         policy_allowed=True,
         policy_reason="same_scope_write_allowed",
         details={
             "agent_id": None,
-            "capture_flags": {
-                "basis": None,
-                "pinned": None,
-                "proposed_scope": None,
-            },
             "diary": False,
             # No scope named and no project: private, and the audit says why.
             "scope_resolution": "default_scope_no_project",
@@ -389,12 +385,12 @@ async def test_cite_memory_records_misleading_feedback_and_audit() -> None:
         memory_scope=None,
         scope_key=None,
         project_id=None,
-        source_surface="cli_cite",
+        source_surface=None,
         source_ids=["decision-1"],
         derived_ids=None,
         policy_allowed=True,
         policy_reason="misled_recorded",
-        details={"usage": usage, "metadata": {}, "misled": True},
+        details={"usage": usage, "misled": True},
     )
     assert response.usage["signal_type"] == "misled"
 
@@ -404,7 +400,7 @@ async def test_remember_raw_audits_project_filter_denial() -> None:
     org = _org()
     ctx = _ctx()
     http_request = _http_request()
-    denial = HTTPException(status_code=403, detail="project_access_denied")
+    denial = ProjectAuthorizationError("project_123", ProjectRole.CONTRIBUTOR, None)
     with (
         patch(
             "sibyl.api.routes.memory_auth.verify_entity_project_access",
@@ -426,7 +422,7 @@ async def test_remember_raw_audits_project_filter_denial() -> None:
         )
 
     assert exc.value.status_code == 403
-    assert exc.value.detail == "project_access_denied"
+    assert exc.value is denial
     verify.assert_awaited_once_with(
         None,
         ctx,
@@ -782,7 +778,7 @@ async def test_recall_raw_returns_scoped_memories(correction_memberships) -> Non
         scope_key=None,
         project_id=None,
         source_surface="raw_recall",
-        source_ids=["cli:manual"],
+        source_ids=None,
         derived_ids=["memory-1"],
         policy_allowed=True,
         policy_reason="private_principal_bound",
@@ -876,11 +872,15 @@ async def test_recall_raw_forwards_import_metadata_filters(correction_membership
         occurred_before=occurred_before,
         as_of=as_of,
     )
-    audit_details = audit.await_args.kwargs["details"]
-    assert audit_details["participants"] == ["nova@example.com"]
-    assert audit_details["labels"] == ["email"]
-    assert audit_details["thread_id"] == "thread-1"
-    assert audit_details["as_of"] == as_of.isoformat()
+    assert audit.await_args.kwargs["details"] == {
+        "agent_id": None,
+        "diary": False,
+        "limit": 5,
+        "result_count": 0,
+        "occurred_after": occurred_after.isoformat(),
+        "occurred_before": occurred_before.isoformat(),
+        "as_of": as_of.isoformat(),
+    }
 
 
 @pytest.mark.asyncio
@@ -1348,6 +1348,7 @@ async def test_preview_memory_space_member_access_audits_agent_visibility() -> N
 @pytest.mark.asyncio
 async def test_list_memory_audit_returns_inspectable_events() -> None:
     org = _org()
+    project_id, memory_id = "project_0123456789ab", str(uuid4())
     created_at = datetime(2026, 5, 13, 12, 0, 0, tzinfo=UTC)
     with patch(
         "sibyl.api.routes.memory_raw.list_memory_audit_events",
@@ -1357,18 +1358,18 @@ async def test_list_memory_audit_returns_inspectable_events() -> None:
                     "uuid": "audit-1",
                     "organization_id": str(org.id),
                     "user_id": "user-123",
-                    "action": "memory.remember",
+                    "action": "memory.reflect",
                     "details": {
                         "memory_scope": "project",
-                        "scope_key": "project_123",
-                        "project_id": "project_123",
-                        "source_surface": "cli",
-                        "source_ids": ["source-1"],
+                        "scope_key": project_id,
+                        "project_id": project_id,
+                        "source_surface": "context_reflect",
+                        "source_ids": [memory_id],
                         "source_ids_truncated": 2,
-                        "derived_ids": ["memory-1"],
+                        "derived_ids": [memory_id],
                         "policy_allowed": True,
                         "policy_reason": "same_scope_write_allowed",
-                        "details": {"tag_count": 1},
+                        "details": {"limit": 1},
                     },
                     "created_at": created_at,
                 }
@@ -1377,12 +1378,12 @@ async def test_list_memory_audit_returns_inspectable_events() -> None:
     ) as list_events:
         response = await list_memory_audit(
             org=org,
-            action="memory.remember",
+            action="memory.reflect",
             actor_user_id="user-123",
-            source_id="source-1",
+            source_id=memory_id,
             derived_id=None,
             memory_scope="project",
-            project_id="project_123",
+            project_id=project_id,
             policy_allowed=True,
             limit=25,
         )
@@ -1390,11 +1391,11 @@ async def test_list_memory_audit_returns_inspectable_events() -> None:
     list_events.assert_awaited_once_with(
         organization_id=org.id,
         user_id="user-123",
-        action="memory.remember",
-        source_id="source-1",
+        action="memory.reflect",
+        source_id=memory_id,
         derived_id=None,
         memory_scope="project",
-        project_id="project_123",
+        project_id=project_id,
         policy_allowed=True,
         limit=25,
     )
@@ -1403,15 +1404,15 @@ async def test_list_memory_audit_returns_inspectable_events() -> None:
     assert event.id == "audit-1"
     assert event.organization_id == str(org.id)
     assert event.user_id == "user-123"
-    assert event.action == "memory.remember"
+    assert event.action == "memory.reflect"
     assert event.memory_scope == "project"
-    assert event.scope_key == "project_123"
-    assert event.source_ids == ["source-1"]
+    assert event.scope_key == project_id
+    assert event.source_ids == [memory_id]
     assert event.source_ids_truncated == 2
-    assert event.derived_ids == ["memory-1"]
+    assert event.derived_ids == [memory_id]
     assert event.policy_allowed is True
     assert event.policy_reason == "same_scope_write_allowed"
-    assert event.details == {"tag_count": 1}
+    assert event.details == {"limit": 1}
     assert event.created_at == created_at
 
 
@@ -1505,15 +1506,6 @@ async def test_inspect_memory_source_returns_metadata_and_visible_content() -> N
         "created_at": promote_created_at,
     }
 
-    async def list_events(**kwargs: object) -> list[dict[str, object]]:
-        if kwargs.get("source_id") == "memory-1":
-            return [promote_event]
-        if kwargs.get("source_id") == "source-1":
-            return [remember_event]
-        if kwargs.get("derived_id") == "memory-1":
-            return [remember_event]
-        return []
-
     with (
         patch(
             "sibyl.api.routes.memory_auth.get_raw_memory", AsyncMock(return_value=memory)
@@ -1524,7 +1516,7 @@ async def test_inspect_memory_source_returns_metadata_and_visible_content() -> N
         ) as get_by_source,
         patch(
             "sibyl.api.routes.memory_serialization.list_memory_audit_events",
-            AsyncMock(side_effect=list_events),
+            AsyncMock(return_value=[promote_event, remember_event]),
         ) as audit_events,
         patch("sibyl.api.routes.memory_auth.log_memory_audit_event", AsyncMock()) as audit,
     ):
@@ -1537,7 +1529,11 @@ async def test_inspect_memory_source_returns_metadata_and_visible_content() -> N
 
     get_raw.assert_awaited_once_with(organization_id=str(org.id), memory_id="memory-1")
     get_by_source.assert_not_awaited()
-    assert audit_events.await_count == 3
+    audit_events.assert_awaited_once_with(
+        organization_id=str(org.id),
+        about=["memory-1", "raw_memory:memory-1", "raw_capture:memory-1"],
+        limit=20,
+    )
     assert response.id == "memory-1"
     assert response.source_id == "source-1"
     assert response.project_id == "project_123"
@@ -1574,13 +1570,16 @@ async def test_inspect_memory_source_returns_metadata_and_visible_content() -> N
 def test_only_records_made_from_a_note_count_as_derived() -> None:
     """Reading a note next to others, or checking it, makes nothing."""
     made = {
-        "memory.promote": "promoted",
-        "memory.reflect.promote": "promoted-in-review",
-        "memory.reflect.auto_promote": "promoted-on-review",
-        "memory.reflect.dream_promote": "promoted-overnight",
-        "memory.share.apply": "shared",
-        "memory.task_learning.episode": "episode",
-        "memory.task_learning.procedure": "procedure",
+        action: str(uuid4())
+        for action in (
+            "memory.promote",
+            "memory.reflect.promote",
+            "memory.reflect.auto_promote",
+            "memory.reflect.dream_promote",
+            "memory.share.apply",
+            "memory.task_learning.episode",
+            "memory.task_learning.procedure",
+        )
     }
     only_read = (
         "memory.recall",
@@ -1603,7 +1602,7 @@ def test_only_records_made_from_a_note_count_as_derived() -> None:
             }
         )
         for action, derived_id in [
-            *((action, f"read-by-{action}") for action in only_read),
+            *((action, str(uuid4())) for action in only_read),
             *made.items(),
         ]
     ]
@@ -1695,8 +1694,9 @@ async def test_inspect_memory_source_redacts_project_content_without_access() ->
 @pytest.mark.asyncio
 async def test_inspect_memory_source_redacts_other_private_principal() -> None:
     org = _org()
+    memory_id = str(uuid4())
     memory = _memory(
-        id="memory-1",
+        id=memory_id,
         organization_id=str(org.id),
         principal_id="other-user",
         source_id="reflection:Salary talks",
@@ -1727,7 +1727,7 @@ async def test_inspect_memory_source_redacts_other_private_principal() -> None:
         "user_id": "other-user",
         "action": "memory.correction.mark_stale",
         "details": {
-            "source_ids": ["memory-1", "reflection:Salary talks", "reflection:Other salary"],
+            "source_ids": [memory_id, "reflection:Salary talks", "reflection:Other salary"],
             "policy_allowed": True,
             "policy_reason": "salary changed",
             "details": {"metadata": {"note": "salary"}},
@@ -1744,7 +1744,7 @@ async def test_inspect_memory_source_redacts_other_private_principal() -> None:
         patch("sibyl.api.routes.memory_auth.log_memory_audit_event", AsyncMock()) as audit,
     ):
         response = await inspect_memory_source(
-            "memory-1",
+            memory_id,
             http_request=_http_request(),
             org=org,
             ctx=_ctx(user_id="user-123", org_role=OrganizationRole.OWNER),
@@ -1755,11 +1755,11 @@ async def test_inspect_memory_source_redacts_other_private_principal() -> None:
     assert response.policy_allowed is False
     assert response.policy_reason == "principal_mismatch"
     assert response.metadata == {"lifecycle_state": "active", "projected_capture_id": "capture-1"}
-    assert (response.source_id, response.title, response.tags) == ("memory-1", "", [])
+    assert (response.source_id, response.title, response.tags) == (memory_id, "", [])
     assert [entry["action"] for entry in response.correction_history] == [
         "memory.correction.mark_stale"
     ]
-    assert response.recent_audit_events[0].source_ids == ["memory-1"]
+    assert response.recent_audit_events[0].source_ids == [memory_id]
     assert "salary" not in response.model_dump_json().lower()
     assert response.lifecycle == {}
     assert response.reflection_findings == []
@@ -2812,7 +2812,6 @@ async def test_preview_reflection_promotion_verifies_project_target() -> None:
         policy_allowed=True,
         policy_reason="promotion_preview_allowed",
         details={
-            "domain": "sibyl",
             "preview": True,
             "related_to_count": 1,
             "review_state": "pending",
@@ -3152,7 +3151,6 @@ async def test_auto_review_reflection_candidate_promotes_safe_candidate() -> Non
             "action_succeeded": True,
             "confidence": 0.91,
             "confidence_threshold": 0.8,
-            "domain": "sibyl",
             "dry_run": False,
             "exception_reasons": [],
             "outcome": "auto_promote",
@@ -3571,7 +3569,6 @@ async def test_promote_reflection_candidate_verifies_project_target() -> None:
         policy_reason="promoted",
         details={
             "action_succeeded": True,
-            "domain": "sibyl",
             "related_to_count": 1,
             "review_state": "promoted",
         },
@@ -3713,7 +3710,6 @@ async def test_promote_reflection_candidate_returns_policy_denial() -> None:
         policy_reason="missing_promote_to_scope",
         details={
             "action_succeeded": False,
-            "domain": None,
             "related_to_count": 0,
             "review_state": "pending",
         },
@@ -3766,7 +3762,6 @@ async def test_promote_reflection_candidate_returns_404_for_missing_candidate() 
         policy_reason="candidate_not_found",
         details={
             "action_succeeded": False,
-            "domain": None,
             "related_to_count": 0,
             "review_state": "missing",
         },

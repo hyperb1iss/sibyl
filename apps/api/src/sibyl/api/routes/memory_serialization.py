@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -39,7 +39,7 @@ from sibyl.persistence.auth_runtime import (
     list_memory_audit_events,
 )
 from sibyl.persistence.content_common import RawCaptureRecord
-from sibyl_core.audit import audit_event_details
+from sibyl_core.audit import audit_event_action, audit_event_details
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.auth.memory_policy import (
     MemoryPolicyDecision,
@@ -524,7 +524,7 @@ def audit_event_response(row: dict[str, object]) -> MemoryAuditEventResponse:
         id=str(row.get("uuid") or ""),
         organization_id=str(row["organization_id"]) if row.get("organization_id") else None,
         user_id=str(row["user_id"]) if row.get("user_id") else None,
-        action=str(row.get("action") or ""),
+        action=audit_event_action(row),
         memory_scope=payload.get("memory_scope")
         if isinstance(payload.get("memory_scope"), str)
         else None,
@@ -625,50 +625,21 @@ def agent_memory_copy(
     )
 
 
-def _dedupe_audit_rows(rows: list[dict[str, object]], *, limit: int) -> list[dict[str, object]]:
-    seen: set[str] = set()
-    deduped: list[dict[str, object]] = []
-    for row in rows:
-        key = str(row.get("uuid") or row.get("id") or id(row))
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(row)
-    fallback = datetime.min.replace(tzinfo=UTC)
-    deduped.sort(
-        key=lambda row: (
-            row.get("created_at") if isinstance(row.get("created_at"), datetime) else fallback
-        ),
-        reverse=True,
-    )
-    return deduped[:limit]
+def _id_forms(memory: RawMemory) -> list[str]:
+    """How events name a memory: search results and citations put the kind before its ID."""
+    return [memory.id, f"raw_memory:{memory.id}", f"raw_capture:{memory.id}"]
 
 
 async def source_audit_events(
     *,
     organization_id: str,
-    source_id: str,
     memory: RawMemory,
     limit: int = 20,
 ) -> list[MemoryAuditEventResponse]:
-    rows: list[dict[str, object]] = []
-    source_filters = list(dict.fromkeys([source_id, memory.id, memory.source_id]))
-    for value in source_filters:
-        rows.extend(
-            await list_memory_audit_events(
-                organization_id=organization_id,
-                source_id=value,
-                limit=limit,
-            )
-        )
-    rows.extend(
-        await list_memory_audit_events(
-            organization_id=organization_id,
-            derived_id=memory.id,
-            limit=limit,
-        )
+    rows = await list_memory_audit_events(
+        organization_id=organization_id, about=_id_forms(memory), limit=limit
     )
-    return [audit_event_response(row) for row in _dedupe_audit_rows(rows, limit=limit)]
+    return [audit_event_response(row) for row in rows]
 
 
 # The events that make a graph entity from a note. Every other event only names
@@ -705,25 +676,30 @@ def _derived_records(
     ]
 
 
-def _audit_events_for_visibility(
-    events: list[MemoryAuditEventResponse],
-    *,
-    memory: RawMemory,
-    content_visible: bool,
-    content_redacted: bool,
+def _history_of(
+    memory: RawMemory, events: list[MemoryAuditEventResponse], *, content_visible: bool
 ) -> list[MemoryAuditEventResponse]:
-    if not content_redacted:
-        return events
-    withheld: dict[str, Any] = {} if content_visible else {"details": {}}
-    return [
-        event.model_copy(
-            update={
-                **withheld,
-                "source_ids": [memory.id for value in event.source_ids if value == memory.id],
-            }
-        )
-        for event in events
-    ]
+    """The memory's events, naming it and what was made or corrected from it.
+
+    An event can name memories that the reader of this one has no access to: a
+    search names everything that it found, and a citation all that was cited.
+    """
+    forms = _id_forms(memory)
+    # A reflection keeps notes, which aren't graph entities.
+    made = {*_MAKING_ACTIONS, "memory.reflect"}
+    history = []
+    for event in events:
+        shown: dict[str, Any] = {
+            "source_ids": [memory.id for value in event.source_ids if value in forms],
+            "source_ids_truncated": None,
+        }
+        if event.action not in made and not event.action.startswith("memory.correction"):
+            shown["derived_ids"] = [memory.id for value in event.derived_ids if value in forms]
+            shown["derived_ids_truncated"] = None
+        if not content_visible:
+            shown["details"] = {}
+        history.append(event.model_copy(update=shown))
+    return history
 
 
 def metadata_dicts(value: object) -> list[dict[str, Any]]:
@@ -841,11 +817,8 @@ def memory_source_inspect_response(
         if content_redacted
         else public_memory_metadata(memory.metadata)
     )
-    visible_audit_events = _audit_events_for_visibility(
-        audit_events,
-        memory=memory,
-        content_visible=policy_decision.allowed,
-        content_redacted=content_redacted,
+    visible_audit_events = _history_of(
+        memory, audit_events, content_visible=policy_decision.allowed
     )
     derived_records = _derived_records(events=visible_audit_events, memory=memory)
     derived_ids = [record.id for record in derived_records]

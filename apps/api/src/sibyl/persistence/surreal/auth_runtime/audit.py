@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from uuid import UUID
 
@@ -13,7 +13,11 @@ from sibyl.persistence.surreal.auth_runtime._common import (
     _log_audit_event,
     _SurrealRepository,
 )
-from sibyl_core.audit import audit_event_matches_resource
+from sibyl_core.audit import (
+    audit_event_action,
+    audit_event_details,
+    audit_event_matches_resource,
+)
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.records import normalize_records as _normalize_records
 
@@ -89,6 +93,8 @@ async def list_audit_events(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[SurrealRecord], int]:
+    if action and action != audit_event_action({"action": action}):
+        return [], 0
     bounded_limit = max(1, limit)
     bounded_offset = max(0, offset)
     where_clause, params = _audit_where_clause(
@@ -175,19 +181,6 @@ def _bounded_audit_value(value: object, *, depth: int = 0) -> object:
     return str(value)[:500]
 
 
-def _bounded_audit_string(value: object | None) -> str | None:
-    if value is None:
-        return None
-    return str(value)[:500]
-
-
-def _bounded_audit_id_list(values: list[str] | None) -> tuple[list[str], int]:
-    if not values:
-        return [], 0
-    out = [str(value)[:200] for value in values[:20]]
-    return out, max(len(values) - 20, 0)
-
-
 _MEMORY_AUDIT_ACTION_PREFIX = "memory."
 _MEMORY_AUDIT_ACTION_CEILING = "memory/"
 
@@ -209,29 +202,31 @@ async def log_memory_audit_event(
     details: Mapping[str, object] | None = None,
     audit_id: str | None = None,
 ) -> str | None:
-    """Record metadata-only memory audit receipts exposed through inspect APIs.
+    """Record what was done to which memories, for the audit log.
 
-    Returns the receipt id, or None when a transient fault skipped the write.
-    A caller-chosen ``audit_id`` is written at most once.
+    Only what the log may show is stored, so callers may pass IDs as they were
+    asked for. Returns the receipt id, or None when a transient fault skipped the
+    write. A caller-chosen ``audit_id`` is written at most once.
     """
-    bounded_source_ids, source_ids_truncated = _bounded_audit_id_list(source_ids)
-    bounded_derived_ids, derived_ids_truncated = _bounded_audit_id_list(derived_ids)
+    action = audit_event_action({"action": action})
     payload: SurrealRecord = {
-        "memory_scope": _bounded_audit_string(memory_scope),
-        "scope_key": _bounded_audit_string(scope_key),
-        "project_id": _bounded_audit_string(project_id),
-        "source_surface": _bounded_audit_string(source_surface),
-        "source_ids": bounded_source_ids,
-        "derived_ids": bounded_derived_ids,
+        "memory_scope": memory_scope,
+        "scope_key": scope_key,
+        "project_id": project_id,
+        "source_surface": source_surface,
+        "source_ids": source_ids or [],
+        "derived_ids": derived_ids or [],
         "policy_allowed": policy_allowed,
-        "policy_reason": _bounded_audit_string(policy_reason),
+        "policy_reason": policy_reason,
+        **({"details": details} if details else {}),
     }
-    if source_ids_truncated:
-        payload["source_ids_truncated"] = source_ids_truncated
-    if derived_ids_truncated:
-        payload["derived_ids_truncated"] = derived_ids_truncated
-    if details:
-        payload["details"] = _bounded_audit_value(details)
+    payload = audit_event_details({"action": action, "details": payload})
+    for key in ("source_ids", "derived_ids"):
+        ids = payload.get(key)
+        if isinstance(ids, list) and len(ids) > 20:
+            payload |= {key: ids[:20], f"{key}_truncated": len(ids) - 20}
+    if "details" in payload:
+        payload["details"] = _bounded_audit_value(payload["details"])
 
     async with _auth_client_scope() as client:
         return await _log_audit_event(
@@ -243,13 +238,6 @@ async def log_memory_audit_event(
             details=payload,
             audit_id=audit_id,
         )
-
-
-def _memory_audit_details(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details")
-    if isinstance(details, Mapping):
-        return {str(key): value for key, value in details.items()}
-    return {}
 
 
 def _memory_audit_id_matches(details: Mapping[str, object], key: str, value: str | None) -> bool:
@@ -270,18 +258,26 @@ def _memory_audit_row_matches(
     memory_scope: str | None,
     project_id: str | None,
     policy_allowed: bool | None,
+    about: Sequence[str],
 ) -> bool:
-    action_value = str(row.get("action") or "")
+    action_value = audit_event_action(row)
     if not action_value.startswith("memory."):
         return False
     if action and action_value != action:
         return False
-    details = _memory_audit_details(row)
+    details = audit_event_details(row)
     if memory_scope and details.get("memory_scope") != memory_scope:
         return False
     if project_id and details.get("project_id") != project_id:
         return False
     if policy_allowed is not None and details.get("policy_allowed") != policy_allowed:
+        return False
+    if about and not any(
+        _memory_audit_id_matches(details, field, record_id)
+        for field in ("source_ids", "derived_ids")
+        for record_id in about
+    ):
+        # It was stored as the name of another memory, which the event doesn't show.
         return False
     if not _memory_audit_id_matches(details, "source_ids", source_id):
         return False
@@ -298,8 +294,15 @@ async def list_memory_audit_events(
     memory_scope: str | None = None,
     project_id: str | None = None,
     policy_allowed: bool | None = None,
+    about: Sequence[str] = (),
     limit: int = 50,
 ) -> list[SurrealRecord]:
+    """The newest memory events that match.
+
+    ``about`` takes the forms of one memory's ID, and the newest events that name
+    it are found however old they are. The other filters look only through the
+    newest events of the organization.
+    """
     if action and not action.startswith(_MEMORY_AUDIT_ACTION_PREFIX):
         return []
 
@@ -309,46 +312,26 @@ async def list_memory_audit_events(
         "organization_id": str(organization_id),
         "scan_limit": scan_limit,
     }
+    conditions = ["organization_id = $organization_id"]
     if user_id:
         params["user_id"] = str(user_id)
+        conditions.append("user_id = $user_id")
     if action:
         params["action"] = action
+        conditions.append("action = $action")
     else:
         params["memory_action_prefix"] = _MEMORY_AUDIT_ACTION_PREFIX
         params["memory_action_ceiling"] = _MEMORY_AUDIT_ACTION_CEILING
-
-    if user_id and action:
-        query = (
-            "SELECT * FROM audit_logs "
-            "WHERE organization_id = $organization_id "
-            "AND user_id = $user_id "
-            "AND action = $action "
-            "ORDER BY created_at DESC LIMIT $scan_limit;"
+        conditions.append("action >= $memory_action_prefix AND action < $memory_action_ceiling")
+    if about:
+        params["about"] = list(about)
+        conditions.append(
+            "(details.source_ids CONTAINSANY $about OR details.derived_ids CONTAINSANY $about)"
         )
-    elif user_id:
-        query = (
-            "SELECT * FROM audit_logs "
-            "WHERE organization_id = $organization_id "
-            "AND user_id = $user_id "
-            "AND action >= $memory_action_prefix "
-            "AND action < $memory_action_ceiling "
-            "ORDER BY created_at DESC LIMIT $scan_limit;"
-        )
-    elif action:
-        query = (
-            "SELECT * FROM audit_logs "
-            "WHERE organization_id = $organization_id "
-            "AND action = $action "
-            "ORDER BY created_at DESC LIMIT $scan_limit;"
-        )
-    else:
-        query = (
-            "SELECT * FROM audit_logs "
-            "WHERE organization_id = $organization_id "
-            "AND action >= $memory_action_prefix "
-            "AND action < $memory_action_ceiling "
-            "ORDER BY created_at DESC LIMIT $scan_limit;"
-        )
+    query = (
+        f"SELECT * FROM audit_logs WHERE {' AND '.join(conditions)} "  # noqa: S608
+        "ORDER BY created_at DESC LIMIT $scan_limit;"
+    )
     async with _auth_client_scope() as client:
         repo = _SurrealRepository(client)
         rows = await repo.select_many(query, **params)
@@ -363,6 +346,7 @@ async def list_memory_audit_events(
             memory_scope=memory_scope,
             project_id=project_id,
             policy_allowed=policy_allowed,
+            about=about,
         ):
             events.append(row)
         if len(events) >= bounded_limit:

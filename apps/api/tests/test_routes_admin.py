@@ -164,7 +164,7 @@ async def test_admin_audit_exports_csv() -> None:
             "organization_id": str(org.id),
             "user_id": "00000000-0000-0000-0000-000000000222",
             "action": "memory.recall",
-            "details": {"project_id": "sibyl"},
+            "details": {"project_id": "project_0123456789ab"},
             "created_at": datetime(2026, 5, 22, 9, 30, tzinfo=UTC),
         }
     ]
@@ -175,7 +175,7 @@ async def test_admin_audit_exports_csv() -> None:
     assert response.media_type == "text/csv"
     assert "attachment; filename=" in response.headers["content-disposition"]
     assert b"memory.recall" in response.body
-    assert b"sibyl" in response.body
+    assert b"project_0123456789ab" in response.body
 
 
 @pytest.mark.asyncio
@@ -218,7 +218,7 @@ async def test_admin_audit_leaves_out_what_a_corrector_wrote() -> None:
         listed = await list_admin_audit(org=org, start_time=None, end_time=None, limit=25, offset=0)
         exported = await export_admin_audit(org=org, export_format="csv", limit=1000)
 
-    assert listed.events[0].details == {"policy_allowed": True, "policy_reason": None}
+    assert listed.events[0].details == {"policy_allowed": True}
     assert b"salary" not in exported.body
 
 
@@ -237,7 +237,7 @@ async def test_admin_audit_export_reaches_past_one_page_of_the_list(
                 {
                     "uuid": f"audit-{index}",
                     "organization_id": str(org.id),
-                    "action": "memory.recall",
+                    "action": "project.update",
                     "details": {"resource": "project:alpha", "index": index},
                 }
                 for index in range(250)

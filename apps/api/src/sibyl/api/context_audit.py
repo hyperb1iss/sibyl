@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 
 import structlog
 
+from sibyl.auth.authorization import ApiKeyProjectScopeError
 from sibyl.persistence.auth_runtime import log_memory_audit_event
 from sibyl_core.models.context import ContextPack
 from sibyl_core.models.reflection import ReflectionPack
@@ -39,29 +40,13 @@ def _append_unique_many(values: list[str], items: object | None) -> None:
     _append_unique(values, items)
 
 
-def _metadata_source_id(metadata: Mapping[str, object]) -> str | None:
-    for key in (
-        "source_id",
-        "raw_source_id",
-        "source",
-        "source_name",
-        "source_title",
-        "reflection_source_title",
-    ):
-        if value := _compact_string(metadata.get(key)):
-            return value
-    return None
-
-
 def _context_pack_source_ids(pack: ContextPack) -> list[str]:
+    """The memories that the pack's entities were made from."""
     source_ids: list[str] = []
     for item in pack.items:
         metadata = getattr(item, "metadata", {})
         if isinstance(metadata, Mapping):
-            _append_unique(source_ids, _metadata_source_id(metadata))
-        _append_unique(source_ids, getattr(item, "source", None))
-        quality = getattr(item, "quality", None)
-        _append_unique(source_ids, getattr(quality, "source", None))
+            _append_unique(source_ids, metadata.get("raw_memory_id"))
     return source_ids
 
 
@@ -137,12 +122,15 @@ def _reflection_policy_state(pack: ReflectionPack) -> tuple[bool | None, str]:
     return False, "reflection_policy_denied"
 
 
-def _exception_reason(exc: BaseException) -> str:
+def refusal_code(exc: BaseException) -> str:
+    """Why a project was refused, without the ID that was asked for."""
     detail = getattr(exc, "detail", None)
-    if isinstance(detail, Mapping):
-        reason = detail.get("error")
-        if reason:
-            return str(reason)
+    if isinstance(detail, Mapping) and detail.get("error"):
+        return str(detail["error"])
+    if isinstance(exc, ApiKeyProjectScopeError):
+        return str(detail)
+    if getattr(exc, "status_code", None) == 404:
+        return "project_not_found"
     return exc.__class__.__name__
 
 
@@ -184,7 +172,6 @@ async def log_context_pack_audit(
             policy_reason="context_pack_rendered",
             details={
                 "agent_id": agent_id,
-                "domain": pack.domain,
                 "goal_length": len(pack.goal),
                 "include_related": include_related,
                 "intent": _as_value(pack.intent),
@@ -221,7 +208,7 @@ async def log_denied_render_audit(
     """Record a metadata-only receipt for context or reflection denial before render."""
 
     memory_scope, scope_key, project_id = _audit_scope(project=project)
-    policy_reason = _exception_reason(reason) if isinstance(reason, BaseException) else reason
+    policy_reason = refusal_code(reason) if isinstance(reason, BaseException) else reason
     try:
         await log_memory_audit_event(
             action=action,
@@ -294,7 +281,6 @@ async def log_reflection_audit(
             details={
                 "active_task": active_task,
                 "candidate_count": len(pack.candidates),
-                "domain": pack.domain,
                 "intent": _as_value(pack.intent),
                 "limit": limit,
                 "persist": persist,
@@ -318,4 +304,9 @@ async def log_reflection_audit(
         )
 
 
-__all__ = ["log_context_pack_audit", "log_denied_render_audit", "log_reflection_audit"]
+__all__ = [
+    "log_context_pack_audit",
+    "log_denied_render_audit",
+    "log_reflection_audit",
+    "refusal_code",
+]

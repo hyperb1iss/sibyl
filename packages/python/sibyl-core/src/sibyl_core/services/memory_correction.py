@@ -75,7 +75,7 @@ SOURCE_REVISION_UNAVAILABLE_REASON = "memory_source_revision_unavailable"
 NOTHING_TO_RESTORE_REASON = "nothing_to_restore"
 
 
-_CORRECTION_ACTIONS = frozenset({*_CORRECTION_TARGET_STATES, *_CORRECTION_TARGET_FLAGS, "revise"})
+CORRECTION_ACTIONS = frozenset({*_CORRECTION_TARGET_STATES, *_CORRECTION_TARGET_FLAGS, "revise"})
 
 
 _CORRECTION_ACTION_ALIASES = {
@@ -370,7 +370,7 @@ async def _preview_loaded_memory_correction(
     )
     requested_action = action.strip().lower()
     normalized_action = _CORRECTION_ACTION_ALIASES.get(requested_action, requested_action)
-    if normalized_action not in _CORRECTION_ACTIONS:
+    if normalized_action not in CORRECTION_ACTIONS:
         return _correction_preview_denied(
             source_id=source_id,
             action=normalized_action,

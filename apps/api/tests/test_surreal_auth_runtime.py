@@ -784,6 +784,7 @@ async def test_log_memory_audit_event_records_bounded_receipt(
     audit = AsyncMock()
     user_id = uuid4()
     organization_id = uuid4()
+    memory_ids = [str(uuid4()) for _ in range(25)]
 
     monkeypatch.setattr(
         surreal_auth_runtime,
@@ -793,22 +794,25 @@ async def test_log_memory_audit_event_records_bounded_receipt(
     monkeypatch.setattr(surreal_auth_runtime, "_log_audit_event", audit)
 
     await surreal_auth_runtime.log_memory_audit_event(
-        action="memory.recall",
+        action="memory.correction.hide",
         user_id=str(user_id),
         organization_id=str(organization_id),
         request=None,
         memory_scope="project",
-        scope_key="p" * 600,
-        project_id="project_123",
-        source_surface="raw_recall",
-        source_ids=[f"source-{index}" for index in range(25)],
-        derived_ids=[f"memory-{index}" for index in range(22)],
-        policy_allowed=True,
-        policy_reason="project_read_allowed",
+        scope_key="project_0123456789ab",
+        project_id="project_0123456789ab",
+        source_surface="memory_correction",
+        source_ids=["reflection:Salary talks", *memory_ids],
+        derived_ids=memory_ids[:22],
+        policy_allowed=False,
+        policy_reason="project_maintainer_required",
         details={
-            "long": "x" * 600,
-            "wide": {f"k{index}": index for index in range(45)},
-            "nested": {"a": {"b": {"c": {"d": "deep"}}}},
+            "note": "Salary talks",
+            "metadata": {
+                "long": "x" * 600,
+                "wide": {f"k{index}": index for index in range(45)},
+                "nested": {"a": {"b": {"c": "deep"}}},
+            },
         },
     )
 
@@ -817,22 +821,24 @@ async def test_log_memory_audit_event_records_bounded_receipt(
     assert audit.await_args.args == (client,)
     payload = audit.await_args.kwargs["details"]
 
-    assert audit.await_args.kwargs["action"] == "memory.recall"
+    assert audit.await_args.kwargs["action"] == "memory.correction.hide"
     assert audit.await_args.kwargs["user_id"] == user_id
     assert audit.await_args.kwargs["organization_id"] == organization_id
     assert payload["memory_scope"] == "project"
-    assert payload["scope_key"] == "p" * 500
-    assert payload["project_id"] == "project_123"
-    assert payload["source_surface"] == "raw_recall"
-    assert payload["source_ids"] == [f"source-{index}" for index in range(20)]
+    assert payload["scope_key"] == "project_0123456789ab"
+    assert payload["project_id"] == "project_0123456789ab"
+    assert payload["source_surface"] == "memory_correction"
+    assert payload["source_ids"] == memory_ids[:20]
     assert payload["source_ids_truncated"] == 5
-    assert payload["derived_ids"] == [f"memory-{index}" for index in range(20)]
+    assert payload["derived_ids"] == memory_ids[:20]
     assert payload["derived_ids_truncated"] == 2
-    assert payload["policy_allowed"] is True
-    assert payload["policy_reason"] == "project_read_allowed"
-    assert payload["details"]["long"] == "x" * 500
-    assert payload["details"]["wide"]["truncated"] == 5
-    assert isinstance(payload["details"]["nested"]["a"]["b"], str)
+    assert payload["policy_allowed"] is False
+    assert payload["policy_reason"] == "project_maintainer_required"
+    assert set(payload["details"]) == {"metadata"}
+    metadata = payload["details"]["metadata"]
+    assert metadata["long"] == "x" * 500
+    assert metadata["wide"]["truncated"] == 5
+    assert isinstance(metadata["nested"]["a"], str)
 
 
 @pytest.mark.asyncio
@@ -964,6 +970,7 @@ async def test_list_memory_audit_events_filters_memory_receipts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     organization_id = uuid4()
+    memory_id = str(uuid4())
     matching = {
         "uuid": "audit-1",
         "organization_id": str(organization_id),
@@ -971,9 +978,9 @@ async def test_list_memory_audit_events_filters_memory_receipts(
         "action": "memory.remember",
         "details": {
             "memory_scope": "project",
-            "project_id": "project_123",
-            "source_ids": ["source-1"],
-            "derived_ids": ["memory-1"],
+            "project_id": "project_0123456789ab",
+            "source_ids": [memory_id],
+            "derived_ids": [memory_id],
             "policy_allowed": True,
         },
     }
@@ -992,7 +999,7 @@ async def test_list_memory_audit_events_filters_memory_receipts(
                 "action": "memory.recall",
                 "details": {
                     "memory_scope": "private",
-                    "source_ids": ["other-source"],
+                    "source_ids": [str(uuid4())],
                     "policy_allowed": True,
                 },
             },
@@ -1007,7 +1014,7 @@ async def test_list_memory_audit_events_filters_memory_receipts(
 
     rows = await surreal_auth_runtime.list_memory_audit_events(
         organization_id=organization_id,
-        source_id="source-1",
+        source_id=memory_id,
         memory_scope="project",
         policy_allowed=True,
         limit=5,

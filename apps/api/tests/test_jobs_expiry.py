@@ -68,7 +68,7 @@ async def test_expiry_job_audits_only_the_captures_it_corrected(
         derived_ids=["note-1"],
         policy_allowed=True,
         policy_reason="expired",
-        details={"action": "mark_stale", "expires_at": "2026-10-30T13:00:00Z"},
+        details={"expires_at": "2026-10-30T13:00:00Z"},
     )
 
 
