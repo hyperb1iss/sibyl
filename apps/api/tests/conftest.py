@@ -20,9 +20,9 @@ _SHARED_STATE = pytest.StashKey[dict[str, tuple[object, dict[str, object]]]]()
 
 
 def _shared_state() -> dict[str, tuple[object, dict[str, object]]]:
-    """The settings and the environment that every test in this process shares."""
+    """The settings, the environment and the runtime ports that every test in this process shares."""
     from sibyl import config
-    from sibyl_core import config as core_config
+    from sibyl_core import config as core_config, runtime_ports
 
     environment = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
     return {
@@ -32,6 +32,15 @@ def _shared_state() -> dict[str, tuple[object, dict[str, object]]]:
             dict(vars(core_config.core_config)),
         ),
         "os.environ": (os.environ, environment),
+        # By type, because a reset installs another audit port of the same kind.
+        "sibyl_core.runtime_ports": (
+            runtime_ports,
+            {
+                name: type(port)
+                for name, port in vars(runtime_ports).items()
+                if name.endswith(("_port", "_resolver", "_announcer")) and name.startswith("_")
+            },
+        ),
     }
 
 

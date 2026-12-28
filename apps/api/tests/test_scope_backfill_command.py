@@ -23,6 +23,7 @@ from sibyl.persistence.row_owners import RowOwners, resolve_row_owners
 from sibyl.services.row_readers import MemberReader
 from sibyl_core.backends.surreal import SurrealAuthClient, bootstrap_auth_schema
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.runtime_ports import reset_runtime_ports
 from sibyl_core.services import content_client
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_client import mark_graph_schema_dirty
@@ -30,6 +31,13 @@ from tests.harness.auth import stub_auth_context
 
 ADA, BO, OLIVE, BOT, FORMER = (str(uuid4()) for _ in range(5))
 SECRET = "the merger closes on friday"
+
+
+@pytest.fixture(autouse=True)
+def disconnected() -> Iterator[None]:
+    """The command connects its process to the runtime ports, and all tests share that process."""
+    yield
+    reset_runtime_ports()
 
 
 @pytest.mark.asyncio
