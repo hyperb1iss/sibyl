@@ -292,6 +292,40 @@ async def test_a_new_graph_gets_a_hidden_entry_back_so_that_it_can_be_shown_agai
 
 
 @pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+async def test_a_new_entry_with_a_deleted_ones_title_goes_with_clean_and_stays_without(
+    ways: SimpleNamespace, save: Save, backups: SimpleNamespace, mode: dict[str, bool]
+) -> None:
+    """Its text is newer than the backup, so with --clean nothing may be left of the entry."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    backup = await backups.take()
+    gone = await ways.member("grace").ask("DELETE", f"/entities/{entry}")
+    assert gone.status_code == 204, gone.text
+    assert await save("ada", title, NEW_TEXT) == entry
+    text = await text_of(ways, entry)
+    before = await ways_to_find(ways, "grace", title, NEW)
+    assert {"pack", "search", "raw recall"} <= before
+
+    for _run in range(2):
+        result = await backups.restore(backup, mode)
+
+        stays = mode is not CLEAN
+        assert [row["reason"] for row in result.integrity_conflicts] == ["retained_tombstone"]
+        assert await ways_to_find(ways, "grace", title, NEW) == (before if stays else set())
+        rows = await ways.graph.client.execute_query(
+            "SELECT VALUE uuid FROM entity WHERE uuid = $entry;", entry=entry
+        )
+        assert rows == ([entry] if stays else [])
+        page = await ways.member("grace").ask("GET", f"/entities/{entry}")
+        assert page.status_code == (200 if stays else 404)
+        kept = await get_raw_memory(organization_id=ways.id, memory_id=text)
+        assert (kept is not None) is stays
+
+    assert await save("ada", title, NEW_TEXT) == entry
+    assert await ways_to_find(ways, "grace", title, NEW) == before
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
 @pytest.mark.parametrize(
     ("corrected", "action"), [("first", "hide"), ("second", "hide"), ("second", "delete")]
 )

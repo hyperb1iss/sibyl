@@ -386,6 +386,9 @@ async def test_an_entry_that_was_deleted_stays_deleted_when_its_title_is_used_ag
     for status in ("open", "closed", "open"):
         await graph.entity_manager.update("decision", {"metadata": {"status": status}})
     before = await rows(graph)
+    if mode is CLEAN:
+        # The new one is newer than the backup, and goes like any other.
+        del before["decision"]
 
     for _run in range(2):
         result = await restore(graph, saved_again, mode)

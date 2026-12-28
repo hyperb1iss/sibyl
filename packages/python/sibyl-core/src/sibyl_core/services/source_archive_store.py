@@ -316,6 +316,7 @@ def _decide_unit(
     skip_existing: bool,
     keep_edited: bool,
     taken_back: bool,
+    clean: bool,
 ) -> _UnitDecision:
     """Decide one unit against its destination state, never lowering trust history."""
     from copy import deepcopy
@@ -340,7 +341,9 @@ def _decide_unit(
         if previous["deleted"]:
             return _UnitDecision(conflict=_DELETED_SINCE)
         if previous_row is not None and _saved_again(row, incoming_state, previous_row, previous):
-            return _UnitDecision(conflict=_DELETED_SINCE)
+            # The new row is newer than the archive, like one that the archive doesn't have.
+            newer = previous_row["archive_record_key"] if clean else None
+            return _UnitDecision(delete=newer, conflict=_DELETED_SINCE)
     if taken_back and row is not None and previous_row is None:
         return _UnitDecision(conflict=_HIDDEN_SINCE)
     preserved = skip_existing or (keep_edited and same_incarnation and not forward)
@@ -1051,6 +1054,7 @@ async def plan_source_restore(
                 skip_existing=skip_existing or key[1] in left_alone,
                 keep_edited=keep_edited,
                 taken_back=key[1] in taken_back,
+                clean=clean,
             )
             if decision.write is not None:
                 leave_out_misfit_vector(decision.write["record"], vector_field, vector_size)
