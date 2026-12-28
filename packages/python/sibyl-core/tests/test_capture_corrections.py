@@ -354,6 +354,7 @@ async def test_a_memory_takes_no_results_from_its_metadata(content_store):
         raw_content="The deployment requires the violet approval.",
         metadata={
             "derived_ids": ["an entry"],
+            "promoted_entity_id": "an entry",
             "promoted_ids": ["an entry"],
             "relationship_ids": ["a link"],
             "kept": "yes",
@@ -363,7 +364,8 @@ async def test_a_memory_takes_no_results_from_its_metadata(content_store):
     stored = await get_raw_memory(organization_id="org", memory_id=memory.id)
 
     assert stored.metadata["kept"] == "yes"
-    assert not {"derived_ids", "promoted_ids", "relationship_ids"} & stored.metadata.keys()
+    assert "an entry" not in str(stored.metadata)
+    assert "a link" not in str(stored.metadata)
 
 
 @pytest.mark.parametrize("left", ["entry", "link", "memory"])

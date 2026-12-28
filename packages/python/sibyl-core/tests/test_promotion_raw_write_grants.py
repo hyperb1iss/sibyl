@@ -74,9 +74,6 @@ async def _project_capture(
     promoted_ids: list[str] | None = None,
     **metadata,
 ):
-    metadata = {"project_id": _PROJECT, **metadata}
-    if promoted_entity_id:
-        metadata["promoted_entity_id"] = promoted_entity_id
     memory = await remember_raw_memory(
         organization_id=runtime.client.group_id,
         principal_id=author,
@@ -85,14 +82,16 @@ async def _project_capture(
         raw_content="Use the original project convention.",
         memory_scope="project",
         scope_key=_PROJECT,
-        metadata=metadata,
+        metadata={"project_id": _PROJECT, **metadata},
         embedding_provider=None,
     )
-    if promoted_ids is None:
+    made = {"promoted_entity_id": promoted_entity_id, "promoted_ids": promoted_ids}
+    made = {key: value for key, value in made.items() if value is not None}
+    if not made:
         return memory
-    # As a memory from an earlier version can hold it. No write takes this key.
-    older = replace(memory, metadata={**memory.metadata, "promoted_ids": promoted_ids})
-    return await save_raw_memory(older, embedding_provider=None)
+    # As a promotion stores its entry, and an earlier version stored several.
+    promoted = replace(memory, metadata={**memory.metadata, **made})
+    return await save_raw_memory(promoted, embedding_provider=None)
 
 
 def _replacement(metadata: dict[str, object]) -> ReflectionCandidate:

@@ -266,11 +266,10 @@ async def _correction_graph_entity_ids(
     the planter's own. Reaching a foreign row requires stamping this capture's
     id onto it, which needs the write access the attack is trying to obtain.
 
-    The metadata half is caller-reachable and keeps the guard.
-    `promoted_entity_id` and friends are read straight off the capture's
-    metadata bag, and capture metadata is pass-through rather than a
-    whitelist, so without a check a caller could name somebody else's entity,
-    correct their own capture, and retire a row that is not theirs to retire.
+    The metadata half keeps the guard. `promoted_entity_id` and friends are
+    read straight off the capture's metadata, which is no proof that the row
+    they name came from it. So without a check a correction could retire a row
+    that is not its author's to retire.
     Project write access is not enough for that: the row's author may, and
     anyone else needs maintainer on its project, the rule a correction of the
     row's own capture would meet. The reflection path guards its supersession
@@ -326,8 +325,8 @@ async def _correction_graph_entity_ids(
         lookup_failures=lookup_failures,
     )
 
-    # Declared ids come off caller-writable capture metadata, so the refused
-    # list is caller-chosen input echoed back. A row that does not exist and a
+    # Declared ids come off the capture's metadata, so the refused list echoes
+    # whatever is stored there. A row that does not exist and a
     # row that exists but is denied must therefore be reported identically: any
     # difference between the two turns a guessed id into an existence probe for
     # rows outside this principal's scope.

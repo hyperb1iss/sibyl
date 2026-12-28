@@ -246,9 +246,13 @@ def _raw_memory_from_write(write: RawMemoryWrite, *, captured_at: datetime) -> R
     models.validate_raw_memory_scope(normalized_scope, write.scope_key)
     metadata = normalize_memory_quality_metadata(write.metadata or {})
     # Sibyl counts the uses of a capture and stamps its vector, never the caller.
+    # Only a promotion names the entry that it made.
     metadata = without_bookkeeping(
         metadata,
-        CAPTURE_BOOKKEEPING | MEMORY_PROVENANCE_METADATA_KEYS | MEMORY_RESULT_METADATA_KEYS,
+        CAPTURE_BOOKKEEPING
+        | MEMORY_PROVENANCE_METADATA_KEYS
+        | MEMORY_RESULT_METADATA_KEYS
+        | {"promoted_entity_id"},
     )
     sources = declared_source_ids(metadata)
     if sources:
