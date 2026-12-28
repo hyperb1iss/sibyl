@@ -1927,7 +1927,7 @@ def backfill_revised_entries(
     if dry_run:
         warn("DRY RUN - no changes will be made (pass --apply to write)")
     try:
-        with _no_server_on_an_embedded_store():
+        with _no_server_on_an_embedded_store(writes=not dry_run):
             finished = run_async(_update_revised_entries)(org_id, dry_run=dry_run)
     except typer.Exit:
         raise
@@ -1935,6 +1935,45 @@ def backfill_revised_entries(
         exit_on_db_error(f"Backfill failed: {e}", e)
     if not finished:
         raise typer.Exit(code=1)
+
+
+@app.command("rebuild-search")
+def rebuild_search() -> None:
+    """Build the search indexes of an embedded database again.
+
+    Sibyl 1.9.0 and earlier damaged them: search misses entries, and saving one
+    can fail. A server repairs a small database by itself when it starts. For a
+    large one it logs embedded_search_incomplete with this command, because the
+    server can't answer in the meantime. Stop it first. Ctrl-C is safe: the next
+    run goes on with the rest. Until then, search finds less.
+
+    A database that needs no repair stays as it is.
+    """
+    from sibyl.cli.migrate import _no_server_on_an_embedded_store
+    from sibyl.config import settings
+    from sibyl.embedded import default_embedded_data_dir
+    from sibyl_core.backends.surreal.embedded_indexes import (
+        rebuild_command,
+        repair_embedded_database,
+    )
+    from sibyl_core.backends.surreal.url_schemes import is_memory_surreal_url
+
+    url = settings.resolved_surreal_url
+    with _no_server_on_an_embedded_store(writes=False) as folder:
+        if is_memory_surreal_url(url):
+            error("No database is configured. For the one of `sibyl serve`, run")
+            command = rebuild_command(default_embedded_data_dir())
+            console.print(f"  {command}", soft_wrap=True, markup=False, highlight=False)
+            raise typer.Exit(code=1)
+        if folder is None:
+            success("Nothing to rebuild. Only an embedded database can need it, not a server's")
+            return
+        outcome = repair_embedded_database(url, folder, say=info, up_to=None)
+    if outcome == "failed":
+        error("The repair is not finished. Run this again to do the rest")
+        raise typer.Exit(code=1)
+    if outcome == "nothing":
+        success(f"Nothing to rebuild. The search indexes in {folder} are whole")
 
 
 # =============================================================================

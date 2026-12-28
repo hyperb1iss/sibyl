@@ -282,8 +282,8 @@ memories are waiting.
 
 :::
 
-These commands run the new version while the server is stopped. Each block counts first and then
-applies. Go on when the count looks right to you:
+These commands run the new version while the server is stopped. Run them one by one, and stop when
+one fails. Each block counts first and then applies. Go on when the count looks right to you:
 
 ::: code-group
 
@@ -348,7 +348,9 @@ kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=1
 
 ```bash [Without Docker]
 sibyl down    # or stop the service that you installed
+cp -R ~/.sibyl/data/surreal ~/sibyl-before-upgrade    # delete it when all is well
 uv tool install --upgrade sibyld
+SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld db rebuild-search
 SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld migrate scope-backfill
 SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld migrate scope-backfill --apply
 sibyl serve --background

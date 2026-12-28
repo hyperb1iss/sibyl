@@ -11,7 +11,7 @@ guarantee is reported instead of assumed.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -83,38 +83,35 @@ class SchemaInvariantReport:
 def expected_unique_indexes(
     migrations: Sequence[SchemaMigration],
 ) -> tuple[UniqueIndexRequirement, ...]:
-    """Replay the migration statements to derive the surviving set of UNIQUE indexes.
+    """The UNIQUE indexes that the migrations leave behind.
 
-    Replay order matters: several migrations drop a unique index and redefine it over
+    A redefinition that is no longer UNIQUE retires the guarantee.
+    """
+    ordered = sorted(migrations, key=lambda item: item.version)
+    indexes = surviving_indexes(statement for item in ordered for statement in item.statements)
+    requirements = (_unique_requirement(definition) for definition in indexes.values())
+    return tuple(item for item in requirements if item is not None)
+
+
+def surviving_indexes(statements: Iterable[str]) -> dict[tuple[str, str], re.Match[str]]:
+    """Replay the statements: the last definition of each (table, index) that stays.
+
+    Replay order matters: several migrations drop an index and redefine it over
     different fields, so only the last definition of a name counts.
     """
-    surviving: dict[tuple[str, str], UniqueIndexRequirement] = {}
-    for migration in sorted(migrations, key=lambda item: item.version):
-        for statement in migration.statements:
-            removal = _REMOVE_INDEX_RE.match(statement)
-            if removal is not None:
-                surviving.pop(
-                    (removal.group("table").lower(), removal.group("name").lower()),
-                    None,
-                )
-                continue
-            definition = _DEFINE_INDEX_RE.match(statement)
-            if definition is None:
-                continue
-            key = (definition.group("table").lower(), definition.group("name").lower())
-            requirement = _unique_requirement(definition, statement)
-            if requirement is None:
-                # A redefinition that is no longer UNIQUE retires the guarantee.
-                surviving.pop(key, None)
-                continue
-            surviving[key] = requirement
-    return tuple(surviving.values())
+    surviving: dict[tuple[str, str], re.Match[str]] = {}
+    for statement in statements:
+        found = _REMOVE_INDEX_RE.match(statement) or _DEFINE_INDEX_RE.match(statement)
+        if found is None:
+            continue
+        key = (found["table"].lower(), found["name"].lower())
+        surviving.pop(key, None)
+        if found.re is _DEFINE_INDEX_RE:
+            surviving[key] = found
+    return surviving
 
 
-def _unique_requirement(
-    definition: re.Match[str],
-    statement: str,
-) -> UniqueIndexRequirement | None:
+def _unique_requirement(definition: re.Match[str]) -> UniqueIndexRequirement | None:
     body = definition.group("body")
     unique = _UNIQUE_RE.search(body)
     if unique is None:
@@ -126,7 +123,7 @@ def _unique_requirement(
         name=definition.group("name"),
         table=definition.group("table"),
         fields=fields,
-        statement=statement,
+        statement=definition.string,
     )
 
 

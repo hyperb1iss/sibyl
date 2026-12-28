@@ -40,9 +40,9 @@ from sibyl_core.backends.surreal.url_schemes import (
     is_embedded_surreal_url,
     is_file_backed_surreal_url,
     is_websocket_surreal_url,
-    normalize_surreal_url,
     safe_error_detail,
     split_surreal_url,
+    surreal_engine_url,
     surreal_url_scheme,
 )
 
@@ -733,9 +733,9 @@ class DedicatedSurrealClient:
         client_kind: str = "dedicated",
         pool_size: int | None = None,
     ) -> None:
-        # The SDK's embedded engine rejects an uppercase scheme, so every URL
-        # is normalized once here, where it enters the client.
-        url = normalize_surreal_url(url)
+        # The one place where a URL enters the client, so all clients on one
+        # directory agree on how it is opened.
+        url = surreal_engine_url(url)
         self._url = url
         self._username = username
         self._password = password
