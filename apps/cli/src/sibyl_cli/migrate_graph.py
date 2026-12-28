@@ -538,7 +538,8 @@ def _body_link_origins(
 ) -> list[str]:
     """The source rows a sent body links to, read back from its resolved targets."""
     by_target = {target: origin for origin, target in ids.items()}
-    metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+    raw_metadata = body.get("metadata")
+    metadata = raw_metadata if isinstance(raw_metadata, Mapping) else {}
     predicates = {f"{predicate}:" for predicate in DECLARABLE.values()}
     related = [
         next((entry[len(p) :] for p in predicates if entry.startswith(p)), entry)

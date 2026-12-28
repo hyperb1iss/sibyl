@@ -96,7 +96,8 @@ def _summary(
 
 def _state_label(item: dict[str, Any]) -> str:
     """Say why a write is where it is, including the server's own refusal."""
-    failure = item.get("last_failure") if isinstance(item.get("last_failure"), dict) else {}
+    last_failure = item.get("last_failure")
+    failure = last_failure if isinstance(last_failure, dict) else {}
     state = str(item.get("status", "pending"))
     if item.get("ownership") == "legacy":
         state += " / legacy ownership"
@@ -393,12 +394,10 @@ def claim_writes(
             if replay_identity is None:
                 error("Upgrade the server to verify write ownership before claiming legacy writes.")
                 raise typer.Exit(code=1)
-            user = identity.get("user") if isinstance(identity.get("user"), dict) else {}
-            organization = (
-                identity.get("organization")
-                if isinstance(identity.get("organization"), dict)
-                else {}
-            )
+            identity_user = identity.get("user")
+            identity_org = identity.get("organization")
+            user = identity_user if isinstance(identity_user, dict) else {}
+            organization = identity_org if isinstance(identity_org, dict) else {}
             user_label = str(user.get("email") or user.get("name") or user.get("id") or "unknown")
             org_label = str(
                 organization.get("slug")

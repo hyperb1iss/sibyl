@@ -385,7 +385,7 @@ def health(
         try:
             async with get_client() as client:
                 readiness = await client.get("/health/ready")
-                data = await client.get("/health")
+                data: dict[str, Any] = await client.get("/health")
                 if readiness.get("status") != "ready":
                     data = {**data, "status": "not_ready"}
                 data["dependencies"] = readiness.get("dependencies", [])
