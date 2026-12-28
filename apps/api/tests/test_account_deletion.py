@@ -16,7 +16,11 @@ from uuid import UUID, uuid4
 import pytest
 
 from sibyl.jobs import privacy
-from sibyl.persistence.auth_runtime import delete_bot, request_user_deletion
+from sibyl.persistence.auth_runtime import (
+    delete_bot,
+    list_due_deletions,
+    request_user_deletion,
+)
 from sibyl.persistence.content_runtime import delete_private_content_of
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.backends.surreal.records import normalize_records
@@ -175,6 +179,24 @@ async def test_the_hourly_purge_finishes_a_deletion_that_left_the_memories(
 
     await privacy.purge_due_deleted_personal_memories({})
     assert await _state(world, account) == finished
+
+
+@EITHER_ACCOUNT
+async def test_only_a_deleted_account_is_due(
+    world: SimpleNamespace, kind: str, delete: Delete
+) -> None:
+    """An account that is active again isn't, also with a purge date left on it."""
+    account, auth = getattr(world, kind), world.stores.auth
+    await delete(world)
+    assert account not in await list_due_deletions()
+    over = "UPDATE users SET purge_after = time::now() - 1h WHERE uuid = $account;"
+    await auth.execute_query(over, account=account)
+    assert account in await list_due_deletions()
+
+    active = "UPDATE users SET deleted_at = NONE WHERE uuid = $account;"
+    await auth.execute_query(active, account=account)
+
+    assert account not in await list_due_deletions()
 
 
 async def test_the_stored_answers_of_many_accounts_go_together(world: SimpleNamespace) -> None:

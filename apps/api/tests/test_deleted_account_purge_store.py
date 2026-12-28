@@ -28,13 +28,19 @@ from sibyl.persistence.auth_runtime import (
     request_user_deletion,
 )
 from sibyl.persistence.organization_runtime import list_org_ids
+from sibyl.persistence.row_captures import StoredRowCaptures
+from sibyl.persistence.row_owners import resolve_row_owners
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.backends.surreal.records import normalize_records, utcnow
+from sibyl_core.migrate.scope_backfill import backfill_entity_scope_in_org
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
 from sibyl_core.projection.memory import project_extracted_memory_entities
 from sibyl_core.services import graph_entities
+from sibyl_core.services.graph_records import entity_from_surreal_row
 from sibyl_core.services.graph_runtime import background_graph_runtime, get_surreal_graph_runtime
+from sibyl_core.services.graph_visibility import graph_row_only_reader
+from sibyl_core.tasks.distillation import build_learning_episode
 from sibyl_core.tools.admin import create_backup, restore_backup
 from tests.test_every_named_entry_store import Caller, Jobs
 from tests.test_every_read_agrees_store import add, read as read  # noqa: PLC0414
@@ -60,12 +66,15 @@ IN_THE_GRAPH = {
     "a decision that ran out",
     "a decision marked wrong",
     "a pattern without a memory",
+    "a task",
+    "a note on a task",
+    "what a task taught",
 }
 
 
 @pytest.fixture
 async def people(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Ada, the bot she sponsors, and Grace, all in one project. Ozzy is elsewhere."""
+    """Ada, the bot she sponsors, Grace and Owen, all in one project. Ozzy is elsewhere."""
     app = ways
     jobs = Jobs()
     monkeypatch.setattr(queue, "get_queue", lambda: jobs)
@@ -79,7 +88,7 @@ async def people(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simp
         return [one for one in await list_org_ids() if one in {app.id, app.other_org}]
 
     async def our_accounts() -> set[str]:
-        return await list_due_deletions() & {app.ada, app.bot}
+        return await list_due_deletions() & {app.ada, app.bot, app.owen}
 
     monkeypatch.setattr(privacy, "list_org_ids", our_organizations)
     monkeypatch.setattr(privacy, "list_due_deletions", our_accounts)
@@ -117,6 +126,19 @@ async def ask(caller: Caller, path: str, **body: Any) -> dict[str, Any]:
     answer = await caller.ask("POST", path, json=body, headers={"Idempotency-Key": uuid4().hex})
     assert answer.status_code in {200, 201}, answer.text
     return answer.json()
+
+
+async def add_task(caller: Caller, name: str, **metadata: Any) -> str:
+    placed = {"project_id": caller.app.shared, **metadata}
+    said = {"name": name, "content": "A lamp", "entity_type": "task", "metadata": placed}
+    return (await ask(caller, "/entities?sync=true", **said))["id"]
+
+
+async def note_over_mcp(caller: Caller, task: str, text: str) -> None:
+    """A note that is stored without the account that wrote it."""
+    said = {"action": "add_note", "entity_id": task, "data": {"content": text}}
+    status, answer = await caller.use("manage", said)
+    assert status == 200, answer
 
 
 async def write_privately(app: SimpleNamespace, who: str) -> dict[str, str]:
@@ -163,6 +185,13 @@ async def write_privately(app: SimpleNamespace, who: str) -> dict[str, str]:
     _, capture = await remember(caller, words["a decision marked wrong"], **private)
     await correct(caller, capture, "mark_wrong", reason=f"Seen {words['a reason']}.")
     await add(app, EntityType.PATTERN, words["a pattern without a memory"], **only_theirs)
+    task = await add_task(caller, words["a task"], memory_scope="private")
+    await note_over_mcp(caller, task, words["a note on a task"])
+    await ask(caller, f"/tasks/{task}/complete", learnings=words["what a task taught"])
+    done = await app.graph.entity_manager.get(task)
+    await app.graph.entity_manager.create_direct(
+        build_learning_episode(done), generate_embedding=False
+    )
     await ask(caller, "/memory/raw", title="A text", raw_content=words["a text"])
     await ask(caller, "/artifacts", title="A page", content=words["an artifact page"])
     return words
@@ -221,9 +250,9 @@ async def tables_with(app: SimpleNamespace, words: dict[str, str]) -> dict[str, 
 
 
 async def delete_account(app: SimpleNamespace, who: str) -> None:
-    if who == "ada":
+    if who != "bot":
         await request_user_deletion(
-            user_id=UUID(app.ada), organization_id=UUID(app.id), request=None
+            user_id=UUID(getattr(app, who)), organization_id=UUID(app.id), request=None
         )
         return
     asked_by = SimpleNamespace(
@@ -398,6 +427,159 @@ async def test_an_account_keeps_everything_until_its_window_is_over(
 
     opened.assert_not_called()
     assert await rows_with(app, *words) == before
+
+
+async def find_readers(app: SimpleNamespace, owner: str, *, reverse: bool = False) -> None:
+    """What `sibyld migrate scope-backfill --apply` does, and undoes with `--reverse`."""
+    who = await resolve_row_owners(app.id)
+    result = await backfill_entity_scope_in_org(
+        app.graph.client,
+        group_id=app.id,
+        captures=StoredRowCaptures(app.id),
+        members=who.members,
+        bots=who.bots,
+        owner=owner,
+        dry_run=False,
+        reverse=reverse,
+    )
+    assert result.success, result.errors
+
+
+async def test_what_the_owner_holds_for_nobody_else_waits_for_the_next_owner(
+    people: SimpleNamespace,
+) -> None:
+    """Two old entries have no reader. Owen gets them, and passages with the next edit."""
+    app = people
+    word = new_word()
+    entries = [
+        await add(app, EntityType.EPISODE, f"{word} {who}", created_by=who)
+        for who in (None, str(uuid4()))
+    ]
+    await find_readers(app, app.owen)
+    sentence = f"The {word} lamps go to the Berlin office on Fridays. "
+    long = "\n\n".join(f"Part {part}. " + sentence * 8 for part in range(8))
+    for entry in entries:
+        edit = {"content": long}
+        edited = await app.member("owen").ask("PATCH", f"/entities/{entry}?sync=true", json=edit)
+        assert edited.status_code == 200, edited.text
+    before = await rows_with(app, word)
+    passages = [row for _, row in before[word] if json.loads(row).get("entity_type") == "passage"]
+    assert len(passages) > len(entries)
+    own = await write_privately(app, "owen")
+
+    await delete_account(app, "owen")
+    await let_the_window_elapse(app, "owen")
+    await privacy.purge_due_deleted_personal_memories({})
+
+    assert await tables_with(app, own) == dict.fromkeys(own, NOTHING)
+    assert await rows_with(app, word) == before
+    await find_readers(app, app.grace, reverse=True)
+    await find_readers(app, app.grace)
+    for entry in entries:
+        opened = await app.member("grace").ask("GET", f"/entities/{entry}")
+        assert opened.status_code == 200, opened.text
+
+
+async def test_what_another_person_wrote_stays(people: SimpleNamespace) -> None:
+    """A task leaves its project, and the notes on it become private to Ada, who made it."""
+    app = people
+    words = {case: new_word() for case in ("Ada's note", "Grace's note", "a note over MCP")}
+    task = await add_task(app.member("ada"), "Lamps")
+    await ask(app.member("ada"), f"/tasks/{task}/notes", content=words["Ada's note"])
+    await ask(app.member("grace"), f"/tasks/{task}/notes", content=words["Grace's note"])
+    await note_over_mcp(app.member("grace"), task, words["a note over MCP"])
+    leaves = {"metadata": {"project_id": None}}
+    moved = await app.member("owen").ask("PATCH", f"/entities/{task}", json=leaves)
+    assert moved.status_code == 200, moved.text
+    before = await rows_with(app, *words.values())
+    for word in words.values():
+        [note] = [json.loads(row) for table, row in before[word] if table == "graph.entity"]
+        assert note["attributes"]["principal_id"] == app.ada
+
+    await delete_account(app, "ada")
+    await let_the_window_elapse(app, "ada")
+    await privacy.purge_due_deleted_personal_memories({})
+
+    assert await rows_with(app, *words.values()) == {**before, words["Ada's note"]: []}
+    assert (await app.graph.entity_manager.get(task)).name == "Lamps"
+
+
+async def test_a_row_stays_when_its_parts_name_different_people(people: SimpleNamespace) -> None:
+    """The oldest rows hold a second copy of their metadata, and a scope is a column too."""
+    app = people
+    private = {"memory_scope": "private", "principal_id": app.ada}
+    project = {"memory_scope": "project", "project_id": app.shared}
+    goes: dict[str, dict[str, Any]] = {
+        "the same in the copy": {"attributes": {**private, "metadata": json.dumps(private)}},
+        "the scope only in the column": {"attributes": {"principal_id": app.ada}},
+        "Ada only as the key": {"attributes": {"memory_scope": "private", "scope_key": app.ada}},
+        "Ada as the writer": {"attributes": private, "created_by": app.ada},
+    }
+    stays: dict[str, dict[str, Any]] = {
+        "a project in the copy": {"attributes": {**private, "metadata": json.dumps(project)}},
+        "Grace in the copy": {
+            "attributes": {
+                "memory_scope": "private",
+                "scope_key": app.ada,
+                "metadata": {"principal_id": app.grace},
+            }
+        },
+        "Grace as the writer in the copy": {
+            "attributes": {**private, "metadata": {"created_by": app.grace}}
+        },
+        "a copy that can't be read": {"attributes": {**private, "metadata": '{"project_id": '}},
+        "Grace as the key": {"attributes": {**private, "scope_key": app.grace}},
+        "a program as the writer": {"attributes": private, "created_by": "raw_promotion"},
+        "a project beside the column": {"attributes": {**project, "principal_id": app.ada}},
+    }
+    common = {"group_id": app.id, "entity_type": "decision", "memory_scope": "private"}
+    rows = [
+        {"uuid": name, "name": name, "content": name, **common, **row}
+        for name, row in {**goes, **stays}.items()
+    ]
+    await app.graph.client.execute_query("INSERT INTO entity $rows;", rows=rows)
+    stored = normalize_records(await app.graph.client.execute_query("SELECT * FROM entity;"))
+    readers = {
+        str(row["uuid"]): graph_row_only_reader(entity_from_surreal_row(row)) for row in stored
+    }
+    assert {readers[name] for name in goes} == {app.ada}
+
+    await delete_account(app, "ada")
+    await let_the_window_elapse(app, "ada")
+    await privacy.purge_due_deleted_personal_memories({})
+
+    left = normalize_records(await app.graph.client.execute_query("SELECT uuid FROM entity;"))
+    assert {str(row["uuid"]) for row in left} == readers.keys() - goes.keys()
+
+
+async def test_an_entry_saved_during_the_run_stays(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its title gives it the id of the row that this run is about to delete."""
+    app = people
+    title = f"Lamps {uuid4().hex}"
+    said = {"title": title, "kind": "decision", "project": app.shared, "content": "Ada's"}
+    status, answer = await app.member("ada").use("remember", {**said, "memory_scope": "private"})
+    assert status == 200, answer
+    asked = "SELECT uuid, content FROM entity WHERE name = $title;"
+    [adas] = normalize_records(await app.graph.client.execute_query(asked, title=title))
+    await delete_account(app, "ada")
+    await let_the_window_elapse(app, "ada")
+    delete_many = graph_entities.EntityManager.delete_many
+
+    async def after_grace_saved(self: Any, ids: Any, **more: Any) -> set[str]:
+        monkeypatch.setattr(graph_entities.EntityManager, "delete_many", delete_many)
+        assert await delete_many(self, ids) == {adas["uuid"]}
+        entry = {**said, "content": "Grace's", "memory_scope": "project"}
+        status, answer = await app.member("grace").use("remember", entry)
+        assert status == 200, answer
+        return await delete_many(self, ids, **more)
+
+    monkeypatch.setattr(graph_entities.EntityManager, "delete_many", after_grace_saved)
+    await privacy.purge_due_deleted_personal_memories({})
+
+    [left] = normalize_records(await app.graph.client.execute_query(asked, title=title))
+    assert left == {"uuid": adas["uuid"], "content": "Grace's"}
 
 
 def stop_in_the_content_store(app: SimpleNamespace, broken: pytest.MonkeyPatch) -> None:

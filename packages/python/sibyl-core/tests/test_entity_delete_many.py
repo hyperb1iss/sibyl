@@ -29,6 +29,7 @@ from sibyl_core.services.graph import (
     prepare_graph_schema,
 )
 from sibyl_core.services.graph_client import mark_graph_schema_dirty
+from sibyl_core.services.graph_records import observed_row
 from tests.conftest import StoreConnection
 
 GROUP = "delete-many-org"
@@ -259,6 +260,46 @@ async def test_a_delete_at_a_revision_takes_all_or_nothing(client: SurrealGraphC
     assert await entities.delete_many(["task"], at_revision=("task", 2)) == {"task"}
 
 
+@pytest.mark.parametrize("replaced", [False, True], ids=["changed", "saved again"])
+async def test_a_delete_of_rows_as_read_takes_all_or_nothing(
+    client: SurrealGraphClient, replaced: bool
+) -> None:
+    """An entry that is saved again has the id and the revision of the old one."""
+    entities = EntityManager(client, group_id=GROUP)
+
+    async def save(uuid: str) -> dict[str, object]:
+        row = Entity(id=uuid, name=uuid, entity_type=EntityType.NOTE)
+        await entities.create_direct(row, generate_embedding=False)
+        return observed_row(await entities.get(uuid))
+
+    as_read = {uuid: await save(uuid) for uuid in ("note", "other", "gone")}
+    await entities.delete("gone")
+    await RelationshipManager(client, group_id=GROUP).create(
+        Relationship(
+            id="link",
+            source_id="note",
+            target_id="other",
+            relationship_type=RelationshipType.RELATED_TO,
+        )
+    )
+    if replaced:
+        await entities.delete("other")
+        now = await save("other")
+        assert now["revision"] == as_read["other"]["revision"]
+    else:
+        await entities.update("other", {"content": "changed since"})
+        now = observed_row(await entities.get("other"))
+    links = await stored(client, "relates_to")
+
+    assert await entities.delete_many([*as_read], as_read=as_read) == set()
+
+    assert await stored(client, "entity") == {"note", "other"}
+    assert await stored(client, "relates_to") == links
+    as_read["other"] = now
+    assert await entities.delete_many([*as_read], as_read=as_read) == {"note", "other"}
+    assert await stored(client, "relates_to") == set()
+
+
 def private_to(person: str) -> dict[str, str]:
     return {"memory_scope": "private", "principal_id": person}
 
@@ -280,16 +321,22 @@ async def test_the_private_rows_of_a_person_are_those_that_only_they_can_open(
         "with-ada's-team": {"memory_scope": "team", "scope_key": "ops", "principal_id": "ada"},
         "without-a-scope": {"project_id": "docs", "principal_id": "ada"},
     }
+    without_a_writer: dict[str, dict[str, str]] = {
+        "part-of-one-that-goes": {**private_to("ada"), "source_entity_id": "of-ada"},
+        "part-of-one-that-is-gone": {**private_to("ada"), "source_entity_id": "gone"},
+        "part-of-one-that-stays": {**private_to("ada"), "task_id": "without-a-scope"},
+        "part-of-that-part": {**private_to("ada"), "source_entity_id": "part-of-one-that-stays"},
+    }
     await entities.create_direct_bulk(
         [
             Entity(
                 id=uuid,
                 name="Same name",
                 entity_type=EntityType.NOTE,
-                created_by="ada",
+                created_by="ada" if uuid in rows else None,
                 metadata=metadata,
             )
-            for uuid, metadata in rows.items()
+            for uuid, metadata in {**rows, **without_a_writer}.items()
         ],
         generate_embeddings=False,
     )
@@ -323,12 +370,14 @@ async def test_the_private_rows_of_a_person_are_those_that_only_they_can_open(
         ]
     )
 
-    assert await entities.delete_private_rows_of({"ada", "bot"}) == 4
+    assert await entities.delete_private_rows_of({"ada", "bot"}) == 6
 
     assert await stored(client, "entity") == {
         "of-grace",
         "of-grace-written-for-ada",
         "of-nobody",
+        "part-of-one-that-stays",
+        "part-of-that-part",
         "shared-by-ada",
         "with-ada's-team",
         "without-a-scope",

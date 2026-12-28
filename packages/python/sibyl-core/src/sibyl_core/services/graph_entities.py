@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from datetime import UTC, datetime
 from itertools import batched
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from sibyl_core.auth.memory_policy import memory_row_only_reader, memory_row_scope_metadata
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
 from sibyl_core.embeddings.provenance import same_vector_identity
@@ -17,11 +16,9 @@ from sibyl_core.embeddings.providers import entity_embedding_text
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.bookkeeping import ACTIVITY_FIELDS
+from sibyl_core.services.graph_account_rows import private_rows_going_with
 from sibyl_core.services.graph_common import (
     execute_graph_transaction as _execute_graph_transaction,
-)
-from sibyl_core.services.graph_common import (
-    normalize_graph_records,
 )
 from sibyl_core.services.graph_embeddings import (
     _entities_with_native_embeddings,
@@ -446,13 +443,19 @@ class EntityManager(_EntityWorkItemManager):
         return entity_id in await self.delete_many([entity_id])
 
     async def delete_many(
-        self, entity_ids: Sequence[str], *, at_revision: tuple[str, int] | None = None
+        self,
+        entity_ids: Sequence[str],
+        *,
+        at_revision: tuple[str, int] | None = None,
+        as_read: Mapping[str, Mapping[str, object]] | None = None,
     ) -> set[str]:
         """Delete several entities and their links in one transaction.
 
         ``at_revision`` names one of them and the revision it has to be stored
         at. If it is stored at another one, nothing is deleted, and
-        ``RevisionConflictError`` says which.
+        ``RevisionConflictError`` says which. ``as_read`` names the stored row
+        that each of them was read from (see `still_as_read`). If one is another
+        row by now, or changed, nothing is deleted.
 
         Returns the ids that existed. The links and rows are looked up by index
         first, in clumps the planner serves (see `in_clumps`), and deleted by
@@ -484,6 +487,13 @@ class EntityManager(_EntityWorkItemManager):
                 WHERE uuid = $guarded AND group_id = $group_id)[0];
             IF $actual != NONE AND $actual != $expected { RETURN {actual: $actual}; };
             """
+        if as_read is not None:
+            params["as_read"] = as_read
+            guard += f"""
+            LET $changed = (SELECT VALUE id FROM {ids_from("entity", "uuid")}
+                WHERE NOT ({still_as_read("$as_read[uuid]")}));
+            IF $changed != [] {{ RETURN {{deleted: []}}; }};
+            """
 
         [result] = await _execute_graph_transaction(
             self._client,
@@ -511,36 +521,18 @@ class EntityManager(_EntityWorkItemManager):
             raise RuntimeError("Delete returned no transaction receipt")
         return {str(entity_id) for entity_id in deleted}
 
-    async def delete_private_rows_of(self, owners: Collection[str]) -> int:
-        """Delete every row that is private to one of these people, with its links.
+    async def delete_private_rows_of(self, accounts: Set[str]) -> int:
+        """Delete what is private to these accounts and written by them, with its links.
 
         Passages, facts, names and results of a reflection are rows of their own
-        in the same private scope, so they go as well. A row with any other scope
-        stays, whoever wrote it. Returns how many rows went.
+        in the same private scope, so they go as well. Returns how many rows
+        went. What changes between the look and the delete waits for the next run.
         """
-        # An OR here would read the whole table on the embedded engine.
-        rows = normalize_graph_records(
-            await self._client.execute_query(
-                "SELECT uuid, memory_scope, attributes.memory_scope, attributes.principal_id, "
-                "attributes.scope_key FROM entity WITH INDEX idx_entity_memory_scope "
-                "WHERE memory_scope = 'private' AND group_id = $group_id "
-                "AND [attributes.principal_id, attributes.scope_key] CONTAINSANY $owners;",
-                group_id=self._group_id,
-                owners=sorted(owners),
-            )
-        )
-        private = []
-        for row in rows:
-            attributes = row.get("attributes")
-            metadata = memory_row_scope_metadata(
-                attributes if isinstance(attributes, dict) else None, row
-            )
-            # The rule that lets somebody read a private row also says whose it is.
-            if memory_row_only_reader(metadata, row_author_id=None) in owners:
-                private.append(str(row["uuid"]))
+        going = await private_rows_going_with(self._client, accounts, group_id=self._group_id)
         deleted = 0
-        for together in batched(private, _DELETED_TOGETHER, strict=False):
-            deleted += len(await self.delete_many(together))
+        for together in batched(going.items(), _DELETED_TOGETHER, strict=False):
+            rows = dict(together)
+            deleted += len(await self.delete_many([*rows], as_read=rows))
         return deleted
 
     async def _readers_outside_projects(

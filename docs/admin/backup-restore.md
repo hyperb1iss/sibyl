@@ -310,12 +310,27 @@ What an export leaves out, in detail:
 ### Deleted Memories in Backups {#deleted-memories}
 
 When the account of a person or a bot is deleted, its private memories stay on the server for 30
-days. An hourly job then removes them, with everything in the graph that is private to the account:
-the entries made from its memories, the names and facts found in them, and what the nightly
-reflection made of them. Its private artifact pages and the server's stored answers to its requests
-go too. What it saved directly in a project stays.
+days. An hourly job then removes them, and with them:
 
-Until then every backup still includes them, and a backup is never edited afterwards:
+- the private entries that the account wrote, with their passages and with the names and facts found
+  in them,
+- what the nightly reflection made of its private memories, unless that was promoted to a project,
+- its private artifact pages, and the server's stored answers to its requests.
+
+These stay:
+
+- **What it saved in or shared with** a project, a team or the organization.
+- **Entries that name neither a scope nor a project:** tasks and epics outside every project, what
+  somebody moved out of a project, and [old memories](../guide/sharing-memory.md#old-memories) that
+  the migration has not found readers for yet.
+- **What that migration gave to an owner of the organization** because nobody else could be found for
+  it. The migration can give it to the next owner.
+- **What somebody else wrote,** also when only the deleted account could read it, like a note on its
+  task. A note that doesn't say who wrote it, such as one saved over MCP, stays as long as its task.
+- **Entries whose own data disagrees** about who may read them or who wrote them.
+
+Until the job has run, every backup still includes the private memories, and a backup is never edited
+afterwards:
 
 - **API backups** keep them until the archive expires, after `SIBYL_BACKUP_RETENTION_DAYS`. With the
   default of 30 days, the last archive that holds them goes about 60 days after the account was
