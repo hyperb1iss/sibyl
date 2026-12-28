@@ -280,27 +280,26 @@ def _decide_unit(
     from copy import deepcopy
 
     fresh = previous is None and previous_row is None and prior_association is None
+    same_incarnation = (
+        previous is not None and previous["incarnation"] == incoming_state["incarnation"]
+    )
     same_state = previous is not None and all(
         previous.get(name) == incoming_state.get(name)
         for name in ("incarnation", "generation", "deleted")
     )
     forward = previous is not None and (
-        previous["incarnation"] == incoming_state["incarnation"]
+        same_incarnation
         and previous["generation"] < incoming_state["generation"]
         and not previous["deleted"]
     )
     trusted = fresh or ((same_state or forward) and (row is None or previous_row is not None))
     if previous is not None and previous["deleted"] and row is not None:
         return _UnitDecision(conflict=_DELETED_SINCE)
+    preserved = skip_existing or (keep_edited and same_incarnation and not forward)
     # The generation stands still when a status, a tag or a project changes, so
     # an equal one doesn't say that the row still has the archive's values.
-    stays = (
-        skip_existing
-        or (same_state and keep_edited)
-        or (
-            not forward
-            and _edited_values(row or {}, kind) == _edited_values(previous_row or {}, kind)
-        )
+    stays = preserved or (
+        not forward and _edited_values(row or {}, kind) == _edited_values(previous_row or {}, kind)
     )
     if row is not None and previous_row is not None and not (stays if same_state else trusted):
         recallable, audience = _source_visibility(previous_row, kind)
@@ -321,7 +320,7 @@ def _decide_unit(
             return _UnitDecision(conflict="retained_high_water")
     elif previous_row is not None and stays:
         if not same_state:
-            why = "existing_source_preserved" if skip_existing else "incoming_lineage_not_adopted"
+            why = "existing_source_preserved" if preserved else "incoming_lineage_not_adopted"
             return _UnitDecision(conflict=why)
     else:
         record = deepcopy(row)
@@ -804,7 +803,8 @@ async def plan_source_restore(
 
     Nothing is written. An archive the destination refuses, such as one whose
     row lands on a physical key another source holds, fails here.
-    ``keep_edited`` leaves the rows alone that have the archive's generation.
+    ``keep_edited`` leaves a row alone unless the archive has a newer text of
+    it, or another incarnation.
     """
     from sibyl_core.migrate.source_integrity import validate_integrity_archive
 

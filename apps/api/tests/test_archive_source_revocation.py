@@ -322,3 +322,49 @@ async def test_merge_leaves_a_changed_capture_as_it_is(revocation_store):
 
     assert result.success, result.errors
     assert await source_fingerprint(client, source.id) == before
+
+
+REVISED = "raw_content = 'amethyst revised since'"
+
+
+async def test_merge_leaves_a_newer_text_and_says_so(revocation_store):
+    client, org = revocation_store
+    source = await capture(org)
+    archive = await content_archive.export_content_archive_payload(org)
+    await change(client, source.id, REVISED)
+    before = await source_fingerprint(client, source.id)
+
+    result = await content_archive.restore_content_archive_payload(archive)
+
+    assert result.success, result.errors
+    assert await source_fingerprint(client, source.id) == before
+    assert result.integrity_conflicts == [
+        {
+            "organization_id": org,
+            "source_id": source.id,
+            "reason": "existing_source_preserved",
+        }
+    ]
+
+    result = await content_archive.restore_content_archive_payload(archive, clean=True)
+
+    assert result.success, result.errors
+    restored = await stored_row(client, source.id)
+    assert restored["raw_content"] == source.raw_content
+
+
+async def test_merge_takes_a_newer_text_from_the_archive(revocation_store, open_store):
+    client, org = revocation_store
+    source = await capture(org)
+    older = await content_archive.export_content_archive_payload(org)
+    await change(client, source.id, REVISED)
+    newer = await content_archive.export_content_archive_payload(org)
+    other = await open_store()
+    result = await content_archive.restore_content_archive_payload(older)
+    assert result.success, result.errors
+
+    result = await content_archive.restore_content_archive_payload(newer)
+
+    assert result.success, result.errors
+    assert not result.integrity_conflicts
+    assert (await stored_row(other, source.id))["raw_content"] == "amethyst revised since"
