@@ -566,7 +566,9 @@ async def reconcile_with_capture(
             ),
         )
         if correction_blocked(verdict) and not behind:
-            if memory_id:
+            # A row that is checked against one exact text stays closed for as long
+            # as the memory has another, so a mark for it would never settle.
+            if memory_id and expected_signature is None:
                 # Its correction ran before the row was there. The row stays
                 # closed until this is stored, so the minute job finds it.
                 await mark_again(organization_id, str(memory_id))

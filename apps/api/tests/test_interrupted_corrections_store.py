@@ -684,6 +684,60 @@ async def test_a_deleted_memory_is_purged_after_its_correction_is_finished(
     assert await get_raw_memory(organization_id=minute.id, memory_id=capture) is None
 
 
+@pytest.mark.parametrize("way", ["/memory/share", "/memory/promote"])
+async def test_a_memory_that_was_revised_while_it_was_shared_is_purged(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    """The entry was made from the old text, so it stays closed, and holds nothing up."""
+    ada = minute.member("ada")
+    capture = await private_text(ada, "Ada Lovelace moved to Berlin.")
+    create, stored = EntityManager.create_direct_if_absent, []
+
+    async def then_revised(self: EntityManager, entity: Any, **named: Any) -> Any:
+        made = await create(self, entity, **named)
+        if not stored:
+            stored.append(entity.id)
+            await correct(ada, capture, "revise", revised_content=REVISED)
+        return made
+
+    asked = {
+        "/memory/share": {
+            "source_ids": [capture],
+            "target_scope": "project",
+            "target_scope_key": minute.shared,
+            "project_id": minute.shared,
+        },
+        "/memory/promote": {
+            "candidate_id": capture,
+            "promote_to_scope": "project",
+            "promote_to_scope_key": minute.shared,
+            "project": minute.shared,
+        },
+    }[way]
+    with monkeypatch.context() as patch:
+        patch.setattr(EntityManager, "create_direct_if_absent", then_revised)
+        await ada.ask("POST", way, json=asked)
+    (entry,) = stored
+
+    for _ in range(3):
+        await minute.tick()
+        assert await marked(minute) == set()
+        row = await minute.graph.entity_manager.get(entry)
+        assert correction_blocked(row.metadata)
+        for name in ("ada", "grace"):
+            assert entry not in str(await found(minute, name, "Berlin"))
+
+    await correct(ada, capture, "delete")
+    await minute.content.execute_query(
+        "UPDATE raw_captures SET deleted_at = time::now(), purge_after = time::now() "
+        "WHERE uuid = $uuid;",
+        uuid=capture,
+    )
+    await minute.tick()
+    assert await purge_due_deleted_raw_captures(now=datetime.now(UTC) + timedelta(days=3650)) == 1
+    assert await get_raw_memory(organization_id=minute.id, memory_id=capture) is None
+
+
 async def test_a_restored_archive_finishes_what_was_interrupted_when_it_was_made(
     minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
