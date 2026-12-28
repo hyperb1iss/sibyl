@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from sibyl_core.backends.surreal.in_clumps import clumped
-from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.backends.surreal.records import coerce_datetime, normalize_records
 from sibyl_core.backends.surreal.schema_derivations import DERIVATION_TARGET_ID_INDEX
 from sibyl_core.backends.surreal.schema_invariants import fetch_vector_field_dimension
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
@@ -292,14 +292,19 @@ def _saved_again(
     the same history, which outlives a deletion, but its record is new. A row from
     another server has another history. A server of another version can write the
     same record in other quotes.
+
+    A record can also be from an older backup that was restored here first. Then
+    the row is no younger than the archive's, because no edit changes that time.
     """
     record, stored_record = (
         re.sub("[`⟨⟩]", "", each["archive_record_key"]) for each in (row, stored)
     )
+    created, stored_created = (coerce_datetime(each.get("created_at")) for each in (row, stored))
     return (
         held["incarnation"] == state["incarnation"]
         and held["generation"] > state["generation"]
         and stored_record != record
+        and (created is None or stored_created is None or stored_created > created)
     )
 
 
