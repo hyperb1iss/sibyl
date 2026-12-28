@@ -81,7 +81,8 @@ open; name it in the release notes if users should know.
 
 Dispatch the workflow on `main` with `dry_run` enabled. Anyone with write access may do this,
 including an agent, because a dry run publishes nothing. Its only side effect is that it may start a
-Nightly Regression run, which cancels an older nightly still running on the same branch.
+Nightly Regression run, which cancels an older nightly still running on the same branch. A scheduled
+nightly that starts in the meantime waits for it.
 
 ```bash
 gh workflow run release.yml --ref main -f version=X.Y.Z -f dry_run=true
@@ -90,9 +91,9 @@ gh run watch <run-id>
 ```
 
 Leave `nightly_run_id` empty. The workflow cites a same-SHA nightly that already passed, waits for
-one that is running, or dispatches Nightly Regression on the candidate and waits for it. Pass
-`nightly_run_id` only to cite one specific run. The workflow then validates that run and refuses it
-without falling back to a search.
+one that somebody dispatched, or dispatches Nightly Regression on the candidate and waits for it.
+Pass `nightly_run_id` only to cite one specific run. The workflow then validates that run and
+refuses it without falling back to a search.
 
 Allow an hour. The first dry run with the RC gate in parts took 40 minutes, 32 of them for the
 nightly. Slow or busy runners make it longer. A dry run never waits for a real run or cancels one.

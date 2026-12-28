@@ -41,10 +41,10 @@ DEFAULT_POLL_SECONDS = 20
 # A dispatched run takes a few seconds to show up in the run list. Inside this
 # window an empty list means "not listed yet", not "nothing is running".
 DEFAULT_APPEAR_GRACE_SECONDS = 120
-# Nightly Regression cancels an in-progress run when a newer one starts on the
-# same ref, so the daily schedule can cancel a run this module dispatched. One
-# more dispatch recovers from that. Only a cancelled or incomplete run earns
-# the second dispatch; a failed one stops the release.
+# A run that somebody dispatches on the same ref cancels the one in progress,
+# also one that this module dispatched. One more dispatch recovers from that.
+# Only a cancelled or incomplete run earns the second dispatch; a failed one
+# stops the release.
 MAX_DISPATCHES = 2
 
 _FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
@@ -351,7 +351,9 @@ class _Search:
         return None
 
     def wait_or_dispatch(self, runs: Sequence[NightlyRun], now: float, grace: float) -> None:
-        active = [run for run in runs if run.status != "completed"]
+        # Not on a scheduled one: the daily run skips a job, so it can't vouch for
+        # the candidate, and to wait for it first takes longer than the time limit.
+        active = [run for run in runs if run.status != "completed" and run.event != "schedule"]
         for run in active:
             if run.run_id not in self.announced:
                 self.announced.add(run.run_id)
