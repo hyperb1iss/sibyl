@@ -205,14 +205,28 @@ def _mark_unverified_entity_vector(record: dict[str, Any]) -> None:
     mark_unverified_vector(attributes, has_vector=bool(record.get("name_embedding")))
 
 
+_MARK_OF_REPLACED_TEXT = frozenset({bookkeeping.TEXT_REPLACED_AT, bookkeeping.TEXT_REPLACED_BY})
 # What alone is no reason to write a row again: that it was recalled, or got
-# another vector for the same text. A project's task counts and the mark of a
-# replaced text are a reason, because the rows they tell of come back as well.
+# another vector for the same text. A project's task counts are a reason, because
+# the tasks come back as well, and so is a mark that only the archive has.
 _LEFT_OUT = {
     SourceKind.GRAPH_ENTITY: bookkeeping.ENTITY_BOOKKEEPING - bookkeeping.ACTIVITY_FIELDS,
-    SourceKind.RAW_CAPTURE: bookkeeping.CAPTURE_BOOKKEEPING
-    - {bookkeeping.TEXT_REPLACED_AT, bookkeeping.TEXT_REPLACED_BY},
+    SourceKind.RAW_CAPTURE: bookkeeping.CAPTURE_BOOKKEEPING - _MARK_OF_REPLACED_TEXT,
 }
+
+
+def _with_stored_mark(row: dict[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
+    """An archived capture with the mark of a replaced text that the stored one has.
+
+    Whether the text is an earlier one is up to its entry, which a graph restore
+    asks (tools.admin.restore_backup). The capture alone takes no mark away.
+    """
+    metadata = stored.get("metadata") or {}
+    if not metadata.get(bookkeeping.TEXT_REPLACED_AT):
+        return row
+    mark = {key: metadata[key] for key in _MARK_OF_REPLACED_TEXT if key in metadata}
+    kept = bookkeeping.without_bookkeeping(row.get("metadata"), _MARK_OF_REPLACED_TEXT)
+    return {**row, "metadata": {**kept, **mark}}
 
 
 def _comparable(value: Any) -> Any:
@@ -279,6 +293,8 @@ def _decide_unit(
     """Decide one unit against its destination state, never lowering trust history."""
     from copy import deepcopy
 
+    if kind is SourceKind.RAW_CAPTURE and row is not None and previous_row is not None:
+        row = _with_stored_mark(row, previous_row)
     fresh = previous is None and previous_row is None and prior_association is None
     same_incarnation = (
         previous is not None and previous["incarnation"] == incoming_state["incarnation"]

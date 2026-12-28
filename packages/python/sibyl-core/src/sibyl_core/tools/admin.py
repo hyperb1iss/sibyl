@@ -562,6 +562,53 @@ async def _mark_later_corrections(organization_id: str) -> str | None:
     return None
 
 
+async def _recall_current_texts(
+    organization_id: str, entries: list[str], since: datetime
+) -> str | None:
+    """Take the mark of a replaced text from the texts that these entries have now.
+
+    An entry that got an earlier text back has that text again. One that was
+    deleted, or kept a newer text, hasn't, so the graph is asked and not the
+    backup. That also finishes what an earlier run left undone. A save marks a
+    text after ``since`` when it replaced it during the restore, and that stays.
+    A content store without a schema has no texts. Returns what a failure
+    leaves undone.
+    """
+    from sibyl_core.backends.surreal.records import normalize_records
+    from sibyl_core.services.content_client import (
+        content_schema_version_at_least,
+        surreal_content_client,
+    )
+    from sibyl_core.services.content_raw_persistence import mark_texts_replaced
+    from sibyl_core.services.source_archive_store import restore_batches
+
+    if not entries:
+        return None
+    try:
+        async with surreal_content_client() as content:
+            if not await content_schema_version_at_least(content, 1):
+                return None
+        graph = (await get_graph_runtime(organization_id)).client
+        for batch in restore_batches(entries):
+            rows = await graph.execute_query(
+                "SELECT attributes.raw_memory_id AS text FROM entity WHERE uuid IN $entries;",
+                entries=batch,
+            )
+            texts = [str(row["text"]) for row in normalize_records(rows) if row.get("text")]
+            await mark_texts_replaced(organization_id, {}, current=texts, before=since)
+    except Exception as exc:
+        log.warning(
+            "graph_restore_texts_not_recalled",
+            organization_id=organization_id,
+            error_type=type(exc).__name__,
+        )
+        return (
+            "earlier texts that entries have again still count as replaced, so a search can "
+            f"miss those entries; running the same restore again changes that: {exc}"
+        )
+    return None
+
+
 async def restore_backup(
     backup_data: BackupData,
     *,
@@ -588,8 +635,10 @@ async def restore_backup(
         mentions=backup_data.mention_count,
     )
     start_time = time.time()
+    since = datetime.now(UTC)
 
     errors: list[str] = []
+    made_from_texts: list[str] = []
     entities_restored = 0
     entities_skipped = 0
     relationships_restored = 0
@@ -690,6 +739,11 @@ async def restore_backup(
             [*plan.unique_writes, *companion_writes.unique_writes],
             vacated=plan.vacated,
         )
+        made_from_texts = [
+            row["record"]["uuid"]
+            for row in (integrity or {}).get("source_rows", [])
+            if (row["record"].get("attributes") or {}).get("raw_memory_id")
+        ]
         writing = True
         await apply_source_restore(driver.execute_query, plan)
         await apply_companions(driver, companion_writes)
@@ -715,6 +769,8 @@ async def restore_backup(
         mentions_restored = companion_counts.mentions_restored
         mentions_skipped = companion_counts.mentions_skipped
         if undone := await _mark_later_corrections(organization_id):
+            errors.append(f"the graph was restored, but {undone}")
+        if undone := await _recall_current_texts(organization_id, made_from_texts, since):
             errors.append(f"the graph was restored, but {undone}")
 
         duration = time.time() - start_time
@@ -756,6 +812,8 @@ async def restore_backup(
 
             message = interrupted_restore(e)
             if undone := await _mark_later_corrections(organization_id):
+                errors.append(undone)
+            if undone := await _recall_current_texts(organization_id, made_from_texts, since):
                 errors.append(undone)
         return RestoreResult(
             success=False,
