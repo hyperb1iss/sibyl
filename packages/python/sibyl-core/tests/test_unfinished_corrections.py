@@ -177,10 +177,11 @@ async def test_a_graph_restore_says_when_corrections_are_not_applied(
     assert set(await store.marks()) == {"corrected"}
 
 
-@pytest.mark.parametrize("again_at", [None, datetime.now(UTC) + timedelta(minutes=10)])
+@pytest.mark.parametrize("later", [None, timedelta(minutes=10)])
 async def test_only_the_mark_that_was_read_is_settled(
-    store: SimpleNamespace, again_at: datetime | None
+    store: SimpleNamespace, later: timedelta | None
 ) -> None:
+    again_at = later and datetime.now(UTC) + later
     await store.capture("one", metadata=CORRECTED)
     await mark_corrected_captures(store.client.execute_query)
     (read,) = (await store.marks()).values()
