@@ -125,8 +125,9 @@ cannot undo `--clean`, because what `--clean` deleted stays deleted on this serv
 :::
 
 **Check:** step 3 ends with `Archive import complete` and step 4 with `Archive verification passed`.
-Step 4 can report lower counts than the archive when the server
-[held records back](#what-an-api-restore-does), and higher ones after a merge.
+After a merge, or when the server [held records back](#what-an-api-restore-does), step 4 ends with
+`Verification failed`, because it expects exactly what is in the archive. Compare its list with what
+step 3 reported: each deleted entry is a `missing imported entity`.
 
 Leave the shell with `exit` and start Sibyl again:
 

@@ -504,7 +504,9 @@ def interrupted_restore(error: BaseException) -> str:
     """Describe a restore that failed after its first committed write.
 
     A lost connection or a concurrent change is worth retrying: the next run
-    replans against the destination as it stands. Any other refusal comes
+    replans against the destination as it stands. An end of a link that is
+    missing now was there in the plan, so somebody deleted it during the
+    restore. Any other refusal comes
     back the same way until its cause is resolved, and the message says so.
     """
     from sibyl_core.backends.surreal.connection import _is_transient_connection_error
@@ -513,6 +515,7 @@ def interrupted_restore(error: BaseException) -> str:
         isinstance(error, ConnectionError | TimeoutError)
         or _is_transient_connection_error(error)
         or "destination changed before restore" in str(error)
+        or "endpoint is missing from restore organization" in str(error)
     ):
         return (
             "restore stopped partway; the whole units already written are kept, and "

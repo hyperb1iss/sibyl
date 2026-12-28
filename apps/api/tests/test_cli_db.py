@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
-from sibyl.cli import db as db_cli
+from sibyl.cli import db as db_cli, migrate as migrate_cli
 from sibyl_core.tools.admin import BackupData
 
 runner = CliRunner()
@@ -424,15 +424,18 @@ def test_restore_accepts_graph_export_payload(tmp_path: Path) -> None:
     }
 
 
-@pytest.mark.parametrize(
-    ("deleted", "said", "unsaid"),
-    [(2, "Nothing was restored.", "Restore complete!"), (1, "Restore complete!", "Nothing was")],
-)
-def test_restore_says_what_stays_deleted(
-    tmp_path: Path, deleted: int, said: str, unsaid: str
+@pytest.mark.parametrize("command", ["restore", "import"])
+@pytest.mark.parametrize(("deleted", "episodes"), [(2, 0), (1, 0), (2, 1)])
+def test_a_restore_that_brings_nothing_back_says_so(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    deleted: int,
+    episodes: int,
 ) -> None:
+    backup = {"entities": [{"id": "one"}, {"id": "two"}]}
     graph_file = tmp_path / "graph-export.json"
-    graph_file.write_text(json.dumps({"entities": [{"id": "one"}, {"id": "two"}]}))
+    graph_file.write_text(json.dumps(backup))
     answer = SimpleNamespace(
         success=True,
         quarantined=[],
@@ -441,6 +444,7 @@ def test_restore_says_what_stays_deleted(
         relationships_restored=0,
         entities_skipped=deleted,
         relationships_skipped=0,
+        episodes_restored=episodes,
         duration_seconds=0.1,
         errors=[],
     )
@@ -449,15 +453,21 @@ def test_restore_says_what_stays_deleted(
         patch("sibyl.cli.db._prepare_graph_runtime_async", AsyncMock()),
         patch("sibyl_core.tools.admin.restore_backup", AsyncMock(return_value=answer)),
     ):
-        result = runner.invoke(
-            db_cli.app, ["restore", str(graph_file), "--org-id", "org-123", "--yes"]
-        )
+        if command == "restore":
+            result = runner.invoke(
+                db_cli.app, ["restore", str(graph_file), "--org-id", "org-123", "--yes"]
+            )
+            assert result.exit_code == 0
+            output, done = result.output, "Restore complete!"
+        else:
+            assert migrate_cli._restore_graph_payload(backup, "org-123", clean=False)
+            output, done = capsys.readouterr().out, "Graph writes applied"
 
-    output = " ".join(result.output.split())
-    assert result.exit_code == 0
-    assert f"deleted on this server, and stay deleted: {deleted}" in output
-    assert said in output
-    assert unsaid not in output
+    said = " ".join(output.split())
+    nothing = deleted == 2 and not episodes
+    assert f"deleted on this server, and stay deleted: {deleted}" in said
+    assert ("Nothing of the graph was restored." in said) is nothing
+    assert (done in said) is not nothing
 
 
 def test_restore_prefers_top_level_backup_metadata(tmp_path: Path) -> None:

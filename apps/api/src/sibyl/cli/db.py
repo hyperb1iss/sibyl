@@ -32,6 +32,7 @@ from sibyl.cli.common import (
 
 if TYPE_CHECKING:
     from sibyl_core.services.embedding_sweep import OwedVectors
+    from sibyl_core.tools.admin import RestoreResult
 
 app = typer.Typer(
     name="db",
@@ -628,19 +629,9 @@ def restore_db(
             _report_restore_integrity(
                 integrity_conflicts=result.integrity_conflicts, quarantined=result.quarantined
             )
-            deleted = [
-                row
-                for row in result.integrity_conflicts
-                if row.get("reason") == "retained_tombstone"
-            ]
-            if result.success and len(deleted) == backup_data.entity_count > 0:
-                warn(
-                    "Nothing was restored. This server deleted every entry of the backup, by "
-                    "`sibyld db clear` or one by one, and a restore keeps out what was deleted. "
-                    "See https://hyperb1iss.github.io/sibyl/deployment/troubleshooting.html#reset-one-organization-s-graph"
-                )
-            elif result.success:
-                success("Restore complete!")
+            if result.success:
+                if not warn_if_nothing_came_back(result, archived=backup_data.entity_count):
+                    success("Restore complete!")
             else:
                 error("Restore failed; the counts below are what landed before it stopped")
 
@@ -681,6 +672,19 @@ def restore_db(
             raise typer.Exit(code=1)
 
     _restore()
+
+
+def warn_if_nothing_came_back(result: "RestoreResult", *, archived: int) -> bool:
+    """Say so when a graph restore brought nothing back, because all of it was deleted here."""
+    deleted = sum(row.get("reason") == "retained_tombstone" for row in result.integrity_conflicts)
+    if not deleted == archived > 0 or result.episodes_restored:
+        return False
+    warn(
+        "Nothing of the graph was restored. This server deleted every entry of the backup, by "
+        "`sibyld db clear` or one by one, and a restore keeps out what was deleted. "
+        "See https://hyperb1iss.github.io/sibyl/deployment/troubleshooting.html#reset-one-organization-s-graph"
+    )
+    return True
 
 
 async def warn_of_waiting_rows(org_id: str) -> None:

@@ -296,6 +296,40 @@ async def test_what_was_deleted_since_the_backup_stays_out_with_its_edges(
         assert (result.relationships_restored, result.relationships_skipped) == (3, 2)
 
 
+@pytest.mark.parametrize("clean", [True, False])
+async def test_an_edge_to_nowhere_is_refused_next_to_what_was_deleted_since(
+    runtime, monkeypatch, clean
+):
+    monkeypatch.setattr("sibyl_core.tools.admin.get_graph_runtime", AsyncMock(return_value=runtime))
+    await seed(runtime)
+    archive = await backup_of(runtime)
+    archive.relationships.append(
+        {
+            "id": "edge-to-nowhere",
+            "source_id": "entity-3",
+            "target_id": "nowhere",
+            "relationship_type": "RELATED_TO",
+        }
+    )
+    archive.relationship_count = len(archive.relationships)
+    assert await runtime.entity_manager.delete("entity-1")
+    before = await fingerprint(runtime.client)
+
+    result = await restore_backup(archive, organization_id=runtime.client.group_id, clean=clean)
+
+    assert not result.success
+    assert any("relationship endpoint is missing" in error for error in result.errors)
+    assert await fingerprint(runtime.client) == before
+
+
+def test_an_entry_deleted_during_the_restore_is_no_reason_to_give_up() -> None:
+    missing = ValueError("archive relationship endpoint is missing from restore organization")
+
+    assert "running the same import again finishes it" in (
+        source_archive_store.interrupted_restore(missing)
+    )
+
+
 async def test_merge_refuses_an_edge_to_an_entity_the_archive_retires(
     runtime, destination, monkeypatch
 ):
