@@ -1,0 +1,288 @@
+"""A clean or overwriting restore brings back the values that were edited since.
+
+An edit of a status, a tag or other metadata leaves the generation of a row
+alone, so equal generations don't say that a row still is what the archive has.
+"""
+
+from unittest.mock import AsyncMock
+
+import pytest
+
+from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
+from sibyl_core.embeddings.provenance import is_unverified_embedding_metadata
+from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.services import source_archive_store
+from sibyl_core.tools.admin import create_backup, restore_backup
+from tests.test_archive_restore_batching import record_requests
+from tests.test_reflection_identity import runtime as runtime
+
+CLEAN = {"clean": True, "skip_existing": False}
+OVERWRITE = {"clean": False, "skip_existing": False}
+MERGE = {"clean": False, "skip_existing": True}
+TASKS = tuple(f"task-{index}" for index in range(4))
+EDIT = {"status": "doing", "priority": "critical", "tags": ["after"], "assignees": ["someone"]}
+
+
+@pytest.fixture(params=["embedded", "live"])
+def graph(request, monkeypatch):
+    """The graph on the embedded engine, then on the server the live tests name."""
+    if request.param == "live":
+        request.getfixturevalue("live_namespace")
+    graph = request.getfixturevalue("runtime")
+    monkeypatch.setattr("sibyl_core.tools.admin.get_graph_runtime", AsyncMock(return_value=graph))
+    return graph
+
+
+async def seed(graph) -> None:
+    await graph.entity_manager.create_direct_bulk(
+        [
+            Entity(
+                id=task,
+                entity_type=EntityType.TASK,
+                name=task,
+                content="The words of the task",
+                metadata={
+                    "project_id": "project_a",
+                    "status": "todo",
+                    "priority": "low",
+                    "tags": ["before"],
+                    "pinned": True,
+                },
+                embedding=[1.0] + [0.0] * (EMBEDDING_DIM - 1),
+            )
+            for task in TASKS
+        ]
+    )
+    await graph.relationship_manager.create_direct_bulk(
+        [
+            Relationship(
+                id=f"rel_{task}_belongs_to_project_a",
+                source_id=task,
+                target_id="project_a",
+                relationship_type=RelationshipType.BELONGS_TO,
+            )
+            for task in TASKS
+        ]
+    )
+    # A time that the SDK reads shortened, and a value that it can't tell from none.
+    await graph.client.execute_query(
+        "UPDATE entity SET attributes.due_at = d'2026-09-10T02:47:11.572211763Z', "
+        "attributes.nothing = NULL WHERE entity_type = 'task';"
+    )
+
+
+async def archive_of(graph):
+    backup = await create_backup(organization_id=graph.client.group_id)
+    assert backup.success, backup.message
+    return backup.backup_data
+
+
+async def restore(graph, archive, mode):
+    result = await restore_backup(archive, organization_id=graph.client.group_id, **mode)
+    assert result.success, result.errors
+    return result
+
+
+async def rows(graph):
+    """What each row says. Python cuts times, and takes true for 1, so the server spells them."""
+    found = normalize_records(
+        await graph.client.execute_query(
+            "SELECT uuid, revision, status, priority, tags, project_id, name, content, "
+            "attributes.status AS shown_status, attributes.tags AS shown_tags, "
+            "attributes.assignees AS assignees, type::string(attributes.due_at ?? '') AS due_at, "
+            "type::string(attributes.pinned ?? '') AS pinned, "
+            "attributes.completed_tasks AS completed_tasks, type::string(updated_at ?? '') AS updated_at, "
+            "retrieval_count FROM entity ORDER BY uuid;"
+        )
+    )
+    return {row["uuid"]: row for row in found}
+
+
+def without_revision(found: dict[str, dict]) -> dict[str, dict]:
+    return {
+        uuid: {key: value for key, value in row.items() if key != "revision"}
+        for uuid, row in found.items()
+    }
+
+
+def written(sent: list[tuple[str, dict]]) -> list[str]:
+    """The source rows that these requests wrote."""
+    return [
+        entry["record"]["uuid"]
+        for query, params in sent
+        if query.startswith("BEGIN TRANSACTION")
+        for entry in params.get("writes", [])
+    ]
+
+
+async def links(graph, task):
+    return [
+        row["target_id"]
+        for row in normalize_records(
+            await graph.client.execute_query(
+                "SELECT target_id FROM relates_to WHERE source_id = $task AND name = 'BELONGS_TO';",
+                task=task,
+            )
+        )
+    ]
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
+async def test_values_edited_since_the_backup_come_back(graph, mode):
+    await seed(graph)
+    archive = await archive_of(graph)
+    before = await rows(graph)
+    await graph.entity_manager.update("task-0", {"metadata": EDIT})
+    await graph.entity_manager.update("task-1", {"metadata": {"pinned": 1}})
+    # What the project counts follows its tasks, so it has to come back with them.
+    await graph.entity_manager.write_bookkeeping("project_a", {"completed_tasks": 4})
+    edited = await rows(graph)
+    assert edited["task-0"]["status"] == "doing"
+
+    result = await restore(graph, archive, mode)
+
+    after = await rows(graph)
+    assert without_revision(after) == without_revision(before)
+    assert after["task-0"]["revision"] == edited["task-0"]["revision"] + 1
+    assert (result.entities_restored, result.entities_skipped) == (3, len(before) - 3)
+    assert not result.integrity_conflicts
+    task = await graph.entity_manager.get("task-0")
+    assert task.metadata["priority"] == "low"
+    assert not task.metadata.get("assignees")
+    assert await links(graph, "task-0") == [task.metadata["project_id"]]
+
+
+async def test_a_merge_leaves_what_is_there(graph):
+    await seed(graph)
+    archive = await archive_of(graph)
+    await graph.entity_manager.update("task-0", {"metadata": EDIT})
+    await graph.entity_manager.update("task-1", {"metadata": {"project_id": "project_b"}})
+    edited = await rows(graph)
+
+    result = await restore(graph, archive, MERGE)
+
+    assert await rows(graph) == edited
+    assert result.entities_restored == 0
+    assert not result.integrity_conflicts
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
+@pytest.mark.parametrize(
+    "audience",
+    [{"project_id": "project_b"}, {"memory_scope": "private", "principal_id": "someone"}],
+    ids=["project", "person"],
+)
+async def test_a_changed_audience_stays_and_is_reported(graph, mode, audience):
+    await seed(graph)
+    archive = await archive_of(graph)
+    await graph.entity_manager.update("task-0", {"metadata": {**EDIT, **audience}})
+    edited = await rows(graph)
+
+    result = await restore(graph, archive, mode)
+
+    assert await rows(graph) == edited
+    kept = await graph.entity_manager.get("task-0")
+    assert audience.items() <= kept.metadata.items()
+    assert result.entities_restored == 0
+    assert result.integrity_conflicts == [
+        {
+            "organization_id": graph.client.group_id,
+            "source_id": "task-0",
+            "reason": "retained_source_authority",
+        }
+    ]
+
+
+async def test_a_task_that_was_moved_back_gets_its_values_again(graph):
+    await seed(graph)
+    archive = await archive_of(graph)
+    before = await rows(graph)
+    await graph.entity_manager.update("task-0", {"metadata": {**EDIT, "project_id": "project_b"}})
+    await restore(graph, archive, CLEAN)
+    await graph.entity_manager.update("task-0", {"metadata": {"project_id": "project_a"}})
+    assert (await rows(graph))["task-0"]["status"] == "doing"
+
+    result = await restore(graph, archive, CLEAN)
+
+    assert without_revision(await rows(graph)) == without_revision(before)
+    assert not result.integrity_conflicts
+    assert await links(graph, "task-0") == ["project_a"]
+
+
+async def test_a_row_that_recall_leaves_out_stays_as_it_is(graph):
+    await seed(graph)
+    await graph.entity_manager.update("task-0", {"metadata": {"excluded_from_recall": True}})
+    archive = await archive_of(graph)
+    await graph.entity_manager.update("task-0", {"metadata": EDIT})
+    edited = await rows(graph)
+
+    result = await restore(graph, archive, CLEAN)
+
+    assert await rows(graph) == edited
+    assert [row["reason"] for row in result.integrity_conflicts] == ["retained_source_revocation"]
+
+
+async def test_a_second_run_writes_no_row_again(graph, monkeypatch):
+    await seed(graph)
+    archive = await archive_of(graph)
+    await graph.entity_manager.update("task-0", {"metadata": EDIT})
+    # Other words move the generation, which a restore never takes back.
+    await graph.entity_manager.update("task-1", {"content": "Other words"})
+    await restore(graph, archive, CLEAN)
+    first = await rows(graph)
+    assert first["task-1"]["content"] == "The words of the task"
+    task = await graph.entity_manager.get("task-0")
+    assert is_unverified_embedding_metadata(task.metadata["embedding_metadata"])
+    sent = record_requests(monkeypatch, graph.client)
+
+    second = await restore(graph, archive, CLEAN)
+
+    assert written(sent) == []
+    assert second.entities_restored == 0
+    assert await rows(graph) == first
+
+
+async def test_a_recall_since_the_backup_is_no_reason_to_write(graph, monkeypatch):
+    await seed(graph)
+    archive = await archive_of(graph)
+    await graph.client.execute_query(
+        "UPDATE entity SET retrieval_count = 7, attributes.retrieval_count = 7, "
+        "last_recalled_at = time::now(), attributes.last_recalled_at = time::now();"
+    )
+    sent = record_requests(monkeypatch, graph.client)
+
+    result = await restore(graph, archive, CLEAN)
+
+    assert written(sent) == []
+    assert result.entities_restored == 0
+
+
+async def test_an_interrupted_restore_goes_on_where_it_stopped(graph, monkeypatch):
+    monkeypatch.setattr(source_archive_store, "ARCHIVE_RESTORE_BATCH_SIZE", 2)
+    await seed(graph)
+    archive = await archive_of(graph)
+    before = await rows(graph)
+    for task in TASKS:
+        await graph.entity_manager.update(task, {"metadata": EDIT})
+    execute = graph.client.execute_query
+    # Two requests wipe the four links, and the third writes the first two tasks.
+    record_requests(monkeypatch, graph.client, fail_on=4)
+
+    stopped = await restore_backup(archive, organization_id=graph.client.group_id, **CLEAN)
+
+    assert not stopped.success
+    assert any("running the same import again finishes it" in error for error in stopped.errors)
+    monkeypatch.setattr(graph.client, "execute_query", execute)
+    partial = await rows(graph)
+    landed = [task for task in TASKS if partial[task]["status"] == "todo"]
+    assert landed == ["task-0", "task-1"]
+    sent = record_requests(monkeypatch, graph.client)
+
+    result = await restore(graph, archive, CLEAN)
+
+    assert written(sent) == ["task-2", "task-3"]
+    assert result.entities_restored == 2
+    assert without_revision(await rows(graph)) == without_revision(before)
+    for task in TASKS:
+        assert await links(graph, task) == ["project_a"]

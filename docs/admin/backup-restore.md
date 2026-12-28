@@ -754,6 +754,13 @@ Three things around it:
 - **Deleted memory stays deleted.** An old backup cannot make memory readable that was deleted or
   hidden on the server since. Links to a deleted entry stay out as well. The command reports the
   records it held back, so its counts can be lower than the archive's.
+- **With `--clean`, edited entries go back to the backup's version.** That includes a status, a
+  priority, tags, and other fields beside the text. How often an entry was recalled since is no
+  reason to replace it.
+- **Who can read an entry stays as it is on the server.** When an entry was moved to another
+  project, person, or scope since the backup, or hidden, the import leaves the whole entry as it is
+  and reports it. A task that was moved to another project therefore stays there with its current
+  values. If you want the backup's version, move the task back before you run the import.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.
 
 Accounts, content, and graph are restored in that order. Content and graph are each checked in full

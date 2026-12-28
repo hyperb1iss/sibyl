@@ -264,3 +264,61 @@ async def test_older_archive_cannot_change_current_raw_owner(revocation_store):
     restored = await get_raw_memory(memory_id=source.id, organization_id=org)
     assert restored.principal_id == "other-owner"
     assert any(row["reason"] == "retained_source_authority" for row in result.integrity_conflicts)
+
+
+async def stored_row(client, source_id):
+    rows = await client.execute_query(
+        "SELECT * OMIT id FROM raw_captures WHERE uuid=$id;", id=source_id
+    )
+    return rows[0]
+
+
+EDITED = "tags = ['after'], review_state = 'promoted', metadata.topic = 'after'"
+# The entry of the capture got another text, which a clean restore takes back.
+REPLACED = "metadata.text_replaced_at = '2026-12-27T00:00:00+00:00'"
+
+
+async def change(client, source_id, fields):
+    await client.execute_query(
+        f"UPDATE raw_captures SET {fields}, revision += 1 WHERE uuid=$id;",  # noqa: S608
+        id=source_id,
+    )
+
+
+@pytest.mark.parametrize("fields", [EDITED, REPLACED], ids=["edited", "replaced"])
+async def test_clean_restore_brings_back_what_changed_beside_the_words(revocation_store, fields):
+    client, org = revocation_store
+    source = await capture(org)
+    other = await capture(org, "other")
+    archive = await content_archive.export_content_archive_payload(org)
+    before = await stored_row(client, source.id)
+    await change(client, source.id, fields)
+    changed = await stored_row(client, source.id)
+    untouched = await source_fingerprint(client, other.id)
+
+    result = await content_archive.restore_content_archive_payload(archive, clean=True)
+
+    assert result.success, result.errors
+    assert not result.integrity_conflicts
+    restored = await stored_row(client, source.id)
+    assert restored == {**before, "revision": changed["revision"] + 1}
+    assert await source_fingerprint(client, other.id) == untouched
+    first = await source_fingerprint(client, source.id)
+
+    result = await content_archive.restore_content_archive_payload(archive, clean=True)
+
+    assert result.success, result.errors
+    assert await source_fingerprint(client, source.id) == first
+
+
+async def test_merge_leaves_a_changed_capture_as_it_is(revocation_store):
+    client, org = revocation_store
+    source = await capture(org)
+    archive = await content_archive.export_content_archive_payload(org)
+    await change(client, source.id, EDITED)
+    before = await source_fingerprint(client, source.id)
+
+    result = await content_archive.restore_content_archive_payload(archive)
+
+    assert result.success, result.errors
+    assert await source_fingerprint(client, source.id) == before

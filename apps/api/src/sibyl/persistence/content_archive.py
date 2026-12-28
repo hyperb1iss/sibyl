@@ -1725,6 +1725,7 @@ async def _restore_content_sources_and_rows(
         organizations=scope,
         clean=clean,
         skip_existing=False,
+        keep_edited=not clean,
         global_scope=global_scope,
     )
     if organization_id is not None:

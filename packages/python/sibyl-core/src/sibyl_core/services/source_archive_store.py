@@ -19,6 +19,7 @@ from sibyl_core.migrate.source_integrity import (
     build_integrity_archive,
     native_archive_parameters,
 )
+from sibyl_core.services import bookkeeping
 from sibyl_core.services.bookkeeping import CORRECTION_DUE_AT
 
 
@@ -203,6 +204,38 @@ def _mark_unverified_entity_vector(record: dict[str, Any]) -> None:
     mark_unverified_vector(attributes, has_vector=bool(record.get("name_embedding")))
 
 
+# What alone is no reason to write a row again: that it was recalled, or got
+# another vector for the same text. A project's task counts and the mark of a
+# replaced text are a reason, because the rows they tell of come back as well.
+_LEFT_OUT = {
+    SourceKind.GRAPH_ENTITY: bookkeeping.ENTITY_BOOKKEEPING - bookkeeping.ACTIVITY_FIELDS,
+    SourceKind.RAW_CAPTURE: bookkeeping.CAPTURE_BOOKKEEPING
+    - {bookkeeping.TEXT_REPLACED_AT, bookkeeping.TEXT_REPLACED_BY},
+}
+
+
+def _comparable(value: Any) -> Any:
+    """A value as the server keeps it: without empty fields, and with true unlike 1."""
+    if isinstance(value, Mapping):
+        return {key: _comparable(item) for key, item in value.items() if item is not None}
+    if isinstance(value, list):
+        return [_comparable(item) for item in value]
+    return (value,) if isinstance(value, bool) else value
+
+
+def _edited_values(row: Mapping[str, Any], kind: SourceKind) -> Any:
+    """What a row says, to compare an archived one with the one that is stored.
+
+    ``ArchiveDatetime`` and the SDK both cut a time to microseconds, so equal
+    times stay equal, and no edit moves one by less.
+    """
+    bag = "attributes" if kind is SourceKind.GRAPH_ENTITY else "metadata"
+    set_by_restore = {"archive_record_key", "derivation_required", "revision"}
+    fields = bookkeeping.without_bookkeeping(row, _LEFT_OUT[kind] | set_by_restore)
+    fields[bag] = bookkeeping.without_bookkeeping(row.get(bag), _LEFT_OUT[kind])
+    return _comparable(fields)
+
+
 # A restore carries at most this many source units, companions, or deleted rows
 # in one request and one transaction, whatever the size of the organization.
 ARCHIVE_RESTORE_BATCH_SIZE = 200
@@ -240,6 +273,7 @@ def _decide_unit(
     previous_row: dict[str, Any] | None,
     prior_association: dict[str, Any] | None,
     skip_existing: bool,
+    keep_edited: bool,
 ) -> _UnitDecision:
     """Decide one unit against its destination state, never lowering trust history."""
     from copy import deepcopy
@@ -257,7 +291,17 @@ def _decide_unit(
     trusted = fresh or ((same_state or forward) and (row is None or previous_row is not None))
     if previous is not None and previous["deleted"] and row is not None:
         return _UnitDecision(conflict=_DELETED_SINCE)
-    if row is not None and previous_row is not None and not trusted:
+    # The generation stands still when a status, a tag or a project changes, so
+    # an equal one doesn't say that the row still has the archive's values.
+    stays = (
+        skip_existing
+        or (same_state and keep_edited)
+        or (
+            not forward
+            and _edited_values(row or {}, kind) == _edited_values(previous_row or {}, kind)
+        )
+    )
+    if row is not None and previous_row is not None and not (stays if same_state else trusted):
         recallable, audience = _source_visibility(previous_row, kind)
         _, incoming_audience = _source_visibility(row, kind)
         if not recallable or audience != incoming_audience:
@@ -274,9 +318,10 @@ def _decide_unit(
             decision.ledger = incoming_state
         elif not same_state:
             return _UnitDecision(conflict="retained_high_water")
-    elif previous_row is not None and (skip_existing or same_state):
+    elif previous_row is not None and stays:
         if not same_state:
-            return _UnitDecision(conflict="existing_source_preserved")
+            why = "existing_source_preserved" if skip_existing else "incoming_lineage_not_adopted"
+            return _UnitDecision(conflict=why)
     else:
         record = deepcopy(row)
         record.pop("archive_record_key", None)
@@ -750,6 +795,7 @@ async def plan_source_restore(
     organizations: list[str],
     clean: bool = False,
     skip_existing: bool = True,
+    keep_edited: bool = False,
     global_scope: bool = False,
     clean_graph_auxiliary: bool = False,
 ) -> SourceRestorePlan:
@@ -757,6 +803,7 @@ async def plan_source_restore(
 
     Nothing is written. An archive the destination refuses, such as one whose
     row lands on a physical key another source holds, fails here.
+    ``keep_edited`` leaves the rows alone that have the archive's generation.
     """
     from sibyl_core.migrate.source_integrity import validate_integrity_archive
 
@@ -848,6 +895,7 @@ async def plan_source_restore(
                 previous_row=previous_row,
                 prior_association=held_associations.get(key),
                 skip_existing=skip_existing,
+                keep_edited=keep_edited,
             )
             if decision.write is not None:
                 occupant = occupant_at.get(decision.write["key"]) if previous_row is None else None
