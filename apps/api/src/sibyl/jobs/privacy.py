@@ -102,7 +102,7 @@ async def _delete_the_rest() -> int:
         try:
             content = await delete_private_content_of(accounts, organization_id=organization_id)
             async with background_graph_runtime(organization_id) as runtime:
-                entries, held_back = await runtime.entity_manager.delete_private_rows_of(accounts)
+                entries, waiting = await runtime.entity_manager.delete_private_rows_of(accounts)
         except Exception as exc:
             unreached += 1
             log.warning(
@@ -111,11 +111,12 @@ async def _delete_the_rest() -> int:
                 error_type=type(exc).__name__,
             )
             continue
-        if held_back:
+        if waiting:
             log.warning(
                 "deleted_accounts_rows_held_back",
                 organization_id=organization_id,
-                entries=held_back,
+                entries=len(waiting),
+                entry_ids=waiting,
             )
         if content or entries:
             log.info(

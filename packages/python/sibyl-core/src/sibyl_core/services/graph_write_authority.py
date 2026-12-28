@@ -409,6 +409,9 @@ async def _record_over(entity: Entity, stored: _Seen, read: ReadRow, *, group_id
     entity = _keeping_the_unnamed(entity, stored.entity)
     record = _entity_record(entity, group_id=group_id, named_only=True)
     record["created_at"] = stored.entity.created_at
+    # A row that names no writer can hold the text of anybody, and an edit
+    # leaves some of it.
+    record["created_by"] = stored.entity.created_by
     rewritten = entity.content.strip() != stored.entity.content.strip()
     spans = entity.metadata.get(AGENT_SPANS_METADATA_KEY)
     atomic = entity.metadata.get(AGENT_ATOMIC_METADATA_KEY)

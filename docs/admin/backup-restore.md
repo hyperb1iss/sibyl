@@ -332,7 +332,7 @@ These stay:
 - **Entries without a recorded writer,** also when only the deleted account could read them. Names
   and facts found in a text, what a task taught, and notes saved over MCP have none either. They go
   together with their entry or task, but stay if that was deleted earlier. Such a note also stays if
-  it was edited or moved after it was saved.
+  it was edited or moved after it was saved, or if that migration gave it its readers.
 - **Entries whose own data disagrees** about who may read them or who wrote them.
 
 Until the job has run, every backup still includes the private memories, and a backup is never edited

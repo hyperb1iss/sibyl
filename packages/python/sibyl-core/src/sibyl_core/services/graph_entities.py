@@ -447,15 +447,15 @@ class EntityManager(_EntityWorkItemManager):
         entity_ids: Sequence[str],
         *,
         at_revision: tuple[str, int] | None = None,
-        as_read: Mapping[str, Mapping[str, object]] | None = None,
+        as_read: Sequence[Mapping[str, object]] | None = None,
     ) -> set[str]:
         """Delete several entities and their links in one transaction.
 
         ``at_revision`` names one of them and the revision it has to be stored
         at. If it is stored at another one, nothing is deleted, and
-        ``RevisionConflictError`` says which. ``as_read`` names the stored row
-        that each of them was read from (see `still_as_read`). If one is another
-        row by now, or changed, nothing is deleted.
+        ``RevisionConflictError`` says which. ``as_read`` names the stored rows
+        that they were read from (see `observed_row`). If one of the ids has
+        another row by now, or a row changed, nothing is deleted.
 
         Returns the ids that existed. The links and rows are looked up by index
         first, in clumps the planner serves (see `in_clumps`), and deleted by
@@ -487,13 +487,17 @@ class EntityManager(_EntityWorkItemManager):
                 WHERE uuid = $guarded AND group_id = $group_id)[0];
             IF $actual != NONE AND $actual != $expected { RETURN {actual: $actual}; };
             """
+        entities = ids_from("entity", "uuid")
         if as_read is not None:
             params["as_read"] = as_read
+            # The index can lead to one row of an id that is stored twice.
             guard += f"""
-            LET $changed = (SELECT VALUE id FROM {ids_from("entity", "uuid")}
-                WHERE NOT ({still_as_read("$as_read[uuid]")}));
+            LET $rows = array::union({entities}, $as_read.record);
+            LET $changed = (SELECT VALUE id FROM $rows
+                WHERE {{record: id, revision: (revision ?? 1)}} NOT IN $as_read);
             IF $changed != [] {{ RETURN {{deleted: []}}; }};
             """
+            entities = "$rows"
 
         [result] = await _execute_graph_transaction(
             self._client,
@@ -504,7 +508,7 @@ class EntityManager(_EntityWorkItemManager):
             LET $edges = array::union(
                 {ids_from("relates_to", "source_id")},
                 {ids_from("relates_to", "target_id")});
-            LET $entities = {ids_from("entity", "uuid")};
+            LET $entities = {entities};
             DELETE $edges WHERE group_id = $group_id;
             RETURN {{deleted: (DELETE $entities WHERE group_id = $group_id RETURN BEFORE).uuid}};
             }};
@@ -521,26 +525,36 @@ class EntityManager(_EntityWorkItemManager):
             raise RuntimeError("Delete returned no transaction receipt")
         return {str(entity_id) for entity_id in deleted}
 
-    async def delete_private_rows_of(self, accounts: Set[str]) -> tuple[int, int]:
+    async def delete_private_rows_of(self, accounts: Set[str]) -> tuple[int, list[str]]:
         """Delete what is private to these accounts and written by them, with its links.
 
         Passages, facts, names and results of a reflection are rows of their own
-        in the same private scope, so they go as well. Returns how many rows
-        went, and how many wait for the next run.
+        in the same private scope, so they go as well. Returns how many went,
+        and the ids of those that wait for the next run.
 
-        When a row changed since it was read, its batch waits, and so does the
-        rest: what goes later can be the proof that an earlier row belongs to
-        the account (see `graph_account_rows`).
+        A row that changed since it was read waits. So does what it needs as its
+        proof that it belongs to the account (see `graph_account_rows`).
         """
         going = await private_rows_going_with(self._client, accounts, group_id=self._group_id)
         deleted = 0
-        for together in batched(going.items(), _DELETED_TOGETHER, strict=False):
-            rows = dict(together)
-            went = await self.delete_many([*rows], as_read=rows)
-            if not went:
-                return deleted, len(going) - deleted
-            deleted += len(went)
-        return deleted, 0
+        waiting: list[str] = []
+        needed: set[str] = set()
+
+        async def delete(ids: Sequence[str]) -> int:
+            as_read = [row for uuid in ids for row in going[uuid].as_read]
+            return len(await self.delete_many(ids, as_read=as_read))
+
+        for together in batched(going, _DELETED_TOGETHER, strict=False):
+            if needed.isdisjoint(together) and (went := await delete(together)):
+                deleted += went
+                continue
+            for uuid in together:
+                if uuid not in needed and (went := await delete([uuid])):
+                    deleted += went
+                else:
+                    waiting.append(uuid)
+                    needed |= going[uuid].needs
+        return deleted, waiting
 
     async def _readers_outside_projects(
         self, entity_id: str, changes: Mapping[str, Any]

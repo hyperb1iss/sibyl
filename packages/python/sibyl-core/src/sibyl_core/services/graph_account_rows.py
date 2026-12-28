@@ -6,11 +6,16 @@ a reader or a writer has to be one and the same account. Then it needs one of
 two proofs:
 
 - It names its writer.
-- It names no writer, but the entry it was made from or the task it is about,
+- It names no writer, but the entry it was made from or the task it is part of,
   and that one goes too. Names found in a text, what a finished task taught and
   notes that came over MCP are such rows. A note must also be as it was saved.
   When a task leaves its project, or `migrate scope-backfill` looks for readers,
   the notes of everybody become private to the task's only reader.
+
+Only what the server alone writes is a proof. `task_id` is one on the parts of a
+task (see `is_part_of_task`), and says anything on other rows, because whoever
+edits them can set it. A field that is read here must not become one that a
+request can set, and `test_what_only_the_server_writes_store` asks every route.
 
 Any other row stays, also when nothing speaks against it. Its private scope only
 says who reads it. That can be whoever took it out of a project, or the
@@ -23,13 +28,15 @@ as its proof.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping, Set
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from sibyl_core.auth.memory_policy import METADATA_COPY_KEY
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.services.graph_common import normalize_graph_records, parsed_json
+from sibyl_core.services.graph_records import is_part_of_task
 
 if TYPE_CHECKING:
     from sibyl_core.services.graph_client import SurrealGraphClient
@@ -41,17 +48,26 @@ _IN_ATTRIBUTES = (
     "created_by",
     "source_entity_id",
     "task_id",
+    "scope_backfill_source",
     METADATA_COPY_KEY,
 )
 
 
+class GoingRow(NamedTuple):
+    """The stored rows of an id as they were read, and the ids that are its proof."""
+
+    as_read: list[dict[str, object]]
+    needs: set[str]
+
+
 async def private_rows_going_with(
     client: SurrealGraphClient, accounts: Set[str], *, group_id: str
-) -> dict[str, dict[str, object]]:
-    """The rows to delete with these accounts: each id, and the stored row it was read from.
+) -> dict[str, GoingRow]:
+    """What to delete with these accounts, by id.
 
-    Delete them in this order. Then a run that stops on the way leaves every row
-    its proof, and the next one finds the rest.
+    Delete it in this order, and leave what a row needs for as long as the row
+    is there. Then a run that stops on the way leaves every row its proof, and
+    the next one finds the rest.
     """
     # An OR here would read the whole table on the embedded engine.
     rows = normalize_graph_records(
@@ -66,29 +82,50 @@ async def private_rows_going_with(
             accounts=sorted(accounts),
         )
     )
-    going: dict[str, dict[str, object]] = {}
-    parts: dict[str, tuple[set[str], dict[str, object]]] = {}
+    # Some releases stored an id twice.
+    stored: defaultdict[str, list[Mapping[str, object]]] = defaultdict(list)
     for row in rows:
-        said = _said(row)
-        if said is None or not _names_only_one_of(accounts, said):
-            continue
-        as_read = {"record": row["record"], "revision": row["revision"]}
-        if said["created_by"]:
-            going[str(row["uuid"])] = as_read
-        elif _as_it_was_saved(row) and (part_of := said["source_entity_id"] | said["task_id"]):
-            parts[str(row["uuid"])] = (part_of, as_read)
+        stored[str(row["uuid"])].append(row)
+    waiting: dict[str, GoingRow] = {}
+    for uuid, copies in stored.items():
+        needs = [_needs(accounts, copy) for copy in copies]
+        if None not in needs:
+            as_read = [{"record": copy["record"], "revision": copy["revision"]} for copy in copies]
+            waiting[uuid] = GoingRow(as_read, set().union(*filter(None, needs)))
+    going: dict[str, GoingRow] = {}
     # A name can be from a note, and the note about a task.
-    while proven := [uuid for uuid, (part_of, _) in parts.items() if part_of <= going.keys()]:
-        going |= {uuid: parts.pop(uuid)[1] for uuid in proven}
+    while proven := [uuid for uuid, row in waiting.items() if row.needs <= going.keys()]:
+        going |= {uuid: waiting.pop(uuid) for uuid in proven}
     return dict(reversed(going.items()))
 
 
-def _as_it_was_saved(row: Mapping[str, object]) -> bool:
-    """Whether a note still has the readers it was saved with. A change of them raises `revision`.
+def _needs(accounts: Set[str], row: Mapping[str, object]) -> set[str] | None:
+    """The ids that have to go for this row to go: none if it names its writer.
 
-    Any other row without a writer was made from what it names, whoever reads it.
+    None is the answer of a row that has no proof.
     """
-    return row["entity_type"] != EntityType.NOTE.value or row["revision"] == 1
+    from sibyl_core.migrate.scope_backfill import SOURCE_ORGANIZATION_OWNER
+
+    said = _said(row)
+    if said is None or not _names_only_one_of(accounts, said):
+        return None
+    # The owner got this one because it named no writer, so one that it names
+    # now isn't who wrote it.
+    if SOURCE_ORGANIZATION_OWNER in said["scope_backfill_source"]:
+        return None
+    if said["created_by"]:
+        return set()
+    entity_type, uuid = str(row["entity_type"]), str(row["uuid"])
+    # A change of a note's readers raises its revision. Any other part was made
+    # from what it names, whoever reads it.
+    if entity_type == EntityType.NOTE.value and row["revision"] != 1:
+        return None
+    tasks = {
+        task
+        for task in said["task_id"]
+        if is_part_of_task(task, entity_type=entity_type, entity_id=uuid)
+    }
+    return said["source_entity_id"] | tasks or None
 
 
 def _said(row: Mapping[str, object]) -> dict[str, set[str]] | None:

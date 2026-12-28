@@ -551,6 +551,51 @@ async def test_what_does_not_say_who_wrote_it_stays_with_whoever_moved_it(
     assert await entries_with(app, *words.values()) == before
 
 
+@pytest.mark.parametrize("became", ["by the migration", "by a move"])
+@pytest.mark.parametrize("way", ["names a task", "is saved again", "is saved again without a text"])
+async def test_an_entry_of_nobody_stays_when_its_reader_edits_it(
+    people: SimpleNamespace, became: str, way: str
+) -> None:
+    """Owen reads an entry alone that names no writer. No edit of his makes it his."""
+    app = people
+    owen = app.member("owen")
+    word = new_word()
+    said = {"name": f"Lamps {word}", "entity_type": "decision"}
+    entry = (await ask(owen, "/entities?sync=true", **said, content=f"Old {word}"))["id"]
+    await app.graph.client.execute_query(
+        "UPDATE entity SET created_by = NONE, memory_scope = NONE, attributes.memory_scope = NONE, "
+        "attributes.principal_id = NONE, attributes.project_id = $project, project_id = $project "
+        "WHERE uuid = $entry;",
+        entry=entry,
+        project=app.shared if became == "by a move" else None,
+    )
+    if became == "by a move":
+        await move(app, "owen", entry, None)
+    else:
+        await find_readers(app, app.owen)
+    private = {"memory_scope": "private"}
+    if way == "names a task":
+        task = await add_task(owen, "Lamps", **private)
+        edit = {"metadata": {"task_id": task}}
+        edited = await owen.ask("PATCH", f"/entities/{entry}?sync=true", json=edit)
+        assert edited.status_code == 200, edited.text
+    else:
+        content = {} if way.endswith("text") else {"content": f"New {word}"}
+        again = await ask(owen, "/entities?sync=true", **said, **content, metadata=private)
+        assert again["id"] == entry
+    before = await entries_with(app, word)
+    [row] = before
+    assert row["revision"] > 2
+    own = await write_privately(app, "owen")
+
+    await delete_account(app, "owen")
+    await let_the_window_elapse(app, "owen")
+    await privacy.purge_due_deleted_personal_memories({})
+
+    assert await tables_with(app, own) == dict.fromkeys(own, NOTHING)
+    assert await entries_with(app, word) == before
+
+
 async def test_what_names_two_accounts_stays_when_both_are_due(people: SimpleNamespace) -> None:
     """Ada wrote it, and after she left, Owen took it out of the project."""
     app = people
@@ -702,6 +747,7 @@ async def test_an_entry_saved_during_the_run_stays(
 
     [held_back] = [one for one in logs if one["event"] == "deleted_accounts_rows_held_back"]
     assert (held_back["organization_id"], held_back["entries"]) == (app.id, 1)
+    assert held_back["entry_ids"] == [adas["uuid"]]
     [left] = normalize_records(await app.graph.client.execute_query(asked, title=title))
     assert left == {"uuid": adas["uuid"], "content": "Grace's"}
 

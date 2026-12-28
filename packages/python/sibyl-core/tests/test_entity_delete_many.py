@@ -28,6 +28,7 @@ from sibyl_core.services.graph import (
     SurrealGraphClient,
     prepare_graph_schema,
 )
+from sibyl_core.services.graph_account_rows import GoingRow
 from sibyl_core.services.graph_client import mark_graph_schema_dirty
 from sibyl_core.services.graph_records import observed_row
 from tests.conftest import StoreConnection
@@ -291,12 +292,12 @@ async def test_a_delete_of_rows_as_read_takes_all_or_nothing(
         now = observed_row(await entities.get("other"))
     links = await stored(client, "relates_to")
 
-    assert await entities.delete_many([*as_read], as_read=as_read) == set()
+    assert await entities.delete_many([*as_read], as_read=[*as_read.values()]) == set()
 
     assert await stored(client, "entity") == {"note", "other"}
     assert await stored(client, "relates_to") == links
     as_read["other"] = now
-    assert await entities.delete_many([*as_read], as_read=as_read) == {"note", "other"}
+    assert await entities.delete_many([*as_read], as_read=[*as_read.values()]) == {"note", "other"}
     assert await stored(client, "relates_to") == set()
 
 
@@ -318,6 +319,14 @@ async def test_the_private_rows_of_a_person_are_those_that_only_they_can_open(
         "of-ada-with-two-readers": ("ada", {**private_to("ada"), "scope_key": "bot"}),
         "of-grace": ("grace", private_to("grace")),
         "of-ada-for-grace": ("ada", {**private_to("grace"), "scope_key": "ada"}),
+        "of-ada-by-the-migration": (
+            "ada",
+            {**private_to("ada"), "scope_backfill_source": "recorded_writer"},
+        ),
+        "of-somebody-for-the-owner": (
+            "ada",
+            {**private_to("ada"), "scope_backfill_source": "organization_owner"},
+        ),
         "for-nobody": ("ada", {"memory_scope": "private"}),
         "shared-by-ada": ("ada", {**in_project, "principal_id": "ada"}),
         "with-ada's-team": (
@@ -337,6 +346,11 @@ async def test_the_private_rows_of_a_person_are_those_that_only_they_can_open(
             "task_id": "without-a-scope",
         },
         "part-of-itself": {"source_entity_id": "part-of-itself"},
+        "episode_of-ada": {"task_id": "of-ada"},
+        "procedure_of-ada": {"task_id": "of-ada"},
+        "episode-that-names-a-task": {"task_id": "of-ada"},
+        "topic-that-names-a-task": {"task_id": "of-ada"},
+        "topic-from-one-that-goes": {"source_entity_id": "of-ada", "task_id": "of-grace"},
     }
     rows: dict[str, tuple[str | None, dict[str, str]]] = {
         **written,
@@ -344,12 +358,15 @@ async def test_the_private_rows_of_a_person_are_those_that_only_they_can_open(
             uuid: (None, {**private_to("ada"), **named}) for uuid, named in without_a_writer.items()
         },
     }
+    others = (EntityType.EPISODE, EntityType.PROCEDURE, EntityType.TOPIC)
     await entities.create_direct_bulk(
         [
             Entity(
                 id=uuid,
                 name="Same name",
-                entity_type=EntityType.NOTE,
+                entity_type=next(
+                    (kind for kind in others if uuid.startswith(kind)), EntityType.NOTE
+                ),
                 created_by=writer,
                 metadata=metadata,
             )
@@ -392,15 +409,19 @@ async def test_the_private_rows_of_a_person_are_those_that_only_they_can_open(
         "of-ada",
         "of-ada-in-a-project",
         "of-ada-by-scope-key",
+        "of-ada-by-the-migration",
         "of-the-bot",
         "part-of-one-that-goes",
         "part-of-that-part",
+        "episode_of-ada",
+        "procedure_of-ada",
+        "topic-from-one-that-goes",
     }
-    assert await entities.delete_private_rows_of({"ada", "bot"}) == (len(goes), 0)
+    assert await entities.delete_private_rows_of({"ada", "bot"}) == (len(goes), [])
 
     assert await stored(client, "entity") == {*rows, "scoped-twice"} - goes
     assert await stored(client, "relates_to") == {"of-grace>shared-by-ada"}
-    assert await entities.delete_private_rows_of({"ada", "bot"}) == (0, 0)
+    assert await entities.delete_private_rows_of({"ada", "bot"}) == (0, [])
 
 
 async def save_five_in_a_row(entities: EntityManager) -> None:
@@ -442,29 +463,85 @@ async def test_the_private_rows_of_a_person_go_in_several_transactions(
         with pytest.raises(ConnectionError):
             await entities.delete_private_rows_of({"ada"})
         assert len(await stored(client, "entity")) == left
-    assert await entities.delete_private_rows_of({"ada"}) == (1, 0)
+    assert await entities.delete_private_rows_of({"ada"}) == (1, [])
     assert await stored(client, "entity") == set()
 
 
-async def test_a_private_row_that_changed_holds_back_what_goes_after_it(
-    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("together", [1, 3, 200])
+async def test_a_private_row_that_changed_holds_back_only_its_proof(
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch, together: int
 ) -> None:
-    monkeypatch.setattr(graph_entities, "_DELETED_TOGETHER", 1)
+    monkeypatch.setattr(graph_entities, "_DELETED_TOGETHER", together)
     entities = EntityManager(client, group_id=GROUP)
     await save_five_in_a_row(entities)
+    await save_privately(entities, "apart", "also-apart")
     look = graph_entities.private_rows_going_with
 
-    async def then_change_the_fourth(*args: Any, **params: Any) -> dict[str, dict[str, object]]:
+    async def then_change_the_fourth(*args: Any, **params: Any) -> dict[str, GoingRow]:
         going = await look(*args, **params)
         await entities.update("topic-3", {"content": "changed since"})
         return going
 
     with monkeypatch.context() as patched:
         patched.setattr(graph_entities, "private_rows_going_with", then_change_the_fourth)
-        assert await entities.delete_private_rows_of({"ada"}) == (1, 4)
+        deleted, waiting = await entities.delete_private_rows_of({"ada"})
 
-    assert await stored(client, "entity") == {f"topic-{i}" for i in range(4)}
-    assert await entities.delete_private_rows_of({"ada"}) == (4, 0)
+    assert (deleted, waiting) == (3, ["topic-3", "topic-2", "topic-1", "topic-0"])
+    assert await stored(client, "entity") == set(waiting)
+    assert await entities.delete_private_rows_of({"ada"}) == (4, [])
+
+
+async def save_privately(entities: EntityManager, *uuids: str, reader: str = "ada") -> None:
+    await entities.create_direct_bulk(
+        [
+            Entity(
+                id=uuid,
+                name="n",
+                entity_type=EntityType.TOPIC,
+                created_by=reader,
+                metadata=private_to(reader),
+            )
+            for uuid in uuids
+        ],
+        generate_embeddings=False,
+    )
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+async def test_an_id_that_is_stored_twice_goes_with_both_rows(
+    client: SurrealGraphClient, indexed: bool
+) -> None:
+    """The index leads to one of them on the embedded engine, and a server has none then."""
+    entities = EntityManager(client, group_id=GROUP)
+    await save_privately(entities, "before", "twice", "after")
+    if not indexed:
+        await client.execute_query("REMOVE INDEX idx_entity_uuid ON TABLE entity;")
+    await client.execute_query(
+        "INSERT IGNORE INTO entity (SELECT * OMIT id FROM entity WHERE uuid = 'twice');"
+    )
+
+    assert await entities.delete_private_rows_of({"ada"}) == (3, [])
+    assert await client.execute_query("SELECT uuid FROM entity;") == []
+
+
+@pytest.mark.parametrize(("reader", "waiting"), [("ada", []), ("grace", ["twice"])])
+async def test_an_id_stays_when_one_of_its_rows_is_not_theirs(
+    client: SurrealGraphClient, reader: str, waiting: list[str]
+) -> None:
+    entities = EntityManager(client, group_id=GROUP)
+    await save_privately(entities, "alone", "twice")
+    await client.execute_query("REMOVE INDEX idx_entity_uuid ON TABLE entity;")
+    await client.execute_query(
+        "INSERT INTO entity (SELECT *, 'grace' AS created_by OMIT id FROM entity "
+        "WHERE uuid = 'twice');"
+    )
+    await client.execute_query(
+        "UPDATE entity SET attributes.principal_id = $reader WHERE created_by = 'grace';",
+        reader=reader,
+    )
+
+    assert await entities.delete_private_rows_of({"ada"}) == (1, waiting)
+    assert len(await client.execute_query("SELECT uuid FROM entity;")) == 2
 
 
 async def test_the_private_rows_of_many_people_are_found_by_index(
