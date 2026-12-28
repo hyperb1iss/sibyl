@@ -259,6 +259,140 @@ async def test_a_delete_at_a_revision_takes_all_or_nothing(client: SurrealGraphC
     assert await entities.delete_many(["task"], at_revision=("task", 2)) == {"task"}
 
 
+def private_to(person: str) -> dict[str, str]:
+    return {"memory_scope": "private", "principal_id": person}
+
+
+async def test_the_private_rows_of_a_person_are_those_that_only_they_can_open(
+    client: SurrealGraphClient,
+) -> None:
+    entities = EntityManager(client, group_id=GROUP)
+    in_project = {"memory_scope": "project", "scope_key": "docs", "project_id": "docs"}
+    rows: dict[str, dict[str, str]] = {
+        "of-ada": private_to("ada"),
+        "of-ada-in-a-project": {**private_to("ada"), "project_id": "docs"},
+        "of-ada-by-scope-key": {"memory_scope": "private", "scope_key": "ada"},
+        "of-the-bot": private_to("bot"),
+        "of-grace": private_to("grace"),
+        "of-grace-written-for-ada": {**private_to("grace"), "scope_key": "ada"},
+        "of-nobody": {"memory_scope": "private"},
+        "shared-by-ada": {**in_project, "principal_id": "ada"},
+        "with-ada's-team": {"memory_scope": "team", "scope_key": "ops", "principal_id": "ada"},
+        "without-a-scope": {"project_id": "docs", "principal_id": "ada"},
+    }
+    await entities.create_direct_bulk(
+        [
+            Entity(
+                id=uuid,
+                name="Same name",
+                entity_type=EntityType.NOTE,
+                created_by="ada",
+                metadata=metadata,
+            )
+            for uuid, metadata in rows.items()
+        ],
+        generate_embeddings=False,
+    )
+    await entities.create_direct(
+        Entity(
+            id="scoped-twice",
+            name="Same name",
+            entity_type=EntityType.NOTE,
+            metadata={**in_project, "principal_id": "ada"},
+        ),
+        generate_embedding=False,
+    )
+    # The scope in the row's own metadata is the one that readers go by.
+    await client.execute_query(
+        "UPDATE entity SET memory_scope = 'private' WHERE uuid = 'scoped-twice';"
+    )
+    await RelationshipManager(client, group_id=GROUP).create_direct_bulk(
+        [
+            Relationship(
+                id=f"{source}>{target}",
+                source_id=source,
+                target_id=target,
+                relationship_type=RelationshipType.RELATED_TO,
+            )
+            for source, target in (
+                ("of-ada", "of-the-bot"),
+                ("of-ada", "shared-by-ada"),
+                ("of-grace", "of-ada"),
+                ("of-grace", "shared-by-ada"),
+            )
+        ]
+    )
+
+    assert await entities.delete_private_rows_of({"ada", "bot"}) == 4
+
+    assert await stored(client, "entity") == {
+        "of-grace",
+        "of-grace-written-for-ada",
+        "of-nobody",
+        "shared-by-ada",
+        "with-ada's-team",
+        "without-a-scope",
+        "scoped-twice",
+    }
+    assert await stored(client, "relates_to") == {"of-grace>shared-by-ada"}
+    assert await entities.delete_private_rows_of({"ada", "bot"}) == 0
+
+
+async def test_the_private_rows_of_a_person_go_in_several_transactions(
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that stops between two of them has less to do the next time."""
+    monkeypatch.setattr(graph_entities, "_DELETED_TOGETHER", 2)
+    entities = EntityManager(client, group_id=GROUP)
+    await entities.create_direct_bulk(
+        [
+            Entity(
+                id=f"note-{i}", name="n", entity_type=EntityType.NOTE, metadata=private_to("ada")
+            )
+            for i in range(5)
+        ],
+        generate_embeddings=False,
+    )
+    execute, runs = graph_entities._execute_graph_transaction, 0
+
+    async def stopping(*args: Any, **params: Any) -> list[dict[str, Any]]:
+        nonlocal runs
+        runs += 1
+        if runs == 2:
+            raise ConnectionError
+        return await execute(*args, **params)
+
+    monkeypatch.setattr(graph_entities, "_execute_graph_transaction", stopping)
+
+    with pytest.raises(ConnectionError):
+        await entities.delete_private_rows_of({"ada"})
+    assert len(await stored(client, "entity")) == 3
+    assert await entities.delete_private_rows_of({"ada"}) == 3
+    assert await stored(client, "entity") == set()
+
+
+async def test_the_private_rows_of_many_people_are_found_by_index(
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, dict[str, Any]]] = []
+    execute = client.execute_query
+
+    async def recording(query: str, **params: Any) -> object:
+        asked.append((query, params))
+        return await execute(query, **params)
+
+    monkeypatch.setattr(client, "execute_query", recording)
+
+    await EntityManager(client, group_id=GROUP).delete_private_rows_of(
+        {f"person-{i}" for i in range(100)}
+    )
+
+    ((query, params),) = asked
+    plan = json.dumps(await execute(f"{query.rstrip(';')} EXPLAIN;", **params))
+    assert "idx_entity_memory_scope" in plan
+    assert not re.search("Iterate Table|TableScan", plan)
+
+
 async def test_delete_many_with_nothing_to_delete_touches_nothing(
     client: SurrealGraphClient,
 ) -> None:

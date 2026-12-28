@@ -309,8 +309,13 @@ What an export leaves out, in detail:
 
 ### Deleted Memories in Backups {#deleted-memories}
 
-When an account is deleted, its private memories stay on the server for 30 days and are then
-removed. Until then every backup still includes them, and a backup is never edited afterwards:
+When the account of a person or a bot is deleted, its private memories stay on the server for 30
+days. An hourly job then removes them, with everything in the graph that is private to the account:
+the entries made from its memories, the names and facts found in them, and what the nightly
+reflection made of them. Its private artifact pages and the server's stored answers to its requests
+go too. What it saved directly in a project stays.
+
+Until then every backup still includes them, and a backup is never edited afterwards:
 
 - **API backups** keep them until the archive expires, after `SIBYL_BACKUP_RETENTION_DAYS`. With the
   default of 30 days, the last archive that holds them goes about 60 days after the account was
@@ -320,8 +325,9 @@ removed. Until then every backup still includes them, and a backup is never edit
   files.
 
 Restoring an export or a snapshot from before the deletion brings the memories back, and so does an
-API backup in a new database. If you must erase someone's data by a certain date, shorten the
-retention of every kind to match.
+API backup in a new database. An API backup restored into the same database does not: the server
+remembers which memories it removed, and the next hourly run removes what else came back. If you
+must erase someone's data by a certain date, shorten the retention of every kind to match.
 
 ### What to Keep
 
