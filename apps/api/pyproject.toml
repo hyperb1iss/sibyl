@@ -33,7 +33,7 @@ classifiers = [
 
 dependencies = [
     # Sibyl Core Library with daemon/runtime extras
-    "sibyl-core[bedrock,embeddings,graph,llm,s3]==1.9.0",
+    "sibyl-core[bedrock,embeddings,graph,llm,s3]==1.9.1",
     # Core Framework
     "fastapi>=0.168.3",
     # The skills helpers are provisional: a 2.x minor release may change them.
