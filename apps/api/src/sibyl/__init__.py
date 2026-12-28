@@ -16,16 +16,15 @@ from sibyl.config import Settings  # noqa: E402 - must come after logging config
 
 
 def _read_version() -> str:
-    """Read version from VERSION file in repo root."""
+    """The version of this server, wherever it runs from."""
     if named := os.environ.get("SIBYL_VERSION", "").strip():
         return named
 
-    # Try multiple locations for VERSION file
+    # Not the current folder: a server starts anywhere, also beside the VERSION
+    # file of another project.
     for path in [
-        Path(__file__).parent.parent.parent.parent.parent
-        / "VERSION",  # From src/sibyl/__init__.py → repo root
-        Path("/app/VERSION"),  # Docker container
-        Path.cwd() / "VERSION",  # Current working directory
+        Path(__file__).parents[4] / "VERSION",  # A checkout
+        Path("/app/VERSION"),  # The Docker image
     ]:
         if path.exists():
             return path.read_text().strip()
