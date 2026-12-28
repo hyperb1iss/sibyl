@@ -2,11 +2,11 @@
 
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 
-from sibyl_core.backends.surreal import SurrealContentClient
+from sibyl_core.backends.surreal import SurrealContentClient, schema_correction_due
 from sibyl_core.migrate import graph_companion_restore
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import content_client, content_raw_persistence, source_archive_store
@@ -19,7 +19,7 @@ from sibyl_core.services.content_raw_persistence import (
 from sibyl_core.tools import admin
 from sibyl_core.tools.admin import restore_backup
 from tests.test_archive_restore_batching import record_requests
-from tests.test_archive_restore_values import CLEAN, MERGE, archive_of, written
+from tests.test_archive_restore_values import CLEAN, MERGE, OVERWRITE, archive_of, written
 from tests.test_archive_restore_values import graph as graph
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
@@ -27,13 +27,14 @@ from tests.test_reflection_identity import runtime as runtime
 ENTRIES = tuple(f"entry-{index}" for index in range(3))
 
 
-async def capture(org: str, words: str) -> str:
+async def capture(org: str, words: str, **placed: str) -> str:
     memory = await remember_raw_memory(
         organization_id=org,
         principal_id="owner",
         source_id=words,
         raw_content=words,
         embedding_provider=None,
+        **placed,
     )
     return memory.id
 
@@ -84,7 +85,7 @@ async def test_a_second_run_recalls_the_texts_that_a_stopped_one_did_not(
     org = graph.client.group_id
     with monkeypatch.context() as patch:
         # The process ends when the graph is restored.
-        patch.setattr(admin, "_recall_current_texts", AsyncMock(side_effect=KeyboardInterrupt))
+        patch.setattr(admin, "_settle_texts", AsyncMock(side_effect=KeyboardInterrupt))
         with pytest.raises(KeyboardInterrupt):
             await restore_backup(archive, organization_id=org, **CLEAN)
     assert len(await marked(org, first)) == 3
@@ -171,6 +172,102 @@ async def test_a_merge_leaves_the_marks_of_entries_with_a_newer_text(graph, edit
     assert len(await marked(graph.client.group_id, first)) == 3
 
 
+async def test_a_save_before_the_restore_reads_the_entry_is_undone(graph, edited, monkeypatch):
+    archive, first = edited
+    org = graph.client.group_id
+    third = await capture(org, "entry-0 later")
+    plan = source_archive_store.plan_source_restore
+
+    async def saved_before(*args, **how):
+        await graph.entity_manager.update("entry-0", {"metadata": {"raw_memory_id": third}})
+        await replace_texts(org, {first[0]: third})
+        return await plan(*args, **how)
+
+    monkeypatch.setattr(source_archive_store, "plan_source_restore", saved_before)
+
+    result = await restore_backup(archive, organization_id=org, **CLEAN)
+
+    assert result.success, result.errors
+    assert await marked(org, first) == []
+
+
+@pytest.mark.parametrize("fails", ["corrections", "texts", "both"])
+async def test_corrections_and_texts_are_settled_in_turn_and_each_for_itself(
+    graph, edited, monkeypatch, fails
+):
+    archive, first = edited
+    org = graph.client.group_id
+    asked = []
+
+    def settling(what, work):
+        async def settle(*args, **how):
+            asked.append(what)
+            if fails in {what, "both"}:
+                raise ConnectionError("the socket closed")
+            return await work(*args, **how)
+
+        return settle
+
+    for module, name, what in (
+        (schema_correction_due, "mark_corrected_captures", "corrections"),
+        (content_raw_persistence, "mark_texts_replaced", "texts"),
+    ):
+        monkeypatch.setattr(module, name, settling(what, getattr(module, name)))
+
+    result = await restore_backup(archive, organization_id=org, **CLEAN)
+
+    assert asked == ["corrections", "texts"]
+    told = [error.split()[5:7] for error in result.errors]
+    about = {"corrections": ["corrections", "that"], "texts": ["earlier", "texts"]}
+    assert told == [words for what, words in about.items() if fails in {what, "both"}]
+    assert len(await marked(org, first)) == (0 if fails == "corrections" else 3)
+
+
+@pytest.mark.parametrize("project", ["alpha", "beta"])
+async def test_only_an_entry_for_the_readers_of_a_text_recalls_it(graph, content_store, project):
+    """Two entries could name one raw memory once, so it isn't always the entry's own."""
+    org = graph.client.group_id
+    text = await capture(org, "before", memory_scope="project", scope_key="alpha")
+    later = await capture(org, "after", memory_scope="project", scope_key="alpha")
+    placed = {"memory_scope": "project", "scope_key": project, "project_id": project}
+    await graph.entity_manager.create_direct(
+        Entity(
+            id="entry",
+            entity_type=EntityType.DECISION,
+            name="entry",
+            content="before",
+            metadata={"raw_memory_id": text, **placed},
+        )
+    )
+    archive = await archive_of(graph)
+    await replace_texts(org, {text: later})
+
+    result = await restore_backup(archive, organization_id=org, **CLEAN)
+
+    assert result.success, result.errors
+    assert await marked(org, [text]) == ([] if project == "alpha" else ["before"])
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_a_new_graph_leaves_a_text_back_whose_later_one_was_deleted(graph, edited, deleted):
+    archive, first = edited
+    org = graph.client.group_id
+    if deleted:
+        async with content_client.surreal_content_client() as content:
+            await content.execute_query(
+                "UPDATE raw_captures SET deleted_at = time::now() "
+                "WHERE raw_content = 'entry-0 after';"
+            )
+    for table in ("entity", "source_states"):
+        await graph.client.execute_query(f"DELETE {table} RETURN NONE;")
+
+    result = await restore_backup(archive, organization_id=org, **OVERWRITE)
+
+    assert result.success, result.errors
+    assert result.entities_restored == archive.entity_count
+    assert await marked(org, first) == (["entry-0 before"] if deleted else [])
+
+
 async def test_texts_are_recalled_in_batches(graph, edited, monkeypatch):
     monkeypatch.setattr(source_archive_store, "ARCHIVE_RESTORE_BATCH_SIZE", 2)
     archive, first = edited
@@ -179,22 +276,25 @@ async def test_texts_are_recalled_in_batches(graph, edited, monkeypatch):
     result = await restore_backup(archive, organization_id=graph.client.group_id, **CLEAN)
 
     assert result.success, result.errors
-    asked = [params["entries"] for query, params in sent if "raw_memory_id AS text" in query]
-    # The two projects of the graph have no text, so nobody asks for them.
-    assert sorted(map(len, asked)) == [1, 2]
-    assert sorted(entry for batch in asked for entry in batch) == list(ENTRIES)
+    asked = [params["entries_0"] for query, params in sent if "raw_memory_id AS text" in query]
+    # The two projects have no text, so nobody asks for them.
+    assert [len(batch) for batch in asked] == [2, 1]
+    assert sorted(entry for batch in asked for entry in batch) == sorted(ENTRIES)
     assert await marked(graph.client.group_id, first) == []
 
 
-async def test_a_backup_without_texts_asks_the_content_store_nothing(graph, monkeypatch):
+async def test_a_backup_without_texts_asks_for_none(graph, content_store, monkeypatch):
     archive = await archive_of(graph)
-    session = Mock(side_effect=ConnectionError)
-    monkeypatch.setattr(content_client, "surreal_content_client", session)
+    sent = record_requests(monkeypatch, graph.client)
+    asked = AsyncMock()
+    for name in ("raw_memories_from_rows", "mark_texts_replaced"):
+        monkeypatch.setattr(content_raw_persistence, name, asked)
 
     result = await restore_backup(archive, organization_id=graph.client.group_id, **CLEAN)
 
     assert result.success, result.errors
-    session.assert_not_called()
+    assert [query for query, _params in sent if "raw_memory_id AS text" in query] == []
+    asked.assert_not_called()
 
 
 async def test_a_content_store_without_a_schema_has_no_texts(graph, edited, monkeypatch):

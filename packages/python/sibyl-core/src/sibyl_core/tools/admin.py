@@ -7,6 +7,7 @@ import asyncio
 import json
 import tempfile
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,6 +52,7 @@ from sibyl_core.models.tasks import Epic, ErrorPattern, Milestone, Note, Project
 
 if TYPE_CHECKING:
     from sibyl_core.migrate.archive_stream import GraphArchiveCapture
+    from sibyl_core.services.content_models import RawMemory
 
 log = structlog.get_logger()
 
@@ -532,81 +534,110 @@ async def _reopen_graph_embedding_plane(driver: Any, organization_id: str) -> No
         )
 
 
-async def _mark_later_corrections(organization_id: str) -> str | None:
-    """Have the memories' corrections finished again, because restored rows can be older.
+async def _with_their_texts(
+    graph: Any, organization_id: str, entries: list[str]
+) -> AsyncIterator[list[tuple[dict[str, Any], "RawMemory"]]]:
+    """These entries as they are now, each with the raw memory that its text is from.
 
-    A content store below version 64 needs no mark: a new one has no memories,
-    and an older one gets its marks when it is upgraded. Returns what a failure
-    leaves undone.
+    A batch at a time, without the words. A content store without a schema has
+    no texts.
+    """
+    from sibyl_core.backends.surreal.in_clumps import clumped
+    from sibyl_core.backends.surreal.records import normalize_records
+    from sibyl_core.services.content_client import (
+        content_schema_version_at_least,
+        select_many,
+        surreal_content_client,
+    )
+    from sibyl_core.services.content_raw_persistence import raw_memories_from_rows
+    from sibyl_core.services.source_archive_store import restore_batches
+
+    for batch in restore_batches(entries):
+        async with surreal_content_client() as content:
+            if not await content_schema_version_at_least(content, 1):
+                return
+            lookup, ids = clumped(
+                "SELECT uuid, attributes.raw_memory_id AS text, attributes.memory_scope AS "
+                "memory_scope, attributes.scope_key AS scope_key, attributes.principal_id AS "
+                "principal_id FROM entity WHERE uuid IN $entries",
+                "entries",
+                batch,
+            )
+            stored = normalize_records(await graph.execute_query(f"RETURN {lookup};", **ids))
+            lookup, ids = clumped(
+                "SELECT * OMIT raw_content, embedding, metadata.content_revisions, "
+                "metadata.correction_history FROM raw_captures WHERE uuid IN $texts",
+                "texts",
+                [str(entry["text"]) for entry in stored if entry.get("text")],
+            )
+            rows = await select_many(content, f"RETURN {lookup};", **ids)
+        texts = {text.id: text for text in await raw_memories_from_rows(organization_id, rows)}
+        yield [(entry, texts[str(entry["text"])]) for entry in stored if entry.get("text") in texts]
+
+
+async def _settle_texts(
+    graph: Any, organization_id: str, entries: list[str], *, since: datetime, clean: bool
+) -> list[str]:
+    """Bring corrections and texts in line with the entries as they are after a restore.
+
+    Corrections come first: a restored row can be older than the last one, so the
+    server takes each to its rows again. Then an entry that has an earlier text
+    again is found by it. If the process ends in between, the corrections are due
+    and the text is still kept back. The other way round it could be found while
+    nobody knows of a correction that its entry lacks. The same restore run again
+    does the rest, because the graph is asked and not what this run wrote. Each is
+    tried whatever became of the other. Returns what a failure leaves undone.
     """
     from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
     from sibyl_core.services.content_client import (
         content_schema_version_at_least,
         surreal_content_client,
     )
+    from sibyl_core.services.content_models import raw_memory_record
+    from sibyl_core.services.content_raw_persistence import mark_texts_replaced, replaced_by
 
-    try:
+    async def have_corrections_finished() -> None:
         async with surreal_content_client() as content:
+            # A new store has no memories, and an older one gets its marks in the upgrade.
             if await content_schema_version_at_least(content, 64):
                 await mark_corrected_captures(content.execute_query, [organization_id])
-    except Exception as exc:
-        log.warning(
+
+    async def recall_current_texts() -> None:
+        async for batch in _with_their_texts(graph, organization_id, entries):
+            current = [
+                text.id
+                for entry, text in batch
+                # The text after this one was deleted, unless --clean took it away.
+                if (clean or not text.taken_back)
+                # An entry that fewer people read than the text says nothing about it to the others.
+                and (
+                    not entry.get("memory_scope") or replaced_by(raw_memory_record(text), entry)[0]
+                )
+            ]
+            # A later mark is from a save during the restore.
+            await mark_texts_replaced(organization_id, {}, current=current, before=since)
+
+    undone = []
+    for settle, event, left in (
+        (
+            have_corrections_finished,
             "graph_restore_corrections_not_marked",
-            organization_id=organization_id,
-            error_type=type(exc).__name__,
-        )
-        return (
             "corrections that are newer than the backup were not applied to the restored rows; "
-            f"running the same restore again does that: {exc}"
-        )
-    return None
-
-
-async def _recall_current_texts(
-    organization_id: str, entries: list[str], since: datetime
-) -> str | None:
-    """Take the mark of a replaced text from the texts that these entries have now.
-
-    An entry that got an earlier text back has that text again. One that was
-    deleted, or kept a newer text, hasn't, so the graph is asked and not the
-    backup. That also finishes what an earlier run left undone. A save marks a
-    text after ``since`` when it replaced it during the restore, and that stays.
-    A content store without a schema has no texts. Returns what a failure
-    leaves undone.
-    """
-    from sibyl_core.backends.surreal.records import normalize_records
-    from sibyl_core.services.content_client import (
-        content_schema_version_at_least,
-        surreal_content_client,
-    )
-    from sibyl_core.services.content_raw_persistence import mark_texts_replaced
-    from sibyl_core.services.source_archive_store import restore_batches
-
-    if not entries:
-        return None
-    try:
-        async with surreal_content_client() as content:
-            if not await content_schema_version_at_least(content, 1):
-                return None
-        graph = (await get_graph_runtime(organization_id)).client
-        for batch in restore_batches(entries):
-            rows = await graph.execute_query(
-                "SELECT attributes.raw_memory_id AS text FROM entity WHERE uuid IN $entries;",
-                entries=batch,
-            )
-            texts = [str(row["text"]) for row in normalize_records(rows) if row.get("text")]
-            await mark_texts_replaced(organization_id, {}, current=texts, before=since)
-    except Exception as exc:
-        log.warning(
+            "running the same restore again does that",
+        ),
+        (
+            recall_current_texts,
             "graph_restore_texts_not_recalled",
-            organization_id=organization_id,
-            error_type=type(exc).__name__,
-        )
-        return (
-            "earlier texts that entries have again still count as replaced, so a search can "
-            f"miss those entries; running the same restore again changes that: {exc}"
-        )
-    return None
+            "earlier texts that entries have again still count as replaced, so a search can miss "
+            "those entries; running the same restore again changes that",
+        ),
+    ):
+        try:
+            await settle()
+        except Exception as exc:
+            log.warning(event, organization_id=organization_id, error_type=type(exc).__name__)
+            undone.append(f"{left}: {exc}")
+    return undone
 
 
 async def restore_backup(
@@ -635,10 +666,8 @@ async def restore_backup(
         mentions=backup_data.mention_count,
     )
     start_time = time.time()
-    since = datetime.now(UTC)
 
     errors: list[str] = []
-    made_from_texts: list[str] = []
     entities_restored = 0
     entities_skipped = 0
     relationships_restored = 0
@@ -714,6 +743,11 @@ async def restore_backup(
         )
         runtime = await get_graph_runtime(organization_id)
         driver = runtime.client
+        made_from_texts = [
+            row["record"]["uuid"]
+            for row in (integrity or {}).get("source_rows", [])
+            if (row["record"].get("attributes") or {}).get("raw_memory_id")
+        ]
         # Every write is decided, and every refusal raised, before the first
         # one is sent. The writes then go out in bounded transactions.
         plan = await plan_source_restore(
@@ -725,6 +759,8 @@ async def restore_backup(
             clean=clean,
             clean_graph_auxiliary=clean,
         )
+        # A save from here on stops the restore of its entry, or comes after it.
+        planned_at = datetime.now(UTC)
         companion_writes = await plan_companions(
             driver,
             companions,
@@ -739,11 +775,6 @@ async def restore_backup(
             [*plan.unique_writes, *companion_writes.unique_writes],
             vacated=plan.vacated,
         )
-        made_from_texts = [
-            row["record"]["uuid"]
-            for row in (integrity or {}).get("source_rows", [])
-            if (row["record"].get("attributes") or {}).get("raw_memory_id")
-        ]
         writing = True
         await apply_source_restore(driver.execute_query, plan)
         await apply_companions(driver, companion_writes)
@@ -768,68 +799,48 @@ async def restore_backup(
         relationships_skipped = companion_counts.relationships_skipped
         mentions_restored = companion_counts.mentions_restored
         mentions_skipped = companion_counts.mentions_skipped
-        if undone := await _mark_later_corrections(organization_id):
-            errors.append(f"the graph was restored, but {undone}")
-        if undone := await _recall_current_texts(organization_id, made_from_texts, since):
-            errors.append(f"the graph was restored, but {undone}")
-
-        duration = time.time() - start_time
-        log.info(
-            "Restore completed",
-            entities_restored=entities_restored,
-            entities_skipped=entities_skipped,
-            relationships_restored=relationships_restored,
-            relationships_skipped=relationships_skipped,
-            episodes_restored=episodes_restored,
-            episodes_skipped=episodes_skipped,
-            mentions_restored=mentions_restored,
-            mentions_skipped=mentions_skipped,
-            errors=len(errors),
-            duration=duration,
-        )
-
-        return RestoreResult(
-            success=len(errors) == 0,
-            entities_restored=entities_restored,
-            relationships_restored=relationships_restored,
-            entities_skipped=entities_skipped,
-            relationships_skipped=relationships_skipped,
-            errors=errors[:50],  # Limit error list
-            duration_seconds=duration,
-            episodes_restored=episodes_restored,
-            episodes_skipped=episodes_skipped,
-            mentions_restored=mentions_restored,
-            mentions_skipped=mentions_skipped,
-            integrity_conflicts=integrity_conflicts,
-            quarantined=quarantined,
-        )
-
     except Exception as e:
         log.exception("Restore failed", error=str(e))
-        message = str(e)
-        if writing:
-            from sibyl_core.services.source_archive_store import interrupted_restore
+        from sibyl_core.services.source_archive_store import interrupted_restore
 
-            message = interrupted_restore(e)
-            if undone := await _mark_later_corrections(organization_id):
-                errors.append(undone)
-            if undone := await _recall_current_texts(organization_id, made_from_texts, since):
-                errors.append(undone)
-        return RestoreResult(
-            success=False,
-            entities_restored=entities_restored,
-            relationships_restored=relationships_restored,
-            entities_skipped=entities_skipped,
-            relationships_skipped=relationships_skipped,
-            errors=[message, *errors[:49]],
-            duration_seconds=time.time() - start_time,
-            episodes_restored=episodes_restored,
-            episodes_skipped=episodes_skipped,
-            mentions_restored=mentions_restored,
-            mentions_skipped=mentions_skipped,
-            integrity_conflicts=integrity_conflicts,
-            quarantined=quarantined,
+        errors.append(interrupted_restore(e) if writing else str(e))
+
+    if writing:
+        but = "" if errors else "the graph was restored, but "
+        undone = await _settle_texts(
+            driver, organization_id, made_from_texts, since=planned_at, clean=clean
         )
+        errors += [but + left for left in undone]
+
+    duration = time.time() - start_time
+    log.info(
+        "Restore ended",
+        entities_restored=entities_restored,
+        entities_skipped=entities_skipped,
+        relationships_restored=relationships_restored,
+        relationships_skipped=relationships_skipped,
+        episodes_restored=episodes_restored,
+        episodes_skipped=episodes_skipped,
+        mentions_restored=mentions_restored,
+        mentions_skipped=mentions_skipped,
+        errors=len(errors),
+        duration=duration,
+    )
+    return RestoreResult(
+        success=not errors,
+        entities_restored=entities_restored,
+        relationships_restored=relationships_restored,
+        entities_skipped=entities_skipped,
+        relationships_skipped=relationships_skipped,
+        errors=errors[:50],  # Limit error list
+        duration_seconds=duration,
+        episodes_restored=episodes_restored,
+        episodes_skipped=episodes_skipped,
+        mentions_restored=mentions_restored,
+        mentions_skipped=mentions_skipped,
+        integrity_conflicts=integrity_conflicts,
+        quarantined=quarantined,
+    )
 
 
 @dataclass
