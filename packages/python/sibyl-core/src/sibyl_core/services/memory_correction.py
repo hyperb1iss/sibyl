@@ -574,7 +574,7 @@ async def _preview_loaded_memory_correction(
         # The caller may have written these IDs. One that the correction can't
         # touch and the caller couldn't open counts as one that isn't there.
         known_ids = {*affected_derived_ids, *targets.authorized}
-        lookup_failures = set(declared_ids) - known_ids
+        lookup_failures = (set(declared_ids) - known_ids) | targets.lookup_failures
         descendants = await discover_source_correction_descendants(
             runtime,
             organization_id=organization_id,
@@ -585,6 +585,7 @@ async def _preview_loaded_memory_correction(
             visible
             and descendants.complete
             and not targets.truncated
+            and not targets.lookup_failures
             and not await memory_lifecycle.restore_left_something_hidden(
                 runtime,
                 memory=memory,

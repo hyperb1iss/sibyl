@@ -4,7 +4,6 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
-from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -945,11 +944,10 @@ async def _revise_memory(
                 policy_allowed=True,
                 policy_reason=None,
             )
-            # The entry itself follows now or with the next try, so this is about copies.
-            copies = replace(result.left_behind, own_entry=False)
-            if note := copies.note(memory, as_command=True):
+            if note := result.left_behind.note(memory, as_command=True):
                 notes.append(f"{note}.")
-            if result.left_behind.own_entry:
+            now = await _stored_entity(runtime.entity_manager, existing.id)
+            if now is not None and result.updated_memory and is_behind(now, result.updated_memory):
                 raise HTTPException(
                     status_code=503, detail=" ".join([_STOPPED_HALFWAY, *dict.fromkeys(notes)])
                 )

@@ -45,7 +45,6 @@ from sibyl_core.services.memory_contract import LeftBehind
 from sibyl_core.services.memory_policy import _authorize_share_source_read
 from sibyl_core.services.revised_entries import (
     follow_revised_text,
-    keeps_old_text,
     lacks_passages,
     leave_behind,
     make_passages,
@@ -244,6 +243,7 @@ async def _current_memories(
             organization_id,
             unchecked | {entry.id: entry for entry in entries},
             graph_client=client,
+            strict=True,
         )
         for name in waiting.keys() - current.keys():
             scope = _projection_identity_scope(names[name])
@@ -427,8 +427,8 @@ async def propagate_source_correction(
                     entity_id=str(getattr(row, "id", "") or ""),
                 ),
             )
-            if readable and keeps_old_text(row, event):
-                leave_behind(receipt.left_behind, row, memory)
+            if readable:
+                leave_behind(receipt.left_behind, row, memory, event, reviser=principal_id)
             metadata = merge_source_correction(row.metadata, event)
             patch: dict[str, object] = {CORRECTION_BLOCKERS_KEY: metadata[CORRECTION_BLOCKERS_KEY]}
             if row.metadata.get("raw_memory_id") == memory.id and row.metadata.get(

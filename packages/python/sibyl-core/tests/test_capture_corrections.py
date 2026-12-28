@@ -317,6 +317,35 @@ async def test_a_restore_with_nothing_hidden_changes_nothing(
     assert entry == await runtime.entity_manager.get(note.id)
 
 
+async def test_a_restore_is_offered_while_an_entry_cannot_be_read(
+    runtime, content_store, monkeypatch
+):
+    memory, note = await captured_note(runtime, monkeypatch)
+    asked = {
+        "organization_id": runtime.client.group_id,
+        "source_id": memory.id,
+        "principal_id": "user_a",
+    }
+    for action in ("hide", "restore"):
+        assert (await apply_memory_correction(**asked, action=action)).applied
+    get, failed = runtime.entity_manager.get, []
+
+    async def fails_once(entity_id):
+        if failed:
+            return await get(entity_id)
+        failed.append(entity_id)
+        raise OSError("not now")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(runtime.entity_manager, "get", fails_once)
+        unread = await preview_memory_correction(**asked, action="restore")
+
+    assert failed == [note.id]
+    assert (unread.allowed, unread.metadata["derived_lookup_complete"]) == (True, False)
+    read = await preview_memory_correction(**asked, action="restore")
+    assert read.reason == "nothing_to_restore"
+
+
 async def test_a_memory_takes_no_results_from_its_metadata(content_store):
     memory = await remember_raw_memory(
         organization_id="org",

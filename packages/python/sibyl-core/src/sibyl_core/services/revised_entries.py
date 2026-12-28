@@ -143,9 +143,14 @@ def share_their_words(row: Entity, memory: RawMemory, *, editor: str | None) -> 
 
 
 def is_behind(row: Entity, memory: RawMemory) -> bool:
-    """Whether a memory left recall, or got a new text, that its entry doesn't show yet."""
+    """Whether a memory left recall, or got a new text, that its entry doesn't show yet.
+
+    An entry that a save gave another memory meanwhile owes this one nothing.
+    """
     event = correction_of(memory)
-    return event.blocking or made_from_older_text(row.metadata, event)
+    return row.metadata.get("raw_memory_id") == memory.id and (
+        event.blocking or made_from_older_text(row.metadata, event)
+    )
 
 
 async def has_no_text(runtime: GraphRuntime, row: Entity) -> bool:
@@ -207,8 +212,20 @@ def _with_new_text(
     return edit
 
 
-def leave_behind(left: LeftBehind, row: Entity, memory: RawMemory) -> None:
-    """Note an entry that stays hidden."""
+def leave_behind(
+    left: LeftBehind,
+    row: Entity,
+    memory: RawMemory,
+    event: SourceCorrection,
+    *,
+    reviser: str | None,
+) -> None:
+    """Note an entry that stays hidden, because it can't have the memory's new text.
+
+    One that only hasn't got it yet isn't noted. The server still brings it that text.
+    """
+    if not keeps_old_text(row, event) or _with_new_text(row, memory, event, reviser=reviser):
+        return
     if row.id not in left.entity_ids:
         left.entity_ids.append(row.id)
     if is_entry_of(row, memory):
@@ -226,8 +243,7 @@ async def entries_left_behind(
     if not event.content_revision:
         return left
     for row in await runtime.entity_manager.get_many(entity_ids, include_embeddings=False):
-        if keeps_old_text(row, event) and not _with_new_text(row, memory, event, reviser=reviser):
-            leave_behind(left, row, memory)
+        leave_behind(left, row, memory, event, reviser=reviser)
     return left
 
 

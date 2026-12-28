@@ -12,7 +12,7 @@ import asyncio
 import json
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -32,6 +32,7 @@ from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_cap
 from sibyl_core.memory_pipeline.source_lifecycle import correction_blocked
 from sibyl_core.projection import project_memory_entity
 from sibyl_core.services import (
+    content_client,
     memory_correction,
     memory_embedding,
     memory_lifecycle,
@@ -42,6 +43,7 @@ from sibyl_core.services import (
 from sibyl_core.services.bookkeeping import CORRECTION_DUE_AT, FACTS_DUE
 from sibyl_core.services.content_raw_persistence import get_raw_memory, remember_raw_memory
 from sibyl_core.services.graph import EntityManager, RelationshipManager
+from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.memory_source_validation import reconcile_raw_source_lifecycle
 from tests.test_corrected_memory_store import found, rows_with
 from tests.test_every_named_entry_store import Jobs
@@ -100,6 +102,29 @@ def failing(how: str) -> Iterator[None]:
         for name, stand_in in stand_ins.items():
             patch.setattr(owner, name, stand_in)
         yield
+
+
+@contextmanager
+def one_read_fails(step: tuple[Any, str], read: tuple[Any, str], about: str = "") -> Iterator[None]:
+    """From this step on, the first read about something fails, and the next one doesn't."""
+    begin, ask = getattr(*step), getattr(*read)
+    failed = []
+
+    async def fails(*arguments: Any, **named: Any) -> Any:
+        if about not in str(arguments):
+            return await ask(*arguments, **named)
+        patch.setattr(*read, ask)
+        failed.append(about)
+        raise ConnectionError("the socket closed")
+
+    async def begins(*arguments: Any, **named: Any) -> Any:
+        patch.setattr(*read, fails)
+        return await begin(*arguments, **named)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(*step, begins)
+        yield
+    assert failed == [about]
 
 
 async def corrected(
@@ -255,6 +280,52 @@ async def test_a_revise_is_finished_when_everything_is_made_from_the_new_text(
     assert len(drawn(minute)) >= 2, "one job for each memory"
 
 
+GETS = (EntityManager, "get")
+WALKS = (memory_correction, "_project_correction_to_graph")
+LOOKUPS = {
+    "the entry": (WALKS, GETS),
+    "its passages": (WALKS, (SurrealGraphClient, "execute_query"), "array::distinct"),
+    "what the answer names": ((memory_lifecycle, "_unlink_graph_supersession"), GETS),
+}
+
+
+@pytest.mark.parametrize("what", LOOKUPS)
+@pytest.mark.parametrize("action", ["hide", "revise", "restore"])
+async def test_a_lookup_that_failed_is_made_up_for(
+    minute: SimpleNamespace, action: str, what: str
+) -> None:
+    """What could not be read may still be there, so the answer doesn't call it finished."""
+    healthy, broken = await pair(minute, action)
+    assert await corrected(minute, healthy, action) is True
+
+    with one_read_fails(*LOOKUPS[what]):
+        fields = {"revised_content": f"{NEW}\n\nAda Lovelace moved to Lisbon."}
+        answer = await correct(
+            minute.member("ada"), broken, action, **(fields if action == "revise" else {})
+        )
+
+    assert answer["recall_impact"]["propagation_complete"] is False
+    assert "note" not in answer["recall_impact"], "the entry can have the new text"
+    assert await marked(minute) == {broken}
+    await minute.tick()
+    assert await marked(minute) == set()
+    assert await made_from(minute, broken) == await made_from(minute, healthy)
+
+
+async def test_a_preview_says_when_it_could_not_read_everything(minute: SimpleNamespace) -> None:
+    capture = await remembered(minute, minute.shared)
+    asked = {"action": "revise", "reason": "She moved.", "revised_content": "Lisbon."}
+    told = []
+    for step in ((memory_lifecycle, "_correction_graph_entity_ids"), None):
+        with one_read_fails(step, GETS) if step else nullcontext():
+            path = f"/memory/inspect/{capture}/corrections/preview"
+            answer = await minute.member("ada").ask("POST", path, json=asked)
+        told.append(answer.json())
+
+    assert [each["metadata"]["derived_lookup_complete"] for each in told] == [False, True]
+    assert all("note" not in each["recall_impact"] for each in told)
+
+
 async def due_again(app: SimpleNamespace) -> None:
     """Let the time pass after which a correction that failed is tried again."""
     await app.content.execute_query(
@@ -294,15 +365,22 @@ async def test_a_new_text_gets_its_facts_from_the_queue_of_a_server_that_was_sta
     assert "MENTIONS" not in await rows_with(minute, "Berlin")
 
 
-async def test_a_name_goes_to_the_other_memory_that_has_it_once_the_queue_takes_the_job(
-    minute: SimpleNamespace,
+@pytest.mark.parametrize("failure", ["the queue refuses", "the other memory can't be read"])
+async def test_a_name_goes_to_the_other_memory_that_has_it_once_nothing_fails(
+    minute: SimpleNamespace, failure: str
 ) -> None:
     capture = await remembered(minute, minute.shared)
     await remembered(minute, minute.shared, who="Ada Lovelace in May")
+    others = (content_client, "select_many"), "uuid IN $source_ids"
 
-    with failing("the queue refuses"):
+    with (
+        failing(failure)
+        if failure == "the queue refuses"
+        else one_read_fails((memory_lifecycle, "propagate_source_correction"), *others)
+    ):
         assert await corrected(minute, capture, "hide") is False
     assert drawn(minute) == []
+    assert await marked(minute) == {capture}
     await minute.tick()
 
     assert drawn(minute) == ["Berlin"]
