@@ -73,8 +73,9 @@ sibyl serve --background
 ```
 
 It takes about 3 minutes for 3,000 entries, and 15 minutes and 1 GB of memory for 10,000. On a busy
-machine it takes longer. It shows how far it is, and you can stop it with Ctrl-C. Search then finds
-less than before until you run it again, and it goes on with the rest.
+machine it takes longer. The files grew by about a quarter in a test, so have some disk space free.
+It shows how far it is, and you can stop it with Ctrl-C. Search then finds less than before until
+you run it again, and it goes on with the rest.
 
 A `sibyld` command that changes many entries, such as `sibyld migrate scope-backfill --apply`, could
 stop halfway at a damaged index. So it refuses to write until the database is repaired. This is the

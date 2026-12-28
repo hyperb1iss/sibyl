@@ -140,7 +140,7 @@ async def _repair(url: str, folder: Path, say: Callable[[str], None], up_to: int
                     noted["built"].append([*index[:4]])
                     _note(folder, noted)
         # After the indexes, because a broken one refuses the rows.
-        if not noted["raised"] and await _finish_rows(url, databases):
+        if not noted["raised"] and await _finish_rows(url, databases, say):
             noted["raised"] = True
             _note(folder, noted)
     if waits:
@@ -167,8 +167,9 @@ def _left_to_do(folder: Path) -> dict[str, Any] | None:
         noted = json.loads((folder / _PROGRESS).read_text())
     if not isinstance(noted, dict):
         noted = {}
-    if noted.get("openings", 0) != openings:
+    if noted.get("openings", 0) != openings or _size(folder) < noted.get("size", 0):
         # Going back to an earlier release leaves new gaps in what was built before.
+        # And after a write that was cut short, the engine can drop what came next.
         return {"openings": openings, "raised": False, "built": []}
     return noted if "built" in noted else None
 
@@ -185,11 +186,16 @@ def rebuild_command(folder: Path) -> str:
 def _note(folder: Path, content: dict[str, Any]) -> None:
     """Write down what is done, once it would survive a power cut."""
     new = folder / f"{_PROGRESS}.new"
-    new.write_text(json.dumps(content))
+    new.write_text(json.dumps({**content, "size": _size(folder)}))
     for place in (*(folder / "clog").iterdir(), new):
         with place.open() as handle:
             os.fsync(handle.fileno())
     new.replace(folder / _PROGRESS)
+
+
+def _size(folder: Path) -> int:
+    """How long the log of the database is. The engine only appends to it."""
+    return sum(file.stat().st_size for file in (folder / "clog").glob("*.clog"))
 
 
 def _openings_without_versions(folder: Path) -> int:
@@ -219,13 +225,15 @@ async def _connected(
         await client.close()
 
 
-async def _finish_rows(url: str, databases: list[tuple[str, str]]) -> bool:
+async def _finish_rows(
+    url: str, databases: list[tuple[str, str]], say: Callable[[str], None]
+) -> bool:
     """Bring rows and ledgers together, and say whether that worked in every database."""
     finished = True
     for namespace, database in databases:
         try:
             async with _connected(url, namespace, database) as client:
-                await _bring_rows_and_ledgers_together(client.execute_query)
+                await _bring_rows_and_ledgers_together(client.execute_query, say)
         except Exception as exc:
             finished = False
             # The message can quote a row.
@@ -240,7 +248,9 @@ async def _finish_rows(url: str, databases: list[tuple[str, str]]) -> bool:
     return finished
 
 
-async def _bring_rows_and_ledgers_together(read: SurrealExecute) -> None:
+async def _bring_rows_and_ledgers_together(
+    read: SurrealExecute, say: Callable[[str], None]
+) -> None:
     """Give a row and its ledger the revision of the last edit, or no backup is made.
 
     A transaction that writes one of the two twice was read back as of its first
@@ -280,7 +290,8 @@ async def _bring_rows_and_ledgers_together(read: SurrealExecute) -> None:
             states=half_counted,
         )
         # Only the edit of an entry writes a row twice.
-        if kind is SourceKind.GRAPH_ENTITY:
+        if kind is SourceKind.GRAPH_ENTITY and half_edited:
+            say(f"Finishing {len(half_edited):,} edits that were saved only in part")
             await _finish_edits(read, half_edited)
 
 
@@ -382,28 +393,27 @@ async def _build(url: str, index: _Index, say: Callable[[str], None]) -> bool:
     named = {"table": index.table, "index": index.name, "rows": index.rows}
     try:
         async with _connected(url, index.namespace, index.database) as client:
-            for statements in (
-                # A removal that was written in part, for example to a full disk, leaves
-                # data behind that no definition names. REMOVE INDEX then does nothing,
-                # and a new index has gaps where the data is. With a definition of the
-                # name, whatever it says, the rest goes as well.
-                f"DEFINE INDEX IF NOT EXISTS {on} FIELDS uuid CONCURRENTLY;",
-                # Without its index every search fails, so Ctrl-C must not come in between.
-                # Not in one transaction: the build would begin before the old index is
-                # gone, and what it reads of it makes the engine abort the process.
-                f"REMOVE INDEX IF EXISTS {on}; {index.definition}",
-            ):
-                await client.execute_query(statements)
-                told = time.monotonic()
-                while (
-                    state := await get_index_build_status(
-                        client.execute_query, name=index.name, table=index.table
-                    )
-                ) and state.status in {"started", "indexing"}:
-                    if time.monotonic() - told > _PROGRESS_SECONDS:
-                        told = time.monotonic()
-                        say(f"  {state.initial or 0:,} of {index.rows:,} rows")
-                    await asyncio.sleep(_POLL_SECONDS)
+            # Without its index every search fails, so Ctrl-C must not come in between.
+            # Not in one transaction: the build would begin before the old index is
+            # gone, and what it reads of it makes the engine abort the process.
+            # A removal that was written in part, for example to a full disk, leaves
+            # data behind that no definition names. REMOVE INDEX then does nothing,
+            # and a new index has gaps where the data is. With a definition of the
+            # name, whatever it says, the rest goes as well.
+            await client.execute_query(
+                f"DEFINE INDEX IF NOT EXISTS {on} FIELDS uuid;"
+                f" REMOVE INDEX IF EXISTS {on}; {index.definition}"
+            )
+            told = time.monotonic()
+            while (
+                state := await get_index_build_status(
+                    client.execute_query, name=index.name, table=index.table
+                )
+            ) and state.status in {"started", "indexing"}:
+                if time.monotonic() - told > _PROGRESS_SECONDS:
+                    told = time.monotonic()
+                    say(f"  {state.initial or 0:,} of {index.rows:,} rows")
+                await asyncio.sleep(_POLL_SECONDS)
             status, built = (state.status, state.initial) if state else (None, None)
             if (status, built) != ("ready", index.rows):
                 log.error("embedded_index_not_built", **named, status=status, built=built)

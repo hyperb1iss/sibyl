@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -27,6 +28,7 @@ from sibyl_core.backends.surreal.embedded_indexes import (
     repair_embedded_database,
 )
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
+from sibyl_core.backends.surreal.schema_invariants import fetch_table_indexes
 from sibyl_core.backends.surreal.url_schemes import normalize_surreal_url
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import content_client, memory_lifecycle, usage
@@ -344,7 +346,8 @@ async def test_a_broken_index_does_not_stop_its_own_repair(
     # A large database starts without the repair, and names the command every time.
     for _ in range(2):
         start = await repair(store, up_to=1)
-        assert (start.outcome, start.said) == ("waits", [])
+        finishing = f"Finishing {len(half)} edits that were saved only in part"
+        assert (start.outcome, start.said) == ("waits", [finishing])
         assert start.events == ["search_incomplete", "rows_not_finished"]
         assert start.logs[0]["command"] == rebuild_command(store)
         assert "word" not in str(start.logs[1])
@@ -387,6 +390,44 @@ async def test_a_new_index_has_no_gaps_where_a_removal_was_written_in_part(
     assert (await repair(store)).outcome == "done"
 
     assert set((await found_in(store, organization)).values()) == {14}
+
+
+async def test_a_stop_after_such_a_removal_leaves_no_other_index_under_its_name(
+    store: Path, organization: str, earlier: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The engine would look entries up in it, and find none while it is half built."""
+    with earlier():
+        await bulk_save(store, organization, *range(8))
+    async with graph(store, organization) as entries:
+        await entries._client.execute_query("REMOVE INDEX idx_entity_embedding ON entity;")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            embedded_indexes, "get_index_build_status", AsyncMock(side_effect=RuntimeError("stop"))
+        )
+        assert (await repair(store)).outcome == "failed"
+
+    async with graph(store, organization) as entries:
+        indexes = await fetch_table_indexes(entries._client.execute_query, "entity")
+    assert "HNSW" in indexes["idx_entity_embedding"]
+    assert (await repair(store)).outcome == "done"
+    assert set((await found_in(store, organization)).values()) == {8}
+
+
+async def test_a_log_that_lost_its_end_is_repaired_again(
+    store: Path, organization: str, earlier: Any
+) -> None:
+    """The engine drops what follows a write that was cut short, and says nothing."""
+    with earlier():
+        await bulk_save(store, organization, *range(8))
+    assert (await repair(store)).outcome == "done"
+    assert (await repair(store)).outcome == "nothing"
+    [log] = (store / "clog").iterdir()
+    os.truncate(log, log.stat().st_size * 9 // 10)
+
+    assert (await repair(store)).outcome == "done"
+
+    assert set((await found_in(store, organization)).values()) == {8}
 
 
 @pytest.mark.parametrize("content", [b"", b"\0\0\0\0", b"\xff", b'{"openings": 1', b"null", b"[1]"])
