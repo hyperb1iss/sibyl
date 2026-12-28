@@ -575,6 +575,22 @@ async def _with_their_texts(
         yield [(entry, texts[str(entry["text"])]) for entry in stored if entry.get("text") in texts]
 
 
+async def _taken_back_since(graph: Any, organization_id: str, entries: list[str]) -> set[str]:
+    """Those of these entries whose text a correction withholds.
+
+    The entry itself may not say so yet, when the correction was interrupted. If
+    it got an earlier text back, the correction would never find it again.
+    """
+    from sibyl_core.memory_pipeline.lifecycle import raw_memory_lifecycle_recallable
+
+    return {
+        entry["uuid"]
+        async for batch in _with_their_texts(graph, organization_id, entries)
+        for entry, text in batch
+        if text.deleted_at is not None or not raw_memory_lifecycle_recallable(text)
+    }
+
+
 async def _settle_texts(
     graph: Any, organization_id: str, entries: list[str], *, since: datetime, clean: bool
 ) -> list[str]:
@@ -756,6 +772,7 @@ async def restore_backup(
             kind=SourceKind.GRAPH_ENTITY,
             organizations=[organization_id],
             skip_existing=skip_existing,
+            taken_back=await _taken_back_since(driver, organization_id, made_from_texts),
             clean=clean,
             clean_graph_auxiliary=clean,
         )

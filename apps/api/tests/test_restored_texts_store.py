@@ -17,10 +17,13 @@ from uuid import uuid4
 import pytest
 
 from sibyl.persistence import content_archive
+from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.services import content_client
 from sibyl_core.services.bookkeeping import TEXT_REPLACED_AT, TEXT_REPLACED_BY
 from sibyl_core.services.surreal_content import get_raw_memory
+from sibyl_core.services.unfinished_corrections import finish_corrections
 from sibyl_core.tools import admin
+from tests.test_interrupted_corrections_store import failing
 from tests.test_replaced_texts_store import (
     ASKED_FOR_THE_OLD,
     NEW,
@@ -147,3 +150,40 @@ async def test_a_restore_keeps_the_mark_when_the_entry_does_not_get_the_text_bac
         assert await mark_of(ways, first) == mark
         for name in ("ada", "grace"):
             assert await ways_to_find(ways, name, ASKED_FOR_THE_OLD, OLD) == set()
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
+@pytest.mark.parametrize("action", ["delete", "hide"])
+async def test_an_interrupted_correction_closes_its_entry_after_a_restore_too(
+    ways: SimpleNamespace,
+    save: Save,
+    backups: SimpleNamespace,
+    mode: dict[str, bool],
+    action: str,
+) -> None:
+    """The entry doesn't know of it yet, and with an earlier text it would never learn of it."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    backup = await backups.take()
+    assert await save("ada", title, NEW_TEXT) == entry
+    second = await text_of(ways, entry)
+    with failing("the graph is down"):
+        await correct(ways, second, action)
+
+    async def closed() -> bool:
+        assert await text_of(ways, entry) == second
+        assert await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD) == set()
+        row = await ways.graph.entity_manager.get(entry)
+        return not graph_metadata_recallable(row.metadata)
+
+    for _run in range(2):
+        await backups.restore(backup, mode)
+        assert not await closed()
+
+    await finish_corrections(ways.id, ways.graph)
+    assert await closed()
+
+    await backups.restore(backup, mode)
+    assert await closed()
+    left = await get_raw_memory(organization_id=ways.id, memory_id=second)
+    assert (left is None) is (mode is CLEAN)

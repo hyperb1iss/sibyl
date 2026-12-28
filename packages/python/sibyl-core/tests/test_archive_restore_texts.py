@@ -277,9 +277,9 @@ async def test_texts_are_recalled_in_batches(graph, edited, monkeypatch):
 
     assert result.success, result.errors
     asked = [params["entries_0"] for query, params in sent if "raw_memory_id AS text" in query]
-    # The two projects have no text, so nobody asks for them.
-    assert [len(batch) for batch in asked] == [2, 1]
-    assert sorted(entry for batch in asked for entry in batch) == sorted(ENTRIES)
+    # Before the restore and after it. The two projects have no text, so nobody asks for them.
+    assert [len(batch) for batch in asked] == [2, 1, 2, 1]
+    assert sorted(entry for batch in asked for entry in batch) == sorted(ENTRIES * 2)
     assert await marked(graph.client.group_id, first) == []
 
 

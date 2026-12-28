@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -290,6 +290,7 @@ def _decide_unit(
     prior_association: dict[str, Any] | None,
     skip_existing: bool,
     keep_edited: bool,
+    taken_back: bool,
 ) -> _UnitDecision:
     """Decide one unit against its destination state, never lowering trust history."""
     from copy import deepcopy
@@ -320,6 +321,7 @@ def _decide_unit(
     )
     if row is not None and previous_row is not None and not (stays if same_state else trusted):
         recallable, audience = _source_visibility(previous_row, kind)
+        recallable = recallable and not taken_back
         _, incoming_audience = _source_visibility(row, kind)
         if not recallable or audience != incoming_audience:
             return _UnitDecision(
@@ -804,6 +806,24 @@ class SourceRestorePlan:
         return {row["source_id"] for row in self.conflicts if row["reason"] == _DELETED_SINCE}
 
 
+async def _still_closing(execute_query: SurrealExecute) -> set[tuple[object, object]]:
+    """Captures that a correction withholds, while it still has to reach their entries.
+
+    Like the purge, a clean delete waits for that. Without the capture nobody
+    would know that its entry is taken back.
+    """
+    waiting = await execute_query(
+        "SELECT * OMIT raw_content, embedding, metadata.content_revisions, "
+        "metadata.correction_history FROM raw_captures "
+        f"WHERE {CORRECTION_DUE_AT} > d'1970-01-01T00:00:00Z';"
+    )
+    return {
+        (row["organization_id"], row["uuid"])
+        for row in normalize_records(waiting)
+        if not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]
+    }
+
+
 async def plan_source_restore(
     execute_query: SurrealExecute,
     payload: object,
@@ -813,6 +833,7 @@ async def plan_source_restore(
     clean: bool = False,
     skip_existing: bool = True,
     keep_edited: bool = False,
+    taken_back: Set[str] = frozenset(),
     global_scope: bool = False,
     clean_graph_auxiliary: bool = False,
 ) -> SourceRestorePlan:
@@ -821,7 +842,7 @@ async def plan_source_restore(
     Nothing is written. An archive the destination refuses, such as one whose
     row lands on a physical key another source holds, fails here.
     ``keep_edited`` leaves a row alone unless the archive has a newer text of
-    it, or another incarnation.
+    it, or another incarnation. The rows in ``taken_back`` count as hidden.
     """
     from sibyl_core.migrate.source_integrity import validate_integrity_archive
 
@@ -921,6 +942,7 @@ async def plan_source_restore(
                 prior_association=held_associations.get(key),
                 skip_existing=skip_existing,
                 keep_edited=keep_edited,
+                taken_back=key[1] in taken_back,
             )
             if decision.write is not None:
                 leave_out_misfit_vector(decision.write["record"], vector_field, vector_size)
@@ -983,12 +1005,15 @@ async def plan_source_restore(
                 organizations=organizations,
             )
     if clean:
+        kept = incoming_states.keys() | (
+            await _still_closing(execute_query) if kind is SourceKind.RAW_CAPTURE else set()
+        )
         plan.cleanup += await plan_cleanup(
             execute_query,
             table,
             organization_field=org_field,
             scope="true" if global_scope else f"{org_field} IN $organizations",
-            keep=incoming_states.__contains__,
+            keep=kept.__contains__,
             **({} if global_scope else {"organizations": organizations}),
         )
     for page in plan.cleanup:
