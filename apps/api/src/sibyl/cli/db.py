@@ -600,6 +600,7 @@ def restore_db(
 
     @run_async
     async def _restore() -> None:
+        from sibyl.cli.migrate import _report_restore_integrity
         from sibyl_core.tools.admin import restore_backup
 
         try:
@@ -624,18 +625,21 @@ def restore_db(
                 skip_existing=skip_existing,
             )
 
-            if result.quarantined:
+            _report_restore_integrity(
+                integrity_conflicts=result.integrity_conflicts, quarantined=result.quarantined
+            )
+            deleted = [
+                row
+                for row in result.integrity_conflicts
+                if row.get("reason") == "retained_tombstone"
+            ]
+            if result.success and len(deleted) == backup_data.entity_count > 0:
                 warn(
-                    f"Quarantined {len(result.quarantined)} memories with unverifiable lineage; content is retained."
+                    "Nothing was restored. This server deleted every entry of the backup, by "
+                    "`sibyld db clear` or one by one, and a restore keeps out what was deleted. "
+                    "See https://hyperb1iss.github.io/sibyl/deployment/troubleshooting.html#reset-one-organization-s-graph"
                 )
-                info(
-                    "Reauthor reviewed content through POST /api/memory/raw with a new source_id; the original remains quarantined."
-                )
-            if result.integrity_conflicts:
-                warn(
-                    f"Preserved {len(result.integrity_conflicts)} destination source histories that conflict with the archive."
-                )
-            if result.success:
+            elif result.success:
                 success("Restore complete!")
             else:
                 error("Restore failed; the counts below are what landed before it stopped")
@@ -1071,6 +1075,10 @@ def clear_db(
     if not yes:
         console.print(
             f"\n[{ERROR_RED}]WARNING: This will DELETE ALL DATA from the graph![/{ERROR_RED}]\n"
+        )
+        warn(
+            "An API backup can't bring it back on this server. Make an export or a volume "
+            "snapshot first, or copy the database's files while it is stopped."
         )
         confirm = typer.confirm("Are you absolutely sure?")
         if not confirm:

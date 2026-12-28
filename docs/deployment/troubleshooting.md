@@ -181,9 +181,11 @@ touching the other organizations.
 
 ::: danger This deletes the organization's whole knowledge graph
 
-Its entities, relationships, projects, and tasks are gone, and only a backup brings them back.
-[Make a backup](../admin/backup-restore.md#make-a-backup-now) first. To go back to an earlier state
-instead, [restore a backup](../admin/backup-restore.md#restore-now).
+Its entities, relationships, projects, and tasks are gone. Make
+[an export or a volume snapshot](../admin/backup-restore.md#make-a-backup-now) first, or copy the
+database's files while it is stopped. An API backup can't bring them back after `db clear`, because
+Sibyl remembers on this server that they were deleted. To go back to an earlier state instead,
+[restore a backup](../admin/backup-restore.md#restore-now).
 
 :::
 
@@ -221,6 +223,11 @@ organization's UUID in lower case, without the hyphens:
 
    With more than one replica, run your usual `helm upgrade` instead. The namespace is created
    again, empty, when somebody next uses the organization.
+
+Removing the namespace also removes what Sibyl remembers about deleted entries. So if you ran
+`db clear` and have only an API backup, remove the namespace as described here, and then
+[restore the backup](../admin/backup-restore.md#restore-an-api-backup). Entries that people had
+deleted before the clear come back too, if the backup has them.
 
 ## Slow or Stuck
 

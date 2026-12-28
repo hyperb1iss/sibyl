@@ -55,6 +55,14 @@ def test_clear_uses_graph_tables() -> None:
     )
 
 
+def test_clear_says_before_it_asks_that_an_api_backup_is_no_way_back() -> None:
+    result = runner.invoke(db_cli.app, ["clear", "--org-id", "org-123"], input="n\n")
+
+    said = " ".join(result.output.split())
+    assert said.index("An API backup can't bring it back") < said.index("Are you absolutely sure?")
+    assert "Cancelled" in said
+
+
 def test_reembed_requires_org_id_and_a_known_plane() -> None:
     missing = runner.invoke(db_cli.app, ["reembed", "--yes"])
     unknown = runner.invoke(db_cli.app, ["reembed", "--yes", "--org-id", "org", "--plane", "x"])
@@ -414,6 +422,42 @@ def test_restore_accepts_graph_export_payload(tmp_path: Path) -> None:
         "organization_id": "org-123",
         "skip_existing": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("deleted", "said", "unsaid"),
+    [(2, "Nothing was restored.", "Restore complete!"), (1, "Restore complete!", "Nothing was")],
+)
+def test_restore_says_what_stays_deleted(
+    tmp_path: Path, deleted: int, said: str, unsaid: str
+) -> None:
+    graph_file = tmp_path / "graph-export.json"
+    graph_file.write_text(json.dumps({"entities": [{"id": "one"}, {"id": "two"}]}))
+    answer = SimpleNamespace(
+        success=True,
+        quarantined=[],
+        integrity_conflicts=[{"reason": "retained_tombstone"}] * deleted,
+        entities_restored=2 - deleted,
+        relationships_restored=0,
+        entities_skipped=deleted,
+        relationships_skipped=0,
+        duration_seconds=0.1,
+        errors=[],
+    )
+
+    with (
+        patch("sibyl.cli.db._prepare_graph_runtime_async", AsyncMock()),
+        patch("sibyl_core.tools.admin.restore_backup", AsyncMock(return_value=answer)),
+    ):
+        result = runner.invoke(
+            db_cli.app, ["restore", str(graph_file), "--org-id", "org-123", "--yes"]
+        )
+
+    output = " ".join(result.output.split())
+    assert result.exit_code == 0
+    assert f"deleted on this server, and stay deleted: {deleted}" in output
+    assert said in output
+    assert unsaid not in output
 
 
 def test_restore_prefers_top_level_backup_metadata(tmp_path: Path) -> None:

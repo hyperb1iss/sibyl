@@ -544,7 +544,7 @@ def _report_restore_integrity(
 ) -> None:
     """Summarize restore decisions without echoing archive-controlled text or identities."""
     reasons = {
-        "retained_tombstone": "retained deletion history",
+        "retained_tombstone": "deleted on this server, and stay deleted",
         "retained_high_water": "retained source generation",
         "retained_source_revocation": "retained source visibility restriction",
         "retained_source_authority": "retained source audience",
