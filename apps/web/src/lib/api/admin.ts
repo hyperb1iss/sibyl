@@ -345,6 +345,8 @@ export interface RestoreResponse {
   relationships_skipped: number;
   errors: string[];
   duration_seconds: number;
+  /** Entries that the server kept as they were, and why. */
+  integrity_conflicts: { source_id: string; reason: string }[];
 }
 
 // Backup Management Types (per-org backup settings and archives)

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
-from sibyl.cli import db as db_cli
+from sibyl.cli import db as db_cli, migrate as migrate_cli
 from sibyl_core.tools.admin import BackupData
 
 runner = CliRunner()
@@ -53,6 +53,14 @@ def test_clear_uses_graph_tables() -> None:
     assert all(
         call.kwargs["group_id"] == "org-123" for call in client.execute_query.await_args_list
     )
+
+
+def test_clear_says_before_it_asks_that_an_api_backup_is_no_way_back() -> None:
+    result = runner.invoke(db_cli.app, ["clear", "--org-id", "org-123"], input="n\n")
+
+    said = " ".join(result.output.split())
+    assert said.index("An API backup can't bring it back") < said.index("Are you absolutely sure?")
+    assert "Cancelled" in said
 
 
 def test_reembed_requires_org_id_and_a_known_plane() -> None:
@@ -414,6 +422,52 @@ def test_restore_accepts_graph_export_payload(tmp_path: Path) -> None:
         "organization_id": "org-123",
         "skip_existing": True,
     }
+
+
+@pytest.mark.parametrize("command", ["restore", "import"])
+@pytest.mark.parametrize(("deleted", "episodes"), [(2, 0), (1, 0), (2, 1)])
+def test_a_restore_that_brings_nothing_back_says_so(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    deleted: int,
+    episodes: int,
+) -> None:
+    backup = {"entities": [{"id": "one"}, {"id": "two"}]}
+    graph_file = tmp_path / "graph-export.json"
+    graph_file.write_text(json.dumps(backup))
+    answer = SimpleNamespace(
+        success=True,
+        quarantined=[],
+        integrity_conflicts=[{"reason": "retained_tombstone"}] * deleted,
+        entities_restored=2 - deleted,
+        relationships_restored=0,
+        entities_skipped=deleted,
+        relationships_skipped=0,
+        episodes_restored=episodes,
+        duration_seconds=0.1,
+        errors=[],
+    )
+
+    with (
+        patch("sibyl.cli.db._prepare_graph_runtime_async", AsyncMock()),
+        patch("sibyl_core.tools.admin.restore_backup", AsyncMock(return_value=answer)),
+    ):
+        if command == "restore":
+            result = runner.invoke(
+                db_cli.app, ["restore", str(graph_file), "--org-id", "org-123", "--yes"]
+            )
+            assert result.exit_code == 0
+            output, done = result.output, "Restore complete!"
+        else:
+            assert migrate_cli._restore_graph_payload(backup, "org-123", clean=False)
+            output, done = capsys.readouterr().out, "Graph writes applied"
+
+    said = " ".join(output.split())
+    nothing = deleted == 2 and not episodes
+    assert f"deleted on this server, and stay deleted: {deleted}" in said
+    assert ("Nothing of the graph was restored." in said) is nothing
+    assert (done in said) is not nothing
 
 
 def test_restore_prefers_top_level_backup_metadata(tmp_path: Path) -> None:

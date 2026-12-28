@@ -947,7 +947,7 @@ def test_content_restore_reports_preservation_and_quarantine_without_failing(cap
         assert migrate_cli._restore_content_payload({}, clean=True)
     output = _strip_ansi(capsys.readouterr().out)
     assert "Destination source histories preserved instead of replaced: 2" in output
-    assert "retained deletion history: 2" in output
+    assert "deleted on this server, and stay deleted: 2" in output
     assert "Memories quarantined with content retained: 1" in output
     assert "unverifiable legacy lineage: 1" in output
     assert "Content writes applied: 2 rows across 1 tables" in output

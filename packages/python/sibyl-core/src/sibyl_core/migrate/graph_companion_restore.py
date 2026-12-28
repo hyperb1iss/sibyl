@@ -376,6 +376,7 @@ async def plan_companions(
     clean: bool,
     entities: set[str],
     retired: set[str],
+    deleted_since: set[str],
 ) -> CompanionRestoreWrites:
     """Decide every companion write and check every endpoint before any write.
 
@@ -384,6 +385,10 @@ async def plan_companions(
     destination holds for them now. Any other endpoint must already be in the
     destination, and a clean restore deletes every entity the archive does
     not carry.
+
+    ``deleted_since`` are the archive entities that stay out because the
+    destination deleted them after the archive was made. What is attached to
+    one stays out with it, and counts as skipped.
     """
     organization_id = plan.organization_id
     writes: list[_CompanionWrite] = []
@@ -401,7 +406,11 @@ async def plan_companions(
     relationships = await _plan_kind(
         client,
         "relates_to",
-        plan.relationships,
+        [
+            edge
+            for edge in plan.relationships
+            if deleted_since.isdisjoint((edge["source_id"], edge["target_id"]))
+        ],
         label="relationship",
         keep=lambda existing: skip_existing or _protected(existing),
         statements=_relationship_parameters,
@@ -410,7 +419,7 @@ async def plan_companions(
     mentions = await _plan_kind(
         client,
         "mentions",
-        plan.mentions,
+        [row for row in plan.mentions if row["target_node_uuid"] not in deleted_since],
         label="mention",
         keep=lambda _existing: skip_existing,
         statements=_mention_parameters,

@@ -41,11 +41,12 @@ versions that wrote it. Keep both outside the server.
 
 Choose by what you lost:
 
-| What happened                                      | Restore                                                                        |
-| -------------------------------------------------- | ------------------------------------------------------------------------------ |
-| One organization's memory was deleted or damaged   | [An API backup](#restore-an-api-backup) of that organization                   |
-| The database volume is damaged, the cluster is not | [A volume snapshot](#restore-a-volume-snapshot), or an export if you have none |
-| The cluster or the volume is gone                  | [An export](#restore-an-export) into a new database                            |
+| What happened                                      | Restore                                                                                                                                                                                                     |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One organization's memory is damaged               | [An API backup](#restore-an-api-backup) of that organization                                                                                                                                                |
+| Memory was deleted, and you want it back           | [A volume snapshot](#restore-a-volume-snapshot) or [an export](#restore-an-export), which take the whole database back to that moment. An API backup [leaves deleted memory out](#what-an-api-restore-does) |
+| The database volume is damaged, the cluster is not | [A volume snapshot](#restore-a-volume-snapshot), or an export if you have none                                                                                                                              |
+| The cluster or the volume is gone                  | [An export](#restore-an-export) into a new database                                                                                                                                                         |
 
 Two rules hold for all three:
 
@@ -117,14 +118,17 @@ sibyld migrate verify "$ARCHIVE"
 With `--clean`, the import first removes what the server holds for that organization. Anything newer
 than the backup is lost, and so are the organization's API keys, sessions, and audit log. The backup
 cannot bring the API keys and sessions back, so clients need new keys and everyone signs in again.
-Make a fresh backup of the current state first. Without `--clean`, the archive is merged into what
-is there.
+Make [an export or a volume snapshot](#make-a-backup-now) of the current state first. An API backup
+cannot undo `--clean`, because what `--clean` deleted stays deleted on this server. Without
+`--clean`, the archive is merged into what is there.
 
 :::
 
 **Check:** step 3 ends with `Archive import complete` and step 4 with `Archive verification passed`.
-Step 4 can report lower counts than the archive when the server
-[held records back](#what-an-api-restore-does), and higher ones after a merge.
+After a merge, or when the server [held records back](#what-an-api-restore-does), step 4 can end
+with `Verification failed`, because it expects exactly what is in the archive. After `--clean`, the
+entity count should be lower by the number of deleted entries that step 3 reported. Step 4 looks up
+only the first 10 entries, so its list doesn't have to name them all.
 
 Leave the shell with `exit` and start Sibyl again:
 
@@ -315,8 +319,9 @@ removed. Until then every backup still includes them, and a backup is never edit
 - **Exports, volume snapshots, and copies you keep elsewhere** hold them for as long as you keep the
   files.
 
-Restoring a backup from before the deletion brings the memories back. If you must erase someone's
-data by a certain date, shorten the retention of every kind to match.
+Restoring an export or a snapshot from before the deletion brings the memories back, and so does an
+API backup in a new database. If you must erase someone's data by a certain date, shorten the
+retention of every kind to match.
 
 ### What to Keep
 
@@ -719,8 +724,8 @@ Three things around it:
   [an export](#restore-an-export) or [a snapshot](#restore-a-volume-snapshot). On the server the
   backup came from, the links are still there and nothing is lost.
 - **Deleted memory stays deleted.** An old backup cannot make memory readable that was deleted or
-  hidden on the server since. The command reports the records it held back, so its counts can be
-  lower than the archive's.
+  hidden on the server since. Links to a deleted entry stay out as well. The command reports the
+  records it held back, so its counts can be lower than the archive's.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.
 
 Accounts, content, and graph are restored in that order. Content and graph are each checked in full

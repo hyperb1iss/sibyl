@@ -544,7 +544,7 @@ def _report_restore_integrity(
 ) -> None:
     """Summarize restore decisions without echoing archive-controlled text or identities."""
     reasons = {
-        "retained_tombstone": "retained deletion history",
+        "retained_tombstone": "deleted on this server, and stay deleted",
         "retained_high_water": "retained source generation",
         "retained_source_revocation": "retained source visibility restriction",
         "retained_source_authority": "retained source audience",
@@ -610,6 +610,7 @@ def _restore_graph_payload(backup_dict: dict[str, object], org_id: str, *, clean
         from sibyl.cli.db import (
             _coerce_graph_backup_data,
             _prepare_graph_runtime_async,
+            warn_if_nothing_came_back,
             warn_of_waiting_rows,
         )
         from sibyl_core.tools.admin import restore_backup
@@ -629,10 +630,11 @@ def _restore_graph_payload(backup_dict: dict[str, object], org_id: str, *, clean
                 integrity_conflicts=result.integrity_conflicts, quarantined=result.quarantined
             )
             if result.success:
-                success(
-                    f"  Graph writes applied: {result.entities_restored} entities, "
-                    f"{result.relationships_restored} relationships"
-                )
+                if not warn_if_nothing_came_back(result, archived=backup_data.entity_count):
+                    success(
+                        f"  Graph writes applied: {result.entities_restored} entities, "
+                        f"{result.relationships_restored} relationships"
+                    )
             else:
                 warn(f"  Graph restore completed with errors: {len(result.errors)}")
                 for issue in result.errors[:10]:
