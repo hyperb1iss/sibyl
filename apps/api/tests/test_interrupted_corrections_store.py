@@ -685,6 +685,57 @@ async def test_a_deleted_memory_is_purged_after_its_correction_is_finished(
     assert await get_raw_memory(organization_id=minute.id, memory_id=capture) is None
 
 
+def to_the_project(minute: SimpleNamespace, way: str, capture: str) -> dict[str, Any]:
+    if way == "/memory/share":
+        return {
+            "source_ids": [capture],
+            "target_scope": "project",
+            "target_scope_key": minute.shared,
+            "project_id": minute.shared,
+        }
+    return {
+        "candidate_id": capture,
+        "promote_to_scope": "project",
+        "promote_to_scope_key": minute.shared,
+        "project": minute.shared,
+    }
+
+
+@pytest.mark.parametrize("way", ["/memory/share", "/memory/promote"])
+@pytest.mark.parametrize("action", ["hide", "revise"])
+async def test_an_entry_that_is_stored_after_a_correction_is_closed_later(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, way: str, action: str
+) -> None:
+    """The correction didn't see the entry, and the request can't close it itself."""
+    ada = minute.member("ada")
+    capture = await private_text(ada, "Ada Lovelace moved to Berlin.")
+    create, stored = EntityManager.create_direct_if_absent, []
+    fields = {"revised_content": REVISED} if action == "revise" else {}
+    refuses = AsyncMock(side_effect=RuntimeError("no"))
+
+    with monkeypatch.context() as patch:
+
+        async def after_the_correction(self: EntityManager, entity: Any, **named: Any) -> Any:
+            if not stored:
+                stored.append(entity.id)
+                await correct(ada, capture, action, **fields)
+            made = await create(self, entity, **named)
+            patch.setattr(EntityManager, "update", refuses)
+            return made
+
+        patch.setattr(EntityManager, "create_direct_if_absent", after_the_correction)
+        await ada.ask("POST", way, json=to_the_project(minute, way, capture))
+    (entry,) = stored
+    row = await minute.graph.entity_manager.get(entry)
+    assert not correction_blocked(row.metadata), "nothing has closed it yet"
+
+    for _ in range(2):
+        await minute.tick()
+        row = await minute.graph.entity_manager.get(entry)
+        assert correction_blocked(row.metadata)
+        assert await marked(minute) == set()
+
+
 @pytest.mark.parametrize("way", ["/memory/share", "/memory/promote"])
 async def test_a_memory_that_was_revised_while_it_was_shared_is_purged(
     minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, way: str
@@ -701,23 +752,9 @@ async def test_a_memory_that_was_revised_while_it_was_shared_is_purged(
             await correct(ada, capture, "revise", revised_content=REVISED)
         return made
 
-    asked = {
-        "/memory/share": {
-            "source_ids": [capture],
-            "target_scope": "project",
-            "target_scope_key": minute.shared,
-            "project_id": minute.shared,
-        },
-        "/memory/promote": {
-            "candidate_id": capture,
-            "promote_to_scope": "project",
-            "promote_to_scope_key": minute.shared,
-            "project": minute.shared,
-        },
-    }[way]
     with monkeypatch.context() as patch:
         patch.setattr(EntityManager, "create_direct_if_absent", then_revised)
-        await ada.ask("POST", way, json=asked)
+        await ada.ask("POST", way, json=to_the_project(minute, way, capture))
     (entry,) = stored
 
     for _ in range(3):

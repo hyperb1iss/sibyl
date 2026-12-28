@@ -630,7 +630,7 @@ def restore_db(
                 if not warn_if_nothing_came_back(result, archived=backup_data.entity_count):
                     success("Restore complete!")
             else:
-                error("Restore failed; the counts below are what landed before it stopped")
+                error("The restore did not finish. The counts below are what came back")
 
             info(
                 "Restored: "
