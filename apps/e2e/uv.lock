@@ -935,7 +935,7 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff" },
     { name = "surrealdb", specifier = ">=2.0.0,<3.0" },
-    { name = "ty", specifier = ">=0.0.91" },
+    { name = "ty", specifier = ">=1.4.0,<2" },
 ]
 
 [[package]]

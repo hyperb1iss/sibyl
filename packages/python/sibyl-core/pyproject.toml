@@ -99,7 +99,7 @@ dev = [
     # so CI stays fast; its tests mock the cross-encoder instead.
     "surrealdb>=2.0.0,<3.0",
     "pydantic-ai-slim[anthropic,google,openai]>=2.84.0,<2.85",
-    "ty>=0.0.91",
+    "ty>=1.4.0,<2",
     "cbor2>=6.1.5,<7",
     "boto3>=1.35.2,<2",
 ]

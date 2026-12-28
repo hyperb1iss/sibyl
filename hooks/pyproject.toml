@@ -7,7 +7,7 @@ requires-python = ">=3.11"
 [dependency-groups]
 dev = [
     "ruff>=0.9",
-    "ty>=0.0.13",
+    "ty>=1.4.0,<2",
 ]
 
 [tool.ruff]
