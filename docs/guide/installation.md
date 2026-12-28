@@ -180,9 +180,11 @@ sibyl update           # change it, after asking
 
 This updates the CLI, a running Docker server on this machine, and the skill and hook of your
 agents. With Homebrew, run `brew upgrade hyperb1iss/tap/sibyl` first. For a server without Docker,
-run `sibyl down`, `uv tool install --upgrade sibyld` and `sibyl serve --background`.
-[Setup](../cli/setup.md#update) explains what `sibyl update` leaves alone, such as a new major
-version of the database.
+run `sibyl down`, `uv tool install --upgrade sibyld` and `sibyl serve --background`. If you come
+from Sibyl 1.9.0 or earlier,
+[repair the database](../deployment/storage.md#repair-the-search-indexes) with
+`sibyld db rebuild-search` before you start the server again. [Setup](../cli/setup.md#update)
+explains what `sibyl update` leaves alone, such as a new major version of the database.
 
 ## Move to a team server
 
