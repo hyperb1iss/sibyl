@@ -247,7 +247,7 @@ def requests(app: SimpleNamespace, kind: EntityType, row: str, own: SimpleNamesp
             raw_content=words,
             memory_scope="project",
             scope_key=app.shared,
-            metadata={"derived_ids": [row]},
+            metadata={"promoted_entity_id": row},
         ),
         *(
             post(
@@ -586,7 +586,7 @@ class Caller:
             "scope_key": self.app.shared,
             "metadata": {"supersedes": [row]}
             if name == "replacement"
-            else {"promoted_entity_id": row, "derived_ids": [row]},
+            else {"promoted_entity_id": row},
         }
         answer = await self.ask("POST", "/memory/raw", json=remembered)
         return answer.json()["id"]

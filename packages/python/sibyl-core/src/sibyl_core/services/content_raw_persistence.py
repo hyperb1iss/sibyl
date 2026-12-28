@@ -15,6 +15,7 @@ import structlog
 from sibyl_core.auth.memory_policy import (
     EVAL_CONSOLIDATION_METADATA_KEY,
     MEMORY_PROVENANCE_METADATA_KEYS,
+    MEMORY_RESULT_METADATA_KEYS,
 )
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.in_clumps import clumped
@@ -245,7 +246,10 @@ def _raw_memory_from_write(write: RawMemoryWrite, *, captured_at: datetime) -> R
     models.validate_raw_memory_scope(normalized_scope, write.scope_key)
     metadata = normalize_memory_quality_metadata(write.metadata or {})
     # Sibyl counts the uses of a capture and stamps its vector, never the caller.
-    metadata = without_bookkeeping(metadata, CAPTURE_BOOKKEEPING | MEMORY_PROVENANCE_METADATA_KEYS)
+    metadata = without_bookkeeping(
+        metadata,
+        CAPTURE_BOOKKEEPING | MEMORY_PROVENANCE_METADATA_KEYS | MEMORY_RESULT_METADATA_KEYS,
+    )
     sources = declared_source_ids(metadata)
     if sources:
         metadata["raw_source_ids"] = list(sources)

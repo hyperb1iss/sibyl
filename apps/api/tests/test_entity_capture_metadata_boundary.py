@@ -15,6 +15,9 @@ def test_entity_capture_metadata_preserves_authored_values_only():
         "correction_blockers": {},
         "source_validation_pending": True,
         "lifecycle_reconciliation_pending": True,
+        "derived_ids": ["entry"],
+        "promoted_ids": ["entry"],
+        "relationship_ids": ["link"],
     }
 
     assert sanitize_raw_capture_metadata(supplied) == authored
