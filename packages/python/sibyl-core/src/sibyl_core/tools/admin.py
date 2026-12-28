@@ -629,7 +629,7 @@ async def _settle_texts(
         surreal_content_client,
     )
     from sibyl_core.services.content_raw_persistence import mark_texts_replaced, replaced_by
-    from sibyl_core.services.source_archive_store import restore_batches
+    from sibyl_core.services.source_archive_store import restore_batches, told
 
     async def have_corrections_finished() -> None:
         async with surreal_content_client() as content:
@@ -672,7 +672,7 @@ async def _settle_texts(
             await settle()
         except Exception as exc:
             log.warning(event, organization_id=organization_id, error_type=type(exc).__name__)
-            undone.append(f"{left}: {exc}")
+            undone.append(f"{left}: {told(exc)}")
     return undone
 
 
@@ -842,9 +842,9 @@ async def restore_backup(
         mentions_skipped = companion_counts.mentions_skipped
     except Exception as e:
         log.exception("Restore failed", error=str(e))
-        from sibyl_core.services.source_archive_store import interrupted_restore
+        from sibyl_core.services.source_archive_store import interrupted_restore, told
 
-        errors.append(interrupted_restore(e) if writing else str(e))
+        errors.append(interrupted_restore(e) if writing else f"nothing was written: {told(e)}")
 
     if writing:
         but = "" if errors else "the graph was restored, but "

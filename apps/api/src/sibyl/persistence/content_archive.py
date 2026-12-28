@@ -1805,6 +1805,7 @@ async def restore_content_archive_payload(
         raise ValueError("global content scope cannot be applied to an organization-scoped archive")
 
     from sibyl_core.migrate.archive_lineage import seal_archive_lineage
+    from sibyl_core.services.source_archive_store import told
 
     _, sealed, _ = seal_archive_lineage(None, payload)
     assert sealed is not None
@@ -1857,7 +1858,7 @@ async def restore_content_archive_payload(
             )
         except Exception as exc:
             return ContentArchiveRestoreResult(
-                success=False, tables_restored=0, rows_restored=0, errors=[str(exc)]
+                success=False, tables_restored=0, rows_restored=0, errors=[told(exc)]
             )
         rows_restored += len(restored_ids)
         tables_restored += 1

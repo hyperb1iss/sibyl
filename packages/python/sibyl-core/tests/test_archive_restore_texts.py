@@ -2,7 +2,7 @@
 
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -19,7 +19,7 @@ from sibyl_core.services.content_raw_persistence import (
 from sibyl_core.tools import admin
 from sibyl_core.tools.admin import restore_backup
 from tests.test_archive_restore_batching import record_requests
-from tests.test_archive_restore_values import CLEAN, MERGE, OVERWRITE, archive_of, written
+from tests.test_archive_restore_values import CLEAN, MERGE, OVERWRITE, archive_of, rows, written
 from tests.test_archive_restore_values import graph as graph
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
@@ -374,6 +374,25 @@ async def test_each_text_of_a_long_way_is_read_once(graph, content_store, asked,
 
     assert (found.texts, found.before) == ({texts[-1]}, set(texts[:-1]))
     assert read == sizes
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [(TimeoutError(), "TimeoutError"), (ConnectionError("the socket closed"), "the socket closed")],
+    ids=["timeout", "closed"],
+)
+async def test_nothing_is_written_while_the_content_store_is_away(
+    graph, edited, monkeypatch, mode, error, said
+):
+    archive, _first = edited
+    before = await rows(graph)
+    monkeypatch.setattr(content_client, "surreal_content_client", Mock(side_effect=error))
+
+    result = await restore_backup(archive, organization_id=graph.client.group_id, **mode)
+
+    assert (result.success, result.errors) == (False, [f"nothing was written: {said}"])
+    assert await rows(graph) == before
 
 
 async def test_texts_are_recalled_in_batches(graph, edited, monkeypatch):

@@ -351,3 +351,22 @@ async def test_retained_history_conflict_refuses_before_any_write(
     assert any("retained operation history" in error for error in result.errors)
     assert not any("again finishes" in error for error in result.errors)
     assert await fingerprint(destination) == before
+
+
+@pytest.mark.parametrize("clean", [False, True])
+async def test_a_timeout_before_the_first_write_is_named(archive_stores, monkeypatch, clean):
+    source, destination = archive_stores
+    org = str(uuid4())
+    await raw(source, org, "incoming")
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: source)
+    payload = await content_archive.export_content_archive_payload(org)
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: destination)
+    monkeypatch.setattr(
+        content_archive,
+        "_restore_content_sources_and_rows",
+        AsyncMock(side_effect=TimeoutError()),
+    )
+
+    result = await content_archive.restore_content_archive_payload(payload, clean=clean)
+
+    assert (result.success, result.errors) == (False, ["TimeoutError"])

@@ -602,6 +602,11 @@ async def apply_cleanup(
         )
 
 
+def told(error: BaseException) -> str:
+    """What an error says, or its name if it says nothing, as a timeout does."""
+    return str(error).strip() or type(error).__name__
+
+
 def interrupted_restore(error: BaseException) -> str:
     """Describe a restore that failed after its first committed write.
 
@@ -621,11 +626,11 @@ def interrupted_restore(error: BaseException) -> str:
     ):
         return (
             "restore stopped partway; the whole units already written are kept, and "
-            f"running the same import again finishes it: {error}"
+            f"running the same import again finishes it: {told(error)}"
         )
     return (
         "restore refused partway; the whole units already written are kept, and the "
-        f"import is refused the same way until the reported conflict is resolved: {error}"
+        f"import is refused the same way until the reported conflict is resolved: {told(error)}"
     )
 
 
