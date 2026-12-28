@@ -10,12 +10,19 @@ one data directory, which is how a fresh signup followed by /auth/me failed.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
 from sibyl_core.backends.surreal import dedicated_client as dedicated_client_module
 from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
+from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
+from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.graph import EntityManager, SurrealGraphClient
+from sibyl_core.services.graph_runtime import prepare_graph_schema
 
 pytest.importorskip("surrealdb")
 
@@ -26,6 +33,14 @@ _PAD = "x" * 300
 
 def _client(url: str, namespace: str, database: str = "db") -> DedicatedSurrealClient:
     return DedicatedSurrealClient(url=url, namespace=namespace, database=database)
+
+
+@asynccontextmanager
+async def _closed_after(client: Any) -> AsyncGenerator[Any]:
+    try:
+        yield client
+    finally:
+        await client.close()
 
 
 @pytest.fixture(autouse=True)
@@ -91,6 +106,46 @@ async def test_the_store_reopens_with_its_data_after_every_client_closes(tmp_pat
         assert len(dedicated_client_module._shared_embedded_engines) == 1
     finally:
         await asyncio.gather(reader.close(), other.close())
+
+
+@pytest.mark.parametrize("scheme", ["surrealkv", "surrealkv+versioned", "file"])
+async def test_an_edit_is_whole_after_the_store_opens_again(tmp_path, scheme) -> None:
+    """An edit writes its row twice, and an event upserts another row in between."""
+    store = {"group_id": str(uuid4()), "url": f"{scheme}://{tmp_path / 'store'}"}
+    vector = [1.0, *[0.0] * (EMBEDDING_DIM - 1)]
+    entry = Entity(
+        id="entry", entity_type=EntityType.PATTERN, name="Entry", content="old", embedding=vector
+    )
+    async with _closed_after(SurrealGraphClient(**store)) as client:
+        await prepare_graph_schema(client)
+        manager = EntityManager(client, group_id=client.group_id)
+        await manager.create_direct(entry, generate_embedding=False)
+        for text in ("newer", "newest"):
+            await manager.update("entry", {"content": text})
+
+    async with _closed_after(SurrealGraphClient(**store)) as client:
+        [row] = await client.execute_query("SELECT * FROM entity;")
+
+    assert (row["content"], row["revision"], row.get("name_embedding")) == ("newest", 3, None)
+
+
+async def test_a_store_that_was_opened_without_versions_is_read_whole(tmp_path) -> None:
+    """As Sibyl did up to 1.9.0. Both writes are in the files, so none is lost."""
+    from surrealdb import AsyncSurreal
+
+    store = tmp_path / "store"
+    async with AsyncSurreal(f"surrealkv://{store}") as earlier:
+        await earlier.use("sibyl_auth", "auth")
+        await earlier.query("CREATE users:nova SET name = 'old', bio = 'old';")
+        await earlier.query(
+            "BEGIN; UPDATE users:nova SET name = 'new'; UPSERT log:one SET n += 1; "
+            "UPDATE users:nova SET bio = 'new'; COMMIT;"
+        )
+
+    async with _closed_after(_client(f"surrealkv://{store}", "sibyl_auth", "auth")) as client:
+        [row] = await client.execute_query("SELECT name, bio FROM users;")
+
+    assert row == {"name": "new", "bio": "new"}
 
 
 async def test_statement_results_exclude_the_namespace_scope(tmp_path) -> None:

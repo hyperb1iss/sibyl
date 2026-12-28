@@ -14,8 +14,8 @@ drift apart.
 
 Schemes are case-insensitive, as URL schemes are. The SDK lowercases them to
 pick a connection class, but its embedded engine then rejects the original
-spelling ("Unsupported URL scheme: SURREALKV://..."), so the client
-normalizes every URL with `normalize_surreal_url` before the SDK sees it.
+spelling ("Unsupported URL scheme: SURREALKV://..."), so the client passes
+every URL through `surreal_engine_url` before the SDK sees it.
 
 `rocksdb://` is not on any list. The SDK rejects it ("'rocksdb' is not a
 valid UrlScheme"); it is a storage argument for `surreal start`, not a client
@@ -70,6 +70,21 @@ def normalize_surreal_url(url: str) -> str:
     """
     parts = split_surreal_url(url)
     return f"{parts[0]}://{parts[1]}" if parts else url.strip()
+
+
+def surreal_engine_url(url: str) -> str:
+    """The URL that the SDK gets: normalized, and with versions for a store in files.
+
+    When a transaction writes a row, upserts another and writes the first one
+    again, the bundled engine (surrealkv 0.9) reads the earlier of the two
+    writes back, unless it keeps versions. Both are in the files either way, so
+    versions bring back what nothing was written on top of since. The rest is
+    for `repair_embedded_database`.
+    """
+    if not is_file_backed_surreal_url(url):
+        return normalize_surreal_url(url)
+    _scheme, location = split_surreal_url(url) or ("", "")
+    return f"surrealkv+versioned://{location}"
 
 
 def surreal_url_host_port(url: str) -> tuple[str, int | None] | None:
@@ -376,6 +391,7 @@ __all__ = [
     "redact_surreal_url",
     "safe_error_detail",
     "split_surreal_url",
+    "surreal_engine_url",
     "surreal_http_base_url",
     "surreal_url_credentials",
     "surreal_url_host_port",

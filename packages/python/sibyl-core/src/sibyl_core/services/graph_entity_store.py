@@ -69,6 +69,10 @@ _CONTENT_MIRRORS_DESCRIPTION_TYPES = (
     EntityType.MILESTONE.value,
 )
 
+# What the summary column of a stored entity says, as `_entity_record` writes it.
+ENTITY_SUMMARY = """(IF description != NONE AND description != '' THEN
+    string::slice(description, 0, 500) ELSE name END)"""
+
 # Mirrors MAX_CONTENT_LENGTH in tools/helpers.py and EntityCreate.content in the
 # API schema. Declared in three places and, until now, enforced in two.
 MAX_ENTITY_CONTENT_CHARS = 50_000

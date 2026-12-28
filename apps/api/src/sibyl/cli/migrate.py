@@ -1692,13 +1692,28 @@ async def _org_ids_to_migrate(requested_org_id: str) -> list[str]:
 
 
 @contextmanager
-def _no_server_on_an_embedded_store() -> Generator[None]:
-    """Refuse to work on the files of an embedded database that a server has open."""
+def _no_server_on_an_embedded_store(*, writes: bool) -> Generator[Path | None]:
+    """Refuse to work on the files of an embedded database that a server has open.
+
+    Gives the folder of the files, or None for a database behind a server. A
+    migration that writes is also refused while an earlier version's damage to
+    the search indexes is there, because it can fail halfway at a broken one.
+    """
     from sibyl.embedded import EmbeddedStoreInUseError, embedded_store_lock
+    from sibyl_core.backends.surreal.embedded_indexes import rebuild_command, repair_is_due
 
     try:
-        with embedded_store_lock(settings.resolved_surreal_url):
-            yield
+        with embedded_store_lock(settings.resolved_surreal_url) as folder:
+            if writes and folder is not None and repair_is_due(folder):
+                error(
+                    "Sibyl 1.9.0 or earlier damaged the search indexes, and this could stop "
+                    "halfway at one of them, so repair them first:"
+                )
+                console.print(
+                    f"  {rebuild_command(folder)}", soft_wrap=True, markup=False, highlight=False
+                )
+                raise typer.Exit(code=1)
+            yield folder
     except EmbeddedStoreInUseError as refused:
         error(str(refused))
         raise typer.Exit(code=1) from None
@@ -1796,7 +1811,7 @@ def collapse_epics(
             success(f"Converted {total_epics} {noun}; repointed {total_children} children")
         return not any_error
 
-    with _no_server_on_an_embedded_store():
+    with _no_server_on_an_embedded_store(writes=not dry_run):
         finished = _collapse()
     if not finished:
         raise typer.Exit(code=1)
@@ -2038,7 +2053,7 @@ def scope_backfill(
         finished = [await _backfill_org(group_id) for group_id in await _org_ids_to_migrate(org_id)]
         return all(finished)
 
-    with _no_server_on_an_embedded_store():
+    with _no_server_on_an_embedded_store(writes=not dry_run):
         finished = _backfill()
     if not finished:
         raise typer.Exit(code=1)

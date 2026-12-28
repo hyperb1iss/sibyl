@@ -200,7 +200,7 @@ def test_embedded_graph_clients_open_the_daemon_store(
 
     data_dir = cli_main._configure_embedded_environment(tmp_path / "surreal")
 
-    expected = f"surrealkv://{data_dir}"
+    expected = f"surrealkv+versioned://{data_dir}"
     assert graph_client._new_graph_client("org-1")._url == expected
     assert auth.build_surreal_auth_client()._url == expected
 

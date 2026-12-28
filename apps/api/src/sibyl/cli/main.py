@@ -125,6 +125,10 @@ def serve(
         with embedded_store_lock(settings.resolved_surreal_url) as embedded_folder:
             if embedded_folder is not None:
                 console.print(f"[{NEON_CYAN}]Embedded SurrealDB:[/{NEON_CYAN}] {embedded_folder}")
+                from sibyl.cli.common import info
+                from sibyl_core.backends.surreal.embedded_indexes import repair_embedded_database
+
+                repair_embedded_database(settings.resolved_surreal_url, embedded_folder, say=info)
             if reload:
                 _serve_with_reload(host, port)
                 return

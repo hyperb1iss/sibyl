@@ -27,6 +27,7 @@ from sibyl_core.services.graph_embeddings import (
 )
 from sibyl_core.services.graph_entity_store import (
     _CONTENT_MIRRORS_DESCRIPTION_TYPES,
+    ENTITY_SUMMARY,
     _complete_embedding_manifest,
     _entity_update_patch,
     _heal_metadata_snapshots_for_write,
@@ -591,11 +592,7 @@ class EntityManager(_EntityWorkItemManager):
                             object::entries($metadata_replacements)
                         ))
                     END,
-                    summary = IF description != NONE AND description != '' THEN
-                        string::slice(description, 0, 500)
-                    ELSE
-                        name
-                    END,
+                    summary = __SUMMARY__,
                     content = IF $mirror_content
                         AND entity_type IN $content_mirror_types THEN
                         description
@@ -616,9 +613,9 @@ class EntityManager(_EntityWorkItemManager):
                 SELECT * FROM entity WHERE group_id = $group_id AND uuid = $uuid
                     AND array::len($updated) > 0 LIMIT 1;
                 COMMIT TRANSACTION;
-            """.replace("__REVISION_GUARD__", guard).replace(
-                "__NOTES_GO_ALONG__", NOTES_GO_ALONG if moves else ""
-            ),
+            """.replace("__REVISION_GUARD__", guard)
+            .replace("__SUMMARY__", ENTITY_SUMMARY)
+            .replace("__NOTES_GO_ALONG__", NOTES_GO_ALONG if moves else ""),
             group_id=self._group_id,
             uuid=entity_id,
             patch=patch,

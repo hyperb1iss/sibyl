@@ -61,6 +61,22 @@ def test_serve_in_the_background_records_what_it_started(started: list[list[str]
     assert started[0][:3] == ["/opt/bin/sibyld", "serve", "--embedded"]
     assert host.SIBYLD_PID_FILE.read_text() == "4242\n"
     assert "sibyl setup http://localhost:4444" in " ".join(result.output.split())
+    assert "doesn't answer yet" not in result.output
+
+
+def test_a_background_server_that_takes_longer_keeps_running(
+    started: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After an upgrade it can build search indexes before it answers."""
+    monkeypatch.setattr(host, "_listens", lambda _host, _port: False)
+    monkeypatch.setattr(host, "START_TIMEOUT_SECONDS", 0)
+
+    result = CliRunner().invoke(app, ["serve", "--background"])
+
+    assert result.exit_code == 0, result.output
+    assert "It doesn't answer yet." in result.output
+    assert "".join(str(host.SIBYLD_LOG_FILE).split()) in "".join(result.output.split())
+    assert host.SIBYLD_PID_FILE.read_text() == "4242\n"
 
 
 def test_a_second_background_server_is_refused(
