@@ -166,8 +166,8 @@ A refused correction returns `success: false`, with the reason in `message`. A c
 changed the memory, but could not change every entry made from it, returns `success: false` too,
 with `data.applied` and `data.partially_applied` both `true`. Those entries can still turn up in
 search, or be missing from it after a `restore` or a `revise`. The server finishes the correction by
-itself, usually within a minute, and tries again every ten minutes if that fails. To see the effect
-before you apply it, use the preview over REST.
+itself, usually within a minute, and tries again every ten minutes if that fails. Entries that you
+may not change stay as they are. To see the effect before you apply it, use the preview over REST.
 
 ## Source Operations
 

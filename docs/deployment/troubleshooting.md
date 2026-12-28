@@ -262,6 +262,10 @@ minutes later:
 sibyl logs tail -n 500 | grep correction_not_finished
 ```
 
+`sibyl logs tail` shows the log of the API only. With Redis, read the worker's own log on its host,
+for example with `docker compose logs worker` or `kubectl logs -n sibyl deploy/sibyl-worker`. See
+[Read the Logs](./monitoring.md#read-the-logs).
+
 These entries stay hidden:
 
 - **A copy that was promoted or shared.** Sharing the memory again publishes the new text, so
