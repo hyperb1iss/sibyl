@@ -206,6 +206,7 @@ def _mark_unverified_entity_vector(record: dict[str, Any]) -> None:
 ARCHIVE_RESTORE_BATCH_SIZE = 200
 
 _DESTINATION_CHANGED = "archive destination changed before restore"
+_DELETED_SINCE = "retained_tombstone"
 
 
 def restore_batches[T](items: Sequence[T]) -> list[list[T]]:
@@ -253,7 +254,7 @@ def _decide_unit(
     )
     trusted = fresh or ((same_state or forward) and (row is None or previous_row is not None))
     if previous is not None and previous["deleted"] and row is not None:
-        return _UnitDecision(conflict="retained_tombstone")
+        return _UnitDecision(conflict=_DELETED_SINCE)
     if row is not None and previous_row is not None and not trusted:
         recallable, audience = _source_visibility(previous_row, kind)
         _, incoming_audience = _source_visibility(row, kind)
@@ -729,6 +730,11 @@ class SourceRestorePlan:
     # record keys of the destination rows it deletes before writing.
     unique_writes: list[UniqueWrite] = field(default_factory=list)
     vacated: set[str] = field(default_factory=set)
+
+    @property
+    def deleted_since(self) -> set[str]:
+        """The archive rows that stay out because the destination deleted them."""
+        return {row["source_id"] for row in self.conflicts if row["reason"] == _DELETED_SINCE}
 
 
 async def plan_source_restore(
