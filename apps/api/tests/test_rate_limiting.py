@@ -164,6 +164,12 @@ def _closed_port() -> int:
         return probe.getsockname()[1]
 
 
+# The timeouts allow a stall of one second: one wait to connect and one for the answer.
+# Without them it lasts about as long as the pause of a frozen Redis, which is 6
+# seconds. What lies between leaves room for a busy runner, on both sides.
+_BOUNDED_STALL_SECONDS = 3.0
+
+
 async def _limited_logins(storage_uri: str, *, attempts: int) -> tuple[list[int], float]:
     """POST a 5/minute login ``attempts`` times; return the statuses and the
     longest the event loop went without running another task meanwhile."""
@@ -242,16 +248,16 @@ class TestRateLimitsWhenRedisFails:
         statuses, stall = await _limited_logins("redis://10.255.255.1:6379/4", attempts=7)
 
         assert statuses == [200] * 5 + [429] * 2
-        assert stall < 2 * REDIS_STORAGE_SOCKET_TIMEOUT_SECONDS + 0.5
+        assert stall < _BOUNDED_STALL_SECONDS
 
     async def test_frozen_redis_cannot_stall_the_event_loop(self) -> None:
         """A Redis that accepts connections and then answers nothing."""
         import redis
 
         host, port = _live_redis()
-        admin = redis.Redis(host=host, port=port, socket_timeout=5)
-        # Every client's commands wait out the pause, the limiter's included.
-        admin.execute_command("CLIENT", "PAUSE", 4000, "ALL")
+        # Every client's commands wait out the pause, the limiter's and UNPAUSE included.
+        admin = redis.Redis(host=host, port=port, socket_timeout=10)
+        admin.execute_command("CLIENT", "PAUSE", 6000, "ALL")
         try:
             statuses, stall = await _limited_logins(f"redis://{host}:{port}/4", attempts=7)
         finally:
@@ -259,4 +265,4 @@ class TestRateLimitsWhenRedisFails:
             admin.close()
 
         assert statuses == [200] * 5 + [429] * 2
-        assert stall < 2 * REDIS_STORAGE_SOCKET_TIMEOUT_SECONDS + 0.5
+        assert stall < _BOUNDED_STALL_SECONDS

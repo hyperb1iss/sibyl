@@ -266,6 +266,70 @@ async def test_clean_raw_restore_deletes_absent_sources_a_page_at_a_time(runtime
         assert max(deletes) <= BATCH
 
 
+@pytest.mark.parametrize(
+    "mode", [{"clean": True}, {"skip_existing": True}, {"skip_existing": False}]
+)
+async def test_what_was_deleted_since_the_backup_stays_out_with_its_edges(
+    runtime, monkeypatch, mode
+):
+    monkeypatch.setattr("sibyl_core.tools.admin.get_graph_runtime", AsyncMock(return_value=runtime))
+    await seed(runtime)
+    archive = await backup_of(runtime)
+    before = await inventory(runtime.client)
+    # An end of edge-0, the start of edge-1, and the target of mention-1.
+    assert await runtime.entity_manager.delete("entity-1")
+
+    result = await restore_backup(archive, organization_id=runtime.client.group_id, **mode)
+
+    assert result.success, result.errors
+    assert result.integrity_conflicts[0] == {
+        "organization_id": runtime.client.group_id,
+        "source_id": "entity-1",
+        "reason": "retained_tombstone",
+    }
+    after = await inventory(runtime.client)
+    assert after["entities"] == [row for row in before["entities"] if row["uuid"] != "entity-1"]
+    assert [row["uuid"] for row in after["edges"]] == ["edge-2", "edge-3", "edge-4"]
+    assert after["mentions"] == [{"uuid": "mention-0"}, {"uuid": "mention-2"}]
+    assert result.mentions_skipped == 1
+    if mode.get("clean"):
+        assert (result.relationships_restored, result.relationships_skipped) == (3, 2)
+
+
+@pytest.mark.parametrize("clean", [True, False])
+async def test_an_edge_to_nowhere_is_refused_next_to_what_was_deleted_since(
+    runtime, monkeypatch, clean
+):
+    monkeypatch.setattr("sibyl_core.tools.admin.get_graph_runtime", AsyncMock(return_value=runtime))
+    await seed(runtime)
+    archive = await backup_of(runtime)
+    archive.relationships.append(
+        {
+            "id": "edge-to-nowhere",
+            "source_id": "entity-3",
+            "target_id": "nowhere",
+            "relationship_type": "RELATED_TO",
+        }
+    )
+    archive.relationship_count = len(archive.relationships)
+    assert await runtime.entity_manager.delete("entity-1")
+    before = await fingerprint(runtime.client)
+
+    result = await restore_backup(archive, organization_id=runtime.client.group_id, clean=clean)
+
+    assert not result.success
+    assert any("relationship endpoint is missing" in error for error in result.errors)
+    assert await fingerprint(runtime.client) == before
+
+
+def test_an_entry_deleted_during_the_restore_is_no_reason_to_give_up() -> None:
+    missing = ValueError("archive relationship endpoint is missing from restore organization")
+
+    assert "running the same import again finishes it" in (
+        source_archive_store.interrupted_restore(missing)
+    )
+
+
 async def test_merge_refuses_an_edge_to_an_entity_the_archive_retires(
     runtime, destination, monkeypatch
 ):

@@ -683,6 +683,7 @@ async def restore_backup(
             clean=clean,
             entities={identity for _, identity in plan.present},
             retired={identity for _, identity in plan.absent},
+            deleted_since=plan.deleted_since,
         )
         await check_unique_writes(
             driver.execute_query,

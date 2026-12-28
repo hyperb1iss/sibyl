@@ -29,6 +29,7 @@ from sibyl.cli.common import (
 
 if TYPE_CHECKING:
     from sibyl_core.services.embedding_sweep import OwedVectors
+    from sibyl_core.tools.admin import RestoreResult
 
 app = typer.Typer(
     name="db",
@@ -597,6 +598,7 @@ def restore_db(
 
     @run_async
     async def _restore() -> None:
+        from sibyl.cli.migrate import _report_restore_integrity
         from sibyl_core.tools.admin import restore_backup
 
         try:
@@ -621,19 +623,12 @@ def restore_db(
                 skip_existing=skip_existing,
             )
 
-            if result.quarantined:
-                warn(
-                    f"Quarantined {len(result.quarantined)} memories with unverifiable lineage; content is retained."
-                )
-                info(
-                    "Reauthor reviewed content through POST /api/memory/raw with a new source_id; the original remains quarantined."
-                )
-            if result.integrity_conflicts:
-                warn(
-                    f"Preserved {len(result.integrity_conflicts)} destination source histories that conflict with the archive."
-                )
+            _report_restore_integrity(
+                integrity_conflicts=result.integrity_conflicts, quarantined=result.quarantined
+            )
             if result.success:
-                success("Restore complete!")
+                if not warn_if_nothing_came_back(result, archived=backup_data.entity_count):
+                    success("Restore complete!")
             else:
                 error("Restore failed; the counts below are what landed before it stopped")
 
@@ -674,6 +669,19 @@ def restore_db(
             raise typer.Exit(code=1)
 
     _restore()
+
+
+def warn_if_nothing_came_back(result: "RestoreResult", *, archived: int) -> bool:
+    """Say so when a graph restore brought nothing back, because all of it was deleted here."""
+    deleted = sum(row.get("reason") == "retained_tombstone" for row in result.integrity_conflicts)
+    if not deleted == archived > 0 or result.episodes_restored:
+        return False
+    warn(
+        "Nothing of the graph was restored. This server deleted every entry of the backup, by "
+        "`sibyld db clear` or one by one, and a restore keeps out what was deleted. "
+        "See https://hyperb1iss.github.io/sibyl/deployment/troubleshooting.html#reset-one-organization-s-graph"
+    )
+    return True
 
 
 async def warn_of_waiting_rows(org_id: str) -> None:
@@ -1068,6 +1076,10 @@ def clear_db(
     if not yes:
         console.print(
             f"\n[{ERROR_RED}]WARNING: This will DELETE ALL DATA from the graph![/{ERROR_RED}]\n"
+        )
+        warn(
+            "An API backup can't bring it back on this server. Make an export or a volume "
+            "snapshot first, or copy the database's files while it is stopped."
         )
         confirm = typer.confirm("Are you absolutely sure?")
         if not confirm:

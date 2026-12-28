@@ -69,7 +69,10 @@ export default function DataSettingsPage() {
     reader.readAsText(picked);
   };
 
-  const skipped = restore.data?.entities_skipped ?? 0;
+  const deleted = (restore.data?.integrity_conflicts ?? []).filter(
+    ({ reason }) => reason === 'retained_tombstone'
+  ).length;
+  const skipped = (restore.data?.entities_skipped ?? 0) - deleted;
   const failures = restore.data?.errors ?? [];
 
   return (
@@ -119,6 +122,11 @@ export default function DataSettingsPage() {
                 Restored{' '}
                 {contents(restore.data.entities_restored, restore.data.relationships_restored)}.
                 {skipped > 0 && ` ${count(skipped)} were already here.`}
+                {deleted > 0 && (
+                  <span className="text-sc-yellow">
+                    {` ${count(deleted)} stayed out, because they were deleted here since.`}
+                  </span>
+                )}
               </span>
             ) : (
               "Adds what's in the file to the organization you're in now."
