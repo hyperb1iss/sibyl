@@ -10,6 +10,8 @@ one data directory, which is how a fresh signup followed by /auth/me failed.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
@@ -31,6 +33,14 @@ _PAD = "x" * 300
 
 def _client(url: str, namespace: str, database: str = "db") -> DedicatedSurrealClient:
     return DedicatedSurrealClient(url=url, namespace=namespace, database=database)
+
+
+@asynccontextmanager
+async def _closed_after(client: Any) -> AsyncGenerator[Any]:
+    try:
+        yield client
+    finally:
+        await client.close()
 
 
 @pytest.fixture(autouse=True)
@@ -102,21 +112,19 @@ async def test_the_store_reopens_with_its_data_after_every_client_closes(tmp_pat
 async def test_an_edit_is_whole_after_the_store_opens_again(tmp_path, scheme) -> None:
     """An edit writes its row twice, and an event upserts another row in between."""
     store = {"group_id": str(uuid4()), "url": f"{scheme}://{tmp_path / 'store'}"}
-    client = SurrealGraphClient(**store)
-    await prepare_graph_schema(client)
-    manager = EntityManager(client, group_id=client.group_id)
     vector = [1.0, *[0.0] * (EMBEDDING_DIM - 1)]
     entry = Entity(
         id="entry", entity_type=EntityType.PATTERN, name="Entry", content="old", embedding=vector
     )
-    await manager.create_direct(entry, generate_embedding=False)
-    for text in ("newer", "newest"):
-        await manager.update("entry", {"content": text})
-    await client.close()
+    async with _closed_after(SurrealGraphClient(**store)) as client:
+        await prepare_graph_schema(client)
+        manager = EntityManager(client, group_id=client.group_id)
+        await manager.create_direct(entry, generate_embedding=False)
+        for text in ("newer", "newest"):
+            await manager.update("entry", {"content": text})
 
-    client = SurrealGraphClient(**store)
-    [row] = await client.execute_query("SELECT * FROM entity;")
-    await client.close()
+    async with _closed_after(SurrealGraphClient(**store)) as client:
+        [row] = await client.execute_query("SELECT * FROM entity;")
 
     assert (row["content"], row["revision"], row.get("name_embedding")) == ("newest", 3, None)
 
@@ -134,9 +142,8 @@ async def test_a_store_that_was_opened_without_versions_is_read_whole(tmp_path) 
             "UPDATE users:nova SET bio = 'new'; COMMIT;"
         )
 
-    client = _client(f"surrealkv://{store}", "sibyl_auth", "auth")
-    [row] = await client.execute_query("SELECT name, bio FROM users;")
-    await client.close()
+    async with _closed_after(_client(f"surrealkv://{store}", "sibyl_auth", "auth")) as client:
+        [row] = await client.execute_query("SELECT name, bio FROM users;")
 
     assert row == {"name": "new", "bio": "new"}
 

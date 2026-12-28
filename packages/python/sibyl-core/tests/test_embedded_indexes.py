@@ -18,7 +18,11 @@ from structlog.testing import capture_logs
 from sibyl_core.backends.surreal import dedicated_client, embedded_indexes
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
-from sibyl_core.backends.surreal.embedded_indexes import Outcome, repair_embedded_database
+from sibyl_core.backends.surreal.embedded_indexes import (
+    Outcome,
+    rebuild_command,
+    repair_embedded_database,
+)
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.backends.surreal.url_schemes import normalize_surreal_url
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
@@ -237,7 +241,8 @@ async def test_a_large_database_works_as_before_until_somebody_repairs_it(
     assert (start.outcome, start.said, start.events) == ("waits", [], ["search_incomplete"])
     [warning] = start.logs
     assert (warning["log_level"], warning["rows"]) == ("warning", 12)
-    assert warning["command"] == f"SIBYL_SURREAL_DATA_DIR={store} sibyld db rebuild-search"
+    folder = f"SIBYL_SURREAL_URL= SIBYL_SURREAL_DATA_DIR={store}"
+    assert warning["command"] == f"{folder} sibyld db rebuild-search"
     assert await everything_in(store, organization) == before
 
     await bulk_save(store, organization, 12, 13)
@@ -611,6 +616,61 @@ async def test_a_ledger_that_was_read_back_half_gets_the_number_of_its_row(
     assert (await repair(store)).outcome == "done"
 
     assert await numbers() == [memories, memories, rows, rows]
+
+
+async def test_a_ledger_of_another_organization_says_nothing_about_a_row(
+    store: Path, organization: str, earlier: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        content_client.settings, "surreal_url", f"surrealkv://{store}", raising=False
+    )
+
+    async def asked(query: str) -> Any:
+        client = await content_client.get_shared_surreal_content_client()
+        try:
+            await bootstrap_content_schema(client)
+            return await client.execute_query(query)
+        finally:
+            await content_client.close_shared_surreal_content_client()
+
+    numbers = "SELECT organization_id, revision FROM source_states ORDER BY revision;"
+    with earlier():
+        await remember_raw_memory(
+            organization_id=organization,
+            principal_id="me",
+            source_id="mine",
+            raw_content="mine",
+            embedding_provider=None,
+        )
+        # A number sorts before every other record ID, and an object after them.
+        for record, other in (("0", "another"), ("{ last: true }", "third")):
+            await asked(
+                f"CREATE source_states:{record} CONTENT object::from_entries(array::concat("
+                "object::entries((SELECT * OMIT id FROM ONLY source_states LIMIT 1)),"
+                f" [['organization_id', '{other}'], ['revision', 0]]));"
+            )
+        before = await asked(numbers)
+    assert [row["revision"] for row in before] == [0, 0, 1]
+
+    assert (await repair(store)).outcome == "done"
+
+    assert await asked(numbers) == before
+    assert await asked("SELECT VALUE revision FROM raw_captures;") == [1]
+
+
+def test_the_command_can_be_pasted_whatever_the_folder_and_the_address(tmp_path: Path) -> None:
+    folder = tmp_path / "Ada's data"
+    command = rebuild_command(folder).replace("sibyld db rebuild-search", "/usr/bin/env")
+
+    seen = subprocess.run(
+        ["/bin/sh", "-c", command],
+        env={"SIBYL_SURREAL_URL": f"surrealkv://{folder}"},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+
+    assert {"SIBYL_SURREAL_URL=", f"SIBYL_SURREAL_DATA_DIR={folder}"} <= set(seen)
 
 
 @pytest.mark.parametrize(("up_to", "outcome"), [(2, "done"), (1, "waits")])

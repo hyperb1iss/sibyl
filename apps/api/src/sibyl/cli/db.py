@@ -1940,16 +1940,17 @@ def rebuild_search() -> None:
     from sibyl.cli.migrate import _no_server_on_an_embedded_store
     from sibyl.config import settings
     from sibyl.embedded import default_embedded_data_dir
-    from sibyl_core.backends.surreal.embedded_indexes import repair_embedded_database
+    from sibyl_core.backends.surreal.embedded_indexes import (
+        rebuild_command,
+        repair_embedded_database,
+    )
     from sibyl_core.backends.surreal.url_schemes import is_memory_surreal_url
 
     url = settings.resolved_surreal_url
     with _no_server_on_an_embedded_store() as folder:
         if is_memory_surreal_url(url):
             error("No database is configured. For the one of `sibyl serve`, run")
-            command = (
-                f"SIBYL_SURREAL_DATA_DIR={default_embedded_data_dir()} sibyld db rebuild-search"
-            )
+            command = rebuild_command(default_embedded_data_dir())
             console.print(f"  {command}", soft_wrap=True, markup=False, highlight=False)
             raise typer.Exit(code=1)
         if folder is None:

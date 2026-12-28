@@ -62,7 +62,8 @@ hand once.
 
 With more entries, the server starts right away and works as it did before. At every start it logs
 `embedded_search_incomplete`, with the number of rows, about how many minutes the repair takes, and
-the command for it. Run that when you can do without Sibyl for as long:
+the command for it with the folder of your database. Run that when you can do without Sibyl for as
+long. For the folder that `sibyl serve` uses by default:
 
 ```bash
 sibyl down    # or stop the service that you installed

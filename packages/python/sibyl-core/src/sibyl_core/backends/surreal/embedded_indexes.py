@@ -131,8 +131,7 @@ async def _repair(url: str, folder: Path, say: Callable[[str], None], up_to: int
                 hint="Search can miss entries that Sibyl 1.9.0 or earlier saved together, and "
                 "find some that don't match. To repair it, stop the server and run the command "
                 "once. It takes about as many minutes as it says here.",
-                command=f"SIBYL_SURREAL_DATA_DIR={shlex.quote(str(folder.absolute()))} "
-                "sibyld db rebuild-search",
+                command=rebuild_command(folder),
             )
             return "waits"
         say(
@@ -151,6 +150,15 @@ async def _repair(url: str, folder: Path, say: Callable[[str], None], up_to: int
     _note(progress, {"openings": openings})
     say(f"The search indexes are whole again after {time.monotonic() - started:,.0f} seconds.")
     return "done"
+
+
+def rebuild_command(folder: Path) -> str:
+    """The command that builds the indexes of this database, for somebody to paste."""
+    # Sibyl refuses to start with a folder and an address, and a server can have either.
+    return (
+        f"SIBYL_SURREAL_URL= SIBYL_SURREAL_DATA_DIR={shlex.quote(str(folder.absolute()))} "
+        "sibyld db rebuild-search"
+    )
 
 
 def _note(progress: Path, content: dict[str, Any]) -> None:
@@ -197,20 +205,26 @@ async def _bring_rows_and_ledgers_together(read: SurrealExecute) -> None:
     write. A later write that is no edit, such as the stamp of a recall, then saved
     it that way for good. The other one still has the number of the edit.
     """
-    for kind, (table, _) in _SOURCE_TABLES.items():
-        rows = normalize_records(await read(f"SELECT id AS record, uuid, revision FROM {table};"))
+    for kind, (table, organization) in _SOURCE_TABLES.items():
+        rows = normalize_records(
+            await read(
+                f"SELECT id AS record, uuid, {organization} AS organization, revision FROM {table};"
+            )
+        )
         states = normalize_records(
             await read(
-                "SELECT id AS record, source_id, revision FROM source_states"
+                "SELECT id AS record, source_id, organization_id, revision FROM source_states"
                 " WHERE source_kind = $kind;",
                 kind=kind.value,
             )
         )
         # Compared here, because the engine would hold every whole row in memory.
-        ledger: dict[Any, dict[str, Any]] = {state["source_id"]: state for state in states}
+        ledger: dict[Any, dict[str, Any]] = {
+            (state["organization_id"], state["source_id"]): state for state in states
+        }
         half_edited, half_counted = [], []
         for row in rows:
-            state = ledger.get(row["uuid"])
+            state = ledger.get((row["organization"], row["uuid"]))
             if state is None:
                 continue
             number: Any = row["revision"] or 0
