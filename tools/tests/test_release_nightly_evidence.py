@@ -172,6 +172,20 @@ def test_resolve_waits_for_an_active_run_instead_of_cancelling_it() -> None:
     assert github.dispatched == []
 
 
+def test_resolve_does_not_wait_for_a_scheduled_run() -> None:
+    """The daily run skips a job, and the time limit has no room for one after it."""
+    github = FakeGitHub([_run(3, event="schedule", status="in_progress")])
+    clock = FakeClock()
+    finished = _run(9, created="2026-09-26T10:00:00Z")
+    github.on_dispatch = lambda gh: gh.add(replace(finished, status="queued", conclusion=None))
+    clock.after_sleep[2] = lambda: github.add(finished, ALL_GREEN)
+
+    resolution = _resolve(github, clock)
+
+    assert github.dispatched == ["main"]
+    assert resolution.run == finished
+
+
 def test_resolve_refuses_a_failed_run_even_when_an_older_one_passed() -> None:
     github = FakeGitHub(
         [
@@ -492,5 +506,8 @@ def test_evidence_rules_match_the_nightly_workflow() -> None:
     # job is skipped, and GitHub still calls the run a success.
     assert "workflow_dispatch" in jobs["restore-to-scratch"]["if"]
     assert "0 10 * * 1" in jobs["restore-to-scratch"]["if"]
+    # A daily run that starts meanwhile must not cancel the run a release waits for.
+    cancels = workflow["concurrency"]["cancel-in-progress"]
+    assert cancels == "${{ github.event_name != 'schedule' }}"
     # The wait outlasts every nightly job's own timeout.
     assert all(int(job["timeout-minutes"]) < DEFAULT_TIMEOUT_MINUTES for job in jobs.values())

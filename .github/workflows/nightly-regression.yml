@@ -15,7 +15,8 @@ defaults:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # The daily run waits, because a release may be waiting for the run in progress.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   COMPOSE_PROJECT_NAME: sibyl-ci
