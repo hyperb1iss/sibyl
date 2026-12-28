@@ -152,7 +152,8 @@ export default function DataSettingsPage() {
               />
               {!skipExisting && (
                 <p className="mt-3 font-semibold text-sc-yellow">
-                  Anything in both places is replaced by the version in the file.
+                  Anything in both places is replaced by the version in the file, unless it was
+                  moved or hidden here since.
                 </p>
               )}
             </div>
