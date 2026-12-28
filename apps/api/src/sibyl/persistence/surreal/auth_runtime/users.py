@@ -346,6 +346,17 @@ async def list_unfinished_deletions() -> list[tuple[UUID, datetime]]:
     ]
 
 
+async def list_due_deletions() -> set[str]:
+    """Deleted accounts, people and bots, whose private memories have to be gone by now."""
+    async with _auth_client_scope() as client:
+        records = await _SurrealRepository(client).select_many(
+            "SELECT uuid FROM users WHERE deleted_at != NONE AND purge_after != NONE "
+            "AND purge_after <= $now;",
+            now=_utcnow(),
+        )
+    return {str(record["uuid"]) for record in records}
+
+
 async def update_auth_user(
     *,
     user_id: UUID,

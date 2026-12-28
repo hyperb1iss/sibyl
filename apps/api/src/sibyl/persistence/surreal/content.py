@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Collection, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from itertools import batched
 from typing import Protocol, cast
 from uuid import UUID, uuid4
 
@@ -60,6 +61,7 @@ log = structlog.get_logger()
 # `uuid INSIDE` lists are index-served only up to the 3.x planner's union cap;
 # longer lists plan as a table scan. The cap lives beside the core batch helper.
 _DEFAULT_BATCH_SIZE = ID_LOOKUP_BATCH_SIZE
+_ACCOUNTS_TOGETHER = 50
 _UPSERT_RECORD = {
     "crawl_sources": (
         "UPSERT crawl_sources CONTENT $record "
@@ -2353,6 +2355,43 @@ async def clear_pending_purge_receipt(receipt_id: str) -> None:
             "DELETE FROM pending_purge_receipts WHERE receipt_id = $receipt_id;",
             receipt_id=receipt_id,
         )
+
+
+async def delete_private_content_of(owners: Collection[str], *, organization_id: str) -> int:
+    """Delete what the content store keeps for these people alone, besides their captures.
+
+    That is the stored answers to their writes and the artifact revisions they
+    never shared. Only for accounts that can't sign in again: the answer is what
+    keeps a repeated request from writing twice. Returns how many rows went.
+    """
+    async with surreal_content_client() as client:
+        deleted = len(
+            await _select_many(
+                client,
+                "DELETE (SELECT VALUE id FROM artifact_revisions "
+                "WHERE organization_id = $organization_id AND visibility = 'private' "
+                "AND author_id IN $owners) RETURN $before.uuid AS uuid;",
+                organization_id=organization_id,
+                owners=sorted(owners),
+            )
+        )
+        for together in batched(sorted(owners), _ACCOUNTS_TOGETHER, strict=False):
+            # One lookup for each account, which both engines answer from the index.
+            named = {f"owner_{number}": owner for number, owner in enumerate(together)}
+            lookups = ", ".join(
+                "(SELECT VALUE id FROM api_idempotency_records "  # noqa: S608
+                f"WHERE organization_id = $organization_id AND principal_id = ${name})"
+                for name in named
+            )
+            deleted += len(
+                await _select_many(
+                    client,
+                    f"DELETE array::flatten([{lookups}]) RETURN $before.uuid AS uuid;",
+                    organization_id=organization_id,
+                    **named,
+                )
+            )
+    return deleted
 
 
 async def get_api_idempotency_record(

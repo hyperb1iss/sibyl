@@ -1053,6 +1053,7 @@ async def test_a_private_row_that_lost_its_owner_gets_only_its_own_person_back()
             [
                 _row("own", entity_type=EntityType.TASK, created_by="ada"),
                 _row("episode_own", metadata={**private, "task_id": "own"}),
+                _row("names_own", metadata={**private, "task_id": "own"}),
                 _row("shared", entity_type=EntityType.TASK, metadata={"project_id": "proj-a"}),
                 _row("episode_shared", metadata={**private, "task_id": "shared"}),
                 _row("captured", metadata={**private, "raw_memory_id": "raw-1"}),
@@ -1065,13 +1066,13 @@ async def test_a_private_row_that_lost_its_owner_gets_only_its_own_person_back()
 
         assert result.repaired == 3
         assert result.left == dict.fromkeys(
-            ("episode_shared", "untraceable"), LEFT_PRIVATE_WITHOUT_OWNER
+            ("names_own", "episode_shared", "untraceable"), LEFT_PRIVATE_WITHOUT_OWNER
         )
         readers = await _readers(client)
         assert readers["episode_own"] == {"ada"}
         assert readers["captured"] == {"bo"}
         assert readers["signed"] == {"olive"}
-        assert readers["episode_shared"] == readers["untraceable"] == set()
+        assert readers["names_own"] == readers["episode_shared"] == readers["untraceable"] == set()
 
 
 @pytest.mark.asyncio

@@ -90,7 +90,7 @@ from sibyl_core.migrate.row_changes import RowChange, write_unchanged_rows
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.services.graph_common import normalize_graph_records
-from sibyl_core.services.graph_records import _entity_from_row
+from sibyl_core.services.graph_records import _entity_from_row, is_part_of_task
 
 if TYPE_CHECKING:
     from sibyl_core.models.entities import Entity
@@ -695,9 +695,8 @@ def _names_an_account(who: str) -> bool:
 def _parent(metadata: Mapping[str, Any], entity: Entity) -> tuple[str, str] | None:
     """The rule and id of the row this one is part of, when it is part of one."""
     task_id = _text(metadata.get("task_id"))
-    if task_id and (
-        entity.entity_type is EntityType.NOTE
-        or entity.id in (f"episode_{task_id}", f"procedure_{task_id}")
+    if task_id and is_part_of_task(
+        task_id, entity_type=entity.entity_type.value, entity_id=entity.id
     ):
         return SOURCE_TASK, task_id
     if source_id := _text(metadata.get("source_entity_id")):

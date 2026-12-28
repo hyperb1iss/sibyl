@@ -16,7 +16,12 @@ from uuid import UUID, uuid4
 import pytest
 
 from sibyl.jobs import privacy
-from sibyl.persistence.auth_runtime import delete_bot, request_user_deletion
+from sibyl.persistence.auth_runtime import (
+    delete_bot,
+    list_due_deletions,
+    request_user_deletion,
+)
+from sibyl.persistence.content_runtime import delete_private_content_of
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.backends.surreal.records import normalize_records
 from tests.test_jobs_privacy import capture, stores as stores  # noqa: PLC0414
@@ -174,6 +179,57 @@ async def test_the_hourly_purge_finishes_a_deletion_that_left_the_memories(
 
     await privacy.purge_due_deleted_personal_memories({})
     assert await _state(world, account) == finished
+
+
+@EITHER_ACCOUNT
+async def test_only_a_deleted_account_is_due(
+    world: SimpleNamespace, kind: str, delete: Delete
+) -> None:
+    """An account that is active again isn't, also with a purge date left on it."""
+    account, auth = getattr(world, kind), world.stores.auth
+    await delete(world)
+    assert account not in await list_due_deletions()
+    over = "UPDATE users SET purge_after = time::now() - 1h WHERE uuid = $account;"
+    await auth.execute_query(over, account=account)
+    assert account in await list_due_deletions()
+
+    active = "UPDATE users SET deleted_at = NONE WHERE uuid = $account;"
+    await auth.execute_query(active, account=account)
+
+    assert account not in await list_due_deletions()
+
+
+async def test_the_stored_answers_of_many_accounts_go_together(world: SimpleNamespace) -> None:
+    """More accounts than one statement names, and a living one next to them."""
+    content, here, elsewhere = world.stores.content, world.organization_id, str(uuid4())
+    gone, living = [str(uuid4()) for _ in range(60)], str(uuid4())
+    answers = [
+        {
+            "uuid": str(uuid4()),
+            "organization_id": organization_id,
+            "principal_id": account,
+            "idempotency_key": key,
+            "method": "POST",
+            "path": "/memory/raw",
+            "request_hash": "hash",
+            "response_status_code": 200,
+            "response_body": {},
+        }
+        for organization_id in (here, elsewhere)
+        for account in (*gone, living)
+        for key in ("first", "second")
+    ]
+    await content.execute_query("INSERT INTO api_idempotency_records $rows;", rows=answers)
+
+    assert await delete_private_content_of(gone, organization_id=here) == 120
+
+    left = await content.execute_query(
+        "SELECT organization_id, principal_id FROM api_idempotency_records;"
+    )
+    kept = [(row["organization_id"], row["principal_id"]) for row in normalize_records(left)]
+    assert sorted(kept) == sorted(
+        [(here, living)] * 2 + [(elsewhere, account) for account in (*gone, living)] * 2
+    )
 
 
 async def test_the_purge_leaves_what_a_backup_brings_back(world: SimpleNamespace) -> None:

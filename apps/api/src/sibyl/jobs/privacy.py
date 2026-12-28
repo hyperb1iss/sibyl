@@ -8,15 +8,19 @@ from typing import Any
 import structlog
 
 from sibyl.persistence.auth_runtime import (
+    list_due_deletions,
     list_unfinished_deletions,
     log_memory_audit_event,
     schedule_private_memory_purge,
 )
 from sibyl.persistence.content_runtime import (
     clear_pending_purge_receipt,
+    delete_private_content_of,
     list_pending_purge_receipts,
     purge_due_deleted_raw_captures,
 )
+from sibyl.persistence.organization_runtime import list_org_ids
+from sibyl_core.services.graph_runtime import background_graph_runtime
 
 log = structlog.get_logger()
 
@@ -36,10 +40,15 @@ async def purge_due_deleted_personal_memories(ctx: dict[str, Any]) -> dict[str, 
 
     For the same reason a deletion can stop between the account and its
     memories. Those are scheduled here first.
+
+    What was made from the memories is in the graph, a third store. No record
+    says whether it is gone. Each run asks for it again, so it also finds what
+    an earlier one could not delete.
     """
     del ctx
     waiting = await _finish_deletions()
     purged = await purge_due_deleted_raw_captures()
+    unreached = await _delete_the_rest()
     receipts = 0
     pending = 0
     for row in await list_pending_purge_receipts():
@@ -61,6 +70,9 @@ async def purge_due_deleted_personal_memories(ctx: dict[str, Any]) -> dict[str, 
     if waiting:
         msg = f"{waiting} deleted accounts still wait for their private memories to be scheduled"
         raise RuntimeError(msg)
+    if unreached:
+        msg = f"{unreached} organizations still have to be searched for rows of deleted accounts"
+        raise RuntimeError(msg)
     return {"purged": purged, "receipts": receipts}
 
 
@@ -73,6 +85,47 @@ async def _finish_deletions() -> int:
         else:
             log.info("account_deletion_finished", user_id=str(user_id), count=scheduled)
     return waiting
+
+
+async def _delete_the_rest() -> int:
+    """Delete what else is private to the accounts whose window has elapsed.
+
+    An organization that fails is left for the next run, and the others go on.
+    So are entries that changed in the meantime. Returns how many organizations
+    failed. Without such an account, no graph is opened.
+    """
+    accounts = await list_due_deletions()
+    if not accounts:
+        return 0
+    unreached = 0
+    for organization_id in await list_org_ids():
+        try:
+            content = await delete_private_content_of(accounts, organization_id=organization_id)
+            async with background_graph_runtime(organization_id) as runtime:
+                entries, waiting = await runtime.entity_manager.delete_private_rows_of(accounts)
+        except Exception as exc:
+            unreached += 1
+            log.warning(
+                "deleted_accounts_rows_pending",
+                organization_id=organization_id,
+                error_type=type(exc).__name__,
+            )
+            continue
+        if waiting:
+            log.warning(
+                "deleted_accounts_rows_held_back",
+                organization_id=organization_id,
+                entries=len(waiting),
+                entry_ids=waiting,
+            )
+        if content or entries:
+            log.info(
+                "deleted_accounts_rows_purged",
+                organization_id=organization_id,
+                entries=entries,
+                content=content,
+            )
+    return unreached
 
 
 async def _write_purge_receipt(row: dict[str, Any]) -> None:

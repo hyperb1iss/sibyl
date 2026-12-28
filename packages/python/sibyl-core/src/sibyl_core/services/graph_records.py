@@ -355,6 +355,18 @@ def still_as_read(observed: str) -> str:
     return f"id = {observed}.record AND (revision ?? 1) = {observed}.revision"
 
 
+def is_part_of_task(task_id: str, *, entity_type: str, entity_id: str) -> bool:
+    """Whether a row that names this task is a note on it, or what it taught.
+
+    Only the server puts those on a task. On any other row `task_id` is a field
+    like others, and says whatever its editors put there.
+    """
+    return entity_type == EntityType.NOTE.value or entity_id in (
+        f"episode_{task_id}",
+        f"procedure_{task_id}",
+    )
+
+
 def _entity_from_row(row: SurrealRecord) -> Entity:
     return entity_from_surreal_row(row)
 
