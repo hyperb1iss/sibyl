@@ -8,7 +8,8 @@ two proofs:
 - It names its writer.
 - It names no writer, but the entry it was made from or the task it is part of,
   and that one goes too. Names found in a text, what a finished task taught and
-  notes that came over MCP are such rows. A note must also be as it was saved.
+  notes that came over MCP until 1.9.1 are such rows. A note must also be as it was
+  saved.
   When a task leaves its project, or `migrate scope-backfill` looks for readers,
   the notes of everybody become private to the task's only reader.
 

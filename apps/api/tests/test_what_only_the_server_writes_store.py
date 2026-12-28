@@ -24,7 +24,7 @@ from tests.test_deleted_account_purge_store import (
     add_task,
     app as app,  # noqa: PLC0414
     live_namespace as live_namespace,  # noqa: PLC0414
-    note_over_mcp,
+    old_note_over_mcp,
     org as org,  # noqa: PLC0414
     people as people,  # noqa: PLC0414
     read as read,  # noqa: PLC0414
@@ -78,7 +78,7 @@ async def entries_of_nobody(app: SimpleNamespace) -> dict[str, str]:
     placed = {"project_id": app.shared}
     task = await add_task(ada, f"Lamps {uuid4().hex}")
     text = f"Lamps {uuid4().hex}"
-    await note_over_mcp(ada, task, text)
+    await old_note_over_mcp(ada, task, text)
     [note] = [uuid for uuid, row in (await stored(app)).items() if row["content"] == text]
     nobody = {"created_by": None}
     entry = await add(app, EntityType.DECISION, f"Lamps {text}", **nobody, metadata=placed)

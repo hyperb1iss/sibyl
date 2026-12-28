@@ -376,7 +376,7 @@ async def test_the_add_note_action_finds_its_task_deleted(
     world: SimpleNamespace, doomed: str
 ) -> None:
     managers = (world.graph.entity_manager, world.graph.relationship_manager)
-    answer = await manage._add_note(*managers, doomed, {"content": "Too late"})
+    answer = await manage._add_note(*managers, doomed, {"content": "Too late"}, created_by=None)
     assert (answer.success, answer.message) == (False, f"Task not found: {doomed}")
 
 
