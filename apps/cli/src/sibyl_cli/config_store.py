@@ -17,7 +17,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn
 
 import tomli_w
 
@@ -202,7 +202,7 @@ def _load_config_unlocked(path: Path) -> dict[str, Any]:
     return config
 
 
-def _schema_failure(path: Path, field: str, expected: str, value: Any) -> None:
+def _schema_failure(path: Path, field: str, expected: str, value: Any) -> NoReturn:
     actual = type(value).__name__
     cause = ValueError(f"{field} must be {expected}, found {actual}")
     raise ConfigCorruptionError(path, cause, problem="an invalid schema") from cause

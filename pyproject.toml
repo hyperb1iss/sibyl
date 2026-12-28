@@ -18,7 +18,7 @@ override-dependencies = [
 constraint-dependencies = [
     # Dev tooling
     "ruff>=0.14,<1.0",
-    "ty>=0.0.10,<1.0",
+    "ty>=1.4.0,<2",
     "pytest>=9.0,<10.0",
     "pytest-asyncio>=1.3,<2.0",
     "pytest-cov>=7.0,<8.0",
@@ -133,13 +133,13 @@ python-version = "3.13"
 
 [tool.ty.rules]
 # External packages without stubs and optional coordination libraries
-unresolved-import = "ignore"
+import-not-found = "ignore"
 # Dynamic third-party attributes
-unresolved-attribute = "warn"
+missing-attribute = "warn"
 possibly-missing-attribute = "warn"
 # Gradual adoption - start with warnings
 invalid-argument-type = "warn"
-invalid-return-type = "warn"
+invalid-explicit-return = "warn"
 # Sentinel patterns and dynamic dict access - warn for now
 invalid-assignment = "warn"
 unsupported-operator = "warn"
@@ -163,7 +163,7 @@ invalid-argument-type = "ignore"
 [[tool.ty.overrides]]
 include = ["apps/cli/src/**/*.py"]
 [tool.ty.overrides.rules]
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 
 # crawl4ai has complex union types that confuse ty
 [[tool.ty.overrides]]
@@ -176,7 +176,7 @@ missing-argument = "ignore"
 include = ["**/api/routes/*.py", "**/auth/*.py", "**/cli/*.py"]
 [tool.ty.overrides.rules]
 invalid-argument-type = "ignore"
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 no-matching-overload = "ignore"
 unsupported-operator = "ignore"
 possibly-missing-attribute = "ignore"
@@ -223,5 +223,5 @@ filterwarnings = [
 
 [dependency-groups]
 dev = [
-    "ty>=0.0.91",
+    "ty>=1.4.0,<2",
 ]

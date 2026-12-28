@@ -89,6 +89,7 @@ async def add_member(
         target_user_id=body.user_id,
         role=body.role,
     )
+    assert membership.role is not None
 
     background_tasks.add_task(
         broadcast_event,
@@ -124,6 +125,7 @@ async def update_member_role(
         target_user_id=user_id,
         role=body.role,
     )
+    assert membership.role is not None
 
     background_tasks.add_task(
         broadcast_event,

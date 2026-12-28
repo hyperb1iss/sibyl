@@ -604,6 +604,7 @@ async def _link_updated_task(
     if new_links:
         await _write_task_relationships(relationship_manager, new_links)
     for dep_id in request.remove_depends_on:
+        assert relationship_manager is not None
         await relationship_manager.delete_between(task_id, dep_id, RelationshipType.DEPENDS_ON)
 
     epic_started: dict[str, Any] | None = None
