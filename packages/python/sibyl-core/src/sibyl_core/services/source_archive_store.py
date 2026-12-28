@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -256,8 +256,13 @@ def _edited_values(row: Mapping[str, Any], kind: SourceKind) -> Any:
 # in one request and one transaction, whatever the size of the organization.
 ARCHIVE_RESTORE_BATCH_SIZE = 200
 
+_CAPTURE_WITHOUT_WORDS = (
+    "SELECT * OMIT raw_content, embedding, metadata.content_revisions, metadata.correction_history"
+)
+
 _DESTINATION_CHANGED = "archive destination changed before restore"
 _DELETED_SINCE = "retained_tombstone"
+_HIDDEN_SINCE = "retained_source_revocation"
 
 
 def restore_batches[T](items: Sequence[T]) -> list[list[T]]:
@@ -336,6 +341,8 @@ def _decide_unit(
             return _UnitDecision(conflict=_DELETED_SINCE)
         if previous_row is not None and _saved_again(row, incoming_state, previous_row, previous):
             return _UnitDecision(conflict=_DELETED_SINCE)
+    if taken_back and row is not None and previous_row is None:
+        return _UnitDecision(conflict=_HIDDEN_SINCE)
     preserved = skip_existing or (keep_edited and same_incarnation and not forward)
     # The generation stands still when a status, a tag or a project changes, so
     # an equal one doesn't say that the row still has the archive's values.
@@ -348,9 +355,7 @@ def _decide_unit(
         _, incoming_audience = _source_visibility(row, kind)
         if not recallable or audience != incoming_audience:
             return _UnitDecision(
-                conflict="retained_source_revocation"
-                if not recallable
-                else "retained_source_authority"
+                conflict=_HIDDEN_SINCE if not recallable else "retained_source_authority"
             )
     decision = _UnitDecision()
     if row is None:
@@ -825,8 +830,62 @@ class SourceRestorePlan:
 
     @property
     def deleted_since(self) -> set[str]:
-        """The archive rows that stay out because the destination deleted them."""
-        return {row["source_id"] for row in self.conflicts if row["reason"] == _DELETED_SINCE}
+        """The archive rows that were deleted here, or are hidden here and have no row."""
+        hidden = {source for _, source in self.absent}
+        return {
+            row["source_id"]
+            for row in self.conflicts
+            if row["reason"] == _DELETED_SINCE
+            or (row["reason"] == _HIDDEN_SINCE and row["source_id"] in hidden)
+        }
+
+
+def _later_text(capture: Mapping[str, Any]) -> str | None:
+    """The text that took the place of this one, if the mark of a replaced text names it."""
+    return (capture.get("metadata") or {}).get(bookkeeping.TEXT_REPLACED_BY)
+
+
+async def withheld_since(
+    execute_query: SurrealExecute,
+    texts: Iterable[str],
+    *,
+    organizations: Sequence[str],
+    gone: bool = False,
+) -> dict[str, str]:
+    """The texts that led to one that is withheld now, for whatever reason, and to which.
+
+    The marks of replaced texts lead from one to the next. The texts on the way
+    are named as well, and a withheld one by itself, unless it led to another.
+    With ``gone``, a later text that is no longer there counts as withheld. A
+    first one never does: nothing is known about it here.
+    """
+    ways = {text: {text} for text in texts}
+    first = set(ways)
+    found: dict[str, str] = {}
+    while ways:
+        ids, parameters = clumped(
+            "SELECT VALUE id FROM raw_captures WHERE uuid IN $texts", "texts", sorted(ways)
+        )
+        rows = normalize_records(
+            await execute_query(
+                f"{_CAPTURE_WITHOUT_WORDS} FROM {ids} WHERE organization_id IN $organizations;",
+                organizations=organizations,
+                **parameters,
+            )
+        )
+        if gone:
+            for missing in ways.keys() - first - {row["uuid"] for row in rows}:
+                found |= dict.fromkeys(ways[missing], missing)
+        further: dict[str, set[str]] = {}
+        for row in rows:
+            text = str(row["uuid"])
+            way, later = ways[text], _later_text(row)
+            if not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]:
+                found |= dict.fromkeys(way, text)
+            if later and later not in way:
+                further.setdefault(later, {later}).update(way)
+        ways = further
+    return found
 
 
 async def _still_closing(execute_query: SurrealExecute) -> set[tuple[object, object]]:
@@ -836,8 +895,7 @@ async def _still_closing(execute_query: SurrealExecute) -> set[tuple[object, obj
     would know that its entry is taken back.
     """
     waiting = await execute_query(
-        "SELECT * OMIT raw_content, embedding, metadata.content_revisions, "
-        "metadata.correction_history FROM raw_captures "
+        f"{_CAPTURE_WITHOUT_WORDS} FROM raw_captures "
         f"WHERE {CORRECTION_DUE_AT} > d'1970-01-01T00:00:00Z';"
     )
     return {
@@ -894,6 +952,7 @@ async def plan_source_restore(
     )
     # Identities whose destination row this restore deletes before it writes.
     retired: set[tuple[str, str]] = set()
+    replaced_texts: set[str] = set()
 
     def vacated(holder: tuple[object, object]) -> bool:
         """Whether this restore deletes the source holding a physical key first."""
@@ -951,6 +1010,8 @@ async def plan_source_restore(
         held_rows = _by_identity(found["rows"], org_field, "uuid")
         held_states = _by_identity(found["states"], "organization_id", "source_id")
         held_associations = _by_identity(found["associations"], "organization_id", "target_id")
+        if kind is SourceKind.RAW_CAPTURE:
+            replaced_texts |= {str(key[1]) for key, row in held_rows.items() if _later_text(row)}
         batch = _UnitBatch(units=units, digest=digest)
         for key, state_key in zip(batch_keys, state_keys, strict=True):
             previous_row = held_rows.get(key)
@@ -1028,9 +1089,12 @@ async def plan_source_restore(
                 organizations=organizations,
             )
     if clean:
-        kept = incoming_states.keys() | (
-            await _still_closing(execute_query) if kind is SourceKind.RAW_CAPTURE else set()
-        )
+        kept = set(incoming_states)
+        if kind is SourceKind.RAW_CAPTURE:
+            kept |= await _still_closing(execute_query)
+            # Without the withheld text nobody would know why the earlier ones stay out.
+            led = await withheld_since(execute_query, replaced_texts, organizations=organizations)
+            kept |= {(organization, text) for organization in organizations for text in led}
         plan.cleanup += await plan_cleanup(
             execute_query,
             table,

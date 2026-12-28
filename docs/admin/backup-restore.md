@@ -754,7 +754,8 @@ Three things around it:
 - **Deleted memory stays deleted.** An old backup cannot make memory readable that was deleted or
   hidden on the server since, not even when an entry with the same title was saved after that. Links
   to a deleted entry stay out as well. The command reports the records it held back, so its counts
-  can be lower than the archive's.
+  can be lower than the archive's. When a newer version of an entry was deleted or hidden, `--clean`
+  leaves that version on the server, still out of sight, so that the next restore knows of it too.
 - **With `--clean`, edited entries go back to the backup's version.** That includes a status, a
   priority, tags, and other fields beside the text. How often an entry was recalled since is no
   reason to replace it.

@@ -83,6 +83,11 @@ def backups(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
     return SimpleNamespace(take=take, restore=restore)
 
 
+async def lose_the_graph(ways: SimpleNamespace) -> None:
+    for table in ("entity", "relates_to", "episode", "mentions", "source_states"):
+        await ways.graph.client.execute_query(f"DELETE {table} RETURN NONE;")
+
+
 async def mark_of(ways: SimpleNamespace, text: str) -> tuple[object, object]:
     memory = await get_raw_memory(organization_id=ways.id, memory_id=text)
     assert memory is not None
@@ -157,20 +162,34 @@ async def test_a_restore_keeps_the_mark_when_the_entry_does_not_get_the_text_bac
 
 
 @pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
-@pytest.mark.parametrize("action", ["delete", "hide"])
+@pytest.mark.parametrize(
+    ("action", "named"),
+    [("delete", True), ("hide", True), ("hide", False)],
+    ids=["delete", "hide", "hide-unnamed"],
+)
 async def test_an_interrupted_correction_closes_its_entry_after_a_restore_too(
     ways: SimpleNamespace,
     save: Save,
     backups: SimpleNamespace,
     mode: dict[str, bool],
     action: str,
+    named: bool,
 ) -> None:
-    """The entry doesn't know of it yet, and with an earlier text it would never learn of it."""
+    """The entry doesn't know of it yet, and with an earlier text it would never learn of it.
+
+    The mark of the earlier text names the later one only if one person wrote both.
+    """
     title = f"Gate {uuid4().hex}"
     entry = await save("ada", title, OLD_TEXT)
     backup = await backups.take()
     assert await save("ada", title, NEW_TEXT) == entry
     second = await text_of(ways, entry)
+    if not named:
+        await ways.content.execute_query(
+            "UPDATE raw_captures SET metadata.text_replaced_by = NONE "
+            "WHERE metadata.text_replaced_by = $second;",
+            second=second,
+        )
     with failing("the graph is down"):
         await correct(ways, second, action)
 
@@ -190,4 +209,83 @@ async def test_an_interrupted_correction_closes_its_entry_after_a_restore_too(
     await backups.restore(backup, mode)
     assert await closed()
     left = await get_raw_memory(organization_id=ways.id, memory_id=second)
-    assert (left is None) is (mode is CLEAN)
+    assert (left is None) is (mode is CLEAN and not named)
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+@pytest.mark.parametrize(
+    ("action", "later"),
+    [("hide", 1), ("mark_wrong", 2), ("delete", 2), (None, 2)],
+    ids=["hide", "mark_wrong", "delete", "uncorrected"],
+)
+async def test_a_new_graph_gets_an_entry_back_unless_its_later_text_is_withheld(
+    ways: SimpleNamespace,
+    save: Save,
+    backups: SimpleNamespace,
+    mode: dict[str, bool],
+    action: str | None,
+    later: int,
+) -> None:
+    """Only the texts know of the correction then. ``later`` says how many came after the first."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    first = await text_of(ways, entry)
+    backup = await backups.take()
+    before = await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD)
+    for text in ("The gate opens with a third code.", NEW_TEXT)[-later:]:
+        assert await save("ada", title, text) == entry
+    last = await text_of(ways, entry)
+    if action:
+        await correct(ways, last, action)
+    await lose_the_graph(ways)
+
+    for _run in range(2):
+        result = await backups.restore(backup, mode)
+
+        held = [row["reason"] for row in result.integrity_conflicts if row["source_id"] == entry]
+        page = await ways.member("grace").ask("GET", f"/entities/{entry}")
+        found = await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD)
+        left = await get_raw_memory(organization_id=ways.id, memory_id=last)
+        if action:
+            assert (held, page.status_code, found) == (["retained_source_revocation"], 404, set())
+            assert (await mark_of(ways, first))[0]
+            assert left is not None
+        else:
+            assert (page.status_code, found) == (200, before)
+            assert await mark_of(ways, first) == (None, None)
+            assert (left is None) is (mode is CLEAN)
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
+@pytest.mark.parametrize("hidden", ["before the backup", "since the backup"])
+async def test_a_new_graph_gets_a_hidden_entry_back_so_that_it_can_be_shown_again(
+    ways: SimpleNamespace,
+    save: Save,
+    backups: SimpleNamespace,
+    mode: dict[str, bool],
+    hidden: str,
+) -> None:
+    """Here the text of the entry itself is hidden, and no later one."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, OLD_TEXT)
+    text = await text_of(ways, entry)
+    if hidden == "before the backup":
+        await correct(ways, text, "hide")
+    backup = await backups.take()
+    if hidden == "since the backup":
+        await correct(ways, text, "hide")
+    await lose_the_graph(ways)
+
+    result = await backups.restore(backup, mode)
+    await finish_corrections(ways.id, ways.graph)
+
+    assert result.integrity_conflicts == []
+    assert await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD) == set()
+    row = await ways.graph.entity_manager.get(entry)
+    assert not graph_metadata_recallable(row.metadata)
+
+    await correct(ways, text, "restore")
+
+    page = await ways.member("grace").ask("GET", f"/entities/{entry}")
+    assert page.status_code == 200
+    assert {"pack", "search"} <= await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD)

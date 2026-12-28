@@ -8,7 +8,7 @@ import pytest
 
 from sibyl_core.backends.surreal import SurrealContentClient, schema_correction_due
 from sibyl_core.migrate import graph_companion_restore
-from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import content_client, content_raw_persistence, source_archive_store
 from sibyl_core.services.bookkeeping import TEXT_REPLACED_AT
 from sibyl_core.services.content_raw_persistence import (
@@ -65,6 +65,17 @@ async def edited(graph, content_store):
                 metadata={"raw_memory_id": text},
             )
             for entry, text in zip(ENTRIES, first, strict=True)
+        ]
+    )
+    await graph.relationship_manager.create_direct_bulk(
+        [
+            Relationship(
+                id=f"link-{index}",
+                source_id="entry-1",
+                target_id=f"entry-{index}",
+                relationship_type=RelationshipType.RELATED_TO,
+            )
+            for index in (0, 2)
         ]
     )
     archive = await archive_of(graph)
@@ -248,24 +259,95 @@ async def test_only_an_entry_for_the_readers_of_a_text_recalls_it(graph, content
     assert await marked(org, [text]) == ([] if project == "alpha" else ["before"])
 
 
-@pytest.mark.parametrize("deleted", [False, True])
-async def test_a_new_graph_leaves_a_text_back_whose_later_one_was_deleted(graph, edited, deleted):
+async def change(words: str, how: str) -> None:
+    async with content_client.surreal_content_client() as content:
+        await content.execute_query(
+            f"UPDATE raw_captures {how} WHERE raw_content = $words;", words=words
+        )
+
+
+async def lose_the_graph(graph) -> None:
+    for table in ("entity", "relates_to", "source_states"):
+        await graph.client.execute_query(f"DELETE {table} RETURN NONE;")
+
+
+@pytest.mark.parametrize("how", ["SET deleted_at = time::now()", "SET review_state = 'archived'"])
+async def test_a_new_graph_leaves_out_an_entry_whose_later_text_is_withheld(graph, edited, how):
     archive, first = edited
     org = graph.client.group_id
-    if deleted:
-        async with content_client.surreal_content_client() as content:
-            await content.execute_query(
-                "UPDATE raw_captures SET deleted_at = time::now() "
-                "WHERE raw_content = 'entry-0 after';"
-            )
-    for table in ("entity", "source_states"):
-        await graph.client.execute_query(f"DELETE {table} RETURN NONE;")
+    await change("entry-0 after", how)
+    await lose_the_graph(graph)
 
     result = await restore_backup(archive, organization_id=org, **OVERWRITE)
 
     assert result.success, result.errors
-    assert result.entities_restored == archive.entity_count
-    assert await marked(org, first) == (["entry-0 before"] if deleted else [])
+    assert result.entities_restored == archive.entity_count - 1
+    assert [(row["source_id"], row["reason"]) for row in result.integrity_conflicts] == [
+        ("entry-0", "retained_source_revocation")
+    ]
+    # A link to it would have no end, so it stays out, and the others come back.
+    assert (result.relationships_restored, result.relationships_skipped) == (1, 1)
+    assert await marked(org, first) == ["entry-0 before"]
+
+
+@pytest.mark.parametrize("gone", ["after", "before"])
+async def test_a_text_that_is_gone_holds_back_only_the_earlier_ones(graph, edited, gone):
+    """Of a later one nobody knows why it went. A store can be without the first ones, too."""
+    archive, _first = edited
+    async with content_client.surreal_content_client() as content:
+        await content.execute_query(
+            "DELETE raw_captures WHERE raw_content = $words;", words=f"entry-0 {gone}"
+        )
+    await lose_the_graph(graph)
+
+    result = await restore_backup(archive, organization_id=graph.client.group_id, **OVERWRITE)
+
+    assert result.success, result.errors
+    assert len(result.integrity_conflicts) == (1 if gone == "after" else 0)
+
+
+async def test_an_entry_that_has_a_text_already_gets_its_values_back_and_leaves_the_mark(
+    graph, edited
+):
+    """Two entries could name one raw memory once, and the other one went on to a later text."""
+    archive, first = edited
+    org = graph.client.group_id
+    await graph.entity_manager.update(
+        "entry-0", {"metadata": {"raw_memory_id": first[0], "status": "closed"}}
+    )
+    await change("entry-0 after", "SET review_state = 'archived'")
+
+    result = await restore_backup(archive, organization_id=org, **OVERWRITE)
+
+    assert result.success, result.errors
+    assert result.entities_restored == len(ENTRIES)
+    assert await marked(org, first) == ["entry-0 before"]
+
+
+async def test_the_marks_lead_to_a_withheld_text(graph, content_store):
+    org = graph.client.group_id
+    texts = {name: await capture(org, name) for name in "abcdefghijkl"}
+    names = {text: name for name, text in texts.items()}
+    # Two ways to one text, one that ends well, one that breaks off, a circle, two corrections.
+    for name, later in ("ab", "bc", "dc", "ef", "gh", "ij", "ji", "kl"):
+        await change(name, f"SET metadata.text_replaced_by = '{texts[later]}'")
+    for name in "ckl":
+        await change(name, "SET review_state = 'archived'")
+
+    async with content_client.surreal_content_client() as content:
+        await content.execute_query("DELETE raw_captures WHERE raw_content = 'h';")
+
+        async def withheld(asked: str, **how: bool) -> dict[str, str]:
+            found = await source_archive_store.withheld_since(
+                content.execute_query, [texts[name] for name in asked], organizations=[org], **how
+            )
+            return {names[text]: names[by] for text, by in found.items()}
+
+        there = {"a": "c", "b": "c", "c": "c", "d": "c", "k": "l", "l": "l"}
+        assert await withheld("adegik") == there
+        assert await withheld("adegik", gone=True) == there | {"g": "h", "h": "h"}
+        assert await withheld("bch", gone=True) == {"b": "c", "c": "c"}
+        assert await withheld("") == {}
 
 
 async def test_texts_are_recalled_in_batches(graph, edited, monkeypatch):
@@ -287,8 +369,8 @@ async def test_a_backup_without_texts_asks_for_none(graph, content_store, monkey
     archive = await archive_of(graph)
     sent = record_requests(monkeypatch, graph.client)
     asked = AsyncMock()
-    for name in ("raw_memories_from_rows", "mark_texts_replaced"):
-        monkeypatch.setattr(content_raw_persistence, name, asked)
+    monkeypatch.setattr(source_archive_store, "withheld_since", asked)
+    monkeypatch.setattr(content_raw_persistence, "mark_texts_replaced", asked)
 
     result = await restore_backup(archive, organization_id=graph.client.group_id, **CLEAN)
 
