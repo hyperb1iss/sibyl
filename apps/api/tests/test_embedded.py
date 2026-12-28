@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import os
 import subprocess
@@ -11,7 +12,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from typer.testing import CliRunner
@@ -22,6 +23,12 @@ from sibyl.embedded import (
     default_embedded_lock_path,
     embedded_store_lock,
 )
+from sibyl_core.backends.surreal import SurrealAuthClient, dedicated_client
+from sibyl_core.backends.surreal.embedded_indexes import (
+    rebuild_command,
+    repair_embedded_database,
+)
+from sibyl_core.backends.surreal.url_schemes import normalize_surreal_url
 
 # The package has a function of this name, too.
 cli_main = import_module("sibyl.cli.main")
@@ -211,7 +218,7 @@ def test_a_database_behind_a_server_is_not_repaired(
     [
         ("done", 0, ""),
         ("nothing", 0, "Nothing to rebuild. The search indexes in"),
-        ("failed", 1, "Run this again to build the rest"),
+        ("failed", 1, "Run this again to do the rest"),
     ],
 )
 def test_rebuild_search_repairs_a_database_of_any_size(
@@ -256,3 +263,85 @@ def test_rebuild_search_without_an_embedded_database(
     assert result.exit_code == code, result.output
     assert said in result.output
     repaired.assert_not_called()
+
+
+@pytest.fixture
+def migrated(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """What the commands of a migration call first on the database."""
+    called = AsyncMock(return_value=[])
+    monkeypatch.setattr("sibyl.cli.migrate._org_ids_to_migrate", called)
+    monkeypatch.setattr("sibyl.cli.db._update_revised_entries", called)
+    return called
+
+
+def save_something(url: str) -> None:
+    async def save() -> None:
+        client = SurrealAuthClient(url=url)
+        try:
+            await client.execute_query("CREATE users CONTENT { uuid: 'ada' };")
+        finally:
+            await client.close()
+
+    asyncio.run(save())
+
+
+MIGRATIONS = [
+    ["migrate", "scope-backfill"],
+    ["migrate", "collapse-epics"],
+    ["db", "backfill-revised-entries"],
+]
+
+
+@pytest.mark.parametrize("command", MIGRATIONS, ids=lambda command: command[1])
+def test_a_migration_writes_only_after_the_repair_of_an_earlier_versions_database(
+    tmp_path: Path,
+    url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    migrated: AsyncMock,
+    command: list[str],
+) -> None:
+    monkeypatch.setattr("sibyl.config.settings.surreal_url", url)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(dedicated_client, "surreal_engine_url", normalize_surreal_url)
+        save_something(url)
+    folder = tmp_path / "data"
+    files = {file: file.read_bytes() for file in folder.rglob("*") if file.is_file()}
+
+    refused = CliRunner().invoke(cli_main.app, [*command, "--apply"])
+
+    assert refused.exit_code == 1
+    assert f"\n  {rebuild_command(folder)}\n" in refused.output
+    assert "Traceback" not in refused.output
+    migrated.assert_not_awaited()
+    assert {file: file.read_bytes() for file in folder.rglob("*") if file.is_file()} == files
+
+    counted = CliRunner().invoke(cli_main.app, command)
+    assert rebuild_command(folder) not in counted.output
+    migrated.assert_awaited_once()
+
+    assert repair_embedded_database(url, folder, say=info, up_to=None) == "done"
+    CliRunner().invoke(cli_main.app, [*command, "--apply"])
+    assert migrated.await_count == 2
+
+
+@pytest.mark.parametrize("database", ["of this version", "an empty folder", "behind a server"])
+@pytest.mark.parametrize("command", MIGRATIONS, ids=lambda command: command[1])
+def test_a_migration_writes_at_once_where_no_repair_is_due(
+    tmp_path: Path,
+    url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    migrated: AsyncMock,
+    command: list[str],
+    database: str,
+) -> None:
+    if database == "behind a server":
+        url = "ws://localhost:8000/rpc"
+    elif database == "of this version":
+        save_something(url)
+    else:
+        (tmp_path / "data").mkdir()
+    monkeypatch.setattr("sibyl.config.settings.surreal_url", url)
+
+    CliRunner().invoke(cli_main.app, [*command, "--apply"])
+
+    migrated.assert_awaited_once()
