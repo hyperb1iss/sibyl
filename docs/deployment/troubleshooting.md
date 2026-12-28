@@ -273,8 +273,11 @@ the log has `correction_not_finished` with its ID and the kind of error, and it 
 minutes later:
 
 ```bash
-sibyl logs tail -n 500 | grep correction_not_finished
+sibyl logs tail -n 500 | grep -E 'correction_not_finished|lifecycle_repair_org_failed'
 ```
+
+`lifecycle_repair_org_failed` means that the job couldn't open the organization's graph or stopped
+on the way. It names the organization in `group_id` and tries again every minute.
 
 `sibyl logs tail` shows the log of the API only. With Redis, read the worker's own log on its host,
 for example with `docker compose logs worker` or `kubectl logs -n sibyl deploy/sibyl-worker`. See

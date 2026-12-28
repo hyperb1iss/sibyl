@@ -156,7 +156,8 @@ Always name the key. Without it, `--scope project` means the project that your d
 to, and its members would get the text.
 
 If `sibyl correct` says that a correction was partially applied, the memory changed, and the server
-finishes the rest by itself, usually within a minute. You don't have to run it again.
+finishes the rest by itself, usually within a minute. You don't have to run it again. An entry that
+you may not change stays as it is.
 
 `redact` and `delete` ask first. Pass `--yes` with `--json` or without a terminal.
 
