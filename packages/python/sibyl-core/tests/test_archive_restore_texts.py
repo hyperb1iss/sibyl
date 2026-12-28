@@ -326,10 +326,10 @@ async def test_an_entry_that_has_a_text_already_gets_its_values_back_and_leaves_
 
 async def test_the_marks_lead_to_a_withheld_text(graph, content_store):
     org = graph.client.group_id
-    texts = {name: await capture(org, name) for name in "abcdefghijkl"}
+    texts = {name: await capture(org, name) for name in "abcdefghijklm"}
     names = {text: name for name, text in texts.items()}
     # Two ways to one text, one that ends well, one that breaks off, a circle, two corrections.
-    for name, later in ("ab", "bc", "dc", "ef", "gh", "ij", "ji", "kl"):
+    for name, later in ("ab", "bc", "dc", "ef", "gh", "ij", "ji", "kl", "lm"):
         await change(name, f"SET metadata.text_replaced_by = '{texts[later]}'")
     for name in "ckl":
         await change(name, "SET review_state = 'archived'")
@@ -337,17 +337,43 @@ async def test_the_marks_lead_to_a_withheld_text(graph, content_store):
     async with content_client.surreal_content_client() as content:
         await content.execute_query("DELETE raw_captures WHERE raw_content = 'h';")
 
-        async def withheld(asked: str, **how: bool) -> dict[str, str]:
+        async def withheld(asked: str, **how: bool) -> list[str]:
+            """The withheld texts, and those before one."""
             found = await source_archive_store.withheld_since(
                 content.execute_query, [texts[name] for name in asked], organizations=[org], **how
             )
-            return {names[text]: names[by] for text, by in found.items()}
+            return [
+                "".join(sorted(names[text] for text in part))
+                for part in (found.texts, found.before)
+            ]
 
-        there = {"a": "c", "b": "c", "c": "c", "d": "c", "k": "l", "l": "l"}
-        assert await withheld("adegik") == there
-        assert await withheld("adegik", gone=True) == there | {"g": "h", "h": "h"}
-        assert await withheld("bch", gone=True) == {"b": "c", "c": "c"}
-        assert await withheld("") == {}
+        assert await withheld("adegik") == ["ckl", "abdk"]
+        assert await withheld("adegik", gone=True) == ["chkl", "abdgk"]
+        assert await withheld("bch", gone=True) == ["c", "b"]
+        assert await withheld("") == ["", ""]
+
+
+@pytest.mark.parametrize(("asked", "sizes"), [("first", [1] * 12), ("all", [12])])
+async def test_each_text_of_a_long_way_is_read_once(graph, content_store, asked, sizes):
+    org = graph.client.group_id
+    texts = [await capture(org, f"text {index}") for index in range(12)]
+    for index, later in enumerate(texts[1:]):
+        await change(f"text {index}", f"SET metadata.text_replaced_by = '{later}'")
+    await change("text 11", "SET review_state = 'archived'")
+    read = []
+
+    async with content_client.surreal_content_client() as content:
+
+        async def counted(query: str, **parameters: object) -> object:
+            read.append(sum(len(ids) for name, ids in parameters.items() if "texts" in name))
+            return await content.execute_query(query, **parameters)
+
+        found = await source_archive_store.withheld_since(
+            counted, texts if asked == "all" else texts[:1], organizations=[org]
+        )
+
+    assert (found.texts, found.before) == ({texts[-1]}, set(texts[:-1]))
+    assert read == sizes
 
 
 async def test_texts_are_recalled_in_batches(graph, edited, monkeypatch):

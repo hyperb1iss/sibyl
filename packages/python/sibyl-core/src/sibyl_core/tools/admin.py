@@ -51,6 +51,7 @@ from sibyl_core.models.tasks import Epic, ErrorPattern, Milestone, Note, Project
 
 if TYPE_CHECKING:
     from sibyl_core.migrate.archive_stream import GraphArchiveCapture
+    from sibyl_core.services.source_archive_store import WithheldTexts
 
 log = structlog.get_logger()
 
@@ -550,8 +551,8 @@ async def _with_their_texts(graph: Any, entries: list[str]) -> list[dict[str, An
 
 async def _raw_memories(
     organization_id: str, texts: set[str], *, clean: bool
-) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-    """Whose these texts are, and which of them led to a withheld one, as `withheld_since` says.
+) -> tuple[dict[str, dict[str, Any]], "WithheldTexts"]:
+    """Whose these texts are, and what `withheld_since` says about them.
 
     A later text that is gone was deleted, or was only newer than the backup if
     this is a restore with --clean. A content store without a schema has none.
@@ -562,11 +563,11 @@ async def _raw_memories(
         content_schema_version_at_least,
         surreal_content_client,
     )
-    from sibyl_core.services.source_archive_store import withheld_since
+    from sibyl_core.services.source_archive_store import WithheldTexts, withheld_since
 
     async with surreal_content_client() as content:
         if not await content_schema_version_at_least(content, 1):
-            return {}, {}
+            return {}, WithheldTexts()
         lookup, ids = clumped(
             "SELECT uuid, principal_id, memory_scope, scope_key FROM raw_captures "
             "WHERE uuid IN $texts",
@@ -598,10 +599,9 @@ async def _taken_back_since(
         texts = {made_from[entry] for entry in batch} | set(has.values())
         _, withheld = await _raw_memories(organization_id, texts, clean=clean)
         for entry in batch:
-            was, now = made_from[entry], has.get(entry, "")
+            was, now = made_from[entry], has.get(entry)
             # The correction of a text itself still reaches an entry that gets it back.
-            led_on = was != now and withheld.get(was, was) != was
-            if led_on or withheld.get(now) == now:
+            if now in withheld.texts or (was != now and was in withheld.before):
                 held.add(entry)
     return held
 
@@ -642,7 +642,7 @@ async def _settle_texts(
             current = [
                 text
                 for entry in there
-                if (text := str(entry["text"])) in texts.keys() - withheld.keys()
+                if (text := str(entry["text"])) in texts.keys() - withheld.texts - withheld.before
                 # An entry that fewer people read than the text says nothing about it to the others.
                 and (not entry.get("memory_scope") or replaced_by(texts[text], entry)[0])
             ]

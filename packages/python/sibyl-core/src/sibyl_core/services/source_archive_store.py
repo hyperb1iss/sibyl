@@ -845,26 +845,46 @@ def _later_text(capture: Mapping[str, Any]) -> str | None:
     return (capture.get("metadata") or {}).get(bookkeeping.TEXT_REPLACED_BY)
 
 
+@dataclass(frozen=True)
+class WithheldTexts:
+    """Texts that are withheld now, for whatever reason, with their way from text to text."""
+
+    texts: Set[str] = frozenset()
+    before: Set[str] = frozenset()
+
+
+def _reached(start: Set[str], steps: Mapping[str, Sequence[str]]) -> set[str]:
+    """Everything that these steps lead to, each visited once."""
+    found: set[str] = set()
+    ahead = list(start)
+    while ahead:
+        further = set(steps.get(ahead.pop(), ())) - found
+        found |= further
+        ahead += further
+    return found
+
+
 async def withheld_since(
     execute_query: SurrealExecute,
     texts: Iterable[str],
     *,
     organizations: Sequence[str],
     gone: bool = False,
-) -> dict[str, str]:
-    """The texts that led to one that is withheld now, for whatever reason, and to which.
+) -> WithheldTexts:
+    """Which of these texts and of their later ones are withheld, and what led to them.
 
-    The marks of replaced texts lead from one to the next. The texts on the way
-    are named as well, and a withheld one by itself, unless it led to another.
+    The marks of replaced texts lead from one to the next, and each is read once.
     With ``gone``, a later text that is no longer there counts as withheld. A
     first one never does: nothing is known about it here.
     """
-    ways = {text: {text} for text in texts}
-    first = set(ways)
-    found: dict[str, str] = {}
-    while ways:
+    first = set(texts)
+    seen: set[str] = set()
+    withheld: set[str] = set()
+    earlier: dict[str, list[str]] = {}
+    ahead = first
+    while ahead:
         ids, parameters = clumped(
-            "SELECT VALUE id FROM raw_captures WHERE uuid IN $texts", "texts", sorted(ways)
+            "SELECT VALUE id FROM raw_captures WHERE uuid IN $texts", "texts", sorted(ahead)
         )
         rows = normalize_records(
             await execute_query(
@@ -873,19 +893,18 @@ async def withheld_since(
                 **parameters,
             )
         )
+        seen |= ahead
         if gone:
-            for missing in ways.keys() - first - {row["uuid"] for row in rows}:
-                found |= dict.fromkeys(ways[missing], missing)
-        further: dict[str, set[str]] = {}
+            withheld |= ahead - first - {str(row["uuid"]) for row in rows}
+        ahead = set()
         for row in rows:
-            text = str(row["uuid"])
-            way, later = ways[text], _later_text(row)
+            text, following = str(row["uuid"]), _later_text(row)
             if not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]:
-                found |= dict.fromkeys(way, text)
-            if later and later not in way:
-                further.setdefault(later, {later}).update(way)
-        ways = further
-    return found
+                withheld.add(text)
+            if following:
+                earlier.setdefault(following, []).append(text)
+                ahead |= {following} - seen
+    return WithheldTexts(withheld, _reached(withheld, earlier))
 
 
 async def _still_closing(execute_query: SurrealExecute) -> set[tuple[object, object]]:
@@ -1093,8 +1112,9 @@ async def plan_source_restore(
         if kind is SourceKind.RAW_CAPTURE:
             kept |= await _still_closing(execute_query)
             # Without the withheld text nobody would know why the earlier ones stay out.
-            led = await withheld_since(execute_query, replaced_texts, organizations=organizations)
-            kept |= {(organization, text) for organization in organizations for text in led}
+            since = await withheld_since(execute_query, replaced_texts, organizations=organizations)
+            stay = since.texts | since.before
+            kept |= {(organization, text) for organization in organizations for text in stay}
         plan.cleanup += await plan_cleanup(
             execute_query,
             table,
