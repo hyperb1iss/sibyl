@@ -33,7 +33,7 @@ dependencies = [
     "typer>=0.29.5",
     "rich>=13.0",
     # HTTP Client
-    "httpx>=0.27",
+    "httpx>=0.29.0",
     # Auth
     # Config
     "packaging>=26.0",
