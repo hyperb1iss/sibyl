@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 from structlog.testing import capture_logs
+from surrealdb.errors import SurrealError
 
 from sibyl_core.backends.surreal import dedicated_client, embedded_indexes
 from sibyl_core.backends.surreal.connection import SurrealQueryError, SurrealTransportError
@@ -307,9 +308,8 @@ async def test_the_column_says_how_long_the_vectors_of_an_index_are(
     assert near == mine == ["entry-0"]
 
 
-async def break_an_index(store: Path, organization: str) -> list[str]:
-    """Save entries as 1.9.0 did until an index refuses edits, and name those that an edit
-    was read back half of."""
+async def save_over_and_over(store: Path, organization: str) -> list[str]:
+    """Save entries as 1.9.0 did, and name those that an edit was read back half of."""
     numbers = iter(range(10_000))
 
     def text() -> str:
@@ -331,17 +331,29 @@ async def break_an_index(store: Path, organization: str) -> list[str]:
     return names[5:]
 
 
-async def test_a_broken_index_does_not_stop_its_own_repair(
-    store: Path, organization: str, earlier: Any, tmp_path: Path
-) -> None:
-    with earlier():
-        half = await break_an_index(store, organization)
+async def break_an_index(folder: Path, earlier: Any) -> tuple[Path, str, list[str]]:
+    """A store where an index refuses edits. The engine draws lots, so not every one breaks."""
+    refused = (SurrealError, SurrealQueryError, SurrealTransportError)
+    for number in range(20):
+        store, organization = folder / f"store-{number}", str(uuid4())
+        try:
+            with earlier():
+                half = await save_over_and_over(store, organization)
+        except refused:
+            continue  # It broke before all entries were saved.
+        copy = shutil.copytree(store, folder / f"copy-{number}")
+        async with graph(copy, organization) as entries:
+            try:
+                for name in half:
+                    await entries.update(name, {"description": "another"})
+            except refused:
+                return store, organization, half
+    raise AssertionError("no index broke")
+
+
+async def test_a_broken_index_does_not_stop_its_own_repair(tmp_path: Path, earlier: Any) -> None:
+    store, organization, half = await break_an_index(tmp_path, earlier)
     assert await behind(store, organization) == half
-    copy = shutil.copytree(store, tmp_path / "copy")
-    async with graph(copy, organization) as entries:
-        with pytest.raises((SurrealQueryError, SurrealTransportError)):
-            for name in half:
-                await entries.update(name, {"description": "another"})
 
     # A large database starts without the repair, and names the command every time.
     for _ in range(2):
