@@ -324,19 +324,20 @@ These stay:
 - **Entries that name neither a scope nor a project:** tasks and epics outside every project, what
   somebody moved out of a project, and [old memories](../guide/sharing-memory.md#old-memories) that
   the migration has not found readers for yet.
-- **What that migration gave to an owner of the organization** because nobody else could be found for
-  it. To give it to the next owner, take the migration back with `--reverse --apply` and
+- **What that migration gave to an owner of the organization** because nobody else could be found
+  for it. To give it to the next owner, take the migration back with `--reverse --apply` and
   [run it again](../guide/sharing-memory.md#who-can-read-them-afterwards).
 - **What somebody else wrote,** also when only the deleted account could read it, like a note on its
   task.
-- **Entries without a recorded writer,** also when only the deleted account could read them. Names
-  and facts found in a text, what a task taught, and notes saved over MCP have none either. They go
-  together with their entry or task, but stay if that was deleted earlier. Such a note also stays if
-  it was edited or moved after it was saved, or if that migration gave it its readers.
+- **Entries without a recorded writer,** also when only the deleted account could read them. Entries
+  from early releases can lack one, and saving them again doesn't add it. Names and facts found in a
+  text, what a task taught, and notes saved over MCP have none either. They go together with their
+  entry or task, but stay if that was deleted earlier. Such a note also stays if it was edited or
+  moved after it was saved, or if that migration gave it its readers.
 - **Entries whose own data disagrees** about who may read them or who wrote them.
 
-Until the job has run, every backup still includes the private memories, and a backup is never edited
-afterwards:
+Until the job has run, every backup still includes the private memories, and a backup is never
+edited afterwards:
 
 - **API backups** keep them until the archive expires, after `SIBYL_BACKUP_RETENTION_DAYS`. With the
   default of 30 days, the last archive that holds them goes about 60 days after the account was

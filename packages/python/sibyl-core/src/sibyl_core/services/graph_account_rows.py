@@ -15,7 +15,8 @@ two proofs:
 Only what the server alone writes is a proof. `task_id` is one on the parts of a
 task (see `is_part_of_task`), and says anything on other rows, because whoever
 edits them can set it. A field that is read here must not become one that a
-request can set, and `test_what_only_the_server_writes_store` asks every route.
+request can set. `test_what_only_the_server_writes_store` tries that with the
+routes and tools it lists, so a new way to write entries belongs in its list.
 
 Any other row stays, also when nothing speaks against it. Its private scope only
 says who reads it. That can be whoever took it out of a project, or the

@@ -781,6 +781,10 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
         "count label: says why nobody opened a row, after the read rule turned everybody away"
     ),
     "models/reflection.py::ClaimRecord.from_dict": "deserializes a stored field",
+    "services/graph_account_rows.py::_names_only_one_of": (
+        "deletion guard: only a row that is private goes with a deleted account; "
+        "does not decide who may see the row"
+    ),
     "services/graph_write_authority.py::row_author": (
         "write id guard: identifies the effective private owner to prevent "
         "replacement by another author; does not decide who may see the row"
