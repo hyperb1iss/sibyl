@@ -165,8 +165,8 @@ def _closed_port() -> int:
 
 
 # The timeouts allow a stall of one second: one wait to connect and one for the answer.
-# Without them it lasts at least as long as the pause of a frozen Redis, which is 4
-# seconds. What lies between leaves room for a busy runner.
+# Without them it lasts about as long as the pause of a frozen Redis, which is 6
+# seconds. What lies between leaves room for a busy runner, on both sides.
 _BOUNDED_STALL_SECONDS = 3.0
 
 
@@ -255,9 +255,9 @@ class TestRateLimitsWhenRedisFails:
         import redis
 
         host, port = _live_redis()
-        admin = redis.Redis(host=host, port=port, socket_timeout=5)
-        # Every client's commands wait out the pause, the limiter's included.
-        admin.execute_command("CLIENT", "PAUSE", 4000, "ALL")
+        # Every client's commands wait out the pause, the limiter's and UNPAUSE included.
+        admin = redis.Redis(host=host, port=port, socket_timeout=10)
+        admin.execute_command("CLIENT", "PAUSE", 6000, "ALL")
         try:
             statuses, stall = await _limited_logins(f"redis://{host}:{port}/4", attempts=7)
         finally:
