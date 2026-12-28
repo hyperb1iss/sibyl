@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -17,6 +18,7 @@ from sibyl_core.backends.surreal.schema_correction_due import (
 from sibyl_core.backends.surreal.schema_version import schema_version_record_id
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import content_client, revised_entries, unfinished_corrections
+from sibyl_core.services.content_raw_persistence import get_raw_memory, save_raw_memory
 from sibyl_core.services.lifecycle_probe import probe_content_work
 
 CORRECTED = {"correction_history": [{"action": "hide"}]}
@@ -108,6 +110,25 @@ async def test_only_the_mark_that_was_read_is_settled(
     assert await store.marks() == ({"one": again_at} if again_at else {})
     work = await probe_content_work(store.client, stamps={}, verify_interval=60.0)
     assert work.corrections_marked == set(), "nothing to do now"
+
+
+@pytest.mark.parametrize("corrected", [True, False])
+async def test_a_new_review_state_marks_a_corrected_memory(
+    store: SimpleNamespace, corrected: bool
+) -> None:
+    await store.capture("a note", metadata=CORRECTED if corrected else {}, review_state="pending")
+    memory = await get_raw_memory(organization_id="a", memory_id="a note")
+    assert memory is not None
+    await save_raw_memory(memory, embedding_provider=None)
+    assert await store.marks() == {}
+
+    await save_raw_memory(replace(memory, review_state="archived"), embedding_provider=None)
+
+    marks = await store.marks()
+    assert set(marks) == ({"a note"} if corrected else set())
+    for due_at in marks.values():
+        await unfinished_corrections.settle_mark("a", "a note", due_at)
+    assert await store.marks() == {}
 
 
 async def test_the_facts_of_many_entries_are_asked_for_in_several_jobs(

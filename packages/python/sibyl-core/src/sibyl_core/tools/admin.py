@@ -575,6 +575,7 @@ async def restore_backup(
     try:
         from dataclasses import asdict
 
+        from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
         from sibyl_core.memory_pipeline.observations import SourceKind
         from sibyl_core.migrate.archive import (
             normalize_mention_payloads,
@@ -588,6 +589,7 @@ async def restore_backup(
         )
         from sibyl_core.migrate.graph_companions import relationship_from_archive
         from sibyl_core.migrate.legacy_source_archive import build_legacy_source_archive
+        from sibyl_core.services.content_client import surreal_content_client
         from sibyl_core.services.graph_entity_store import _entity_record
         from sibyl_core.services.source_archive_store import (
             apply_source_restore,
@@ -665,6 +667,9 @@ async def restore_backup(
         companion_counts = companion_writes.counts
         restored_ids = plan.restored
         await _reopen_graph_embedding_plane(driver, organization_id)
+        # The graph can be older than the last corrections of its memories.
+        async with surreal_content_client() as content:
+            await mark_corrected_captures(content.execute_query, [organization_id])
         entities_restored = len(restored_ids)
         entities_skipped = backup_data.entity_count - entities_restored
         integrity_conflicts = plan.conflicts

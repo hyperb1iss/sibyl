@@ -12,7 +12,7 @@ import asyncio
 import json
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -45,7 +45,8 @@ from sibyl_core.services.content_raw_persistence import get_raw_memory, remember
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.memory_source_validation import reconcile_raw_source_lifecycle
-from tests.test_corrected_memory_store import found, rows_with
+from sibyl_core.tools.admin import create_backup, restore_backup
+from tests.test_corrected_memory_store import found, private_text, rows_with
 from tests.test_every_named_entry_store import Jobs
 from tests.test_routes_net import (
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -437,6 +438,35 @@ async def test_a_later_correction_keeps_its_own_mark(
     assert links == [row for row in await shown(minute, healthy) if row]
 
 
+async def reviewed(app: SimpleNamespace, capture: str, state: str) -> None:
+    path, body = f"/entities/captures/{capture}", {"review_state": state}
+    answer = await call(app, "PATCH", path, json=body)
+    assert answer.status_code == 200, answer.text
+
+
+@pytest.mark.parametrize("interrupted", [True, False])
+@pytest.mark.parametrize("action", ["revise", "restore"])
+async def test_a_corrected_memory_that_is_archived_for_a_while_comes_back(
+    minute: SimpleNamespace, action: str, interrupted: bool
+) -> None:
+    healthy, archived = await pair(minute, action)
+    assert await corrected(minute, healthy, action) is True
+    with failing("the process dies") if interrupted else nullcontext():
+        await corrected(minute, archived, action)
+
+    await reviewed(minute, archived, "archived")
+    assert await marked(minute) == {archived}
+    await minute.tick()
+    assert await marked(minute) == set()
+    assert not [row for row in await shown(minute, archived) if row.endswith("False")]
+
+    await reviewed(minute, archived, "pending")
+    assert await marked(minute) == {archived}
+    await minute.tick()
+    assert await marked(minute) == set()
+    assert await shown(minute, archived) == await shown(minute, healthy)
+
+
 async def shown(app: SimpleNamespace, capture: str) -> list[str]:
     """What the members find of a memory, without its IDs."""
     entities, _, _ = await everything(app)
@@ -446,6 +476,73 @@ async def shown(app: SimpleNamespace, capture: str) -> list[str]:
         for row in rows
         if row["entity_type"] != "passage"
     )
+
+
+REVISED = "Ada Lovelace moved to Lisbon."
+LATE = {
+    "its text can't follow": ("follow_revised_text", OSError),
+    "the process dies": ("rebuild_revised_entry", Died),
+}
+
+
+@pytest.mark.parametrize(
+    "failure", ["nothing", *LATE, "the queue refuses", "the graph takes no change"]
+)
+async def test_an_entry_that_is_stored_after_a_revise_gets_the_new_text(
+    minute: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    ada, old = minute.member("ada"), "Ada Lovelace moved to Berlin."
+    capture = await private_text(ada, old)
+    await correct(ada, capture, "revise", revised_content=REVISED)
+    assert await marked(minute) == set()
+    place = {"memory_scope": "private", "raw_memory_id": capture, "capture_mode": "remember"}
+    entry = {"name": "Trip", "content": old, "entity_type": "episode", "metadata": place}
+
+    with monkeypatch.context() as patch, ExitStack() as stack:
+        if failure in LATE:
+            step, error = LATE[failure]
+            patch.setattr(revised_entries, step, AsyncMock(side_effect=error))
+        elif failure != "nothing":
+            stack.enter_context(failing(failure))
+        if failure == "the process dies":
+            stack.enter_context(pytest.raises(BaseExceptionGroup))
+        await ada.ask("POST", "/entities?sync=true", json=entry)
+    await minute.tick()
+
+    [row] = await minute.graph.client.execute_query(
+        "SELECT uuid FROM entity WHERE attributes.raw_memory_id = $capture;", capture=capture
+    )
+    stored = await minute.graph.entity_manager.get(row["uuid"])
+    assert stored.content == REVISED
+    assert not correction_blocked(stored.metadata)
+    assert FACTS_DUE not in stored.metadata
+    assert "Lisbon" in drawn(minute)
+    assert await marked(minute) == set()
+
+
+@pytest.mark.parametrize("reviser", ["ada", "grace"])
+async def test_a_text_reaches_a_private_entry_only_from_the_one_who_can_open_it(
+    minute: SimpleNamespace, reviser: str
+) -> None:
+    """The memory is for the whole project, and its entry only for its author."""
+    capture = await remembered(minute, minute.shared)
+    await minute.graph.client.execute_query(
+        "UPDATE entity SET memory_scope = 'private', attributes.memory_scope = 'private', "
+        "attributes.scope_key = NONE, attributes.principal_id = $ada "
+        "WHERE attributes.raw_memory_id = $capture;",
+        capture=capture,
+        ada=minute.ada,
+    )
+    with failing("the process dies"), pytest.raises(BaseExceptionGroup):
+        await correct(minute.member(reviser), capture, "revise", revised_content=REVISED)
+    assert await marked(minute) == {capture}
+    await minute.tick()
+
+    [row] = await minute.graph.client.execute_query(
+        "SELECT content FROM entity WHERE attributes.raw_memory_id = $capture;", capture=capture
+    )
+    assert ("Lisbon" in row["content"]) is (reviser == "ada")
+    assert await marked(minute) == set()
 
 
 @pytest.mark.parametrize("action", ["hide", "revise", "restore"])
@@ -577,10 +674,13 @@ async def test_a_deleted_memory_is_purged_after_its_correction_is_finished(
         uuid=capture,
     )
 
-    assert await purge_due_deleted_raw_captures(now=much_later) == 0
-    await minute.tick()
-    assert await purge_due_deleted_raw_captures(now=much_later) == 1
+    with capture_logs() as logs:
+        assert await purge_due_deleted_raw_captures(now=much_later) == 0
+        await minute.tick()
+        assert await purge_due_deleted_raw_captures(now=much_later) == 1
 
+    (waits,) = [line for line in logs if line["event"] == "purge_waits_for_corrections"]
+    assert (waits["log_level"], waits["count"], waits["source_ids"]) == ("warning", 1, [capture])
     assert await get_raw_memory(organization_id=minute.id, memory_id=capture) is None
 
 
@@ -608,6 +708,34 @@ async def test_a_restored_archive_finishes_what_was_interrupted_when_it_was_made
     await minute.tick()
     assert await marked(minute) == set()
     assert await made_from(minute, broken) == await made_from(minute, healthy)
+
+
+@pytest.mark.parametrize("action", ["revise", "restore"])
+async def test_an_older_graph_gets_the_corrections_that_came_after_it(
+    minute: SimpleNamespace, action: str
+) -> None:
+    capture = await remembered(minute, minute.shared, action)
+    backup = await create_backup(organization_id=minute.id)
+    text = {"revised_content": f"{OLD}\n\n{REVISED}"} if action == "revise" else {}
+    await correct(minute.member("ada"), capture, action, **text)
+    assert await marked(minute) == set()
+
+    async def stored() -> tuple[list[str], set[str]]:
+        return await shown(minute, capture), await rows_with(minute, "Lisbon")
+
+    before = await stored()
+    restored = await restore_backup(
+        backup.backup_data, organization_id=minute.id, skip_existing=False, clean=True
+    )
+    assert restored.success, restored.errors
+    assert await stored() != before
+    assert await marked(minute) == {capture}
+    minute.jobs.given.clear()
+    await minute.tick()
+
+    assert await marked(minute) == set()
+    assert await stored() == before
+    assert ("Lisbon" in drawn(minute)) is (action == "revise")
 
 
 async def test_nobody_is_shown_what_a_correction_still_owes(minute: SimpleNamespace) -> None:

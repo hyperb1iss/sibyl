@@ -402,7 +402,7 @@ async def catch_up_with_memory(
 ) -> list[Entity]:
     """Bring entries up to date with a memory that was revised before they were stored.
 
-    One that fails here stays away, as it was, until the memory's next correction.
+    One that fails here stays away, as it was, until the minute job gets to its memory.
     """
     try:
         memory = await get_raw_memory(organization_id=organization_id, memory_id=memory_id)

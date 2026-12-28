@@ -41,6 +41,20 @@ _MARKED_CAPTURES_STATEMENT = (
 )
 
 
+async def mark_again(organization_id: str, memory_id: str) -> None:
+    """Have the last correction of a memory, if there is one, taken to its rows once more."""
+    async with content_client.surreal_content_client() as client:
+        await content_client.select_many(
+            client,
+            "UPDATE (SELECT VALUE id FROM raw_captures WHERE uuid = $uuid) "
+            f"SET {CORRECTION_DUE_AT} = $now WHERE organization_id = $org "
+            "AND metadata.correction_history[0] != NONE RETURN NONE;",
+            uuid=memory_id,
+            org=organization_id,
+            now=datetime.now(UTC),
+        )
+
+
 async def settle_mark(
     organization_id: str, memory_id: str, due_at: datetime, *, again_at: datetime | None = None
 ) -> None:

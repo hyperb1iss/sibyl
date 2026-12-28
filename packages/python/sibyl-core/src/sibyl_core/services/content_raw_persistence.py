@@ -1380,6 +1380,10 @@ async def save_raw_memory(
                 **dict.fromkeys(cleared_metadata_keys),
                 **without_bookkeeping(models.coerce_dict(update_record["metadata"]), kept),
             }
+            reviewed = existing is not None and memory.review_state != existing.review_state
+            if reviewed and existing.metadata.get("correction_history"):
+                # Rows made from it hold what recall said of the memory before.
+                correction_due_at = correction_due_at or models.utcnow()
             if correction_due_at is not None:
                 update_record[CORRECTION_DUE_AT] = correction_due_at
             supersession = None

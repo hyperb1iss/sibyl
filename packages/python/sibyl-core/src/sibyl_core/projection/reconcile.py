@@ -535,7 +535,9 @@ async def reconcile_with_capture(
     """Re-check written rows against the capture they were projected from."""
 
     from sibyl_core.services.memory import projected_row_lifecycle_stamp
+    from sibyl_core.services.unfinished_corrections import mark_again
 
+    memory_id = (metadata or {}).get("raw_memory_id")
     authority = _capture_authority(metadata)
     if expected_signature is not None:
         if (
@@ -563,7 +565,12 @@ async def reconcile_with_capture(
                 {"expected_signature": expected_signature} if expected_signature is not None else {}
             ),
         )
-        behind = behind or correction_blocked(verdict)
+        if correction_blocked(verdict) and not behind:
+            if memory_id:
+                # Its correction ran before the row was there. The row stays
+                # closed until this is stored, so the minute job finds it.
+                await mark_again(organization_id, str(memory_id))
+            behind = True
         return verdict
 
     outcome = await _reconcile(
@@ -574,8 +581,8 @@ async def reconcile_with_capture(
         read_verdict=read,
         row_ids=row_ids,
     )
-    if behind and (memory_id := (metadata or {}).get("raw_memory_id")):
-        # A revise that ran before the row was there had no entry to update.
+    if behind and memory_id:
+        # Nobody has to wait for the minute job if this works right away.
         from sibyl_core.services.revised_entries import catch_up_with_memory
 
         await catch_up_with_memory(organization_id, str(memory_id), row_ids)
