@@ -1,6 +1,7 @@
 """Credential grants constrain correction disclosure without suppressing writes."""
 
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -17,7 +18,11 @@ from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.services.graph_runtime import GraphRuntime
 from sibyl_core.services.memory_correction import apply_memory_correction, preview_memory_correction
-from sibyl_core.services.surreal_content import get_raw_memory, remember_raw_memory
+from sibyl_core.services.surreal_content import (
+    get_raw_memory,
+    remember_raw_memory,
+    save_raw_memory,
+)
 
 
 @pytest.fixture
@@ -49,8 +54,8 @@ async def correction_store(monkeypatch):
         await graph.close()
 
 
-async def capture(store, source_id, **kwargs):
-    return await remember_raw_memory(
+async def capture(store, source_id, *, promoted_entity_id=None, **kwargs):
+    memory = await remember_raw_memory(
         organization_id=store.org,
         principal_id="owner",
         source_id=source_id,
@@ -58,6 +63,11 @@ async def capture(store, source_id, **kwargs):
         embedding_provider=None,
         **kwargs,
     )
+    if promoted_entity_id is None:
+        return memory
+    # As a promotion stores it. No save takes this key.
+    metadata = {**memory.metadata, "promoted_entity_id": promoted_entity_id}
+    return await save_raw_memory(replace(memory, metadata=metadata), embedding_provider=None)
 
 
 def grants(private):
@@ -200,7 +210,7 @@ async def test_correction_scope_grants_gate_caller_declared_graph_target(correct
         "root",
         memory_scope="project",
         scope_key="project-a",
-        metadata={"promoted_entity_id": "declared-private"},
+        promoted_entity_id="declared-private",
     )
     await store.runtime.entity_manager.create_direct(
         Entity(
@@ -251,11 +261,8 @@ async def test_correction_scope_grants_gate_direct_core_root(correction_store):
 async def test_correction_scope_authority_race_cannot_write_new_owner_snapshot(
     correction_store, monkeypatch, expected_delta
 ):
-    from dataclasses import replace
-
     from sibyl_core.errors import RevisionConflictError
     from sibyl_core.services import memory_correction
-    from sibyl_core.services.surreal_content import save_raw_memory
 
     store = correction_store
     root = await capture(store, "root")
@@ -288,8 +295,6 @@ async def test_correction_scope_authority_race_cannot_write_new_owner_snapshot(
 
 
 async def test_correction_scope_unknown_revision_cannot_write(correction_store, monkeypatch):
-    from dataclasses import replace
-
     from sibyl_core.services import memory_correction
 
     store = correction_store
@@ -319,7 +324,7 @@ async def test_correction_scope_readable_refusal_remains_visible(correction_stor
         "root",
         memory_scope="project",
         scope_key="project-a",
-        metadata={"promoted_entity_id": "project-a"},
+        promoted_entity_id="project-a",
     )
     await store.runtime.entity_manager.create_direct(
         Entity(id="project-a", name="Project A", entity_type=EntityType.PROJECT),
@@ -350,7 +355,7 @@ async def test_correction_write_projects_are_distinct_from_reference_visibility(
         "role-root",
         memory_scope="project",
         scope_key="project-a",
-        metadata={"promoted_entity_id": "project-b"},
+        promoted_entity_id="project-b",
     )
     await store.runtime.entity_manager.create_direct(
         Entity(id="project-b", name="Readable project", entity_type=EntityType.PROJECT),
@@ -398,9 +403,7 @@ async def test_declared_project_target_requires_its_own_write_grant(
     correction_store, target_writable
 ):
     store = correction_store
-    root = await capture(
-        store, "declared-role-root", metadata={"promoted_entity_id": "declared-project-row"}
-    )
+    root = await capture(store, "declared-role-root", promoted_entity_id="declared-project-row")
     await store.runtime.entity_manager.create_direct(
         Entity(
             id="declared-project-row",

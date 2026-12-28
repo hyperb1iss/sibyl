@@ -133,8 +133,8 @@ Add `--action` and `--reason` to change it:
 | `restore`        | It belongs in recall after all. This does not undo a `revise`              |
 
 After a `revise`, people find the memory by its new text and under the same ID. The names and facts
-that Sibyl drew from the old text leave with it, and new ones are drawn from the new text. Two kinds
-of entries stay hidden, and `sibyl correct` tells you when there are any, also with `--preview`:
+that Sibyl drew from the old text leave with it, and new ones are drawn from the new text. Some
+entries stay hidden, and `sibyl correct` tells you when there are any, also with `--preview`:
 
 - **The memory's own entry, if it has a text or readers of its own.** Somebody edited it who may not
   correct the memory, or edited it on version 1.8.0 or earlier, or moved it. It stays as it is,
@@ -143,6 +143,8 @@ of entries stay hidden, and `sibyl correct` tells you when there are any, also w
   in any directory.
 - **Copies that were promoted or shared.** Sharing the memory again publishes the new text, so you
   decide who can read it, and fill in the scope and the key yourself.
+- **All of them, if the new text is longer than 50,000 characters.** Revise the memory to a shorter
+  one.
 
 ```bash
 sibyl admin memory share <id> --scope project --scope-key <project-id> --apply
@@ -152,6 +154,10 @@ sibyl admin memory share <id> --scope private --apply
 
 Always name the key. Without it, `--scope project` means the project that your directory is linked
 to, and its members would get the text.
+
+If `sibyl correct` says that a correction was partially applied, the memory changed, and the server
+finishes the rest by itself, usually within a minute. You don't have to run it again. An entry that
+you may not change stays as it is.
 
 `redact` and `delete` ask first. Pass `--yes` with `--json` or without a terminal.
 

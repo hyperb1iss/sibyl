@@ -15,6 +15,7 @@ from sibyl_core.auth.memory_policy import (
     private_scope_granted_for,
 )
 from sibyl_core.backends.surreal.in_clumps import clumped
+from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.memory_pipeline.lifecycle import (
     RECONCILE_PENDING_KEY,
     graph_lifecycle_stamp,
@@ -192,6 +193,8 @@ class _CorrectionGraphTargets:
     projections: list[str] = field(default_factory=list)
     direct: list[str] = field(default_factory=list)
     truncated: bool = False
+    # What couldn't be read. The other lists say nothing about these.
+    lookup_failures: set[str] = field(default_factory=set)
 
     @property
     def stampable(self) -> list[str]:
@@ -263,11 +266,10 @@ async def _correction_graph_entity_ids(
     the planter's own. Reaching a foreign row requires stamping this capture's
     id onto it, which needs the write access the attack is trying to obtain.
 
-    The metadata half is caller-reachable and keeps the guard.
-    `promoted_entity_id` and friends are read straight off the capture's
-    metadata bag, and capture metadata is pass-through rather than a
-    whitelist, so without a check a caller could name somebody else's entity,
-    correct their own capture, and retire a row that is not theirs to retire.
+    The metadata half keeps the guard. `promoted_entity_id` and friends are
+    read straight off the capture's metadata, which is no proof that the row
+    they name came from it. So without a check a correction could retire a row
+    that is not its author's to retire.
     Project write access is not enough for that: the row's author may, and
     anyone else needs maintainer on its project, the rule a correction of the
     row's own capture would meet. The reflection path guards its supersession
@@ -310,6 +312,7 @@ async def _correction_graph_entity_ids(
     # write, lose access, then correct your own capture to retire it". A
     # genuine projection inherits its capture's audience, so this refuses no
     # legitimate target.
+    lookup_failures: set[str] = set()
     projected = await _readable_correction_targets(
         runtime,
         entity_ids=projected_ids,
@@ -319,10 +322,11 @@ async def _correction_graph_entity_ids(
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
         log_event="memory_correction_graph_provenance_unreadable",
+        lookup_failures=lookup_failures,
     )
 
-    # Declared ids come off caller-writable capture metadata, so the refused
-    # list is caller-chosen input echoed back. A row that does not exist and a
+    # Declared ids come off the capture's metadata, so the refused list echoes
+    # whatever is stored there. A row that does not exist and a
     # row that exists but is denied must therefore be reported identically: any
     # difference between the two turns a guessed id into an existence probe for
     # rows outside this principal's scope.
@@ -370,6 +374,8 @@ async def _correction_graph_entity_ids(
             # keep the rows around it in recall.
             allowed = False
             error_type = type(exc).__name__
+            if not isinstance(exc, EntityNotFoundError):
+                lookup_failures.add(entity_id)
         if allowed:
             authorized.append(entity_id)
             continue
@@ -390,6 +396,7 @@ async def _correction_graph_entity_ids(
         accessible_projects=accessible_projects,
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
+        lookup_failures=lookup_failures,
     )
     known = set(authorized)
     return _CorrectionGraphTargets(
@@ -400,6 +407,7 @@ async def _correction_graph_entity_ids(
             entity_id for entity_id in dict.fromkeys(projections) if entity_id not in known
         ],
         truncated=walk_truncated,
+        lookup_failures=lookup_failures,
     )
 
 
@@ -413,8 +421,8 @@ async def _readable_correction_targets(
     accessible_teams: Iterable[str] | None,
     accessible_delegations: Iterable[str] | None,
     log_event: str,
+    lookup_failures: set[str],
     allowed_memory_scope_keys: Iterable[str] | None = None,
-    lookup_failures: set[str] | None = None,
 ) -> list[str]:
     """Keep the rows a correction found that this principal can still read.
 
@@ -427,19 +435,21 @@ async def _readable_correction_targets(
     The team and delegation grants are required rather than defaulted because
     an absent grant denies: a caller that forgot them refused every team row it
     found, so a team capture's correction stamped nothing and listed nothing.
+
+    A row that is gone by now has nothing left to correct. One that couldn't be
+    read goes into `lookup_failures`, because nothing is known about it.
     """
 
     readable: list[str] = []
     for entity_id in dict.fromkeys(entity_ids):
         try:
             row = await runtime.entity_manager.get(entity_id)
+        except EntityNotFoundError:
+            continue
         except Exception:
-            if lookup_failures is not None:
-                lookup_failures.add(entity_id)
+            lookup_failures.add(entity_id)
             continue
         if row is None:
-            if lookup_failures is not None:
-                lookup_failures.add(entity_id)
             continue
         row_metadata = getattr(row, "metadata", None)
         if not memory_metadata_read_allowed(
@@ -475,6 +485,7 @@ async def _correction_projected_row_ids(
     accessible_projects: Iterable[str] | None,
     accessible_teams: Iterable[str] | None,
     accessible_delegations: Iterable[str] | None,
+    lookup_failures: set[str],
 ) -> tuple[list[str], bool]:
     """Follow the correction down into every row projected from the corrected rows.
 
@@ -572,6 +583,7 @@ async def _correction_projected_row_ids(
             source_id=memory.id,
             error_type=type(exc).__name__,
         )
+        lookup_failures.add("projections")
         return [], truncated
     projected_ids = [uuid for row in rows if (uuid := str(row.get("uuid") or ""))]
     if not projected_ids:
@@ -585,6 +597,7 @@ async def _correction_projected_row_ids(
         accessible_teams=accessible_teams,
         accessible_delegations=accessible_delegations,
         log_event="memory_correction_projection_unreadable",
+        lookup_failures=lookup_failures,
     )
     return readable, truncated
 
@@ -616,7 +629,6 @@ async def _project_correction_to_graph(
 
     runtime = None
     targets = _CorrectionGraphTargets(authorized=[], refused=[])
-    graph_discovery_complete = True
     try:
         runtime = await get_surreal_graph_runtime(str(organization_id))
         targets = await _correction_graph_entity_ids(
@@ -637,7 +649,7 @@ async def _project_correction_to_graph(
             source_id=memory.id,
             error_type=type(exc).__name__,
         )
-        graph_discovery_complete = False
+        targets.lookup_failures.add("entries")
     propagation = await propagate_source_correction(
         runtime,
         memory=memory,
@@ -649,7 +661,6 @@ async def _project_correction_to_graph(
         projected_entity_ids=targets.stampable,
         declared_entity_ids=[value for value in targets.authorized if value not in targets.direct],
     )
-    propagation.complete = propagation.complete and graph_discovery_complete
     applied = propagation.stamped_entity_ids
 
     if applied:
@@ -670,7 +681,9 @@ async def _project_correction_to_graph(
         accessible_delegations=accessible_delegations,
         allowed_memory_scope_keys=allowed_memory_scope_keys,
         log_event="memory_correction_receipt_unreadable",
+        lookup_failures=targets.lookup_failures,
     )
+    propagation.complete = propagation.complete and not targets.lookup_failures
     return (
         disclosed,
         list(targets.refused),

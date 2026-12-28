@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from typing import Protocol, cast
 from uuid import UUID, uuid4
 
+import structlog
+
 from sibyl import config as config_module
 from sibyl.persistence.content_common import (
     ApiIdempotencyRecord,
@@ -52,6 +54,8 @@ from sibyl_core.services.content_raw_persistence import texts_taken_back
 from sibyl_core.services.embedding_lane_readiness import chunk_vector_lane_readiness
 from sibyl_core.services.link_graph_status import LinkGraphSourceStatusData, LinkGraphStatusData
 from sibyl_core.utils.query import query_tokens
+
+log = structlog.get_logger()
 
 # `uuid INSIDE` lists are index-served only up to the 3.x planner's union cap;
 # longer lists plan as a table scan. The cap lives beside the core batch helper.
@@ -2196,7 +2200,10 @@ async def update_raw_capture_review_state(
             "MERGE {"
             "metadata: object::from_entries(array::concat(object::entries($current.metadata), "
             "object::entries($review_patch))), "
-            "review_state: $review_state, revision: $current.revision + 1} "
+            "review_state: $review_state, revision: $current.revision + 1, "
+            # Rows made from a corrected memory hold what recall said of it before.
+            "correction_due_at: IF $current.metadata.correction_history[0] != NONE "
+            "THEN $now ELSE $current.correction_due_at END} "
             "WHERE organization_id = $organization_id RETURN AFTER); "
             "COMMIT TRANSACTION; RETURN $saved;",
             capture_id=str(capture_id),
@@ -2212,6 +2219,7 @@ async def update_raw_capture_review_state(
                 )
             },
             review_state=review_state,
+            now=_utcnow(),
         )
         captures = await _raw_captures_from_rows(organization_id, rows[:1])
     return captures[0] if captures else None
@@ -2284,6 +2292,9 @@ async def soft_delete_private_raw_captures_for_user(
 async def purge_due_deleted_raw_captures(*, now: datetime | None = None) -> int:
     """Delete captures whose retention window has elapsed, leaving a pending receipt for each.
 
+    A capture whose correction still has rows to reach waits until it has,
+    because nothing could tell those rows afterwards. The log names what waits.
+
     The audit receipt belongs to the auth store, which no content transaction
     reaches, so one statement deletes each due capture and records its receipt
     fields in pending_purge_receipts: both happen or neither does. Each row
@@ -2302,6 +2313,7 @@ async def purge_due_deleted_raw_captures(*, now: datetime | None = None) -> int:
                     WHERE deleted_at != NONE
                         AND purge_after != NONE
                         AND purge_after <= $now
+                        AND correction_due_at = NONE
                     RETURN $before.uuid AS uuid,
                         $before.organization_id AS organization_id,
                         $before.principal_id AS principal_id,
@@ -2313,6 +2325,15 @@ async def purge_due_deleted_raw_captures(*, now: datetime | None = None) -> int:
             """,
             now=cutoff,
         )
+        waiting = await _select_many(
+            client,
+            "SELECT uuid FROM raw_captures WHERE deleted_at != NONE AND purge_after != NONE "
+            "AND purge_after <= $now AND correction_due_at != NONE ORDER BY uuid;",
+            now=cutoff,
+        )
+    if waiting:
+        first = [row["uuid"] for row in waiting[:5]]
+        log.warning("purge_waits_for_corrections", count=len(waiting), source_ids=first)
     return len(pending)
 
 

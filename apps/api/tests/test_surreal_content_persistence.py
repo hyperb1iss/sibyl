@@ -649,7 +649,7 @@ async def test_purge_due_deleted_raw_captures_deletes_due_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = datetime.now(UTC).replace(tzinfo=None)
-    client = _SequencedContentClient([[{"uuid": str(uuid4())}, {"uuid": str(uuid4())}]])
+    client = _SequencedContentClient([[{"uuid": str(uuid4())}, {"uuid": str(uuid4())}], []])
 
     @asynccontextmanager
     async def client_scope():

@@ -75,6 +75,10 @@ MEMORY_LINEAGE_METADATA_KEYS = frozenset(
     }
 )
 
+# Results. Answers name what came of a memory under these keys. A correction
+# still follows the ones that an older memory holds, and no write adds any.
+MEMORY_RESULT_METADATA_KEYS = frozenset({"derived_ids", "promoted_ids", "relationship_ids"})
+
 # Work-item actors and the instant they acted, stamped by the server from the
 # authenticated caller. The team activity view credits a completion to
 # `completed_by` at `completed_at`, so a payload that could set either, or
@@ -86,6 +90,7 @@ SERVER_OWNED_METADATA_KEYS = (
     MEMORY_OWNER_METADATA_KEYS
     | MEMORY_PROVENANCE_METADATA_KEYS
     | MEMORY_LINEAGE_METADATA_KEYS
+    | MEMORY_RESULT_METADATA_KEYS
     | WORK_ITEM_ACTOR_METADATA_KEYS
 )
 
@@ -1053,6 +1058,7 @@ __all__ = [
     "MEMORY_LINEAGE_METADATA_KEYS",
     "MEMORY_OWNER_METADATA_KEYS",
     "MEMORY_PROVENANCE_METADATA_KEYS",
+    "MEMORY_RESULT_METADATA_KEYS",
     "METADATA_COPY_KEY",
     "PROJECT_ADDRESSED_TYPES",
     "SERVER_OWNED_METADATA_KEYS",

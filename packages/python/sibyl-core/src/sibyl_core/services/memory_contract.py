@@ -10,6 +10,7 @@ from sibyl_core.auth.memory_policy import MemoryPolicyDecision
 from sibyl_core.memory_pipeline.observations import SourceObservation
 from sibyl_core.models.memory_scope import correction_refusal
 from sibyl_core.models.reflection import ReflectionCandidate
+from sibyl_core.services.graph_entity_store import MAX_ENTITY_CONTENT_CHARS
 from sibyl_core.services.surreal_content import MemoryScope, RawMemory
 from sibyl_core.tools.responses import AddResponse
 
@@ -146,6 +147,12 @@ class LeftBehind:
         the memory. Who gets to read another copy is for a person to decide, so
         nothing is filled in there, least of all from the copy.
         """
+        if self.entity_ids and len(memory.raw_content.strip()) > MAX_ENTITY_CONTENT_CHARS:
+            return (
+                f"The new text is longer than the {MAX_ENTITY_CONTENT_CHARS:,} characters that an "
+                "entry can have, so the entries of the memory stay as they are and hidden. To show "
+                "the text, revise the memory to a shorter one"
+            )
         sentences = []
         if self.own_entry:
             sentences += [

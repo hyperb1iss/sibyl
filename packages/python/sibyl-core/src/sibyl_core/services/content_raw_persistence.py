@@ -15,6 +15,7 @@ import structlog
 from sibyl_core.auth.memory_policy import (
     EVAL_CONSOLIDATION_METADATA_KEY,
     MEMORY_PROVENANCE_METADATA_KEYS,
+    MEMORY_RESULT_METADATA_KEYS,
 )
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.in_clumps import clumped
@@ -49,6 +50,7 @@ from sibyl_core.services import content_lineage as lineage
 from sibyl_core.services import content_models as models
 from sibyl_core.services.bookkeeping import (
     CAPTURE_BOOKKEEPING,
+    CORRECTION_DUE_AT,
     EDITED_CAPTURE_FIELDS,
     KEPT_CAPTURE_FIELDS,
     TEXT_REPLACED_AT,
@@ -244,7 +246,14 @@ def _raw_memory_from_write(write: RawMemoryWrite, *, captured_at: datetime) -> R
     models.validate_raw_memory_scope(normalized_scope, write.scope_key)
     metadata = normalize_memory_quality_metadata(write.metadata or {})
     # Sibyl counts the uses of a capture and stamps its vector, never the caller.
-    metadata = without_bookkeeping(metadata, CAPTURE_BOOKKEEPING | MEMORY_PROVENANCE_METADATA_KEYS)
+    # Only a promotion names the entry that it made.
+    metadata = without_bookkeeping(
+        metadata,
+        CAPTURE_BOOKKEEPING
+        | MEMORY_PROVENANCE_METADATA_KEYS
+        | MEMORY_RESULT_METADATA_KEYS
+        | {"promoted_entity_id"},
+    )
     sources = declared_source_ids(metadata)
     if sources:
         metadata["raw_source_ids"] = list(sources)
@@ -956,22 +965,6 @@ async def list_archived_copy_writers(organization_id: str) -> dict[str, str]:
     return {entity_id: names[0] for entity_id, names in writers.items() if len(names) == 1}
 
 
-async def list_revised_raw_memory_ids(organization_id: str) -> list[str]:
-    """Every capture whose text was revised, whatever its scope and state.
-
-    No index serves this, so it reads the history of each capture. It is for a
-    command that somebody runs, and not for a request or a server start.
-    """
-    async with content_client.surreal_content_client() as client:
-        rows = await content_client.select_many(
-            client,
-            "SELECT uuid FROM raw_captures WHERE organization_id = $organization_id "
-            "AND metadata.correction_history.action CONTAINS 'revise' ORDER BY uuid;",
-            organization_id=organization_id,
-        )
-    return [str(row["uuid"]) for row in rows]
-
-
 async def get_raw_memory_by_source_id(
     *,
     organization_id: str,
@@ -1323,6 +1316,7 @@ async def save_raw_memory(
     expected_revision: int | None = None,
     superseded_by_memory_id: str | None = None,
     cleared_metadata_keys: Sequence[str] = (),
+    correction_due_at: datetime | None = None,
     source_observations: Sequence[RawMemory] = (),
     publication_operation_id: str | None = None,
     validation_promotion: ValidatedPromotion | None = None,
@@ -1390,6 +1384,12 @@ async def save_raw_memory(
                 **dict.fromkeys(cleared_metadata_keys),
                 **without_bookkeeping(models.coerce_dict(update_record["metadata"]), kept),
             }
+            reviewed = existing is not None and memory.review_state != existing.review_state
+            if reviewed and existing.metadata.get("correction_history"):
+                # Rows made from it hold what recall said of the memory before.
+                correction_due_at = correction_due_at or models.utcnow()
+            if correction_due_at is not None:
+                update_record[CORRECTION_DUE_AT] = correction_due_at
             supersession = None
             if superseded_by_memory_id is not None:
                 edge_uuid = lineage.lineage_edge_id(

@@ -16,7 +16,7 @@ import pytest
 
 from sibyl.jobs import queue
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services import memory_lineage, revised_entries
+from sibyl_core.services import memory_lineage
 from tests.test_edits_reach_the_memory_store import (
     RunsAtOnce,
     jobs as jobs,  # noqa: PLC0414
@@ -409,7 +409,7 @@ async def test_a_name_comes_from_an_older_memory_when_the_newest_are_gone(
     assert NEW in (await opens(ways, "ada", shop) or "")
 
 
-async def test_a_change_queues_one_job_for_a_limited_number_of_memories(
+async def test_a_change_queues_a_job_for_every_25_memories_that_it_needs(
     ways: SimpleNamespace, save: Save, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first = await save("ada", f"Gate {uuid4().hex}", WITHOUT_IT, kind="episode")
@@ -423,7 +423,7 @@ async def test_a_change_queues_one_job_for_a_limited_number_of_memories(
             return "a job"
 
     monkeypatch.setattr(queue, "get_queue", Notes)
-    count = revised_entries._DRAWN_TOGETHER + 5
+    count = 30
     drawn = {"category": "memory_projection", "projection_kind": "mention"}
     names = await many(
         ways,
@@ -443,5 +443,8 @@ async def test_a_change_queues_one_job_for_a_limited_number_of_memories(
     await mention(ways, *((memory, names[0]) for memory in memories))
     await mention(ways, *zip(memories[1:], names[1:], strict=True))
     await memory_lineage.redraw_shared_names(ways.graph.client, ways.id, [first])
-    assert len(jobs) == 2
-    assert len(set(jobs[1])) == len(jobs[1]) == revised_entries._DRAWN_TOGETHER
+    asked = [memory for job in jobs[1:] for memory in job]
+    assert [len(job) for job in jobs[1:]] == [25, 4]
+    # One of the first two memories is enough for the name that both mention.
+    assert set(memories[2:]) < set(asked)
+    assert len(set(asked)) == len(asked)

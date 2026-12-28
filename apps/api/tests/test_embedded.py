@@ -271,7 +271,6 @@ def migrated(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     called = AsyncMock(return_value=[])
     monkeypatch.setattr("sibyl.core_runtime_ports.install_core_runtime_ports", lambda: None)
     monkeypatch.setattr("sibyl.cli.migrate._org_ids_to_migrate", called)
-    monkeypatch.setattr("sibyl.cli.db._update_revised_entries", called)
     return called
 
 
@@ -289,7 +288,6 @@ def save_something(url: str) -> None:
 MIGRATIONS = [
     ["migrate", "scope-backfill"],
     ["migrate", "collapse-epics"],
-    ["db", "backfill-revised-entries"],
 ]
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 
@@ -767,7 +767,7 @@ async def test_apply_memory_correction_revises_content_and_preserves_prior_body(
     ]
     assert updated.metadata["correction_history"][-1]["action"] == "revise"
     assert updated.metadata["correction_history"][-1]["prior_revision"] == 4
-    save_raw_memory.assert_awaited_once_with(updated, expected_revision=4)
+    save_raw_memory.assert_awaited_once_with(updated, expected_revision=4, correction_due_at=ANY)
 
 
 @pytest.mark.asyncio
@@ -896,6 +896,7 @@ async def test_apply_supersede_persists_lineage_with_correction(
         updated,
         expected_revision=1,
         superseded_by_memory_id="replacement-1",
+        correction_due_at=ANY,
     )
 
 

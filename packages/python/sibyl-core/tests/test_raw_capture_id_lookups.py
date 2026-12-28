@@ -44,6 +44,7 @@ from tests.bookkeeping_writes import (
     CAPTURE_BOOKKEEPING_WRITES,
     another_text,
     capture_vector,
+    correction_due,
     recall_capture,
 )
 from tests.test_reflection_identity import content_store as content_store
@@ -518,6 +519,8 @@ async def test_a_save_leaves_what_landed_on_its_own_row(
     elif write is another_text:
         assert row["metadata"]["text_replaced_at"]
         assert row["metadata"]["text_replaced_by"] == before.id
+    elif write is correction_due:
+        assert row["correction_due_at"], "an edit doesn't finish a correction"
     else:
         assert row["embedding"][0] == 0.5
         assert row["metadata"]["embedding_metadata"] == {"model": "arrived"}

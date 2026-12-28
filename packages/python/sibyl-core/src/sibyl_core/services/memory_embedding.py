@@ -28,11 +28,12 @@ def _embedding_current(present: bool, metadata: object, provider: EmbeddingMetad
     return present and same_vector_identity(metadata, provider.to_dict())
 
 
-async def enqueue_owed_embedding(entity: Entity, organization_id: str) -> None:
+async def enqueue_owed_embedding(entity: Entity, organization_id: str) -> bool:
     """Embed an edited entity now rather than at the embedding sweep's next walk.
 
     An edit clears the vector of the old text and keeps its stamp, which is how
     the sweep finds the row. A job that is lost here costs time and nothing else.
+    Returns False only when the queue refused the job.
     """
     metadata = entity.metadata or {}
     if (
@@ -40,7 +41,7 @@ async def enqueue_owed_embedding(entity: Entity, organization_id: str) -> None:
         or entity.embedding
         or not graph_metadata_recallable(metadata)
     ):
-        return
+        return True
     try:
         await get_queue_port().enqueue_entity_embedding_backfill(
             entities_data=[entity.model_dump(mode="json")],
@@ -53,6 +54,8 @@ async def enqueue_owed_embedding(entity: Entity, organization_id: str) -> None:
             entity_id=entity.id,
             error_type=type(exc).__name__,
         )
+        return False
+    return True
 
 
 async def enqueue_promoted_embedding(

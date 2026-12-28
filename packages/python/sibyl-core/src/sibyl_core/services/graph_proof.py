@@ -38,6 +38,7 @@ from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import Entity, Relationship
 from sibyl_core.runtime_ports import RuntimePortUnavailable, get_source_authority_resolver
 from sibyl_core.services import content_client
+from sibyl_core.services.bookkeeping import CORRECTION_DUE_AT
 from sibyl_core.services.content_models import RawMemory, raw_memory_from_record
 from sibyl_core.services.content_raw_persistence import taken_back_among
 from sibyl_core.services.eval_publication_guards import (
@@ -163,7 +164,8 @@ DIGEST_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 # What a digest leaves out: the identity its statement selects by, vectors
 # (no proof or drawing reads them), the counters graph_cache_invalidation
-# names as bookkeeping, and the witness column write fences touch.
+# names as bookkeeping, the mark of a correction, and the witness column write
+# fences touch.
 UNDIGESTED_COLUMNS: dict[str, frozenset[str]] = {
     "entity": frozenset({"uuid", "name_embedding"}) | USAGE_STAMP_FIELDS,
     "relates_to": frozenset({"uuid", "fact_embedding"}),
@@ -173,7 +175,8 @@ UNDIGESTED_COLUMNS: dict[str, frozenset[str]] = {
     "memory_derivations": frozenset(
         {"organization_id", "target_kind", "target_id", "validation_write_witness"}
     ),
-    "raw_captures": frozenset({"uuid", "organization_id", "embedding"}) | USAGE_STAMP_FIELDS,
+    "raw_captures": frozenset({"uuid", "organization_id", "embedding", CORRECTION_DUE_AT})
+    | USAGE_STAMP_FIELDS,
 }
 
 

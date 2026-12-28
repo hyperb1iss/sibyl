@@ -1,5 +1,6 @@
 """Operator corrections cover the same capture projections readers use."""
 
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -20,12 +21,13 @@ from sibyl_core.services.surreal_content import (
     get_raw_memory,
     raw_memory_recallable,
     remember_raw_memory,
+    save_raw_memory,
 )
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
 
 
-async def captured_note(runtime, monkeypatch, *, raw_metadata=None):
+async def captured_note(runtime, monkeypatch, *, older_metadata=None):
     monkeypatch.setattr(
         "sibyl_core.services.memory_lifecycle.get_surreal_graph_runtime",
         AsyncMock(return_value=runtime),
@@ -36,8 +38,13 @@ async def captured_note(runtime, monkeypatch, *, raw_metadata=None):
         source_id="capture-source",
         raw_content="The deployment requires the violet approval.",
         embedding_provider=None,
-        metadata=raw_metadata,
     )
+    if older_metadata:
+        # As a memory from an earlier version can hold it. No write takes these keys.
+        memory = await save_raw_memory(
+            replace(memory, metadata={**memory.metadata, **older_metadata}),
+            embedding_provider=None,
+        )
     note = Entity(
         id="capture-note",
         name="Deployment approval",
@@ -214,7 +221,7 @@ async def test_preview_discloses_readable_refusal_without_traversing_claimed_lin
     runtime, content_store, monkeypatch
 ):
     memory, note = await captured_note(
-        runtime, monkeypatch, raw_metadata={"derived_ids": ["readonly-target"]}
+        runtime, monkeypatch, older_metadata={"derived_ids": ["readonly-target"]}
     )
     target = Entity(
         id="readonly-target",
@@ -252,7 +259,7 @@ async def test_preview_retains_readable_declared_ids_when_provenance_lookup_fail
     runtime, content_store, monkeypatch
 ):
     memory, note = await captured_note(
-        runtime, monkeypatch, raw_metadata={"derived_ids": ["capture-note", "foreign-note"]}
+        runtime, monkeypatch, older_metadata={"derived_ids": ["capture-note", "foreign-note"]}
     )
     foreign = Entity(
         id="foreign-note",
@@ -308,6 +315,57 @@ async def test_a_restore_with_nothing_hidden_changes_nothing(
         organization_id=runtime.client.group_id, memory_id=memory.id
     )
     assert entry == await runtime.entity_manager.get(note.id)
+
+
+async def test_a_restore_is_offered_while_an_entry_cannot_be_read(
+    runtime, content_store, monkeypatch
+):
+    memory, note = await captured_note(runtime, monkeypatch)
+    asked = {
+        "organization_id": runtime.client.group_id,
+        "source_id": memory.id,
+        "principal_id": "user_a",
+    }
+    for action in ("hide", "restore"):
+        assert (await apply_memory_correction(**asked, action=action)).applied
+    get, failed = runtime.entity_manager.get, []
+
+    async def fails_once(entity_id):
+        if failed:
+            return await get(entity_id)
+        failed.append(entity_id)
+        raise OSError("not now")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(runtime.entity_manager, "get", fails_once)
+        unread = await preview_memory_correction(**asked, action="restore")
+
+    assert failed == [note.id]
+    assert (unread.allowed, unread.metadata["derived_lookup_complete"]) == (True, False)
+    read = await preview_memory_correction(**asked, action="restore")
+    assert read.reason == "nothing_to_restore"
+
+
+async def test_a_memory_takes_no_results_from_its_metadata(content_store):
+    memory = await remember_raw_memory(
+        organization_id="org",
+        principal_id="user_a",
+        source_id="somebody-says-so",
+        raw_content="The deployment requires the violet approval.",
+        metadata={
+            "derived_ids": ["an entry"],
+            "promoted_entity_id": "an entry",
+            "promoted_ids": ["an entry"],
+            "relationship_ids": ["a link"],
+            "kept": "yes",
+        },
+        embedding_provider=None,
+    )
+    stored = await get_raw_memory(organization_id="org", memory_id=memory.id)
+
+    assert stored.metadata["kept"] == "yes"
+    assert "an entry" not in str(stored.metadata)
+    assert "a link" not in str(stored.metadata)
 
 
 @pytest.mark.parametrize("left", ["entry", "link", "memory"])

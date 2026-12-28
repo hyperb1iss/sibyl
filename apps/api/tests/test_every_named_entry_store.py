@@ -247,7 +247,7 @@ def requests(app: SimpleNamespace, kind: EntityType, row: str, own: SimpleNamesp
             raw_content=words,
             memory_scope="project",
             scope_key=app.shared,
-            metadata={"derived_ids": [row]},
+            metadata={"supersedes": [row]},
         ),
         *(
             post(
@@ -584,12 +584,18 @@ class Caller:
             "raw_content": f"{MADE_FROM} {uuid4().hex}.",
             "memory_scope": "project",
             "scope_key": self.app.shared,
-            "metadata": {"supersedes": [row]}
-            if name == "replacement"
-            else {"promoted_entity_id": row, "derived_ids": [row]},
+            "metadata": {"supersedes": [row]} if name == "replacement" else {},
         }
         answer = await self.ask("POST", "/memory/raw", json=remembered)
-        return answer.json()["id"]
+        capture = answer.json()["id"]
+        if name != "replacement":
+            # As a promotion stores it. No request takes this key.
+            await self.app.content.execute_query(
+                "UPDATE raw_captures SET metadata.promoted_entity_id = $row WHERE uuid = $uuid;",
+                row=row,
+                uuid=capture,
+            )
+        return capture
 
     async def answer(self, asked: Rest | Tool, about: str, own: dict[str, str]) -> Answer:
         """What a request answers. Rows of the caller that it names go into ``own``."""

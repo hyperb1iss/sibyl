@@ -28,6 +28,10 @@ from sibyl_core.backends.surreal.schema_archive_phases import (
 from sibyl_core.backends.surreal.schema_capture_project import (
     file_capture_sidecars_under_project,
 )
+from sibyl_core.backends.surreal.schema_correction_due import (
+    CORRECTION_DUE_DEFINITIONS,
+    mark_corrected_captures,
+)
 from sibyl_core.backends.surreal.schema_derivations import DERIVATION_DEFINITIONS
 from sibyl_core.backends.surreal.schema_embedding_states import (
     EMBEDDING_DEPLOYMENT_DEFINITIONS,
@@ -169,7 +173,7 @@ CONTENT_TABLES = (
     *RAW_LEXICAL_TABLES,
     RAW_LEXICAL_STATE_TABLE,
 )
-CONTENT_SCHEMA_CURRENT_VERSION = 63
+CONTENT_SCHEMA_CURRENT_VERSION = 64
 CONTENT_SCHEMA_NAME = "content"
 _SCHEMA_CHECK_BATCH_SIZE = 128
 _CONTENT_MEMORY_SCOPE_VALUES = tuple(scope.value for scope in MemoryScope)
@@ -1380,6 +1384,12 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
             version=63,
             name="content_artifacts_and_continuity",
             statements=tuple(split_statements(CONTENT_ARTIFACT_AND_CONTINUITY_DEFINITIONS)),
+        ),
+        SchemaMigration(
+            version=64,
+            name="content_correction_due",
+            statements=CORRECTION_DUE_DEFINITIONS,
+            action=mark_corrected_captures,
         ),
     )
 

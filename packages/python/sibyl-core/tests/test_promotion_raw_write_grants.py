@@ -6,6 +6,7 @@ correction rule: the author may, given project write access, and anyone else
 needs project maintainer on the capture's project.
 """
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
@@ -16,7 +17,11 @@ from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.services.memory_correction import apply_memory_correction
 from sibyl_core.services.memory_reflection import persist_reflection_candidate, promote_raw_memory
 from sibyl_core.services.memory_sharing import share_memory
-from sibyl_core.services.surreal_content import get_raw_memory, remember_raw_memory
+from sibyl_core.services.surreal_content import (
+    get_raw_memory,
+    remember_raw_memory,
+    save_raw_memory,
+)
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_reflection_identity import runtime as runtime
 
@@ -62,12 +67,14 @@ async def _project_entity(runtime, *, owner: str, entity_id: str, **metadata) ->
 
 
 async def _project_capture(
-    runtime, *, author: str, promoted_entity_id: str | None = None, **metadata
+    runtime,
+    *,
+    author: str,
+    promoted_entity_id: str | None = None,
+    promoted_ids: list[str] | None = None,
+    **metadata,
 ):
-    metadata = {"project_id": _PROJECT, **metadata}
-    if promoted_entity_id:
-        metadata["promoted_entity_id"] = promoted_entity_id
-    return await remember_raw_memory(
+    memory = await remember_raw_memory(
         organization_id=runtime.client.group_id,
         principal_id=author,
         source_id=f"project-decision-{author}",
@@ -75,9 +82,16 @@ async def _project_capture(
         raw_content="Use the original project convention.",
         memory_scope="project",
         scope_key=_PROJECT,
-        metadata=metadata,
+        metadata={"project_id": _PROJECT, **metadata},
         embedding_provider=None,
     )
+    made = {"promoted_entity_id": promoted_entity_id, "promoted_ids": promoted_ids}
+    made = {key: value for key, value in made.items() if value is not None}
+    if not made:
+        return memory
+    # As a promotion stores its entry, and an earlier version stored several.
+    promoted = replace(memory, metadata={**memory.metadata, **made})
+    return await save_raw_memory(promoted, embedding_provider=None)
 
 
 def _replacement(metadata: dict[str, object]) -> ReflectionCandidate:

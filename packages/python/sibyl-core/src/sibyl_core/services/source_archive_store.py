@@ -19,6 +19,7 @@ from sibyl_core.migrate.source_integrity import (
     build_integrity_archive,
     native_archive_parameters,
 )
+from sibyl_core.services.bookkeeping import CORRECTION_DUE_AT
 
 
 def source_table(kind: SourceKind) -> tuple[str, str]:
@@ -88,8 +89,9 @@ async def read_source_archive_snapshot(
         raise ValueError("graph companion inventory requires explicit organization scope")
     companion_sql = _graph_auxiliary_snapshot_sql() if include_graph_auxiliary else ""
     companion_field = ", graph_auxiliary: $graph_auxiliary" if include_graph_auxiliary else ""
-    snapshot_sql = f"""LET $rows = SELECT *, type::string(id) AS archive_record_key OMIT id
-        FROM {table} WHERE {row_scope} ORDER BY {org_field}, uuid;
+    # A restore marks what was ever corrected itself, so an archive has no marks.
+    snapshot_sql = f"""LET $rows = SELECT *, type::string(id) AS archive_record_key
+        OMIT id, {CORRECTION_DUE_AT} FROM {table} WHERE {row_scope} ORDER BY {org_field}, uuid;
         LET $states = SELECT * OMIT id FROM source_states
             WHERE {ledger_scope} AND source_kind=$kind ORDER BY organization_id, source_id;
         LET $derivations = SELECT * OMIT id FROM memory_derivations

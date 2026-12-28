@@ -21,6 +21,7 @@ import sibyl_core.retrieval.search as search_module
 import sibyl_core.tools.context as context_module
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.models.context import ContextFacet
+from sibyl_core.models.entities import EntityType
 from sibyl_core.retrieval import _search_candidates as candidate_module
 from sibyl_core.retrieval import _search_database as database_module
 from sibyl_core.retrieval import _search_expansion as expansion_module
@@ -441,6 +442,7 @@ class _CorrectionGraphRuntime:
         owner = "user-intruder" if entity_id in self.foreign else self.owner_id
         return SimpleNamespace(
             id=entity_id,
+            entity_type=EntityType.DECISION,
             created_by=owner,
             revision=1,
             observed_revision=1,
@@ -453,7 +455,9 @@ class _CorrectionGraphRuntime:
         if entity_id in self.missing:
             return None
         self.updates.append((entity_id, dict(updates["metadata"])))
-        return object()
+        row = await self.get(entity_id)
+        row.metadata |= updates["metadata"]
+        return row
 
     async def create(self, relationship: Any) -> str:
         self.relationships.append(relationship)
@@ -1483,7 +1487,7 @@ async def test_a_synchronous_create_reconciles_the_capture_before_writing_the_ro
     """
 
     import sibyl_core.tools.add as add_module
-    from sibyl_core.models.entities import Entity, EntityType
+    from sibyl_core.models.entities import Entity
 
     monkeypatch.setattr(
         memory_lifecycle_module,
@@ -1536,7 +1540,7 @@ async def test_a_synchronous_create_reads_nothing_for_a_row_with_no_provenance(
     """
 
     import sibyl_core.tools.add as add_module
-    from sibyl_core.models.entities import Entity, EntityType
+    from sibyl_core.models.entities import Entity
 
     lookup = AsyncMock(side_effect=AssertionError("no capture read should happen"))
     monkeypatch.setattr(memory_lifecycle_module, "get_raw_memory", lookup)
@@ -1734,7 +1738,7 @@ async def test_a_parent_that_is_gone_leaves_nothing_to_project() -> None:
     since, and the caller's copy is the last place its text is left.
     """
 
-    from sibyl_core.models.entities import Entity, EntityType
+    from sibyl_core.models.entities import Entity
     from sibyl_core.projection.inheritance import parent_as_stored
 
     class _Manager:
@@ -1914,7 +1918,7 @@ async def test_a_transient_write_failure_is_retried_rather_than_escaping(
 
 
 def test_a_retired_row_is_still_closed_to_those_outside_its_project() -> None:
-    from sibyl_core.models.entities import Entity, EntityType
+    from sibyl_core.models.entities import Entity
 
     row = Entity(
         id="entry",

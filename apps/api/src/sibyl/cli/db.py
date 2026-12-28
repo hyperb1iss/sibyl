@@ -3,11 +3,8 @@
 Commands for backup, restore, and database management.
 """
 
-import asyncio
 import json
-import signal
-from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, suppress
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Protocol
@@ -633,7 +630,7 @@ def restore_db(
                 if not warn_if_nothing_came_back(result, archived=backup_data.entity_count):
                     success("Restore complete!")
             else:
-                error("Restore failed; the counts below are what landed before it stopped")
+                error("The restore did not finish. The counts below are what came back")
 
             info(
                 "Restored: "
@@ -1792,149 +1789,6 @@ def backfill_episode_relationships(
         _finish_backfill(result)
 
     _backfill()
-
-
-@contextmanager
-def _stop_requested() -> Generator[Callable[[], bool]]:
-    """Turn Ctrl-C and SIGTERM into a question that a running backfill can ask."""
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    caught = []
-    for number in (signal.SIGINT, signal.SIGTERM):
-        # Windows can't do this, and there Ctrl-C ends the run at once.
-        with suppress(NotImplementedError):
-            loop.add_signal_handler(number, stop.set)
-            caught.append(number)
-    try:
-        yield stop.is_set
-    finally:
-        for number in caught:
-            loop.remove_signal_handler(number)
-
-
-async def _update_revised_entries(org_id: str, *, dry_run: bool) -> bool:
-    """Run the backfill over the chosen organizations, and say whether all of it was done."""
-    from sibyl.cli.migrate import _graph_to_migrate, _org_ids_to_migrate
-    from sibyl.core_runtime_ports import install_core_runtime_ports
-    from sibyl.services.settings import load_api_keys_from_db
-    from sibyl_core.migrate.revised_entries import update_revised_entries
-    from sibyl_core.services.graph import get_surreal_graph_runtime
-
-    install_core_runtime_ports()
-    if not dry_run:
-        # The new passages get their vectors from the model that the server uses.
-        await load_api_keys_from_db()
-    updated = recut = waiting = kept = not_reached = failed = 0
-    with _stop_requested() as stopped:
-        for group_id in await _org_ids_to_migrate(org_id):
-            if stopped():
-                warn(f"  {group_id}: not reached")
-                not_reached += 1
-                continue
-            if await _graph_to_migrate(group_id, dry_run=dry_run) is None:
-                continue
-            runtime = await get_surreal_graph_runtime(group_id, ensure_schema=False)
-            result = await update_revised_entries(runtime, dry_run=dry_run, stopped=stopped)
-            if not result.scopes:
-                info(f"  {group_id}: no revised memories")
-            for scope, counts in sorted(result.scopes.items()):
-                found = {
-                    "revised memories": counts.memories,
-                    "entries to update" if dry_run else "entries updated": counts.updated,
-                    "entries with missing passages": counts.recut,
-                    "hidden copies": counts.waiting,
-                    "entries that stay as they are": counts.kept,
-                }
-                told = ", ".join(f"{what} {count:,}" for what, count in found.items() if count)
-                info(f"  {group_id}: {scope}: {told}")
-                updated += counts.updated
-                recut += counts.recut
-                waiting += counts.waiting
-                kept += counts.kept
-            for issue in result.failed[:5]:
-                warn(f"  {group_id}: failed: {issue}")
-            if len(result.failed) > 5:
-                warn(f"  {group_id}: failed: {len(result.failed) - 5:,} more")
-            if result.not_reached:
-                warn(f"  {group_id}: memories not reached: {result.not_reached:,}")
-            failed += len(result.failed)
-            not_reached += result.not_reached
-
-    if kept:
-        info(
-            "Entries that were edited or moved, or never had their memory's text, stay as they are "
-            "and hidden. To show the new text to the readers of the memory, share the memory with "
-            "its own scope and key: `sibyl admin memory share <id> --scope project --scope-key "
-            "<project-id> --apply`. A private one has no key"
-        )
-    if waiting:
-        info(
-            "Hidden copies were promoted or shared. They stay hidden. Sharing the memory again "
-            "publishes the new text to the readers that you name: `sibyl admin memory share <id> "
-            "--scope <scope> --scope-key <key>`"
-        )
-    if kept or waiting:
-        info("Name the key, because without one the command takes the project of your directory")
-    if dry_run:
-        info(
-            f"Would update entries: {updated:,}. Each gets the new text, with new passages and "
-            "links, and loses the links that were drawn from its old text"
-        )
-        info(f"Would make missing passages for entries: {recut:,}")
-    else:
-        success(f"Updated entries: {updated:,}. Made missing passages for entries: {recut:,}")
-        if updated:
-            info("A running server adds their vectors within about an hour")
-    if failed:
-        warn(f"Memories that failed: {failed:,}. The reasons are above")
-    if not_reached:
-        warn("Stopped early. Run it again to do the rest")
-    return not failed and not not_reached
-
-
-@app.command("backfill-revised-entries")
-def backfill_revised_entries(
-    org_id: Annotated[
-        str,
-        typer.Option("--org-id", help="Organization UUID; omit to sweep every org"),
-    ] = "",
-    dry_run: Annotated[
-        bool,
-        typer.Option(
-            "--dry-run/--apply",
-            help="Report counts without writing (default); --apply writes the new text",
-        ),
-    ] = True,
-) -> None:
-    """Give entries the text that their memory was revised to.
-
-    An entry gets the new text when its memory is revised. An entry whose
-    memory was revised on an earlier version still has the text from before,
-    and stays hidden until the next correction of that memory. This updates
-    all of them at once, in the same way: the new text, its passages and the
-    facts drawn from it, while the ID, the title and the readers stay. A
-    running server adds the entry's vector, within about an hour.
-
-    Copies that were promoted or shared are only counted, because somebody has
-    to decide who can read the new text. So are entries that somebody edited or
-    moved: they stay as they are, because an edited text is nowhere else. Runs
-    as a dry run by default; pass --apply to write. It is safe to run again,
-    also while the server is running, and after Ctrl-C it finishes the memory
-    at hand and stops.
-    """
-    from sibyl.cli.migrate import _no_server_on_an_embedded_store
-
-    if dry_run:
-        warn("DRY RUN - no changes will be made (pass --apply to write)")
-    try:
-        with _no_server_on_an_embedded_store(writes=not dry_run):
-            finished = run_async(_update_revised_entries)(org_id, dry_run=dry_run)
-    except typer.Exit:
-        raise
-    except Exception as e:
-        exit_on_db_error(f"Backfill failed: {e}", e)
-    if not finished:
-        raise typer.Exit(code=1)
 
 
 @app.command("rebuild-search")

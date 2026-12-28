@@ -70,11 +70,19 @@ async def entity_vector(client: Any, entity_id: str) -> None:
     )
 
 
+async def facts_due(client: Any, entity_id: str) -> None:
+    """What an entry carries from its new text until the queue has the job for its facts."""
+    await client.execute_query(
+        "UPDATE entity SET attributes.facts_due = 2 WHERE uuid=$uuid;", uuid=entity_id
+    )
+
+
 ENTITY_BOOKKEEPING_WRITES: list[Callable[[Any, str], Awaitable[None]]] = [
     recall_entity,
     project_activity,
     probe_receipts,
     entity_vector,
+    facts_due,
 ]
 
 
@@ -108,8 +116,19 @@ async def another_text(_client: Any, organization_id: str, capture_id: str) -> N
     )
 
 
+async def correction_due(client: Any, organization_id: str, capture_id: str) -> None:
+    """What an upgrade puts on every corrected memory, and the minute job takes away."""
+    await client.execute_query(
+        "UPDATE raw_captures SET correction_due_at=$now WHERE uuid=$uuid AND organization_id=$org;",
+        uuid=capture_id,
+        org=organization_id,
+        now=datetime.now(UTC),
+    )
+
+
 CAPTURE_BOOKKEEPING_WRITES: list[Callable[[Any, str, str], Awaitable[None]]] = [
     recall_capture,
     capture_vector,
     another_text,
+    correction_due,
 ]

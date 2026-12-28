@@ -21,6 +21,7 @@ from sibyl.api.schemas import (
 from sibyl.persistence.content_common import RawCaptureRecord
 from sibyl_core.auth.memory_policy import (
     MEMORY_PROVENANCE_METADATA_KEYS,
+    MEMORY_RESULT_METADATA_KEYS,
     PROJECT_ADDRESSED_TYPES,
     memory_row_names_audience,
     stamp_memory_scope_metadata,
@@ -44,6 +45,7 @@ BULK_UNSUPPORTED_TYPES = frozenset(
 )
 _RAW_CAPTURE_METADATA_DENYLIST = MEMORY_PROVENANCE_METADATA_KEYS | frozenset(
     {
+        *MEMORY_RESULT_METADATA_KEYS,
         "principal_id",
         "memory_scope",
         "scope_key",

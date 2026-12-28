@@ -118,7 +118,7 @@ export default function DataSettingsPage() {
           label="restore from a copy"
           hint={
             restore.data ? (
-              <span className="font-semibold text-sc-green">
+              <span className={`font-semibold ${restore.data.success ? 'text-sc-green' : ''}`}>
                 Restored{' '}
                 {contents(restore.data.entities_restored, restore.data.relationships_restored)}.
                 {skipped > 0 && ` ${count(skipped)} were already here.`}
@@ -174,9 +174,7 @@ export default function DataSettingsPage() {
           <SettingsProblem>The restore failed. {failureReason(restore.error)}</SettingsProblem>
         )}
         {failures.length > 0 && (
-          <SettingsProblem>
-            {count(failures.length)} didn't come back. {failures[0]}
-          </SettingsProblem>
+          <SettingsProblem>The restore didn't finish. {failures.join(' ')}</SettingsProblem>
         )}
       </div>
     </>

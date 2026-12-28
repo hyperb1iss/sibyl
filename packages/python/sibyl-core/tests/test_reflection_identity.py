@@ -1816,6 +1816,8 @@ async def test_promotion_checks_every_hidden_source_before_restore(
         "sibyl_core.services.memory_lifecycle.get_surreal_graph_runtime",
         AsyncMock(return_value=runtime),
     )
+    # An entry that comes back is due its facts, which a job draws.
+    monkeypatch.setattr("sibyl_core.services.revised_entries.get_queue_port", AsyncMock)
     org = runtime.client.group_id
     sources = [
         await remember_raw_memory(

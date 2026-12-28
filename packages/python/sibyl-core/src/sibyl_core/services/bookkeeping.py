@@ -1,18 +1,20 @@
 """What a stored row gains without being edited.
 
-Five kinds of write put down what happened around a row and leave its text,
+Seven kinds of write put down what happened around a row and leave its text,
 scope and lifecycle as they were: a recall is counted (usage._STAMP_SET), a
 task moves its project (EntityManager.write_bookkeeping), a memory's probes
-are asked (rehearsal.store_probe_receipt), a vector arrives, and an entry gets
-another text than this one (content_raw_persistence.mark_texts_replaced). None
-of them raises the revision, and any of them can land between two reads of one
-row.
+are asked (rehearsal.store_probe_receipt), a vector arrives, an entry gets
+another text than this one (content_raw_persistence.mark_texts_replaced), an
+entry's facts are queued (revised_entries.queue_facts), and a correction has
+reached every row (unfinished_corrections.settle_mark). None of them raises
+the revision, and any of them can land between two reads of one row.
 
 A comparison that asks whether a row was edited leaves these fields out, as
 columns and inside the row's metadata. An edit moves the revision, which every
 such comparison keeps. That is also why updated_at may be left out for an
 entity: activity moves it alone, and an edit never does. Captures take no
-activity, so theirs are the counts, the vector and the text that came after.
+activity, so theirs are the counts, the vector, the text that came after and the
+mark of a correction.
 
 A write that replaces a row leaves them as the row has them, since it read the
 row earlier, or not at all.
@@ -34,10 +36,15 @@ ACTIVITY_FIELDS: Final = frozenset(
     {"completed_tasks", "in_progress_tasks", "last_activity_at", "total_tasks"}
 )
 
+# On an entry since its text or its return to recall was stored, until the queue has taken
+# the job that draws its facts. The value is the revision of the memory that did it.
+FACTS_DUE: Final = "facts_due"
+
 ENTITY_BOOKKEEPING: Final = (
     USAGE_STAMP_FIELDS
     | ACTIVITY_FIELDS
     | {
+        FACTS_DUE,
         "embedding_metadata",
         "name_embedding",
         "updated_at",
@@ -51,9 +58,15 @@ UNREQUESTED_ENTITY_FIELDS: Final = ENTITY_BOOKKEEPING | {"created_by", "organiza
 # when the same person wrote it for the same readers.
 TEXT_REPLACED_AT: Final = "text_replaced_at"
 TEXT_REPLACED_BY: Final = "text_replaced_by"
+# Set while the last correction still has rows to reach. See schema_correction_due.
+CORRECTION_DUE_AT: Final = "correction_due_at"
 # A save of a capture never writes these. Its own copy may be older than they are.
 KEPT_CAPTURE_FIELDS: Final = USAGE_STAMP_FIELDS | {TEXT_REPLACED_AT, TEXT_REPLACED_BY}
-CAPTURE_BOOKKEEPING: Final = KEPT_CAPTURE_FIELDS | {"embedding", "embedding_metadata"}
+CAPTURE_BOOKKEEPING: Final = KEPT_CAPTURE_FIELDS | {
+    CORRECTION_DUE_AT,
+    "embedding",
+    "embedding_metadata",
+}
 
 
 def without_bookkeeping(
