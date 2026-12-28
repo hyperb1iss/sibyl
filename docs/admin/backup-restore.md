@@ -761,6 +761,8 @@ Three things around it:
   project, person, or scope since the backup, or hidden, the import leaves the whole entry as it is
   and reports it. A task that was moved to another project therefore stays there with its current
   values. If you want the backup's version, move the task back before you run the import.
+- **A backup can be restored after the embedding model or the vector size changed.** Search by
+  meaning finds those entries again when the background job has made new vectors for them.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.
 
 Accounts, content, and graph are restored in that order. Content and graph are each checked in full

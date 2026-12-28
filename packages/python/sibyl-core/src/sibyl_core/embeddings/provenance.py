@@ -307,6 +307,17 @@ def mark_unverified_vector(
     return True
 
 
+def leave_out_misfit_vector(row: MutableMapping[str, Any], field: str, size: int | None) -> None:
+    """Take out an archived vector of another size, for which the column refuses the whole row.
+
+    Imports call this after the row is stamped: a stamp without a vector is
+    what has the embedding sweep make a new one.
+    """
+    vector = row.get(field)
+    if size is not None and isinstance(vector, list) and len(vector) != size:
+        row[field] = None
+
+
 def provider_error_kind(exc: BaseException) -> str:
     """Classify an embedding provider error by what it says about the input.
 
@@ -466,6 +477,7 @@ __all__ = [
     "is_model_processing_error",
     "is_transient_provider_error",
     "is_unverified_embedding_metadata",
+    "leave_out_misfit_vector",
     "mark_unverified_vector",
     "provider_error_fields",
     "provider_error_kind",

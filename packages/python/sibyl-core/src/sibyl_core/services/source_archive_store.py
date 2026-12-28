@@ -11,8 +11,9 @@ from typing import Any
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema_derivations import DERIVATION_TARGET_ID_INDEX
+from sibyl_core.backends.surreal.schema_invariants import fetch_vector_field_dimension
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
-from sibyl_core.embeddings.provenance import mark_unverified_vector
+from sibyl_core.embeddings.provenance import leave_out_misfit_vector, mark_unverified_vector
 from sibyl_core.memory_pipeline.observations import SourceKind
 from sibyl_core.migrate.source_integrity import (
     ArchiveDatetime,
@@ -815,6 +816,8 @@ async def plan_source_restore(
         payload, kind=kind, organizations=organizations
     )
     table, org_field = source_table(kind)
+    vector_field = "name_embedding" if kind is SourceKind.GRAPH_ENTITY else "embedding"
+    vector_size = await fetch_vector_field_dimension(execute_query, table, vector_field)
     incoming_rows = {(row[org_field], row["uuid"]): row for row in rows}
     incoming_states = {(state["organization_id"], state["source_id"]): state for state in states}
     incoming_associations = {
@@ -898,6 +901,7 @@ async def plan_source_restore(
                 keep_edited=keep_edited,
             )
             if decision.write is not None:
+                leave_out_misfit_vector(decision.write["record"], vector_field, vector_size)
                 occupant = occupant_at.get(decision.write["key"]) if previous_row is None else None
                 if occupant is not None and not vacated(
                     (occupant.get("organization"), occupant.get("uuid"))

@@ -9,7 +9,8 @@ from typing import Any
 from surrealdb import RecordID
 
 from sibyl_core.backends.surreal.in_clumps import clumped
-from sibyl_core.embeddings.provenance import mark_unverified_vector
+from sibyl_core.backends.surreal.schema_invariants import fetch_vector_field_dimension
+from sibyl_core.embeddings.provenance import leave_out_misfit_vector, mark_unverified_vector
 from sibyl_core.migrate.legacy_graph_archive import (
     _EPISODE_FIELDS,
     _MENTION_FIELDS,
@@ -402,6 +403,11 @@ async def plan_companions(
         statements=_episode_parameters,
         **common,
     )
+    vector_size = await fetch_vector_field_dimension(
+        client.execute_query, "relates_to", "fact_embedding"
+    )
+    for edge in plan.relationships:
+        leave_out_misfit_vector(edge, "fact_embedding", vector_size)
     # Merge imports retain all protected destination edges.
     relationships = await _plan_kind(
         client,
