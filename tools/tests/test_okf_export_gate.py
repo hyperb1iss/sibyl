@@ -12,7 +12,6 @@ from tools.trust import okf_export_gate
 
 MISSING_SURFACE_EXIT_CODE = 2
 REPO_ROOT = Path(__file__).resolve().parents[2]
-OKF_MEMORY_CHANGELOG_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "okf-memory-changelog.yml"
 
 
 class MoonTask(TypedDict):
@@ -194,18 +193,3 @@ def test_root_moon_tasks_expose_okf_export_gate() -> None:
         "tools/tests/test_okf_export_gate.py",
         "-v",
     ]
-
-
-def test_okf_memory_changelog_workflow_runs_gate_and_exports_when_archive_exists() -> None:
-    workflow = OKF_MEMORY_CHANGELOG_WORKFLOW.read_text(encoding="utf-8")
-
-    assert "name: OKF Memory Changelog" in workflow
-    assert "archive_path:" in workflow
-    assert "SIBYL_OKF_ARCHIVE_URL" in workflow
-    assert 'if [[ ! -f "$ARCHIVE_PATH" ]]; then' in workflow
-    assert "hashFiles(env.ARCHIVE_PATH)" not in workflow
-    assert "uv run --directory apps/api sibyld export okf" in workflow
-    assert "--force" in workflow
-    assert "moon run okf-export-gate" in workflow
-    assert "okf-memory-changelog.tar.gz" in workflow
-    assert "benchmarks/results/ai-memory/okf-export-receipt.json" in workflow

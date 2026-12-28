@@ -1696,7 +1696,6 @@ tasks:
       - apps/api/tests/test_cli_export.py
       - packages/python/sibyl-core/src/**/*.py
       - packages/python/sibyl-core/tests/test_okf_export.py
-      - .github/workflows/okf-memory-changelog.yml
       - pyproject.toml
       - moon.yml
       - apps/api/moon.yml
@@ -1712,7 +1711,6 @@ tasks:
       - tools/trust/**/*.py
       - tools/tests/conftest.py
       - tools/tests/test_okf_export_gate.py
-      - .github/workflows/okf-memory-changelog.yml
       - apps/api/moon.yml
       - packages/python/sibyl-core/moon.yml
       - packages/python/sibyl-core/src/**/*.py
