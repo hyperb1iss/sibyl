@@ -521,19 +521,26 @@ class EntityManager(_EntityWorkItemManager):
             raise RuntimeError("Delete returned no transaction receipt")
         return {str(entity_id) for entity_id in deleted}
 
-    async def delete_private_rows_of(self, accounts: Set[str]) -> int:
+    async def delete_private_rows_of(self, accounts: Set[str]) -> tuple[int, int]:
         """Delete what is private to these accounts and written by them, with its links.
 
         Passages, facts, names and results of a reflection are rows of their own
         in the same private scope, so they go as well. Returns how many rows
-        went. What changes between the look and the delete waits for the next run.
+        went, and how many wait for the next run.
+
+        When a row changed since it was read, its batch waits, and so does the
+        rest: what goes later can be the proof that an earlier row belongs to
+        the account (see `graph_account_rows`).
         """
         going = await private_rows_going_with(self._client, accounts, group_id=self._group_id)
         deleted = 0
         for together in batched(going.items(), _DELETED_TOGETHER, strict=False):
             rows = dict(together)
-            deleted += len(await self.delete_many([*rows], as_read=rows))
-        return deleted
+            went = await self.delete_many([*rows], as_read=rows)
+            if not went:
+                return deleted, len(going) - deleted
+            deleted += len(went)
+        return deleted, 0
 
     async def _readers_outside_projects(
         self, entity_id: str, changes: Mapping[str, Any]

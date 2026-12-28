@@ -91,7 +91,8 @@ async def _delete_the_rest() -> int:
     """Delete what else is private to the accounts whose window has elapsed.
 
     An organization that fails is left for the next run, and the others go on.
-    Returns how many failed. Without such an account, no graph is opened.
+    So are entries that changed in the meantime. Returns how many organizations
+    failed. Without such an account, no graph is opened.
     """
     accounts = await list_due_deletions()
     if not accounts:
@@ -101,7 +102,7 @@ async def _delete_the_rest() -> int:
         try:
             content = await delete_private_content_of(accounts, organization_id=organization_id)
             async with background_graph_runtime(organization_id) as runtime:
-                entries = await runtime.entity_manager.delete_private_rows_of(accounts)
+                entries, held_back = await runtime.entity_manager.delete_private_rows_of(accounts)
         except Exception as exc:
             unreached += 1
             log.warning(
@@ -110,6 +111,12 @@ async def _delete_the_rest() -> int:
                 error_type=type(exc).__name__,
             )
             continue
+        if held_back:
+            log.warning(
+                "deleted_accounts_rows_held_back",
+                organization_id=organization_id,
+                entries=held_back,
+            )
         if content or entries:
             log.info(
                 "deleted_accounts_rows_purged",

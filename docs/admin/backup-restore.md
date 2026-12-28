@@ -314,6 +314,7 @@ days. An hourly job then removes them, and with them:
 
 - the private entries that the account wrote, with their passages and with the names and facts found
   in them,
+- the notes on its private tasks, and what those tasks taught when they were finished,
 - what the nightly reflection made of its private memories, unless that was promoted to a project,
 - its private artifact pages, and the server's stored answers to its requests.
 
@@ -324,9 +325,14 @@ These stay:
   somebody moved out of a project, and [old memories](../guide/sharing-memory.md#old-memories) that
   the migration has not found readers for yet.
 - **What that migration gave to an owner of the organization** because nobody else could be found for
-  it. The migration can give it to the next owner.
+  it. To give it to the next owner, take the migration back with `--reverse --apply` and
+  [run it again](../guide/sharing-memory.md#who-can-read-them-afterwards).
 - **What somebody else wrote,** also when only the deleted account could read it, like a note on its
-  task. A note that doesn't say who wrote it, such as one saved over MCP, stays as long as its task.
+  task.
+- **Entries without a recorded writer,** also when only the deleted account could read them. Names
+  and facts found in a text, what a task taught, and notes saved over MCP have none either. They go
+  together with their entry or task, but stay if that was deleted earlier. Such a note also stays if
+  it was edited or moved after it was saved.
 - **Entries whose own data disagrees** about who may read them or who wrote them.
 
 Until the job has run, every backup still includes the private memories, and a backup is never edited
