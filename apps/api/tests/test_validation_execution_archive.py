@@ -80,7 +80,7 @@ async def test_validation_archive_preserves_newer_terminal(history):
     await execution.record_failure(TimeoutError())
     before = await client.execute_query("SELECT * FROM memory_validation_executions;")
     result = await content_archive.restore_content_archive_payload(archive, clean=True)
-    assert not result.success
+    assert result.success, result.errors
     assert await client.execute_query("SELECT * FROM memory_validation_executions;") == before
 
 
@@ -89,7 +89,7 @@ async def test_validation_archive_cannot_recover_purged_parent(history):
     archive = await content_archive.export_content_archive_payload("org")
     await client.execute_query("DELETE raw_captures;")
     result = await content_archive.restore_content_archive_payload(archive, clean=True)
-    assert not result.success
+    assert result.success, result.errors
     assert not await client.execute_query("SELECT * FROM raw_captures;")
     assert (await execution.load())["purged"] is True
 

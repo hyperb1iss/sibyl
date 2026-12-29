@@ -227,18 +227,22 @@ def test_restore_publishes_archive_bytes_without_replacing_history(bucket):
     key = Fernet.generate_key().decode()
     envelope = canonical({"request": request, "result": {"usage": {"requests": 1}}}).encode()
     archived = Fernet(key.encode()).encrypt(envelope)
-    validation_receipt_archive.publish([(request, key, archived)])
-    assert receipts.capture(request) == archived
-    validation_receipt_archive.publish([(request, key, archived)])
+    for _ in range(2):
+        validation_receipt_archive.publish([(request, key, archived)], set())
+        assert receipts.capture(request) == archived
+
+    # Same plaintext, fresh Fernet token: different bytes are of another history.
+    other_run = Fernet(key.encode()).encrypt(envelope)
+    with pytest.raises(ValueError, match="conflicts with local history"):
+        receipts.restore(request, key, other_run)
+    validation_receipt_archive.publish([(request, key, other_run)], set())
     assert receipts.capture(request) == archived
 
-    # Same plaintext, fresh Fernet token: different bytes are a history conflict.
-    conflicting = Fernet(key.encode()).encrypt(envelope)
-    with pytest.raises(ValueError, match="conflicts with local history"):
-        validation_receipt_archive.publish([(request, key, conflicting)])
-    with pytest.raises(ValueError, match="conflicts with local history"):
-        receipts.restore(request, key, conflicting)
-    assert receipts.capture(request) == archived
+    # Unless the record that it belongs to is replaced.
+    validation_receipt_archive.publish([(request, key, other_run)], {request})
+    assert receipts.capture(request) == other_run
+    validation_receipt_archive.publish([], {request})
+    assert receipts.capture(request) is None
 
     forged = Fernet(Fernet.generate_key()).encrypt(envelope)
     other = canonical({"org": "org", "principal": "fresh"})

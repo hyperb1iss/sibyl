@@ -526,15 +526,18 @@ def validation_archive_guard(table: str, record: dict[str, Any]) -> str:
             outcome = TransportAttempt.model_validate_json(record["outcome_json"])
             if outcome.usage_known:
                 raise ValueError("Physical validation usage cannot be inferred from HTTP status")
-        # Plain variables keep the lookups indexed: SurrealDB 3.2 scans the
-        # whole table for `uuid = $record.execution_id`.
+        # A plain variable keeps the lookup indexed: SurrealDB 3.2 scans the whole
+        # table for `uuid = $record.execution_id`. The embedded engine misses a row
+        # whose state changed in the same transaction if the lookup names its
+        # organization too, because it then goes through the index with the state.
         return """LET $parent_uuid = $record.execution_id;
-            LET $parent_organization = $record.organization_id;
-            LET $parent_principal = $record.principal_id;
             LET $parent_execution = (SELECT * FROM memory_validation_executions
-            WHERE uuid = $parent_uuid AND organization_id = $parent_organization
-                AND principal_id = $parent_principal LIMIT 1)[0];
-            IF $parent_execution = NONE { THROW 'Validation attempt execution is absent'; };"""
+                WHERE uuid = $parent_uuid LIMIT 1)[0];
+            IF $parent_execution = NONE
+                OR $parent_execution.organization_id != $record.organization_id
+                OR $parent_execution.principal_id != $record.principal_id {
+                THROW 'Validation attempt execution is absent';
+            };"""
     if table != "memory_validation_executions":
         raise ValueError("Unknown validation history table")
     if type(record.get("purged")) is not bool or record.get("request_sha256") != record.get("uuid"):

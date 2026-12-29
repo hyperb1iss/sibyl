@@ -226,9 +226,10 @@ def archive_dependency_guard(request: dict[str, Any]) -> str:
         identity = canonical(reference.execution_id)
         clauses.append(f"""
             LET $archive_prior=(SELECT * FROM memory_validation_executions
-                WHERE uuid={identity} AND organization_id=$record.organization_id
-                    AND principal_id=$record.principal_id LIMIT 1)[0];
-            IF $archive_prior=NONE OR $archive_prior.state!='returned' OR $archive_prior.purged!=false
+                WHERE uuid={identity} LIMIT 1)[0];
+            IF $archive_prior=NONE OR $archive_prior.organization_id!=$record.organization_id
+                OR $archive_prior.principal_id!=$record.principal_id
+                OR $archive_prior.state!='returned' OR $archive_prior.purged!=false
                 OR crypto::sha256($archive_prior.request_json)!={identity}
                 OR crypto::sha256($archive_prior.result_json)!={canonical(reference.result_sha256)} {{
                 THROW 'Validation archive dependency was revoked';

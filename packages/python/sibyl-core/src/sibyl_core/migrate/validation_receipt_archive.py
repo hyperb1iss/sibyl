@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+from collections.abc import Set
 from typing import Any
 
 from cryptography.fernet import InvalidToken
@@ -161,14 +162,20 @@ def prepare(section: Any, rows: list[dict[str, Any]]) -> list[tuple[str, str, by
     return pending
 
 
-def publish(pending: list[tuple[str, str, bytes]]) -> None:
-    """Publish before the database transaction; interrupted imports remain replayable."""
-    for request, _key, ciphertext in pending:
-        existing = validation_receipts.capture(request)
-        if existing is not None and existing != ciphertext:
-            raise ValueError("Validation receipt archive conflicts with local history")
+def publish(pending: list[tuple[str, str, bytes]], replaced: Set[str]) -> None:
+    """Publish before the database transaction; interrupted imports remain replayable.
+
+    The records of the requests in ``replaced`` become the archive's, so a receipt that
+    is here from another run goes. Any other receipt that is here stays.
+    """
+    archived = {request: ciphertext for request, _key, ciphertext in pending}
+    here = validation_receipts.capture_many({*archived, *replaced})
+    for request in replaced:
+        if here[request] not in (None, archived.get(request)):
+            validation_receipts.discard(request)
     for request, key, ciphertext in pending:
-        validation_receipts.restore(request, key, ciphertext)
+        if request in replaced or here[request] is None:
+            validation_receipts.restore(request, key, ciphertext)
 
 
 def prepare_payload(payload: dict[str, Any]) -> list[tuple[str, str, bytes]]:

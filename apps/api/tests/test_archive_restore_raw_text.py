@@ -185,7 +185,9 @@ async def test_a_nul_in_an_archive_restores_unchanged(
 
 
 @pytest.mark.parametrize(("version", "race"), [(2, False), (3, False), (3, True)])
-async def test_merge_refuses_divergent_subject_history(content_stores, monkeypatch, version, race):
+async def test_merge_keeps_the_subject_history_of_the_server(
+    content_stores, monkeypatch, version, race
+):
     store, _ = content_stores
     monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: store)
     org = str(uuid4())
@@ -221,7 +223,7 @@ async def test_merge_refuses_divergent_subject_history(content_stores, monkeypat
         else:
             await settle()
         result = await content_archive.restore_content_archive_payload(archive)
-    assert not result.success
+    assert result.success, result.errors
     rows = await store.execute_query("SELECT version, reasons FROM continuity_subjects;")
     assert rows[0]["version"] == version
     assert rows[0]["reasons"][0]["evidence_url"] == "https://example.test"

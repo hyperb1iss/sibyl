@@ -156,8 +156,8 @@ async def test_interrupted_publication_can_resume_exact_import(history, monkeypa
     monkeypatch.setattr(settings, "validation_receipt_dir", str(tmp_path / "interrupted-volume"))
     publish = validation_receipt_archive.publish
 
-    def interrupted(pending):
-        publish(pending)
+    def interrupted(pending, replaced):
+        publish(pending, replaced)
         raise OSError("after durable publication")
 
     monkeypatch.setattr(validation_receipt_archive, "publish", interrupted)
@@ -177,7 +177,8 @@ async def test_purged_destination_never_recovers_archived_receipt(history, monke
     await client.execute_query("DELETE raw_captures;")
     monkeypatch.setattr(settings, "validation_receipt_dir", str(tmp_path / "purged-volume"))
     restored = await content_archive.restore_content_archive_payload(archive, clean=True)
-    assert not restored.success
+    assert restored.success, restored.errors
+    assert not list((tmp_path / "purged-volume").glob("*.receipt"))
     fresh = ValidationExecution(execution.id, "org", "owner")
     assert not await fresh.recover_completed_receipt()
     row = await fresh.load()
@@ -358,12 +359,12 @@ async def test_conflicting_destination_ciphertext_is_not_replaced(history, monke
     archive = await content_archive.export_content_archive_payload("org")
     row = await execution.load()
     monkeypatch.setattr(settings, "validation_receipt_dir", str(tmp_path / "conflicting-volume"))
-    # A separately encrypted receipt is not the exact immutable archived bytes.
+    # The server's own answer, which it hasn't written into its record yet.
     validation_receipts.retain(row["request_json"], row["recovery_key"], {"private": "conflict"})
     path = next((tmp_path / "conflicting-volume").glob("*.receipt"))
     before = path.read_bytes()
     restored = await content_archive.restore_content_archive_payload(archive, clean=True)
-    assert not restored.success
+    assert restored.success, restored.errors
     assert path.read_bytes() == before
     assert (await execution.load())["state"] == "running"
 

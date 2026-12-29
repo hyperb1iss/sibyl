@@ -790,6 +790,11 @@ Three things around it:
   shares it again.
 - **A backup can be restored after the embedding model or the vector size changed.** Search by
   meaning finds those entries again when the background job has made new vectors for them.
+- **What the server recorded about its own work stays,** also with `--clean`: the answers to
+  requests that a client may send again, who may read an artifact, evaluations, validations, and how
+  far the dream job got. The import adds the records that are missing, and completes those that were
+  finished only in the backup. If a memory was deleted since, the checks that the dream job made
+  with it come back only as a note that they ran, and what it suggested because of them stays out.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.
 
 Accounts, content, and graph are restored in that order. Content and graph are each checked in full
@@ -800,8 +805,8 @@ failed one leaves whole sources behind, never a row without its history. Then:
 1. Keep the archive and the server as they are, and read which stage failed.
 2. After a lost connection or a concurrent change, run the same import again. It recognizes what is
    already there and finishes the rest.
-3. After a refusal, such as a validation record whose source was revoked on the server, correct the
-   reported conflict first. The same import fails the same way until you do.
+3. After a refusal, such as a row whose ID belongs to another organization on the server, correct
+   the reported conflict first. The same import fails the same way until you do.
 4. If the message says `expected a RELATION`, the server is 1.9.1 or older. Upgrade it, and then run
    the same import again. The archive is complete, and later versions restore it with its links.
 
