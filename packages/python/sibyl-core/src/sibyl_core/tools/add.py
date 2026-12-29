@@ -12,6 +12,7 @@ import structlog
 from pydantic import ValidationError as ModelValidationError
 
 from sibyl_core.auth.memory_policy import (
+    CAPTURE_EXPIRES_AT_METADATA_KEY,
     DefaultWriteScope,
     require_plain_metadata,
     server_provenance_metadata,
@@ -1356,6 +1357,10 @@ async def add(
         # value into this argument: the entity create route fills it only from
         # the stored raw row its capture claim stamped.
         full_metadata.update(server_provenance_metadata(capture_provenance))
+        if capture_provenance and capture_provenance.get("raw_memory_id"):
+            # The entry ends with the text that it has now. What is stored stays
+            # unless the save names it, so a text without an end says so.
+            full_metadata.setdefault(CAPTURE_EXPIRES_AT_METADATA_KEY, None)
         if project:
             full_metadata["project_id"] = project
         # Every graph write funnels through here, so this is where a declaration

@@ -20,6 +20,7 @@ from sibyl_core.services.memory_expiry import (
     capture_expiry_stamp,
     capture_ran_out,
     expire_due_captures,
+    expiry_of_save,
     parse_capture_ttl,
     resolve_capture_expiry,
 )
@@ -83,6 +84,50 @@ def test_expiry_resolves_from_duration_or_instant() -> None:
 def test_expiry_rejects_nonsense(kwargs: dict, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         resolve_capture_expiry(now=NOW, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("stored", "asked", "ends"),
+    [
+        (timedelta(hours=2), {}, timedelta(hours=2)),
+        (timedelta(hours=2), {"expires_in": "3h"}, timedelta(hours=3)),
+        (timedelta(hours=2), {"expires_in": "never"}, None),
+        (timedelta(hours=2), {"expires_in": " Never "}, None),
+        (timedelta(seconds=59), {}, None),
+        (timedelta(0), {}, None),
+        (None, {}, None),
+        (None, {"expires_in": "never"}, None),
+    ],
+)
+async def test_a_save_that_names_no_end_keeps_the_stored_one(
+    content_store, stored: timedelta | None, asked: dict, ends: timedelta | None
+) -> None:
+    now = datetime.now(UTC).replace(microsecond=0)
+    memory = await remember_raw_memory(
+        organization_id="org-expiry",
+        principal_id="user-1",
+        source_id="mcp",
+        raw_content="Nobody deploys until six.",
+        expires_at=None if stored is None else now + stored,
+    )
+    # The date on the entry is one that its text had once.
+    entry = Entity(
+        id="freeze",
+        entity_type=EntityType.DECISION,
+        name="Freeze",
+        metadata={
+            "raw_memory_id": memory.id,
+            CAPTURE_EXPIRES_AT_METADATA_KEY: capture_expiry_stamp(now + timedelta(days=1)),
+        },
+    )
+
+    async def end_of(edited: Entity | None) -> datetime | None:
+        return await expiry_of_save(edited, organization_id="org-expiry", now=now, **asked)
+
+    assert await end_of(entry) == (None if ends is None else now + ends)
+    unnamed = None if "expires_in" not in asked or ends is None else now + ends
+    assert await end_of(None) == unnamed
+    assert await end_of(entry.model_copy(update={"metadata": {}})) == unnamed
 
 
 async def test_stamp_is_server_owned(content_store) -> None:

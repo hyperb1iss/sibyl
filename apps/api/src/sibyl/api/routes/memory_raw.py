@@ -55,9 +55,10 @@ from sibyl_core.auth.memory_policy import (
     MemoryPolicyAction,
 )
 from sibyl_core.errors import EntityExistsError, SharedEntryError
+from sibyl_core.models.entities import Entity
 from sibyl_core.observability import elapsed_ms, telemetry_registry
 from sibyl_core.retrieval._search_lifecycle import without_replaced_texts
-from sibyl_core.services.memory_expiry import resolve_capture_expiry
+from sibyl_core.services.memory_expiry import expiry_of_save
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.surreal_content import (
     AGENT_DIARY_CAPTURE_SURFACE,
@@ -97,8 +98,12 @@ _ARCHIVEABLE_REFLECTION_EXCEPTION_REASONS = frozenset(
 router = APIRouter(prefix="/memory", tags=["memory"])
 
 
-def _capture_expiry(request: RawMemoryRememberRequest) -> dict[str, Any]:
-    expires_at = resolve_capture_expiry(
+async def _capture_expiry(
+    request: RawMemoryRememberRequest, edited: Entity | None, *, organization_id: str
+) -> dict[str, Any]:
+    expires_at = await expiry_of_save(
+        edited,
+        organization_id=organization_id,
         expires_in=request.expires_in,
         expires_at=request.expires_at,
     )
@@ -135,15 +140,16 @@ async def _with_the_readers_of_its_entry(
     http_request: Request,
     organization_id: str,
     ctx: AuthContext,
-) -> tuple[RawMemoryRememberRequest, str | None]:
+) -> tuple[RawMemoryRememberRequest, str | None, Entity | None]:
     """The request with the scope that its text and the entry after it both get.
 
     Saving a title again edits the entry that has it. So a save that names no
     scope, which is one with a ``default``, takes the scope of that entry. A
     save that the entry would refuse is refused here, before its text is stored.
+    The entry comes along, if the save edits one.
     """
     if saved_next is None:
-        return request, default.reason if default else None
+        return request, default.reason if default else None, None
     kind, category = saved_next
     project = memory_auth.capture_project_hint(request)
     readers = await entity_policy.reader_scope(ctx)
@@ -181,7 +187,7 @@ async def _with_the_readers_of_its_entry(
                 scope_key=request.scope_key,
                 project=project,
             )
-            return request, None
+            return request, None, row
         landed = scope_of_save(row, default, project=project)
         if landed.memory_scope in SCOPES_NOBODY_NAMES:
             # The entry's request will name this scope, and would be refused for it.
@@ -191,7 +197,7 @@ async def _with_the_readers_of_its_entry(
         shared = str(exc) if isinstance(exc, SharedEntryError) else None
         raise title_taken(kind, shared=shared) from exc
     scope = {"memory_scope": landed.memory_scope.value, "scope_key": landed.scope_key}
-    return request.model_copy(update=scope), landed.reason
+    return request.model_copy(update=scope), landed.reason, row
 
 
 @router.post(
@@ -292,7 +298,7 @@ async def remember_raw(
                 result_count=1,
             )
             return replayed
-        request, scope_resolution = await _with_the_readers_of_its_entry(
+        request, scope_resolution, edited = await _with_the_readers_of_its_entry(
             request,
             default,
             saved_next,
@@ -330,7 +336,7 @@ async def remember_raw(
             provenance=request.provenance,
             capture_surface=capture_surface,
             **source_context,
-            **_capture_expiry(request),
+            **await _capture_expiry(request, edited, organization_id=str(org.id)),
         )
         await memory_auth.log_memory_audit(
             action="memory.remember",

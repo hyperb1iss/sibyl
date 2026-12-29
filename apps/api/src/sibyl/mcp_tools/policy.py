@@ -89,8 +89,8 @@ async def authorize_save(
     accessible_projects: set[str] | None,
     surface: str,
     memory_scope: str | None = None,
-) -> tuple[DefaultWriteScope, MemoryPolicyDecision]:
-    """Authorize a save, and say which scope it lands in.
+) -> tuple[DefaultWriteScope, MemoryPolicyDecision, Entity | None]:
+    """Authorize a save, and say which scope it lands in and which entry it edits.
 
     A save that names no scope gets that of the entry it edits, or the default
     for a new one. A scope that the caller names is authorized as it is, and
@@ -119,11 +119,11 @@ async def authorize_save(
         accessible_projects=accessible_projects,
     )
     if memory_scope is None:
-        return scope_of_save(row, asked, project=project), decision
+        return scope_of_save(row, asked, project=project), decision, row
     refuse_narrower_scope(
         row, memory_scope=memory_scope, scope_key=asked.scope_key, project=project
     )
-    return asked, decision
+    return asked, decision, row
 
 
 async def _row_a_save_edits(

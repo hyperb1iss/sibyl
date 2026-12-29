@@ -163,6 +163,7 @@ async def write_memory_capture(
     languages: list[str] | None = None,
     retrieval_keys: list[str] | None = None,
     capture_metadata: Mapping[str, Any] | None = None,
+    expires_in: str | None = None,
 ) -> dict[str, Any]:
     metadata: dict[str, Any] = {
         "capture_mode": capture_mode,
@@ -222,6 +223,7 @@ async def write_memory_capture(
             metadata=dict(capture.metadata),
             provenance=dict(capture.provenance),
             capture_surface=capture.capture_surface,
+            expires_in=expires_in,
         )
 
     async def create_graph_entity(
