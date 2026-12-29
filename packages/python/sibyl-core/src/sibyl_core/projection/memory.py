@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import wraps
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -298,6 +299,29 @@ def extract_projected_memory_facts(
     return ordered[:max_facts]
 
 
+def _drawn_again[**P](
+    project: Callable[P, Awaitable[MemoryProjectionBatchResult]],
+) -> Callable[P, Awaitable[MemoryProjectionBatchResult]]:
+    """Draw once more if a delete took a part of it, from the memories that are left."""
+
+    @wraps(project)
+    async def draw(*args: P.args, **asked: P.kwargs) -> MemoryProjectionBatchResult:
+        result = await project(*args, **asked)
+        drawn = result.projected_entity_ids_by_source_id
+        gone = await _gone_meanwhile(asked["entity_manager"], drawn)
+        if not gone:
+            return result
+        rows = {row.id: row for row in result.created_projected_entities if row.id not in gone}
+        if drawn.keys() - gone:
+            result = await project(*args, **asked)
+            rows |= {row.id: row for row in result.created_projected_entities}
+        return replace(
+            result, projected_entities=len(rows), created_projected_entities=tuple(rows.values())
+        )
+
+    return draw
+
+
 async def project_memory_entity(
     *,
     entity_manager: Any,
@@ -340,6 +364,7 @@ async def project_memory_entity(
     )
 
 
+@_drawn_again
 async def project_memory_entities(
     *,
     entity_manager: Any,
@@ -434,6 +459,7 @@ async def project_memory_entities(
     )
 
 
+@_drawn_again
 async def project_extracted_memory_entities(
     *,
     entity_manager: Any,
@@ -604,25 +630,6 @@ async def _write_projection_entities(
 
 
 async def _persist_projection_batch(
-    *, entity_manager: Any, **batch: Any
-) -> MemoryProjectionBatchResult:
-    """Store what was drawn, and once more if a delete took a part of it meanwhile."""
-    first = await _persist_projection_once(entity_manager=entity_manager, **batch)
-    if not await _lost_rows(entity_manager, first.projected_entity_ids_by_source_id):
-        return first
-    result = await _persist_projection_once(entity_manager=entity_manager, **batch)
-    created = {
-        row.id: row
-        for row in (*first.created_projected_entities, *result.created_projected_entities)
-    }
-    return replace(
-        result,
-        projected_entities=len(created),
-        created_projected_entities=tuple(created.values()),
-    )
-
-
-async def _persist_projection_once(
     *,
     entity_manager: Any,
     relationship_manager: Any,
@@ -793,27 +800,27 @@ async def _take_back_outdated_links(
         await relationship_manager.delete_bulk(outdated)
 
 
-async def _lost_rows(entity_manager: Any, drawn: Mapping[str, Sequence[str]]) -> bool:
-    """Whether a stored memory lacks rows that were drawn from it.
+async def _gone_meanwhile(entity_manager: Any, drawn: Mapping[str, Sequence[str]]) -> set[str]:
+    """The memories, and the rows drawn from them, that a delete took in the meantime.
 
     What was drawn from a memory that is deleted by now is deleted as well.
     """
     get_many = getattr(entity_manager, "get_many", None)
     if not drawn or not callable(get_many):
-        return False
+        return set()
+    ids = {*drawn, *chain(*drawn.values())}
     try:
-        rows = await get_many([*drawn, *chain(*drawn.values())], include_embeddings=False)
-        stored = {row.id for row in rows}
-        for source_id in drawn.keys() - stored:
+        gone = ids - {row.id for row in await get_many([*ids], include_embeddings=False)}
+        for source_id in drawn.keys() & gone:
             # No row is at revision 0, so this deletes only while the memory is gone.
             with suppress(RevisionConflictError):
-                await entity_manager.delete_many(
+                gone |= await entity_manager.delete_many(
                     [source_id], at_revision=(source_id, 0), made_from=source_id
                 )
     except Exception as exc:
         log.warning("memory_projection_rows_unchecked", error_type=type(exc).__name__)
-        return False
-    return any(source in stored and not stored.issuperset(rows) for source, rows in drawn.items())
+        return set()
+    return gone
 
 
 async def _create_projected_entities(

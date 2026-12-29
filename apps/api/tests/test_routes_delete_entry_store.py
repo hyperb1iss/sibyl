@@ -720,6 +720,48 @@ async def test_a_learning_job_leaves_a_lesson_that_the_delete_kept(
     assert kept <= left.keys()
 
 
+@pytest.mark.parametrize("when", ["before the rows", "before the links"])
+async def test_a_job_draws_again_only_from_what_is_left(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """Two entries in one job share a name, and one of them goes while it writes."""
+    app = people
+    word = new_word()
+    kept = (await stored(app)).keys()
+    texts = [f"We met Harbor{word} Lighting. {who}{word} Quick came." for who in ("Wilma", "Peter")]
+    goes, stays = [
+        await add(app, EntityType.EPISODE, title, content=text, metadata=readers(app, "project"))
+        for title, text in zip("AB", texts, strict=True)
+    ]
+    write_rows = projection._write_projection_entities
+    rounds: list[int] = []
+
+    async def deleting_then(*arguments: Any, **named: Any) -> Any:
+        rounds.append(len(arguments[1]))
+        if len(rounds) == 1 and when == "before the rows":
+            await delete(app, "grace", goes)
+        written = await write_rows(*arguments, **named)
+        if len(rounds) == 1 and when == "before the links":
+            await delete(app, "grace", goes)
+        return written
+
+    monkeypatch.setattr(projection, "_write_projection_entities", deleting_then)
+    result = await projection.project_memory_entities(
+        sources=[await app.graph.entity_manager.get(entry) for entry in (goes, stays)],
+        entity_manager=app.graph.entity_manager,
+        relationship_manager=app.graph.relationship_manager,
+        group_id=app.id,
+        generate_embeddings=False,
+    )
+
+    assert len(rounds) == 2
+    assert rounds[1] < rounds[0]
+    parts = await made_from(app, stays)
+    assert await called(app, f"Harbor{word} Lighting") in parts
+    assert (await stored(app)).keys() - kept == {stays, *parts}
+    assert {row.id for row in result.created_projected_entities} == parts.keys()
+
+
 async def test_a_restore_brings_none_of_it_back(
     people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
