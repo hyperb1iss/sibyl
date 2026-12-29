@@ -5,6 +5,7 @@ import asyncio
 from surrealdb import AsyncSurreal
 
 from sibyl_core.backends.surreal.dedicated_client import is_retryable_transaction_conflict
+from sibyl_core.pytest_stores import ask
 
 _ATTEMPTS = 5
 
@@ -21,7 +22,7 @@ async def drop_namespace(url: str, namespace: str, *, username: str, password: s
         await client.signin({"username": username, "password": password})
         for attempt in range(1, _ATTEMPTS + 1):
             try:
-                await client.query(f"REMOVE NAMESPACE IF EXISTS {namespace};")
+                await ask(client, f"REMOVE NAMESPACE IF EXISTS {namespace};")
                 return
             except Exception as exc:
                 if attempt == _ATTEMPTS or not is_retryable_transaction_conflict(exc):

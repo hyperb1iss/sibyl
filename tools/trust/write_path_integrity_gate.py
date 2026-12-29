@@ -27,6 +27,7 @@ from sibyl_core.models.memory_extraction import (
     MemoryExtractionEntityType,
     SourceMemoryExtraction,
 )
+from sibyl_core.services import content_client
 from sibyl_core.services import surreal_content as content_service
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -461,15 +462,15 @@ async def _observe_dream_source_cases(
     async def fake_content_client():
         yield ProbeClient()
 
-    old_content_client = content_service.surreal_content_client
+    old_content_client = content_client.surreal_content_client
     try:
-        content_service.surreal_content_client = fake_content_client
+        content_client.surreal_content_client = fake_content_client
         selected = await content_service.list_reflection_dream_source_memories(
             organization_id="org-write-path-integrity",
             limit=len(cases),
         )
     finally:
-        content_service.surreal_content_client = old_content_client
+        content_client.surreal_content_client = old_content_client
 
     selected_ids = {memory.id for memory in selected}
     return tuple(

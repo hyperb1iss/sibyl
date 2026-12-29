@@ -1,8 +1,9 @@
 """Per-database index rebuild after the move to SurrealDB 4, inside each database's bootstrap.
 
-The embedded engine never reports a compatibility level, so these tests make
-it answer like a 4.x server by patching ``index_engine_of`` where it is read;
-everything else (schema bootstrap, lease, REBUILD INDEX, the record) is real.
+Whether the embedded engine reports a compatibility level depends on its
+version, so these tests say which server it answers like by patching
+``index_engine_of`` where it is read; everything else (schema bootstrap, lease,
+REBUILD INDEX, the record) is real.
 """
 
 from __future__ import annotations
@@ -32,19 +33,24 @@ from sibyl_core.services import graph_client as graph_client_module
 from sibyl_core.services.graph import SurrealGraphClient
 
 
-def _fourx(info: object) -> int:
-    return INDEX_ENGINE
+def _answers_like(engine: int | None, monkeypatch: pytest.MonkeyPatch) -> None:
+    for module in (index_engine, schema):
+        monkeypatch.setattr(module, "index_engine_of", lambda info: engine)
+
+    async def server_engine(driver: object) -> int | None:
+        return engine
+
+    monkeypatch.setattr(schema, "_server_index_engine", server_engine)
 
 
 @pytest.fixture
 def server_4x(monkeypatch: pytest.MonkeyPatch) -> None:
-    for module in (index_engine, schema):
-        monkeypatch.setattr(module, "index_engine_of", _fourx)
+    _answers_like(INDEX_ENGINE, monkeypatch)
 
-    async def fourx_server(driver: object) -> int:
-        return INDEX_ENGINE
 
-    monkeypatch.setattr(schema, "_server_index_engine", fourx_server)
+@pytest.fixture
+def server_3x(monkeypatch: pytest.MonkeyPatch) -> None:
+    _answers_like(None, monkeypatch)
 
 
 async def _engine(client: object, name: str = "graph") -> object:
@@ -74,7 +80,9 @@ async def converted_graph() -> AsyncIterator[SurrealGraphClient]:
     """A graph database bootstrapped by an engine that never marks: what a 3.x store looks like."""
     client = SurrealGraphClient(group_id=f"conv-{uuid4().hex}", url="memory://")
     try:
-        await schema.bootstrap_schema(client)
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            _answers_like(None, monkeypatch)
+            await schema.bootstrap_schema(client)
         assert await _engine(client) is None
         yield client
     finally:
@@ -89,7 +97,7 @@ def test_info_helpers() -> None:
     assert holds_sibyl_tables({"tables": {"schema_version": "", "entity": ""}})
 
 
-async def test_3x_and_embedded_leave_every_database_alone(converted_graph, monkeypatch) -> None:
+async def test_3x_leaves_every_database_alone(converted_graph, server_3x, monkeypatch) -> None:
     rebuilds = _count_rebuilds(monkeypatch, converted_graph)
 
     assert await settle_database_indexes(converted_graph, name="graph", info={"tables": {}}) is None
@@ -356,11 +364,9 @@ async def test_mixed_age_store_each_database_decides_for_itself(
 
     graph = SurrealGraphClient(group_id=f"mixed-{uuid4().hex}", url="memory://")
     try:
-        monkeypatch.setattr(index_engine, "index_engine_of", lambda info: None)
-        monkeypatch.setattr(schema, "index_engine_of", lambda info: None)
+        _answers_like(None, monkeypatch)
         await schema.bootstrap_schema(graph)
-        for module in (index_engine, schema):
-            monkeypatch.setattr(module, "index_engine_of", _fourx)
+        _answers_like(INDEX_ENGINE, monkeypatch)
         rebuilds = _count_rebuilds(monkeypatch, graph)
         await schema.bootstrap_schema(graph)
         assert rebuilds

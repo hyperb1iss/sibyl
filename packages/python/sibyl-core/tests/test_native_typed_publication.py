@@ -28,6 +28,7 @@ from sibyl_core.backends.surreal.native_transaction import (
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.pytest_stores import ask
 from sibyl_core.services import content_client, graph_derivations, graph_entity_store
 from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS
 from sibyl_core.services.content_raw_persistence import remember_raw_memory
@@ -81,11 +82,11 @@ async def native_typed_stores(tmp_path, monkeypatch):
     try:
         await root.connect()
         await root.signin({"username": username, "password": password})
-        before = (await root.query("INFO FOR ROOT;"))[0]
+        before = await ask(root, "INFO FOR ROOT;")
         assert not set(names) & set(before["namespaces"])
         record(phase="before", present=[])
         for name in names:
-            await root.query("DEFINE NAMESPACE " + name + ";")
+            await ask(root, "DEFINE NAMESPACE " + name + ";")
         await bootstrap_content_schema(content)
         await prepare_graph_schema(graph)
 
@@ -200,8 +201,8 @@ async def native_typed_stores(tmp_path, monkeypatch):
         await graph.close()
         try:
             for name in names:
-                await root.query("REMOVE NAMESPACE " + name + ";")
-            after = (await root.query("INFO FOR ROOT;"))[0]
+                await ask(root, "REMOVE NAMESPACE " + name + ";")
+            after = await ask(root, "INFO FOR ROOT;")
             present = sorted(set(names) & set(after["namespaces"]))
             record(phase="cleanup", present=present)
             assert present == []
@@ -211,7 +212,7 @@ async def native_typed_stores(tmp_path, monkeypatch):
         await observer.connect()
         try:
             await observer.signin({"username": username, "password": password})
-            catalog = await observer.query("INFO FOR ROOT;")
+            catalog = await ask(observer, "INFO FOR ROOT;")
             present = sorted(set(names) & set(catalog["namespaces"]))
             record(phase="fresh-root-cleanup-audit", present=present, sdk_use_called=False)
             assert present == []

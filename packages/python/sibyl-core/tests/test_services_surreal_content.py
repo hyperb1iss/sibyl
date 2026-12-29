@@ -21,6 +21,7 @@ from sibyl_core.backends.surreal.records import normalize_record, normalize_reco
 from sibyl_core.embeddings.providers import EmbeddingMetadata
 from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.reflection import ReflectionCandidate
+from sibyl_core.pytest_stores import ask
 from sibyl_core.runtime_ports import install_content_port, reset_runtime_ports
 from sibyl_core.services import (
     content_client,
@@ -231,7 +232,7 @@ class EmbeddedContentClient:
     ) -> object:
         merged = dict(params or {})
         merged.update(kwargs)
-        return await self.db.query(query, merged)
+        return await ask(self.db, query, merged)
 
     async def execute_query_raw(
         self, query: str, params: dict[str, object] | None = None, **kwargs: object
@@ -477,7 +478,8 @@ class TestSurrealContentHelpers:
         db = AsyncSurreal("memory://")
         try:
             await db.use("content_lineage", "content")
-            await db.query(
+            await ask(
+                db,
                 """
                 DEFINE TABLE raw_captures SCHEMAFULL;
                 DEFINE FIELD uuid ON raw_captures TYPE string;
@@ -504,11 +506,12 @@ class TestSurrealContentHelpers:
                 DEFINE FIELD document_id ON document_chunks TYPE string;
                 DEFINE FIELD entity_ids ON document_chunks TYPE array<string> DEFAULT [];
                 DEFINE FIELD created_at ON document_chunks TYPE datetime DEFAULT time::now();
-                """
+                """,
             )
-            await db.query(CONTENT_ENTITY_ANCHOR_MIGRATION_DEFINITIONS)
-            await db.query(CONTENT_LINEAGE_RELATION_MIGRATION_DEFINITIONS)
-            await db.query(
+            await ask(db, CONTENT_ENTITY_ANCHOR_MIGRATION_DEFINITIONS)
+            await ask(db, CONTENT_LINEAGE_RELATION_MIGRATION_DEFINITIONS)
+            await ask(
+                db,
                 """
                 CREATE raw_captures CONTENT {
                     uuid: 'raw-old-1',
@@ -587,7 +590,7 @@ class TestSurrealContentHelpers:
                     entity_ids: ['entity-c'],
                     created_at: time::now()
                 };
-                """
+                """,
             )
 
             client = EmbeddedContentClient(db)
@@ -601,21 +604,23 @@ class TestSurrealContentHelpers:
                 organization_id="org-1",
                 limit=2,
             )
-            derived_from = await db.query(
-                "SELECT raw_memory_id, source_import_id FROM derived_from ORDER BY raw_memory_id;"
+            derived_from = await ask(
+                db,
+                "SELECT raw_memory_id, source_import_id FROM derived_from ORDER BY raw_memory_id;",
             )
-            chunk_of = await db.query(
-                "SELECT chunk_id, document_id FROM chunk_of ORDER BY chunk_id;"
+            chunk_of = await ask(
+                db, "SELECT chunk_id, document_id FROM chunk_of ORDER BY chunk_id;"
             )
-            supersedes = await db.query(
+            supersedes = await ask(
+                db,
                 "SELECT raw_memory_id, superseded_raw_memory_id FROM supersedes "
-                "ORDER BY raw_memory_id;"
+                "ORDER BY raw_memory_id;",
             )
-            extracted_into = await db.query(
-                "SELECT entity_id, chunk_id FROM extracted_into ORDER BY entity_id, chunk_id;"
+            extracted_into = await ask(
+                db, "SELECT entity_id, chunk_id FROM extracted_into ORDER BY entity_id, chunk_id;"
             )
-            entity_anchors = await db.query(
-                "SELECT uuid, organization_id FROM entity ORDER BY uuid;"
+            entity_anchors = await ask(
+                db, "SELECT uuid, organization_id FROM entity ORDER BY uuid;"
             )
         finally:
             await db.close()
@@ -661,7 +666,8 @@ class TestSurrealContentHelpers:
         db = AsyncSurreal("memory://")
         try:
             await db.use("content_lineage_missing_endpoints", "content")
-            await db.query(
+            await ask(
+                db,
                 """
                 DEFINE TABLE raw_captures SCHEMAFULL;
                 DEFINE FIELD uuid ON raw_captures TYPE string;
@@ -688,11 +694,12 @@ class TestSurrealContentHelpers:
                 DEFINE FIELD document_id ON document_chunks TYPE string;
                 DEFINE FIELD entity_ids ON document_chunks TYPE array<string> DEFAULT [];
                 DEFINE FIELD created_at ON document_chunks TYPE datetime DEFAULT time::now();
-                """
+                """,
             )
-            await db.query(CONTENT_ENTITY_ANCHOR_MIGRATION_DEFINITIONS)
-            await db.query(CONTENT_LINEAGE_RELATION_MIGRATION_DEFINITIONS)
-            await db.query(
+            await ask(db, CONTENT_ENTITY_ANCHOR_MIGRATION_DEFINITIONS)
+            await ask(db, CONTENT_LINEAGE_RELATION_MIGRATION_DEFINITIONS)
+            await ask(
+                db,
                 """
                 CREATE raw_captures CONTENT {
                     uuid: 'raw-valid',
@@ -749,7 +756,7 @@ class TestSurrealContentHelpers:
                     entity_ids: ['entity-valid'],
                     created_at: time::now()
                 };
-                """
+                """,
             )
 
             client = EmbeddedContentClient(db)
@@ -758,15 +765,15 @@ class TestSurrealContentHelpers:
                 organization_id="org-1",
                 limit=1,
             )
-            derived_from = await db.query(
-                "SELECT raw_memory_id, source_import_id FROM derived_from;"
+            derived_from = await ask(
+                db, "SELECT raw_memory_id, source_import_id FROM derived_from;"
             )
-            chunk_of = await db.query("SELECT chunk_id, document_id FROM chunk_of;")
-            supersedes = await db.query(
-                "SELECT raw_memory_id, superseded_raw_memory_id FROM supersedes;"
+            chunk_of = await ask(db, "SELECT chunk_id, document_id FROM chunk_of;")
+            supersedes = await ask(
+                db, "SELECT raw_memory_id, superseded_raw_memory_id FROM supersedes;"
             )
-            extracted_into = await db.query("SELECT entity_id, chunk_id FROM extracted_into;")
-            entity_anchors = await db.query("SELECT uuid, organization_id FROM entity;")
+            extracted_into = await ask(db, "SELECT entity_id, chunk_id FROM extracted_into;")
+            entity_anchors = await ask(db, "SELECT uuid, organization_id FROM entity;")
         finally:
             await db.close()
 

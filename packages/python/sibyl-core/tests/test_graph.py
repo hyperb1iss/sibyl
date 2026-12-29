@@ -3035,7 +3035,7 @@ async def test_graph_migration_normalizes_legacy_updated_at_values() -> None:
         )
         await client.execute_query(
             render_fulltext_compatible_sql(
-                ANALYZER_DEFINITIONS + "\n" + legacy_definitions,
+                ANALYZER_DEFINITIONS + "\n" + legacy_definitions + "\n" + EDGE_DEFINITIONS,
                 url="memory://",
             )
         )

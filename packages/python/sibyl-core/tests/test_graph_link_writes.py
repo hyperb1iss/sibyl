@@ -12,6 +12,7 @@ import pytest_asyncio
 from surrealdb.connections.async_ws import AsyncWsSurrealConnection
 
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.pytest_stores import ask
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_link_writes import (
@@ -52,9 +53,9 @@ async def native_links(tmp_path):
     try:
         await root.connect()
         await root.signin({"username": username, "password": password})
-        before = await root.query("INFO FOR ROOT;")
+        before = await ask(root, "INFO FOR ROOT;")
         assert namespace not in before["namespaces"]
-        await root.query("DEFINE NAMESPACE " + namespace + ";")
+        await ask(root, "DEFINE NAMESPACE " + namespace + ";")
         await prepare_graph_schema(client)
         manager = EntityManager(client, group_id=org, embedding_provider=None)
         for entity_id, kind in (
@@ -84,10 +85,10 @@ async def native_links(tmp_path):
     finally:
         await client.close()
         if root.socket is not None:
-            catalog = await root.query("INFO FOR ROOT;")
+            catalog = await ask(root, "INFO FOR ROOT;")
             if namespace in catalog["namespaces"]:
-                await root.query("REMOVE NAMESPACE " + namespace + ";")
-            after = await root.query("INFO FOR ROOT;")
+                await ask(root, "REMOVE NAMESPACE " + namespace + ";")
+            after = await ask(root, "INFO FOR ROOT;")
             assert namespace not in after["namespaces"]
             record("absent")
         await root.close()

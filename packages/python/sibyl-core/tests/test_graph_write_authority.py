@@ -13,6 +13,7 @@ from surrealdb.connections.async_ws import AsyncWsSurrealConnection
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.errors import EntityExistsError, EntityNotFoundError
 from sibyl_core.models.entities import Entity, EntityType, Pattern
+from sibyl_core.pytest_stores import ask
 from sibyl_core.services import graph_write_authority as authority
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
@@ -52,16 +53,16 @@ async def native_authority(tmp_path):
     try:
         await root.connect()
         await root.signin({"username": user, "password": password})
-        assert namespace not in (await root.query("INFO FOR ROOT;"))["namespaces"]
-        await root.query("DEFINE NAMESPACE " + namespace + ";")
+        assert namespace not in (await ask(root, "INFO FOR ROOT;"))["namespaces"]
+        await ask(root, "DEFINE NAMESPACE " + namespace + ";")
         await prepare_graph_schema(client)
         yield client, EntityManager(client, group_id=org), org
     finally:
         await client.close()
         if root.socket is not None:
-            if namespace in (await root.query("INFO FOR ROOT;"))["namespaces"]:
-                await root.query("REMOVE NAMESPACE " + namespace + ";")
-            assert namespace not in (await root.query("INFO FOR ROOT;"))["namespaces"]
+            if namespace in (await ask(root, "INFO FOR ROOT;"))["namespaces"]:
+                await ask(root, "REMOVE NAMESPACE " + namespace + ";")
+            assert namespace not in (await ask(root, "INFO FOR ROOT;"))["namespaces"]
             record("absent")
         await root.close()
 

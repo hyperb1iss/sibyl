@@ -176,7 +176,9 @@ def _new_sdk_client(url: str) -> SurrealClient:
     from sibyl_core.backends.surreal.replies import install_reply_decoder
 
     install_reply_decoder()
-    client = AsyncSurreal(url)
+    # Sibyl bounds its own queries and replaces a lost connection itself, and an
+    # index build takes longer than the SDK's 30 seconds.
+    client = AsyncSurreal(url, timeout=None, reconnect=False, streaming=False)
     if isinstance(client, AsyncEmbeddedSurrealConnection):
         client._db = cast("AsyncEmbeddedDB", _FinishingEngine(client._db))
     return cast(SurrealClient, client)

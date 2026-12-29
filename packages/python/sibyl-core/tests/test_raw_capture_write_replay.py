@@ -102,7 +102,7 @@ async def test_raw_memory_bulk_upsert_is_replayed_after_a_transaction_conflict(
     upsert_attempts: list[str] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
 
         async def signin(self, credentials: dict[str, str]) -> None:
