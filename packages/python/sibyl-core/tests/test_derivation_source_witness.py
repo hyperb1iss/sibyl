@@ -26,6 +26,7 @@ from sibyl_core.backends.surreal.schema import (
     _graph_schema_migrations,
     render_surreal_compatible_sql,
 )
+from sibyl_core.backends.surreal.schema_derivations import DERIVATION_TARGET_ID_INDEX
 from sibyl_core.backends.surreal.schema_source_integrity import (
     prepare_source_integrity_upgrade,
     source_derivation_event,
@@ -54,6 +55,7 @@ from sibyl_core.services.source_archive_store import (
 )
 from sibyl_core.services.source_observations import graph_evidence
 from tests.test_archive_phase_receipts import binding
+from tests.test_surreal_loop_lookups import loop_lookups
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -649,7 +651,13 @@ async def test_upgrade_replaces_the_events_that_read_whole_tables(store):
         )
         assert applied[0].version == this
         tables = (store.table, "memory_derivations")
-        assert await _events(client, tables) == await _events(store.client, tables)
+        events = await _events(client, tables)
+        assert events == await _events(store.client, tables)
+        # As they are stored, with every fragment that they are made of in its place.
+        lookups = [lookup for event in events.values() for lookup in loop_lookups(event)]
+        assert [lookup for lookup in lookups if lookup.startswith("UPDATE")] == []
+        ledger = await client.execute_query("INFO FOR TABLE memory_derivations;")
+        assert DERIVATION_TARGET_ID_INDEX in ledger["indexes"]
         assert await cut(upgrade, org, identity) == before
     finally:
         await client.execute_query(f"REMOVE NAMESPACE {namespace};")

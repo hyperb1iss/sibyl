@@ -32,7 +32,10 @@ from sibyl_core.backends.surreal.schema_correction_due import (
     CORRECTION_DUE_DEFINITIONS,
     mark_corrected_captures,
 )
-from sibyl_core.backends.surreal.schema_derivations import DERIVATION_DEFINITIONS
+from sibyl_core.backends.surreal.schema_derivations import (
+    DERIVATION_DEFINITIONS,
+    migrate_derivation_target_index,
+)
 from sibyl_core.backends.surreal.schema_embedding_states import (
     EMBEDDING_DEPLOYMENT_DEFINITIONS,
     EMBEDDING_DEPLOYMENT_TABLE,
@@ -1399,6 +1402,8 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
                 render_surreal_compatible_sql(event, url=url)
                 for event in installed_source_events(SourceKind.RAW_CAPTURE)
             ),
+            # Deleting a capture retires its association by the ID of the capture.
+            action=migrate_derivation_target_index,
         ),
     )
 
