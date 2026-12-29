@@ -250,6 +250,42 @@ async def test_a_worker_that_stops_gives_its_job_back_at_once(
     assert await done_by_a_worker(server, default_queue_name) == ["job-1"]
 
 
+@pytest.mark.parametrize("stopped", ["as the job ends", "while that is written down"])
+async def test_a_job_that_is_done_when_the_worker_stops_is_not_given_back(
+    server: RedisQueueBroker,
+    old_server: ArqRedis,
+    monkeypatch: pytest.MonkeyPatch,
+    stopped: str,
+) -> None:
+    done: list[str] = []
+    really = Pipeline.execute
+
+    async def job(ctx: dict[str, Any], *_args: Any) -> None:
+        # By then the worker waits for the next look at the queue.
+        await asyncio.sleep(0.1)
+        done.append(ctx["job_id"])
+        if stopped == "as the job ends":
+            running.cancel()
+
+    async def take_a_moment_to_finish(self: Pipeline, *args: Any, **kwargs: Any) -> Any:
+        off_the_queue = f"'ZREM', '{default_queue_name}'" in str(self.command_stack)
+        if off_the_queue and stopped == "while that is written down":
+            running.cancel()
+            await asyncio.sleep(0.05)
+        return await really(self, *args, **kwargs)
+
+    await old_server.enqueue_job("create_entity", _job_id="job-1")
+    monkeypatch.setattr(Pipeline, "execute", take_a_moment_to_finish)
+    settings = settings_for(server, job, poll_delay=5)
+    running = asyncio.create_task(do_jobs_of_earlier_versions(settings))
+    await asyncio.wait([running], timeout=10)
+
+    assert running.cancelled()
+    assert done == ["job-1"]
+    assert await waiting(old_server) == []
+    assert await old_server.keys(f"{in_progress_key_prefix}*") == []
+
+
 async def test_a_job_is_done_however_often_a_worker_was_killed_over_it(
     server: RedisQueueBroker, old_server: ArqRedis
 ) -> None:
