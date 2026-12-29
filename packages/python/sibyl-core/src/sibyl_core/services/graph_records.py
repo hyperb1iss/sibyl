@@ -21,6 +21,7 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.memory_pipeline.audit import decode_audit_metadata, encode_audit_metadata
+from sibyl_core.memory_pipeline.lifecycle import PENDING_KEYS
 from sibyl_core.memory_pipeline.quality import (
     expand_memory_quality_storage_metadata,
     normalize_memory_quality_metadata,
@@ -668,6 +669,10 @@ def _relationship_metadata(row: Mapping[str, object]) -> dict[str, object]:
         metadata.pop("metadata", None)
         metadata = {str(key): value for key, value in raw_metadata.items()} | metadata
 
+    # A link rests on its two ends, which have holds of their own. Versions before
+    # 1.11 copied the hold of a new entry onto its links, where nothing lifts it.
+    for hold in PENDING_KEYS:
+        metadata.pop(hold, None)
     return metadata
 
 

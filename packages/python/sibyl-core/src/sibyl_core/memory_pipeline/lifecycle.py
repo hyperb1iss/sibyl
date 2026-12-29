@@ -168,6 +168,9 @@ def graph_lifecycle_stamp(memory: MemoryLifecycleView) -> dict[str, object]:
 
 RECONCILE_PENDING_KEY = "lifecycle_reconciliation_pending"
 
+# Unfinished work that keeps a row from readers until it is done.
+PENDING_KEYS = (RECONCILE_PENDING_KEY, SOURCE_VALIDATION_PENDING_KEY)
+
 
 GRAPH_RECALL_EXCLUSION_KEYS = (
     RECONCILE_PENDING_KEY,
@@ -238,9 +241,8 @@ def graph_metadata_retired(metadata: Mapping[str, object] | None) -> bool:
     new row as deleted. This asks the same question with the holds set aside.
     """
 
-    holds = (RECONCILE_PENDING_KEY, SOURCE_VALIDATION_PENDING_KEY)
     return not graph_metadata_recallable(
-        {key: value for key, value in (metadata or {}).items() if key not in holds}
+        {key: value for key, value in (metadata or {}).items() if key not in PENDING_KEYS}
     )
 
 
