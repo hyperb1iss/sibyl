@@ -1,4 +1,4 @@
-"""Restored and merged vectors keep their model, or arrive marked as unknown."""
+"""Restored vectors keep their model, or arrive marked as unknown."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from sibyl_core.embeddings.provenance import (
     UNVERIFIED_ORIGIN_ARCHIVE,
 )
 from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
-from sibyl_core.migrate.merge import _merge_entity
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services.embedding_sweep import SWEEP_COMPLETED, read_embedding_sweep_state
 from sibyl_core.services.graph_embedding_sweep import (
@@ -132,35 +131,6 @@ async def test_restore_keeps_stamps_and_marks_unstamped_vectors_unverified(
     assert all(entities[entity_id] == STAMP for entity_id in ("stamped", "legacy", "resident"))
     assert entities["lexical"] is None
     assert all(stamp == STAMP for stamp in (await _stamps(destination, "relates_to")).values())
-
-
-def test_merge_moves_a_borrowed_vector_with_its_provenance() -> None:
-    target = {"id": "a", "metadata": {"embedding_metadata": {"model": "cleared"}}}
-    source = {"id": "b", "embedding": [0.1], "metadata": {"embedding_metadata": STAMP}}
-
-    _merge_entity(target, source, source_org_id="org", entity_id="b")
-
-    assert target["embedding"] == [0.1]
-    assert target["metadata"]["embedding_metadata"] == STAMP
-
-    unstamped_target = {"id": "a", "metadata": {"embedding_metadata": {"model": "cleared"}}}
-    _merge_entity(
-        unstamped_target,
-        {"id": "c", "embedding": [0.2], "metadata": {}},
-        source_org_id="org",
-        entity_id="c",
-    )
-    assert "embedding_metadata" not in unstamped_target["metadata"]
-
-
-def test_merge_never_lends_a_stamp_to_a_vector_it_did_not_produce() -> None:
-    target = {"id": "a", "embedding": [0.1, 0.2], "metadata": {}}
-    source = {"id": "b", "embedding": [0.3, 0.4], "metadata": {"embedding_metadata": STAMP}}
-
-    _merge_entity(target, source, source_org_id="org", entity_id="b")
-
-    assert target["embedding"] == [0.1, 0.2]
-    assert "embedding_metadata" not in target["metadata"]
 
 
 def test_an_update_that_keeps_the_vector_cannot_relabel_it() -> None:

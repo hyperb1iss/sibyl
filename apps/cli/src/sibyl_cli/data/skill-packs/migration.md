@@ -1,12 +1,12 @@
 # Moving Sibyl Data Between Servers
 
-Pick the lane before you run anything. Both read Sibyl's own data only; archives from other memory
-systems or from before 1.0 are not supported.
+`sibyl migrate to-team` copies one project to another Sibyl server, where people can read the
+copies. Use it for a single project, and also when several servers become one. It does not read
+other memory systems.
 
-| The person wants                                         | Use                          |
-| -------------------------------------------------------- | ---------------------------- |
-| One of their projects on a team server they do not run   | `sibyl migrate to-team`      |
-| Several of their own servers merged into one they do run | `sibyld migrate consolidate` |
+`sibyld migrate merge` and `sibyld migrate consolidate` were removed: merging archives left notes
+and memories unreadable, and `to-team` moves them so that they can be read. When somebody asks for
+one of them, follow [Several servers into one](#several-servers-into-one).
 
 Always show the person the dry run before the real one. Do not start a server for them; ask.
 
@@ -14,8 +14,7 @@ Always show the person the dry run before the real one. Do not start a server fo
 
 The person needs contributor rights in the team's project, and maintainer rights to use `--undo`.
 The local data is not changed. Every copy is saved under the account that runs this, whoever wrote
-the original, so if several people share the source server, each should move their own work. Other
-people's private records always stay on the source.
+the original.
 
 ```bash
 sibyl auth login https://sibyl.example.com --context team     # they approve this in a browser
@@ -28,6 +27,10 @@ sibyl migrate to-team --target-context team --project project_<id>
   entities with their links. `--no-graph` moves only the memories.
 - The person's own private entities move too, and only they can read the copies. `--share-private`
   shows them to the whole project, so ask first.
+- It reads the source's database directly, at `ws://localhost:8000/rpc` unless
+  `--source-surreal-url` names another one. It finds the login of a server that `sibyl up` started.
+  For any other, pass `--source-surreal-user` and set `SIBYL_SOURCE_SURREAL_PASS`. Never put a
+  password on the command line.
 - If it stops and asks for `--source-user`, pass the person's email on the source server. Ask them
   which account is theirs; do not guess.
 - A notice saved with `--expires` keeps its end date. One that has already ended stays behind.
@@ -42,25 +45,40 @@ Afterwards, run `sibyl -C team context "<topic they know>" --project <new-projec
 and let them judge the results. The directory stays linked to the old project until they run
 `sibyl project link <new-project-id>` with the team context in use.
 
+## What stays on the old server
+
+Tell the person before they start. The dry run counts the first three only.
+
+- Other people's private records in the project.
+- Whatever belongs to a team or an agent, because those exist only there.
+- Memories taken out of recall, notices that have ended, and anything else with an end date.
+- Memories and other entries that are filed under no project.
+- Raw memories that are not shared with the project, such as what somebody saved with `--raw` for
+  themselves.
+- Channels with their messages, crawled pages, and published artifacts.
+- Accounts, roles, teams and API keys, and the project's own settings and members.
+
 ## Several servers into one
 
-This is for the operator of the target: it needs SSH and Docker access there. The command exports
-each source, merges the archives, copies the result over and runs the import as a dry run. Accounts,
-sessions and keys on the target are left alone.
+1. Pick the server that stays, and upgrade it.
+2. Everybody gets an account there and signs in with `sibyl auth login <url> --context team`.
+3. Each person moves their own projects from each old server, one project at a time:
 
 ```bash
-sibyld migrate consolidate \
-  --source local=<org-id> --source user@laptop=<org-id> \
-  --canonical-org-id <target-org-id> \
-  --target-host <ssh-host> --target-sudo
+sibyl -C team project create --name "<project name>"          # prints the new id
+sibyl migrate to-team --target-context team --project project_<id> --target-project <new-id> \
+  --source-surreal-url ws://<old-server>:8000/rpc --dry-run
+sibyl migrate to-team --target-context team --project project_<id> --target-project <new-id> \
+  --source-surreal-url ws://<old-server>:8000/rpc
 ```
 
-- `--plan` prints the steps without running them. Add `--apply` only after a clean dry run.
-- Already have the archives? Pass each one with `--archive <file>` instead of `--source`.
-- It expects the Compose project in `/opt/sibyl` with a container called `sibyl-backend`.
-  `--target-compose-dir`, `--target-service` and `--target-container` change that.
-- Exporting from a development server needs the same `SIBYL_SURREAL_URL`, username and password that
-  server runs with. Without them the export reads an empty in-memory database.
-- Check the result on the target with `sibyld migrate verify <archive> --org-id <target-org-id>`. It
-  compares the graph only, so also look up a few raw memories with `sibyl context "<words>" --raw`.
-- Take a backup of the target first. Never pass a password on the command line.
+- Always pass `--target-project`, and make a new project for each one that moves. Without it, two
+  projects with one name end up in one, and there an entry replaces the person's own entry that has
+  the same title.
+- One person moves each project. A run from a second account copies what the project shares once
+  more.
+- The database login of a server opens everybody's data on it, so do not pass it on to others who
+  used that server. There, whoever runs it moves the projects, and the others save what is private
+  to them again on the server that stays.
+- The old servers stay until people have looked at the result, and for as long as somebody needs
+  what did not move.

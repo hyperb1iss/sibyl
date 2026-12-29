@@ -315,10 +315,9 @@ merges.
 
 ### W2. Live coalescence engine
 
-Unify online `retrieval/dedup.py` (HNSW + cosine) and offline `migrate/merge.py` (identity/collision
-reconciliation) into a live cross-contributor entity-resolution + relationship-redirection engine
-scoped to a team space, emitting the W1 records. Merges are provenance-preserving — contributor
-assertions are never destroyed.
+Extend online `retrieval/dedup.py` (HNSW + cosine) into a live cross-contributor entity-resolution +
+relationship-redirection engine scoped to a team space, emitting the W1 records. Merges are
+provenance-preserving — contributor assertions are never destroyed.
 
 ### W3. Concurrent multi-writer consistency
 
