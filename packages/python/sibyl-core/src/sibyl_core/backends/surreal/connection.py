@@ -6,6 +6,7 @@ import functools
 import re
 from collections.abc import Callable
 
+from sibyl_core.backends.surreal.embedded_files import EmbeddedFilesError
 from sibyl_core.backends.surreal.url_schemes import (
     error_mentions_url_secret,
     redact_surreal_url,
@@ -200,6 +201,10 @@ def detach_url_secrets(error: Exception, url: str) -> Exception | None:
     original class, keeps the retry classification, and must be raised outside
     the handler so the original is neither its cause nor its context.
     """
+    if isinstance(error, EmbeddedFilesError):
+        # It has to say which folder somebody should look at. A server never raises it here,
+        # because it converts the files before it opens them.
+        return None
     unchained = error.__cause__ is None and error.__context__ is None
     if unchained and isinstance(
         error, SurrealConnectError | SurrealConnectTimeout | SurrealTransportError

@@ -23,12 +23,8 @@ from sibyl.embedded import (
     default_embedded_lock_path,
     embedded_store_lock,
 )
-from sibyl_core.backends.surreal import SurrealAuthClient, dedicated_client
-from sibyl_core.backends.surreal.embedded_indexes import (
-    rebuild_command,
-    repair_embedded_database,
-)
-from sibyl_core.backends.surreal.url_schemes import normalize_surreal_url
+from sibyl_core.backends.surreal import SurrealAuthClient
+from sibyl_core.backends.surreal.embedded_files import NEW_FOLDER, EmbeddedFilesError
 
 # The package has a function of this name, too.
 cli_main = import_module("sibyl.cli.main")
@@ -145,12 +141,10 @@ def test_a_process_that_was_killed_leaves_no_lock(url: str) -> None:
 
 
 @pytest.fixture
-def repaired(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    repair = MagicMock()
-    monkeypatch.setattr(
-        "sibyl_core.backends.surreal.embedded_indexes.repair_embedded_database", repair
-    )
-    return repair
+def converted(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    convert = MagicMock()
+    monkeypatch.setattr("sibyl.embedded_conversion.convert_embedded_database", convert)
+    return convert
 
 
 @pytest.mark.parametrize("url", ["memory://", "ws://localhost:8000/rpc"])
@@ -166,7 +160,7 @@ def test_every_start_takes_the_lock_and_says_who_is_in_the_way(
     url: str,
     options: list[str],
     monkeypatch: pytest.MonkeyPatch,
-    repaired: MagicMock,
+    converted: MagicMock,
 ) -> None:
     ran = MagicMock()
     monkeypatch.setattr("sibyl.main.run_server", ran)
@@ -183,12 +177,11 @@ def test_every_start_takes_the_lock_and_says_who_is_in_the_way(
         ran.assert_not_called()
 
     ran.side_effect = is_held
-    repaired.side_effect = comes_first
+    converted.side_effect = comes_first
     started = CliRunner().invoke(cli_main.app, ["serve", *options])
     assert started.exit_code == 0, started.output
     ran.assert_called_once()
-    # A large database is for `sibyld db rebuild-search`, so the limit stays.
-    repaired.assert_called_once_with(url, tmp_path / "data", say=info)
+    converted.assert_called_once_with(tmp_path / "data", say=info)
 
     with embedded_store_lock(url):
         refused = CliRunner().invoke(cli_main.app, ["serve", *options])
@@ -196,11 +189,58 @@ def test_every_start_takes_the_lock_and_says_who_is_in_the_way(
     assert "Another process has the embedded database" in refused.output
     assert "Traceback" not in refused.output
     ran.assert_called_once()
-    repaired.assert_called_once()
+    converted.assert_called_once()
 
 
-def test_a_database_behind_a_server_is_not_repaired(
-    monkeypatch: pytest.MonkeyPatch, repaired: MagicMock
+@pytest.mark.parametrize("name", ["why?", "data?versioned=true", "a?b/data"])
+def test_a_database_behind_a_question_mark_is_not_replaced_by_an_empty_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, converted: MagicMock, name: str
+) -> None:
+    """Earlier releases took it as a part of the name. The engine now ends the name there."""
+    (tmp_path / name / "clog").mkdir(parents=True)
+    before = sorted(tmp_path.rglob("*"))
+    ran, waited = MagicMock(), MagicMock()
+    monkeypatch.setattr("sibyl.main.run_server", ran)
+    monkeypatch.setattr(cli_main.time, "sleep", waited)
+    url = f"surrealkv://{tmp_path}/{name}"
+    monkeypatch.setattr("sibyl.config.settings.surreal_url", url)
+
+    refused = CliRunner().invoke(cli_main.app, ["serve"])
+    with pytest.raises(EmbeddedFilesError, match="question mark"):
+        save_something(url)
+
+    assert refused.exit_code == 1
+    assert f"can't open the database in {tmp_path / name} any more" in refused.output
+    assert "Rename that folder" in refused.output
+    waited.assert_called_once()
+    ran.assert_not_called()
+    converted.assert_not_called()
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_refusal_is_one_message_that_can_be_copied(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Whichever command opens the database, there is no traceback, line break or markup."""
+    said = f"Download https://example.com/{'a' * 90}/old.whl and put it into /srv/[data]/sibyl."
+    monkeypatch.setattr(cli_main, "app", MagicMock(side_effect=EmbeddedFilesError(said)))
+
+    with pytest.raises(SystemExit) as stopped:
+        cli_main.main()
+
+    assert stopped.value.code == 1
+    assert capsys.readouterr().out == f"✗ {said}\n"
+
+
+def test_nobody_else_on_the_computer_reads_a_new_database(tmp_path: Path) -> None:
+    """The engine would let everybody read a folder that it makes itself."""
+    save_something(f"surrealkv://{tmp_path}/data")
+
+    assert (tmp_path / "data" / NEW_FOLDER).stat().st_mode & 0o007 == 0
+
+
+def test_a_database_behind_a_server_is_not_converted(
+    monkeypatch: pytest.MonkeyPatch, converted: MagicMock
 ) -> None:
     ran = MagicMock()
     monkeypatch.setattr("sibyl.main.run_server", ran)
@@ -210,59 +250,7 @@ def test_a_database_behind_a_server_is_not_repaired(
 
     assert started.exit_code == 0, started.output
     ran.assert_called_once()
-    repaired.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("outcome", "code", "said"),
-    [
-        ("done", 0, ""),
-        ("nothing", 0, "Nothing to rebuild. The search indexes in"),
-        ("failed", 1, "Run this again to do the rest"),
-    ],
-)
-def test_rebuild_search_repairs_a_database_of_any_size(
-    tmp_path: Path,
-    url: str,
-    monkeypatch: pytest.MonkeyPatch,
-    repaired: MagicMock,
-    outcome: str,
-    code: int,
-    said: str,
-) -> None:
-    monkeypatch.setattr("sibyl.config.settings.surreal_url", url)
-    repaired.return_value = outcome
-
-    with embedded_store_lock(url):
-        refused = CliRunner().invoke(cli_main.app, ["db", "rebuild-search"])
-    assert refused.exit_code == 1
-    assert "Another process has the embedded database" in refused.output
-    repaired.assert_not_called()
-
-    result = CliRunner().invoke(cli_main.app, ["db", "rebuild-search"])
-    assert result.exit_code == code, result.output
-    assert said in result.output
-    repaired.assert_called_once_with(url, tmp_path / "data", say=info, up_to=None)
-
-
-@pytest.mark.parametrize(
-    ("address", "code", "said"),
-    [
-        ("ws://localhost:8000/rpc", 0, "Nothing to rebuild"),
-        ("memory://", 1, "/.sibyl/data/surreal"),
-    ],
-)
-def test_rebuild_search_without_an_embedded_database(
-    monkeypatch: pytest.MonkeyPatch, repaired: MagicMock, address: str, code: int, said: str
-) -> None:
-    """`sibyl serve` keeps its database where no other command looks unless it is told."""
-    monkeypatch.setattr("sibyl.config.settings.surreal_url", address)
-
-    result = CliRunner().invoke(cli_main.app, ["db", "rebuild-search"])
-
-    assert result.exit_code == code, result.output
-    assert said in result.output
-    repaired.assert_not_called()
+    converted.assert_not_called()
 
 
 @pytest.fixture
@@ -291,41 +279,33 @@ MIGRATIONS = [
 ]
 
 
+@pytest.mark.parametrize("options", [["--apply"], []], ids=["writes", "counts"])
 @pytest.mark.parametrize("command", MIGRATIONS, ids=lambda command: command[1])
-def test_a_migration_writes_only_after_the_repair_of_an_earlier_versions_database(
+def test_a_migration_waits_until_a_server_has_converted_the_files(
     tmp_path: Path,
     url: str,
     monkeypatch: pytest.MonkeyPatch,
     migrated: AsyncMock,
     command: list[str],
+    options: list[str],
 ) -> None:
     monkeypatch.setattr("sibyl.config.settings.surreal_url", url)
-    with monkeypatch.context() as earlier:
-        earlier.setattr(dedicated_client, "surreal_engine_url", normalize_surreal_url)
-        save_something(url)
     folder = tmp_path / "data"
-    files = {file: file.read_bytes() for file in folder.rglob("*") if file.is_file()}
+    (folder / "clog").mkdir(parents=True)
+    (folder / "clog" / "1.clog").write_bytes(b"rows")
 
-    refused = CliRunner().invoke(cli_main.app, [*command, "--apply"])
+    refused = CliRunner().invoke(cli_main.app, [*command, *options])
 
     assert refused.exit_code == 1
-    assert f"\n  {rebuild_command(folder)}\n" in refused.output
+    assert "Start the server once, and it converts them" in " ".join(refused.output.split())
     assert "Traceback" not in refused.output
     migrated.assert_not_awaited()
-    assert {file: file.read_bytes() for file in folder.rglob("*") if file.is_file()} == files
-
-    counted = CliRunner().invoke(cli_main.app, command)
-    assert rebuild_command(folder) not in counted.output
-    migrated.assert_awaited_once()
-
-    assert repair_embedded_database(url, folder, say=info, up_to=None) == "done"
-    CliRunner().invoke(cli_main.app, [*command, "--apply"])
-    assert migrated.await_count == 2
+    assert [entry.name for entry in folder.iterdir()] == ["clog"]
 
 
 @pytest.mark.parametrize("database", ["of this version", "an empty folder", "behind a server"])
 @pytest.mark.parametrize("command", MIGRATIONS, ids=lambda command: command[1])
-def test_a_migration_writes_at_once_where_no_repair_is_due(
+def test_a_migration_writes_at_once_where_nothing_is_to_convert(
     tmp_path: Path,
     url: str,
     monkeypatch: pytest.MonkeyPatch,

@@ -26,7 +26,10 @@ connect fail.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+from sibyl_core.backends.surreal.embedded_files import NEW_FOLDER, refuse_question_mark
 
 EMBEDDED_MEMORY_SCHEMES = frozenset({"memory", "mem"})
 EMBEDDED_FILE_SCHEMES = frozenset({"surrealkv", "surrealkv+versioned", "file"})
@@ -78,12 +81,29 @@ def normalize_surreal_url(url: str) -> str:
     return f"{parts[0]}://{parts[1]}" if parts else url.strip()
 
 
-def surreal_engine_url(url: str) -> str:
-    """The URL that the SDK gets: normalized, and with `ENGINE_OPTIONS` for a store in files."""
-    if not is_file_backed_surreal_url(url):
-        return normalize_surreal_url(url)
+def embedded_folder(url: str) -> Path | None:
+    """The folder of a database in files, or None for any other.
+
+    The engine takes every character of it as it is, so a `~` is the name of a folder. Only a
+    question mark ends it, because options come after that.
+    """
     _scheme, location = split_surreal_url(url) or ("", "")
-    return f"surrealkv://{location}{'&' if '?' in location else '?'}{ENGINE_OPTIONS}"
+    folder, question_mark, _options = location.partition("?")
+    if not folder or not is_file_backed_surreal_url(url):
+        return None
+    if question_mark:
+        refuse_question_mark(Path(location))
+    return Path(folder)
+
+
+def surreal_engine_url(url: str) -> str:
+    """The URL that the SDK gets: normalized, and for a database in files with `ENGINE_OPTIONS`
+    and the folder of today's engine."""
+    folder = embedded_folder(url)
+    if folder is None:
+        return normalize_surreal_url(url)
+    options = f"{url.partition('?')[2].strip()}&".removeprefix("&")
+    return f"surrealkv://{folder / NEW_FOLDER}?{options}{ENGINE_OPTIONS}"
 
 
 def surreal_url_host_port(url: str) -> tuple[str, int | None] | None:
@@ -380,6 +400,7 @@ __all__ = [
     "SUPPORTED_SCHEMES",
     "canonical_url_secrets",
     "canonical_url_text",
+    "embedded_folder",
     "error_mentions_url_secret",
     "is_embedded_surreal_url",
     "is_file_backed_surreal_url",

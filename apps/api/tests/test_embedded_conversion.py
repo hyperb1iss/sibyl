@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import os
 import re
@@ -16,17 +17,22 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import cbor2
 import httpx
 import pytest
 from surrealdb_embedded import SyncEmbeddedDB
+from typer.testing import CliRunner
 
 from sibyl import embedded_conversion as conversion
+from sibyl.embedded import embedded_store_lock
 from sibyl.embedded_old_engine import Ask, asking, load_engine
+from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
 from sibyl_core.backends.surreal.embedded_files import NEW_FOLDER, OLD_FILES, EmbeddedFilesError
 from sibyl_core.backends.surreal.url_schemes import ENGINE_OPTIONS, surreal_engine_url
 
@@ -34,6 +40,7 @@ CONVERT = (
     "import sys; from pathlib import Path; from sibyl import embedded_conversion as c;"
     " c.convert_embedded_database(Path(sys.argv[1]), say=print)"
 )
+cli_main = import_module("sibyl.cli.main")
 get_online = httpx.get
 ANALYZER = "DEFINE ANALYZER words TOKENIZERS BLANK FILTERS LOWERCASE;"
 
@@ -521,7 +528,8 @@ def test_it_does_not_pass_over_what_an_earlier_release_saved_since(
 
     assert re.search(rf"two databases in {folder},", str(refused.value))
     assert re.search(
-        rf"converted one, move clog and manifest .* move {NEW_FOLDER}", str(refused.value)
+        rf"saved nothing .* one in {NEW_FOLDER}: move clog and manifest .* move {NEW_FOLDER}",
+        str(refused.value),
     )
     assert {file: file.read_bytes() for place in places for file in place.rglob("*.*")} == before
 
@@ -530,6 +538,54 @@ def test_it_does_not_pass_over_what_an_earlier_release_saved_since(
     convert(folder)
     with converted(folder) as ask:
         assert ask(f"{use} SELECT VALUE id FROM t;") == [record("t", 1), record("t", 2)]
+
+
+@pytest.mark.parametrize("scheme", ["surrealkv", "surrealkv+versioned", "file"])
+def test_the_start_of_a_server_converts_before_anybody_opens_the_files(
+    folder: Path, old: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, scheme: str
+) -> None:
+    url = f"{scheme}://{folder}"
+    monkeypatch.setattr("sibyl.config.settings.surreal_url", url)
+    started, waited = MagicMock(), MagicMock()
+    monkeypatch.setattr("sibyl.main.run_server", started)
+    monkeypatch.setattr(cli_main.time, "sleep", waited)
+    old("USE NS n DB d; CREATE t:1 SET a = 1;")
+
+    async def rows() -> object:
+        client = DedicatedSurrealClient(url=url, namespace="n", database="d")
+        try:
+            return await client.execute_query("SELECT VALUE a FROM t;")
+        finally:
+            await client.close()
+
+    # Everybody else would find a new and empty database beside the old files.
+    with pytest.raises(EmbeddedFilesError, match="Start the server once"):
+        asyncio.run(rows())
+    assert not (folder / NEW_FOLDER).exists()
+
+    served = CliRunner().invoke(cli_main.app, ["serve"])
+
+    assert served.exit_code == 0, served.output
+    assert "Converted 1 rows" in served.output
+    assert asyncio.run(rows()) == [1]
+    started.assert_called_once()
+
+    old("USE NS n DB d; CREATE t:2 SET a = 2;")
+    # Somebody has to choose, and a service would start the server again at once.
+    waited.side_effect = lambda _: old("USE NS n DB d; RETURN 1;") and lock_is_free(url)
+    refused = CliRunner().invoke(cli_main.app, ["serve"])
+
+    assert refused.exit_code == 1
+    assert "There are two databases in" in " ".join(refused.output.split())
+    started.assert_called_once()
+    waited.assert_called_once_with(300)
+    with pytest.raises(EmbeddedFilesError, match="two databases"):
+        asyncio.run(rows())
+
+
+def lock_is_free(url: str) -> None:
+    with embedded_store_lock(url):
+        pass
 
 
 def test_the_new_files_are_on_the_disk_before_they_count(

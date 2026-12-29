@@ -87,7 +87,7 @@ def test_every_scheme_gets_one_consistent_treatment(scheme: Scheme) -> None:
     # Every store in files is opened the same way, however its URL is written.
     scheme_part, _, rest = url.partition("://")
     if scheme.file_backed:
-        assert client._url == f"surrealkv://{rest}?{url_schemes.ENGINE_OPTIONS}"
+        assert client._url == f"surrealkv://{rest}/surrealdb-4?{url_schemes.ENGINE_OPTIONS}"
     else:
         assert client._url == f"{scheme_part.lower()}://{rest}"
     assert client._pool[0]._url == client._url

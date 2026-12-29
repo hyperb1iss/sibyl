@@ -29,6 +29,7 @@ from sibyl_core.backends.surreal.connection import (
     detach_url_secrets,
     withhold_url_secrets_in_envelope,
 )
+from sibyl_core.backends.surreal.embedded_files import ready_folder
 from sibyl_core.backends.surreal.observability import (
     elapsed_ms,
     log_query,
@@ -37,11 +38,11 @@ from sibyl_core.backends.surreal.observability import (
 from sibyl_core.backends.surreal.protocols import QueryParams, SurrealClient
 from sibyl_core.backends.surreal.query_guard import check_native_query_request
 from sibyl_core.backends.surreal.url_schemes import (
+    embedded_folder,
     is_embedded_surreal_url,
     is_file_backed_surreal_url,
     is_websocket_surreal_url,
     safe_error_detail,
-    split_surreal_url,
     surreal_engine_url,
     surreal_url_scheme,
 )
@@ -100,12 +101,8 @@ def _shares_embedded_engine(url: str) -> bool:
 def _embedded_engine_key(url: str) -> str:
     # Spellings of one directory (a symlinked /tmp, a trailing slash) must map
     # to one engine, or the registry would open the same files twice.
-    parts = split_surreal_url(url)
-    if parts is None or not parts[1]:
-        return url
-    scheme, location = parts
-    folder, _, _options = location.partition("?")
-    return f"{scheme}://{os.path.realpath(os.path.expanduser(folder))}"
+    folder = embedded_folder(url)
+    return url if folder is None else os.path.realpath(folder)
 
 
 def _surreal_ident(name: str) -> str:
@@ -685,6 +682,8 @@ class _PooledConnection:
         return failure
 
     async def _connect_shared_embedded(self) -> SurrealClient:
+        if folder := embedded_folder(self._url):
+            ready_folder(folder.parent)
         started_at = query_start()
         connect_failure: SurrealConnectError | None = None
         try:

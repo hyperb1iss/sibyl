@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
@@ -99,29 +100,34 @@ def styled_header(text: str) -> Text:
     return Text(text, style=f"bold {NEON_CYAN}")
 
 
+def _print_message(color: str, sign: str, message: str) -> None:
+    """Print a message as it is. It can name a folder with brackets, or an address to copy."""
+    console.print(f"[{color}]{sign}[/{color}] {escape(message)}", soft_wrap=True)
+
+
 def success(message: str) -> None:
     """Print a success message."""
-    console.print(f"[{SUCCESS_GREEN}]✓[/{SUCCESS_GREEN}] {message}")
+    _print_message(SUCCESS_GREEN, "✓", message)
 
 
 def error(message: str) -> None:
     """Print an error message."""
-    console.print(f"[{ERROR_RED}]✗[/{ERROR_RED}] {message}")
+    _print_message(ERROR_RED, "✗", message)
 
 
 def warn(message: str) -> None:
     """Print a warning message."""
-    console.print(f"[{ELECTRIC_YELLOW}]![/{ELECTRIC_YELLOW}] {message}")
+    _print_message(ELECTRIC_YELLOW, "!", message)
 
 
 def info(message: str) -> None:
     """Print an info message."""
-    console.print(f"[{NEON_CYAN}]→[/{NEON_CYAN}] {message}")
+    _print_message(NEON_CYAN, "→", message)
 
 
 def hint(message: str) -> None:
     """Print a hint message."""
-    console.print(f"[{ELECTRIC_YELLOW}]Hint:[/{ELECTRIC_YELLOW}] {message}")
+    _print_message(ELECTRIC_YELLOW, "Hint:", message)
 
 
 def print_db_hint() -> None:

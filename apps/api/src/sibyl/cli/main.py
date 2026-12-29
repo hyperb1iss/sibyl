@@ -9,6 +9,8 @@ For client commands (task, search, add, etc.), use the `sibyl` CLI.
 import asyncio
 import contextlib
 import os
+import sys
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -29,6 +31,9 @@ from sibyl.cli.db import app as db_app
 from sibyl.cli.export import app as export_app
 from sibyl.cli.generate import app as generate_app
 from sibyl.cli.migrate import app as migrate_app
+
+# How long a service waits before it tries again to convert an embedded database.
+_SECONDS_BETWEEN_CONVERSIONS = 300
 
 # Main app
 app = typer.Typer(
@@ -116,6 +121,7 @@ def serve(
 
     from sibyl.config import settings
     from sibyl.embedded import EmbeddedStoreInUseError, embedded_store_lock
+    from sibyl_core.backends.surreal.embedded_files import EmbeddedFilesError
 
     # Use settings defaults if not specified
     host = host or settings.server_host
@@ -124,11 +130,10 @@ def serve(
     try:
         with embedded_store_lock(settings.resolved_surreal_url) as embedded_folder:
             if embedded_folder is not None:
-                console.print(f"[{NEON_CYAN}]Embedded SurrealDB:[/{NEON_CYAN}] {embedded_folder}")
-                from sibyl.cli.common import info
-                from sibyl_core.backends.surreal.embedded_indexes import repair_embedded_database
+                info(f"Embedded SurrealDB: {embedded_folder}")
+                from sibyl.embedded_conversion import convert_embedded_database
 
-                repair_embedded_database(settings.resolved_surreal_url, embedded_folder, say=info)
+                convert_embedded_database(embedded_folder, say=info)
             if reload:
                 _serve_with_reload(host, port)
                 return
@@ -138,6 +143,13 @@ def serve(
             run_server(host=host, port=port)
     except EmbeddedStoreInUseError as refused:
         error(str(refused))
+        raise typer.Exit(1) from None
+    except EmbeddedFilesError as refused:
+        error(str(refused))
+        if not sys.stdout.isatty():
+            # A service starts the server again at once. This needs somebody to do something,
+            # or a network that comes back, and every try can fetch and copy a lot.
+            time.sleep(_SECONDS_BETWEEN_CONVERSIONS)
         raise typer.Exit(1) from None
     except KeyboardInterrupt:
         console.print(f"\n[{NEON_CYAN}]Shutting down...[/{NEON_CYAN}]")
@@ -330,7 +342,14 @@ def version() -> None:
 
 def main() -> None:
     """Entry point for the CLI."""
-    app()
+    from sibyl.cli.common import error
+    from sibyl_core.backends.surreal.embedded_files import EmbeddedFilesError
+
+    try:
+        app()
+    except EmbeddedFilesError as refused:
+        error(str(refused))
+        sys.exit(1)
 
 
 if __name__ == "__main__":

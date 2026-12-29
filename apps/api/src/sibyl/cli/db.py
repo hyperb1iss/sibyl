@@ -1816,7 +1816,7 @@ def rebuild_search() -> None:
     from sibyl_core.backends.surreal.url_schemes import is_memory_surreal_url
 
     url = settings.resolved_surreal_url
-    with _no_server_on_an_embedded_store(writes=False) as folder:
+    with _no_server_on_an_embedded_store() as folder:
         if is_memory_surreal_url(url):
             error("No database is configured. For the one of `sibyl serve`, run")
             command = rebuild_command(default_embedded_data_dir())
