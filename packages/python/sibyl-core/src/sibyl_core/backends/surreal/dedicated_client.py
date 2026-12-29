@@ -57,7 +57,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 log = structlog.get_logger()
 _MAX_CLOSED_CONNECTION_RETRIES = 2
-_MAX_TRANSACTION_CONFLICT_RETRIES = 8
+_MIN_TRANSACTION_CONFLICT_RETRIES = 8
+# A conflict lasts as long as the other commit does. If that one waits for a slow
+# disk, whoever writes to the same row is refused again and again, for seconds.
+# A caller with something better to do then passes `_conflict_patience_seconds`.
+_TRANSACTION_CONFLICT_PATIENCE_SECONDS = 15.0
 _TRANSACTION_CONFLICT_RETRY_BASE_SECONDS = 0.05
 _TRANSACTION_CONFLICT_RETRY_MAX_SECONDS = 1.0
 _DEFAULT_POOL_SIZE = 4
@@ -1079,6 +1083,11 @@ class DedicatedSurrealClient:
     ) -> object:
         connection_retry_count = 0
         transaction_retry_count = 0
+        first_conflict_at: float | None = None
+        patience = cast(
+            "float",
+            params.pop("_conflict_patience_seconds", _TRANSACTION_CONFLICT_PATIENCE_SECONDS),
+        )
         result: object = None
         can_retry = _can_retry_raw_query(query) if raw else _can_retry_query(query)
         # Time parked on the queue is pool pressure, not query time, and is
@@ -1151,7 +1160,12 @@ class DedicatedSurrealClient:
                     break
                 except Exception as exc:
                     if transaction_retry_allowed and is_retryable_transaction_conflict(exc):
-                        if transaction_retry_count >= _MAX_TRANSACTION_CONFLICT_RETRIES:
+                        now = time.monotonic()
+                        first_conflict_at = first_conflict_at or now
+                        if (
+                            transaction_retry_count >= _MIN_TRANSACTION_CONFLICT_RETRIES
+                            and now - first_conflict_at >= patience
+                        ):
                             raise
                         transaction_retry_count += 1
                         delay = _transaction_conflict_retry_delay(transaction_retry_count)
