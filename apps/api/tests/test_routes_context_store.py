@@ -29,6 +29,7 @@ from tests.test_routes_net import (
     client_for,
     live_namespace as live_namespace,  # noqa: PLC0414
     org as org,  # noqa: PLC0414
+    stored_captures,
 )
 
 NOTES = "We decided to keep SameSite=Lax. We learned that the callback drops the state."
@@ -204,7 +205,11 @@ async def test_a_retry_does_not_say_what_was_taken_back_since(
 async def test_an_interrupted_capture_is_archived_once(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
-    """The entry goes by its title, and the capture beside it by the key."""
+    """The entry goes by its title, and the capture beside it by the key.
+
+    What somebody corrected before the retry stays corrected.
+    """
+    world.app.include_router(memory_routes.router, prefix="/api")
     world.app.include_router(entity_routes.router, prefix="/api")
     body = {
         "name": "Cookie",
@@ -221,11 +226,17 @@ async def test_an_interrupted_capture_is_archived_once(
         assert first.status_code == 503, first.text
         captures = await _saved_memories(world)
         assert len(captures) == 1
+        corrected = await client.post(
+            f"/api/memory/inspect/{captures[0]}/corrections",
+            json={"action": "redact", "reason": "It names a customer."},
+        )
+        assert corrected.json()["applied"] is True, corrected.text
+        before = await stored_captures(world)
 
         saved = await client.post("/api/entities?sync=true", json=body, headers=headers)
 
     assert saved.status_code == 201, saved.text
-    assert await _saved_memories(world) == captures
+    assert await stored_captures(world) == before
 
 
 async def test_a_refusal_is_not_counted_as_a_server_failure(

@@ -1124,7 +1124,9 @@ async def update_task(
             response=response,
             status_code=200,
             content_session=None,
-            repeatable=replay_interrupted is not False,
+            # Also with replay_interrupted=false: `sibyl migrate` knows by the 503
+            # that its update is saved. Its next one names the revision this made.
+            repeatable=True,
         )
         return response
 

@@ -13,12 +13,14 @@ from uuid import uuid4
 
 import pytest
 from fastapi import Request
+from sibyl_cli.migrate_graph import _applied_without_receipt, _contested
 
 from sibyl.api.routes import entities as entity_routes, tasks as task_routes
 from sibyl.auth.dependencies import get_current_user
 from sibyl.mcp_tools import context as mcp_context
 from sibyl.mcp_tools.context import McpContext
 from sibyl.mcp_tools.management import _manage_mcp_action
+from sibyl.persistence import content_runtime
 from sibyl.persistence.graph_runtime import get_task_graph_runtime
 from sibyl_core.models.entities import Entity, EntityType
 from tests.test_routes_net import (
@@ -130,6 +132,29 @@ async def test_a_task_stops_waiting_for_one_that_cannot_be_opened(
     assert waited_for not in dropped.text
     assert (await manager.get(world.task)).metadata["priority"] == "high"
     assert await links.get_for_entity(world.task) == []
+
+
+async def test_an_update_whose_receipt_is_lost_says_that_it_is_saved(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`sibyl migrate` asks not to run twice, and tells this from a teammate's change."""
+    away = AsyncMock(side_effect=ConnectionError("store went away"))
+    monkeypatch.setattr(content_runtime, "complete_api_idempotency_record", away)
+    async with client_for(world, world.ada) as client:
+        answer = await client.patch(
+            f"/api/tasks/{world.task}?sync=true&replay_interrupted=false",
+            json={"status": "doing", "expected_revision": 1},
+            headers={"Idempotency-Key": "key-1"},
+        )
+
+    class RefusedError(Exception):
+        status_code = answer.status_code
+
+    assert _applied_without_receipt(RefusedError(answer.text)), answer.text
+    assert not _contested(RefusedError(answer.text))
+    graph = (await get_task_graph_runtime(world.id)).entity_manager
+    row = await graph.get(world.task)
+    assert (row.revision, row.metadata["status"]) == (2, "doing")
 
 
 async def test_an_epic_the_caller_cannot_read_is_a_missing_one(world: SimpleNamespace) -> None:
