@@ -10,8 +10,16 @@ SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from uuid import uuid4
 
-from tests.test_member_handles import world as world  # noqa: PLC0414
+import pytest
+
+from sibyl.persistence import content_runtime
+from tests.test_member_handles import (
+    join,
+    new_user,
+    world as world,  # noqa: PLC0414
+)
 from tests.test_routes_net import (
     client_for,
     feed,
@@ -101,6 +109,56 @@ async def test_an_assign_to_an_inbox_nobody_owns_writes_nothing(world: SimpleNam
     assert refused.json()["detail"]["suggestions"] == ["@grace"]
     assert await assignees(world, task) == []
     assert await stored_messages(world) == []
+
+
+async def test_a_key_stays_with_a_message_that_may_be_there(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers = {"Idempotency-Key": uuid4().hex}
+
+    async def no_connection(*_asked: object, **_more: object) -> None:
+        raise ConnectionError
+
+    with monkeypatch.context() as broken:
+        broken.setattr(content_runtime, "complete_api_idempotency_record", no_connection)
+        first = await post(world, world.ada, headers=headers, channel="@grace", body="Look")
+    assert first.json()["detail"]["error"] == "idempotency_reconciliation_required", first.text
+    assert len(await stored_messages(world)) == 1
+    async with client_for(world, world.owen) as client:
+        left = await client.delete(f"/api/orgs/{world.slug}/members/{world.grace}")
+    assert left.status_code in {200, 204}, left.text
+
+    again = await post(world, world.ada, headers=headers, channel="@grace", body="Look")
+    assert again.status_code == 422, again.text
+    elsewhere = await post(world, world.ada, headers=headers, channel="#reviews", body="Look")
+    assert elsewhere.status_code == 409, elsewhere.text
+    assert len(await stored_messages(world)) == 1
+
+
+async def test_a_retried_assignment_has_its_answer_after_somebody_took_the_name(
+    world: SimpleNamespace,
+) -> None:
+    room = f"design{uuid4().hex[:6]}"
+    task, other = await create_task(world, world.shared), await create_task(world, world.shared)
+    headers = {"Idempotency-Key": uuid4().hex}
+
+    async with client_for(world, world.ada) as client:
+        address = f"/api/tasks/{task}/assign"
+        first = await client.post(address, json={"to": room}, headers=headers)
+        assert first.status_code == 200, first.text
+        await join(world, await new_user(world, f"{room}@acme.test"))
+        again = await client.post(address, json={"to": room}, headers=headers)
+        assert again.status_code == 200, again.text
+        assert again.json()["message"] == first.json()["message"]
+
+        # A refused one can be corrected under its key.
+        headers = {"Idempotency-Key": uuid4().hex}
+        for to, status in ((room, 422), (f"@{room}", 200)):
+            answer = await client.post(
+                f"/api/tasks/{other}/assign", json={"to": to}, headers=headers
+            )
+            assert answer.status_code == status, answer.text
+    assert await assignees(world, other) == [f"@{room}"]
 
 
 # --- @me -------------------------------------------------------------------

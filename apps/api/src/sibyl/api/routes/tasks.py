@@ -21,6 +21,7 @@ from sibyl.api.idempotency import (
     mutation_receipt,
     note_saved_progress,
     record_idempotent_progress,
+    refusals_give_the_key_back,
     replay_idempotent_response,
     save_idempotent_response,
     serialize_idempotent_request,
@@ -1323,9 +1324,6 @@ async def _hand_off(
     """
     await _verify_task_access(task_id, org, auth)
     group_id = str(org.id)
-    channel = await resolve_inbox(group_id, auth, channel)
-    if require_inbox:
-        await refuse_unknown_inbox(group_id, channel)
     principal_id = _task_principal_id(auth)
     path = f"/tasks/{task_id}/{route_action}"
     idempotency_payload = {"body": request.model_dump(mode="json")}
@@ -1342,6 +1340,10 @@ async def _hand_off(
     if replayed is not None:
         return replayed
 
+    async with refusals_give_the_key_back(http_request):
+        channel = await resolve_inbox(group_id, auth, channel)
+        if require_inbox:
+            await refuse_unknown_inbox(group_id, channel)
     earlier = idempotent_progress(http_request)
 
     async def owe_notice() -> None:

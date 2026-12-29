@@ -465,7 +465,7 @@ def values(app: SimpleNamespace, about: str, project: str) -> dict[str, Any]:
         "beneficiary": "grace",
         "mechanism": "A mechanism",
         "continuity.reason_id": Each((REASON, "another-reason")),
-        **dict.fromkeys(("to", "assignee"), "grace"),
+        **dict.fromkeys(("to", "assignee"), "@grace"),
         **dict.fromkeys(("current_password", "new_password"), PASSWORD),
         "metadata": {"note": TEXT},
         "preferences": {"theme": "neon"},
