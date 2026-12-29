@@ -55,7 +55,7 @@ dev = [
     "pytest-asyncio",
     "pytest-cov>=7.0.0",
     "ruff",
-    "ty>=1.4.0,<2",
+    "ty>=1.5.0,<2",
 ]
 
 [project.scripts]
