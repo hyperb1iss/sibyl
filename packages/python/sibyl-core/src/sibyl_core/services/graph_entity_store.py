@@ -15,7 +15,6 @@ from sibyl_core.backends.surreal.schema_source_witness import (
     advance_graph_state,
 )
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
-from sibyl_core.backends.surreal.vector_upserts import rows_and_vectors
 from sibyl_core.embeddings.provenance import (
     EMBEDDING_STAMP_KEY,
     vector_identity_differs_predicate,
@@ -139,16 +138,16 @@ def _promoted_column(key: str) -> str:
 
 # A stored row can hold a summary that the write doesn't bring. The vector that
 # the write made describes less than such a row says, so the row doesn't take it.
-_TAKES_THE_NEW_VECTOR = """$vectors[$input.uuid] != NONE
+_TAKES_THE_NEW_VECTOR = """$input.name_embedding != NONE
             AND ('summary' IN object::keys($input.attributes)
                 OR (attributes.summary ?? '') = '')"""
-_ENTITY_BULK_UPSERT_QUERY = f"""
-{rows_and_vectors("name_embedding")}
-LET $written = (INSERT INTO entity $placed ON DUPLICATE KEY UPDATE
+# Stores `$rows` and binds `$written`, the rows they leave.
+ENTITY_UPSERT = f"""
+LET $written = (INSERT INTO entity $rows ON DUPLICATE KEY UPDATE
     -- First, while the row still has its old text: a write that brings it no
     -- vector leaves the stored one for as long as it describes the text.
     name_embedding = IF {_TAKES_THE_NEW_VECTOR}
-        {{ $vectors[$input.uuid] }}
+        {{ $input.name_embedding }}
         ELSE IF entity_type = $input.entity_type AND name = $input.name
             AND (description ?? '') = $input.description
             AND (content ?? '') = $input.content
@@ -214,20 +213,7 @@ LET $written = (INSERT INTO entity $placed ON DUPLICATE KEY UPDATE
 """
 
 
-def entity_upsert(stored: str) -> str:
-    """The statements that store `$rows` and bind `$written`, the rows they leave.
-
-    `stored` is an expression for the uuids among them that have a row.
-    """
-    return f"LET $stored = {stored};{_ENTITY_BULK_UPSERT_QUERY}"
-
-
-# Only a row that is new. The embedded engine doesn't stop at a uuid that is taken:
-# it says that it ignored the row, and stores it a second time.
-_INSERT_ENTITY_IF_ABSENT = """
-LET $written = IF array::len(SELECT VALUE id FROM entity WHERE uuid = $uuid) = 0
-    THEN (INSERT IGNORE INTO entity $rows) ELSE [] END;
-"""
+_INSERT_ENTITY_IF_ABSENT = "LET $written = (INSERT IGNORE INTO entity $rows);"
 
 # Stops a block that stores what was made from an entry once the row that was read is
 # gone. A delete of the entry writes the same row of `source_states`. So when the two
@@ -447,9 +433,7 @@ async def _insert_entity_if_absent(
                 raise ValueError("graph derivation replay mismatch")
         return stored, created
     try:
-        result = await _insert_rows(
-            execute_query, _INSERT_ENTITY_IF_ABSENT, [record], uuid=entity.id
-        )
+        result = await _insert_rows(execute_query, _INSERT_ENTITY_IF_ABSENT, [record])
     except Exception as exc:
         if not _is_legacy_updated_at_string_schema_error(exc):
             raise
@@ -457,7 +441,6 @@ async def _insert_entity_if_absent(
             execute_query,
             _INSERT_ENTITY_IF_ABSENT,
             _records_with_legacy_updated_at_strings([record]),
-            uuid=entity.id,
         )
     rows = normalize_records(result)
     if rows:
@@ -1042,32 +1025,14 @@ async def _execute_replace_entities_bulk_query(
     records: Sequence[SurrealRecord],
     made_from: Entity | None = None,
 ) -> object:
-    written: list[SurrealRecord] = []
-    for rows in _one_row_per_uuid(records):
-        stored, lookups = clumped(
-            "SELECT VALUE uuid FROM entity WHERE uuid IN $row_uuids",
-            "row_uuids",
-            [str(row["uuid"]) for row in rows],
-        )
-        upsert = entity_upsert(stored)
-        if made_from is not None:
-            upsert = _WHILE_SOURCE_IS_STORED + upsert
-            lookups["made_from"] = made_from.observed_record
-        result = await _insert_rows(client.execute_query, upsert, rows, **lookups)
-        written.extend(normalize_records(result))
-    return written
-
-
-def _one_row_per_uuid(records: Sequence[SurrealRecord]) -> list[list[SurrealRecord]]:
-    """The records in as few batches as it takes to have none meet another."""
-    batches: list[dict[object, SurrealRecord]] = []
-    for record in records:
-        uuid = record["uuid"]
-        batch = next((batch for batch in batches if uuid not in batch), None)
-        if batch is None:
-            batches.append(batch := {})
-        batch[uuid] = record
-    return [list(batch.values()) for batch in batches]
+    if made_from is None:
+        return await _insert_rows(client.execute_query, ENTITY_UPSERT, records)
+    return await _insert_rows(
+        client.execute_query,
+        _WHILE_SOURCE_IS_STORED + ENTITY_UPSERT,
+        records,
+        made_from=made_from.observed_record,
+    )
 
 
 async def _insert_rows(
@@ -1620,7 +1585,6 @@ async def _publish_operational_inventory(
     # Inspect graph state before this recheck: an older worker must not adopt
     # a newer graph projection as the baseline for its stale replacement.
     await source.current()
-    upsert = entity_upsert("$targets.uuid")
     legacy_edges, legacy_lookups = relationship_rows(
         [row[0] for row in legacy.relationship_rows] if legacy is not None else []
     )
@@ -1646,7 +1610,7 @@ async def _publish_operational_inventory(
             IF !$entry.replay {
                 LET $rows = [$entry.record];
                 """
-        + upsert
+        + ENTITY_UPSERT
         + """
                 UPDATE $written.id SET derivation_required=true WHERE group_id=$org;
                 LET $association = $associations[WHERE target_id=$entry.uuid][0];
@@ -1725,7 +1689,6 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
                 "active": True,
             }
         )
-    upsert = entity_upsert("$previous_targets.uuid")
     target_ids = [record["uuid"] for record in records]
     previous_targets, previous_lookups = clumped(
         "SELECT uuid FROM entity WHERE group_id=$org AND uuid IN $target_ids",
@@ -1753,7 +1716,6 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
         LET $previous_associations = """
         + previous_associations
         + """;
-        -- Checked before the write: an embedded engine breaks when it takes back a vector.
         FOR $association IN $associations {
             LET $old = $previous_associations[WHERE target_id=$association.target_id][0];
             IF $old != NONE AND (array::len($old.observations) != 1
@@ -1762,7 +1724,7 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
             };
         };
         """
-        + upsert
+        + ENTITY_UPSERT
         + """
         FOR $association IN $associations {
             LET $old = $previous_associations[WHERE target_id=$association.target_id][0];

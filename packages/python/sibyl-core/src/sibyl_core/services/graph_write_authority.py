@@ -39,11 +39,11 @@ from sibyl_core.services.bookkeeping import EDITED_ENTITY_FIELDS, UNREQUESTED_EN
 from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.graph_common import execute_graph_transaction, normalize_graph_records
 from sibyl_core.services.graph_entity_store import (
+    ENTITY_UPSERT,
     PROMOTED_COLUMNS,
     _enforce_entity_limits,
     _entity_record,
     _parsed_metadata_snapshot,
-    entity_upsert,
     entries_of_texts,
 )
 from sibyl_core.services.graph_records import (
@@ -320,7 +320,6 @@ async def _replace_seen(
 ) -> dict[str, Entity] | None:
     """Store the records while every row under ``seen`` is unchanged, or else none of them."""
     lookup, ids = clumped("SELECT * FROM entity WHERE uuid IN $ids", "ids", list(seen))
-    upsert = entity_upsert("$existing.uuid")
 
     async def insert(rows: list[Any], guard: str, params: dict[str, Any]) -> object:
         return await execute_graph_transaction(
@@ -333,7 +332,7 @@ async def _replace_seen(
                 RETURN {{changed: true}};
             }};
             {guard}
-            {upsert}
+            {ENTITY_UPSERT}
             RETURN {{written: (SELECT {ENTITY_ROW_FIELDS_WITHOUT_VECTORS} FROM $written)}};
             }};
             RETURN $result;

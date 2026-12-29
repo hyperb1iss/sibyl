@@ -28,7 +28,7 @@ from sibyl_core.services.graph_client import (
 )
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_entity_store import (
-    _ENTITY_BULK_UPSERT_QUERY,
+    ENTITY_UPSERT,
     _entity_record,
 )
 from sibyl_core.services.graph_visibility import graph_row_read_allowed
@@ -97,7 +97,7 @@ async def _create_legacy_epic_child(
         metadata.pop("parent_task_id", None)
         attributes["metadata"] = json.dumps(metadata)
     record["attributes"] = attributes
-    query = _ENTITY_BULK_UPSERT_QUERY
+    query = ENTITY_UPSERT
     await client.execute_query(query, rows=[record])
 
 

@@ -80,7 +80,7 @@ class _EmbeddingWriteClient:
         self.calls.append((query, params))
         if "SELECT id AS record_id FROM entity" in query:
             return [{"record_id": f"entity:{params['uuid']}"}]
-        if "INSERT INTO entity $placed ON DUPLICATE KEY UPDATE" in query:
+        if "INSERT INTO entity $rows ON DUPLICATE KEY UPDATE" in query:
             rows = cast("list[dict[str, object]]", params["rows"])
             return [{"uuid": row["uuid"], "name_embedding": row["name_embedding"]} for row in rows]
         if "WHERE group_id = $group_id AND uuid IN $uuids" in query:
@@ -988,7 +988,7 @@ async def test_native_entity_manager_generates_embeddings_with_native_provider()
 
     assert created_id == "entity_embed"
     write_query, write_params = client.calls[0]
-    assert "INSERT INTO entity $placed ON DUPLICATE KEY UPDATE" in write_query
+    assert "INSERT INTO entity $rows ON DUPLICATE KEY UPDATE" in write_query
     assert "created_by = created_by ?? $input.created_by" in write_query
     assert "modified_by = $input.modified_by ?? modified_by" in write_query
     rows = cast("list[dict[str, object]]", write_params["rows"])
@@ -1819,7 +1819,7 @@ async def test_native_entity_manager_bulk_generates_embeddings_in_batches() -> N
     write_calls = [
         params
         for query, params in client.calls
-        if "INSERT INTO entity $placed ON DUPLICATE KEY UPDATE" in query
+        if "INSERT INTO entity $rows ON DUPLICATE KEY UPDATE" in query
     ]
     assert len(write_calls) == 1
     rows = cast("list[dict[str, object]]", write_calls[0]["rows"])
@@ -1853,7 +1853,7 @@ async def test_native_entity_manager_bulk_writes_without_embedding_on_provider_f
     write_calls = [
         params
         for query, params in client.calls
-        if "INSERT INTO entity $placed ON DUPLICATE KEY UPDATE" in query
+        if "INSERT INTO entity $rows ON DUPLICATE KEY UPDATE" in query
     ]
     rows = cast("list[dict[str, object]]", write_calls[0]["rows"])
     assert rows[0]["uuid"] == "entity_embed_failure"

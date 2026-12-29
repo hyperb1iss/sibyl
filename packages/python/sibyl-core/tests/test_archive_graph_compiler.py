@@ -48,7 +48,7 @@ from sibyl_core.services.archive_phase_store import (
     prepare_archive_phase_transaction,
     read_archive_phase_receipt,
 )
-from sibyl_core.services.graph_entity_store import _ENTITY_BULK_UPSERT_QUERY, _entity_record
+from sibyl_core.services.graph_entity_store import ENTITY_UPSERT, _entity_record
 from sibyl_core.services.graph_records import entity_from_surreal_row, relationship_from_surreal_row
 from tests import test_personal_archive_candidates as fixtures
 
@@ -1002,7 +1002,7 @@ async def test_graph_compiler_native_actual_competing_transactions(
         entity = entity_from_surreal_row(actual).model_copy(
             update={"summary": "canonical ordinary writer race"}
         )
-        operation = "BEGIN TRANSACTION;" + _ENTITY_BULK_UPSERT_QUERY + "COMMIT TRANSACTION;"
+        operation = "BEGIN TRANSACTION;" + ENTITY_UPSERT + "COMMIT TRANSACTION;"
         params = {"rows": [_entity_record(entity, group_id=org)]}
     else:
         operation = "BEGIN TRANSACTION;" + operations[mutation] + "COMMIT TRANSACTION;"
