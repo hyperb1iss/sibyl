@@ -6,11 +6,13 @@ import asyncio
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
 from sibyl_core.backends.surreal.records import SurrealRecord
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.pytest_stores import index_reads
 from sibyl_core.services.graph import SurrealGraphClient, normalize_records, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_records import _related_entity_projection
@@ -149,6 +151,17 @@ async def test_batched_adjacency_matches_native_per_seed_queries(
         await client.close()
 
 
+def _without_conditions(plan: Any) -> Any:
+    """A plan without the text of its filters. The batch has a condition more."""
+    if isinstance(plan, list):
+        return [_without_conditions(step) for step in plan]
+    if isinstance(plan, dict):
+        return {
+            key: _without_conditions(value) for key, value in plan.items() if key != "predicate"
+        }
+    return plan
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("endpoint", ["source_id", "target_id"])
 async def test_adjacency_batch_retains_native_index_access(
@@ -199,12 +212,15 @@ async def test_adjacency_batch_retains_native_index_access(
         statements = result["result"]
         assert isinstance(statements, list) and len(statements) == len(expected) == 2
         assert all(statement["status"] == "OK" for statement in statements)
-        assert [statement["result"] for statement in statements] == expected
+        assert [_without_conditions(statement["result"]) for statement in statements] == [
+            _without_conditions(plan) for plan in expected
+        ]
         for plan_result in expected:
-            plan = json.dumps(plan_result, default=str)
-            assert "Iterate Index" in plan or "IndexScan" in plan
-            assert "Iterate Table" not in plan and "TableScan" not in plan
+            reads = index_reads(plan_result)
+            assert reads
+            assert None not in reads
             if isinstance(plan_result, dict):
+                plan = json.dumps(plan_result, default=str)
                 assert f"idx_relates_{endpoint.removesuffix('_id')}_created" in plan
                 assert "MemoryOrderedLimit" not in plan
     finally:

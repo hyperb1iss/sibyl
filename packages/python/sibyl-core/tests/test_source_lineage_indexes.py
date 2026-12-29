@@ -7,6 +7,7 @@ import pytest
 
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
+from sibyl_core.pytest_stores import index_reads
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.memory_lineage import _graph_descendant_ids
 
@@ -77,8 +78,9 @@ async def test_graph_lineage_queries_use_each_index_and_cross_page_boundary(monk
         assert len(found) == 517
         assert len(plans) == 6  # Two source pages, then four other indexed arms.
         for plan in plans:
-            assert any(step["operation"] == "Iterate Index" for step in plan)
-            assert all(step["operation"] != "Iterate Table" for step in plan)
+            reads = index_reads(plan)
+            assert reads
+            assert None not in reads
     finally:
         await client.close()
 
@@ -111,8 +113,7 @@ async def test_raw_lineage_element_index_returns_sources_without_table_scan():
         params = dict(organization_id=organization_id, cursor="", source_ids=["root"], limit=512)
         assert await client.execute_query(query + ";", **params) == [{"uuid": "raw-0003"}]
         plan = await client.execute_query(query + " EXPLAIN;", **params)
-        assert any(step["operation"] == "Iterate Index" for step in plan)
-        assert all(step["operation"] != "Iterate Table" for step in plan)
+        assert index_reads(plan) == ["idx_raw_captures_source_lineage"]
     finally:
         await client.close()
 

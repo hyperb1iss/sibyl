@@ -8,6 +8,7 @@ import pytest
 from sibyl.jobs import entities as jobs, lifecycle_repair, reflection
 from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.pytest_stores import index_reads
 from sibyl_core.services import memory_embedding
 from sibyl_core.services.graph_read_availability import available_graph_entities
 from sibyl_core.services.lifecycle_probe import probe_graph_work
@@ -230,12 +231,11 @@ async def test_promoted_embedding_job_repair_provider_and_owner_selection(
 
 
 def _assert_repair_scan_plan(scan_plans, *, embedded):
-    assert all("idx_entity_reflection_candidate_uuid" in str(plan) for plan in scan_plans)
-    assert all(
-        "Iterate Table" not in str(plan) and "Fallback" not in str(plan) for plan in scan_plans
-    )
-    if embedded:
-        assert all("'prefix': ['candidate', True]" in str(plan) for plan in scan_plans)
+    for plan in scan_plans:
+        assert index_reads(plan) == ["idx_entity_reflection_candidate_uuid"]
+        assert "Fallback" not in str(plan)
+        if embedded:
+            assert "['candidate', true]" in str(plan).lower()
 
 
 async def test_promoted_embedding_repair_reports_recovered_for_unstripped_stored_text(

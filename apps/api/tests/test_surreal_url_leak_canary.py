@@ -18,6 +18,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shlex
 import subprocess
 import traceback
@@ -292,6 +293,10 @@ _TRANSPORT_PATHS = {
 }
 
 
+# The class that says the server answered with an error, by version of the SDK.
+_HTTP_STATUS_ERRORS = "ClientResponseError|HttpStatusError"
+
+
 def _cbor_reply(message: dict[str, object]) -> bytes:
     from surrealdb.data.cbor import encode
 
@@ -401,7 +406,7 @@ async def test_http_transport_errors_never_carry_the_canary(caplog, fail: str, p
         error, entries = await _drive_client(url, caplog, sign_in=False)
 
     # The real HTTP stack failed; the boundary replaced its error.
-    assert "ClientResponseError" in str(error)
+    assert re.search(_HTTP_STATUS_ERRORS, str(error))
     _assert_error_clean(error, entries, _sibyl_logs(caplog), f"an HTTP {fail} failure")
 
 
@@ -458,7 +463,7 @@ async def test_a_query_time_error_through_admin_health_never_carries_the_canary(
     body = response.model_dump_json()
     # The handshake succeeded and a query then failed with a 503.
     assert response.status == "unhealthy"
-    assert "ClientResponseError" in body
+    assert re.search(_HTTP_STATUS_ERRORS, body)
     _assert_no_canary(body, "the /admin/health response body")
     _assert_no_canary(repr(entries), "structlog output of /admin/health")
     _assert_no_canary(_sibyl_logs(caplog), "stdlib log output of /admin/health")

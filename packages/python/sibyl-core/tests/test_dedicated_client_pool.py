@@ -27,7 +27,7 @@ def _install_overlap_surreal(monkeypatch, tracker: _ConcurrencyTracker) -> list[
     clients: list[Any] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
             self.closed = False
             clients.append(self)
@@ -59,7 +59,7 @@ def _install_live_surreal(monkeypatch) -> list[Any]:
     clients: list[Any] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
             self.closed = False
             self.killed: object | None = None
@@ -327,7 +327,7 @@ async def test_cancelled_handshake_closes_the_half_open_client(monkeypatch) -> N
     stalled = asyncio.Event()
 
     class FakeAsyncSurreal:
-        def __init__(self, _url: str) -> None:
+        def __init__(self, _url: str, **_options: object) -> None:
             self.index = len(opened)
             self.closed = False
             opened.append(self)
@@ -445,7 +445,7 @@ async def test_warm_pool_connects_every_pooled_connection(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_ping_drops_transient_failed_connection(monkeypatch) -> None:
     class FakeAsyncSurreal:
-        def __init__(self, _url: str) -> None:
+        def __init__(self, _url: str, **_options: object) -> None:
             self.closed = False
 
         async def signin(self, _credentials: dict[str, str]) -> None:
@@ -487,7 +487,7 @@ async def test_execute_query_retries_server_declared_transaction_conflicts(monke
     sleeps: list[float] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, _url: str) -> None:
+        def __init__(self, _url: str, **_options: object) -> None:
             pass
 
         async def signin(self, _credentials: dict[str, str]) -> None:
@@ -537,7 +537,7 @@ async def test_execute_query_does_not_retry_unmarked_transaction_conflicts(monke
     calls = 0
 
     class FakeAsyncSurreal:
-        def __init__(self, _url: str) -> None:
+        def __init__(self, _url: str, **_options: object) -> None:
             pass
 
         async def signin(self, _credentials: dict[str, str]) -> None:
@@ -617,7 +617,7 @@ async def test_statement_level_conflicts_retry_in_either_wording(monkeypatch, wo
     calls = 0
 
     class FakeAsyncSurreal:
-        def __init__(self, _url: str) -> None:
+        def __init__(self, _url: str, **_options: object) -> None:
             pass
 
         async def use(self, _namespace: str, _database: str) -> None:
@@ -763,7 +763,7 @@ def _install_flaky_surreal(monkeypatch, *, fail_pings: bool) -> list[Any]:
     clients: list[Any] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
             self.closed = False
             self.queries: list[str] = []
@@ -878,7 +878,7 @@ def _install_recording_surreal(monkeypatch):
     clients: list[object] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.queries: list[str] = []
             clients.append(self)
 
@@ -969,7 +969,7 @@ async def test_pool_wait_is_reported_apart_from_query_time(monkeypatch):
     monkeypatch.setattr(dedicated_client_module, "log_query", fake_log_query)
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             return None
 
         async def signin(self, credentials: dict[str, str]) -> None:
@@ -1008,7 +1008,7 @@ async def test_conflict_backoff_hands_the_slot_back(monkeypatch):
     conflicts = {"left": 1}
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             return None
 
         async def signin(self, credentials: dict[str, str]) -> None:
@@ -1115,7 +1115,7 @@ async def test_sequential_queries_reuse_the_socket_they_warmed(monkeypatch) -> N
     clients: list[Any] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
             clients.append(self)
 

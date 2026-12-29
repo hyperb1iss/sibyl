@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
+from sibyl_core.pytest_stores import ask
 from sibyl_core.services import content_client, graph_runtime, procedure_validation
 from sibyl_core.services.graph_read_validation import GraphReadValidation
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
@@ -467,7 +468,7 @@ async def native_reader_stores(monkeypatch, tmp_path):
     try:
         await root.connect()
         await root.signin({"username": username, "password": password})
-        before = await root.query("INFO FOR ROOT;")
+        before = await ask(root, "INFO FOR ROOT;")
         assert not set(names) & set(before["namespaces"])
         record(phase="before", present=[])
         await bootstrap_content_schema(content)
@@ -503,8 +504,8 @@ async def native_reader_stores(monkeypatch, tmp_path):
         await graph.close()
         try:
             for name in names:
-                await root.query("REMOVE NAMESPACE " + name + ";")
-            after = await root.query("INFO FOR ROOT;")
+                await ask(root, "REMOVE NAMESPACE " + name + ";")
+            after = await ask(root, "INFO FOR ROOT;")
             present = sorted(set(names) & set(after["namespaces"]))
             record(phase="cleanup", present=present)
             assert present == []

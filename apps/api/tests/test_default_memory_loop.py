@@ -47,6 +47,7 @@ from types import SimpleNamespace
 
 
 async def main():
+    from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
     from sibyl_core.models.context import ContextLayer
     from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
     from sibyl_core.tasks.dependencies import (
@@ -54,6 +55,7 @@ async def main():
         get_task_dependencies,
         suggest_task_order,
     )
+    from sibyl_core.services.content_client import get_shared_surreal_content_client
     from sibyl_core.services.graph import (
         EntityManager,
         GraphRuntime,
@@ -87,6 +89,7 @@ async def main():
     client = SurrealGraphClient(group_id=group_id, url="memory://")
     await client.connect()
     await prepare_graph_schema(client)
+    await bootstrap_content_schema(await get_shared_surreal_content_client())
     runtime = GraphRuntime(
         client=client,
         entity_manager=EntityManager(client, group_id=group_id),

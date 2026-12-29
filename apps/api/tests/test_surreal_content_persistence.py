@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
@@ -57,8 +58,13 @@ from sibyl.persistence.surreal.system_settings import (
     save_system_setting,
 )
 from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
-from sibyl_core.backends.surreal.content_schema import CONTENT_SCHEMA_CURRENT_VERSION, EMBEDDING_DIM
+from sibyl_core.backends.surreal.content_schema import (
+    CONTENT_SCHEMA_CURRENT_VERSION,
+    CONTENT_SCHEMA_DEFINITIONS,
+    EMBEDDING_DIM,
+)
 from sibyl_core.backends.surreal.dedicated_client import _can_replay_query
+from sibyl_core.backends.surreal.schema_helpers import split_statements
 from sibyl_core.models import ChunkType, CrawlStatus, SourceType
 
 pytest.importorskip("surrealdb")
@@ -1275,6 +1281,16 @@ async def test_content_schema_migration_rejects_orphan_chunks_after_parent_check
         await client.close()
 
 
+async def _define_the_other_tables(client: SurrealContentClient) -> None:
+    """Every table but those that a test of an older version fills as it was then."""
+    await client.execute_query("DEFINE TABLE raw_captures;")
+    for statement in split_statements(CONTENT_SCHEMA_DEFINITIONS):
+        if re.match("DEFINE (TABLE|FIELD)", statement) and not re.search(
+            "crawl_sources|crawled_documents|document_chunks|raw_captures", statement
+        ):
+            await client.execute_query(statement)
+
+
 @pytest.mark.asyncio
 async def test_content_schema_migration_defines_child_scope_fields_without_backfill() -> None:
     client = SurrealContentClient(url="memory://")
@@ -1284,6 +1300,7 @@ async def test_content_schema_migration_defines_child_scope_fields_without_backf
     chunk_id = str(uuid4())
     now = datetime.now(UTC).replace(tzinfo=None)
     try:
+        await _define_the_other_tables(client)
         await client.execute_query(
             "CREATE schema_version:content CONTENT $record;",
             record={
@@ -1398,6 +1415,7 @@ async def test_content_schema_migration_normalizes_legacy_enum_values() -> None:
     capture_id = str(uuid4())
     organization_id = str(uuid4())
     try:
+        await _define_the_other_tables(client)
         await client.execute_query(
             "CREATE schema_version:content CONTENT $record;",
             record={
@@ -1513,16 +1531,10 @@ async def test_content_schema_migration_backfills_legacy_raw_capture_defaults() 
             record={
                 "uuid": capture_id,
                 "organization_id": organization_id,
-                "source_id": None,
-                "principal_id": None,
                 "title": "Legacy raw capture",
                 "raw_content": "remember me",
                 "entity_type": "episode",
-                "provenance": None,
                 "created_at": created_at,
-                "captured_at": None,
-                "memory_scope": None,
-                "review_state": None,
             },
         )
         await client.execute_query(
