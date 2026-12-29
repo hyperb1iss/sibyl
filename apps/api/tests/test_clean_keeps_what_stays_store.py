@@ -27,6 +27,7 @@ from sibyl_core.models.entities import EntityType
 from sibyl_core.services import content_client, graph_client
 from sibyl_core.services.content_raw_persistence import remember_raw_memory
 from sibyl_core.services.surreal_content import get_raw_memory
+from sibyl_core.services.unfinished_corrections import finish_corrections
 from sibyl_core.tools import admin
 from tests.test_every_read_agrees_store import add
 from tests.test_replaced_texts_store import (
@@ -282,6 +283,37 @@ async def test_a_revised_memory_stays_for_every_entry_that_is_made_from_it(
         assert (await ways.graph.entity_manager.get(other)).content == "It hangs on a hook."
 
 
+async def test_an_entry_that_was_missing_gets_the_text_of_its_revised_memory(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("grace", title, OLD_TEXT)
+    text = await text_of(ways, entry)
+    drill = await say(ways, "The first drill.")
+    note = await note_on(ways, "What the drills showed", {drill: 1})
+    await backup.take()
+    await correct(ways, text, "revise", by="grace", revised_content=NEW_TEXT)
+    revised = await get_raw_memory(organization_id=ways.id, memory_id=text)
+    assert revised is not None
+    await made_again(ways, note, {drill: 1, text: revised.revision})
+    await patched(ways, note, project_id=ways.secret)
+    # Not deleted by anybody: the server lost it, and doesn't know that it was there.
+    for table, key in (("entity", "uuid"), ("source_states", "source_id")):
+        await ways.graph.client.execute_query(
+            f"DELETE {table} WHERE {key} = $entry RETURN NONE;", entry=entry
+        )
+
+    for _run in range(2):
+        await backup.restore()
+
+        # The backup has its earlier text, and the memory stays revised for the note.
+        assert await text_now(ways, text) == NEW_TEXT
+        assert await found(ways, title, OLD) == {}
+        await finish_corrections(ways.id, ways.graph)
+        assert (await ways.graph.entity_manager.get(entry)).content == NEW_TEXT
+        assert await opened(ways, [entry]) == [entry]
+
+
 @pytest.mark.parametrize("correction", ["hide", "redact", "delete"])
 async def test_a_memory_that_stays_takes_the_correction_that_the_backup_has(
     ways: SimpleNamespace, save: Save, backup: SimpleNamespace, correction: str
@@ -421,6 +453,27 @@ async def test_a_note_that_stays_closed_does_not_keep_an_edited_entry(
         assert await opened(ways, [note, *made]) == made
     assert await found(ways, title, OLD) == before
     assert await found(ways, title, NEW) == {}
+
+
+async def test_a_revised_memory_from_after_the_backup_stays_with_its_note(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace
+) -> None:
+    """The backup has no earlier text that it could go back to."""
+    title = f"Shop {uuid4().hex}"
+    text = await text_of(ways, await save("grace", title, BOUGHT.format(OLD), kind="episode"))
+    note = await note_on(ways, "What the shops sell", {text: 1})
+    await backup.take()
+    drill = await say(ways, "The first drill.")
+    fields = {"metadata": {**sources({text: 1, drill: 1}), "project_id": ways.secret}}
+    await ways.graph.entity_manager.update(note, fields)
+    await correct(ways, drill, "revise", by="grace", revised_content="The second drill.")
+
+    for _run in range(2):
+        await backup.restore()
+
+        stays = await get_raw_memory(organization_id=ways.id, memory_id=drill)
+        assert stays is not None
+        assert stays.raw_content == "The second drill."
 
 
 @pytest.mark.parametrize("correction", ["hide", "redact", "delete"])

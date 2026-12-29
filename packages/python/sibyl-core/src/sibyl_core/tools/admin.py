@@ -741,6 +741,9 @@ async def what_stays(backup_data: BackupData, *, organization_id: str) -> WhatSt
     reopened, closed_by = await _closed_by_a_revise(
         driver, organization_id, [record["uuid"] for record in records]
     )
+    # One that is newer than the backup has no earlier text there to go back to.
+    in_backup = {name for record in records for name in captures_named_by(record)}
+    closed_by = {uuid: names & in_backup for uuid, names in closed_by.items()}
     while True:
         plan = await plan_source_restore(
             driver.execute_query,
