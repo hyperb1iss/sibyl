@@ -70,6 +70,28 @@ async def test_an_inbox_nobody_owns_is_refused_with_the_closest_handles(
     assert len(await stored_messages(world)) == 2
 
 
+async def test_a_handle_without_its_at_is_pointed_to_the_inbox(world: SimpleNamespace) -> None:
+    task = await create_task(world, world.shared)
+    posted = await post(world, world.ada, channel="Grace", body="hello?")
+    async with client_for(world, world.ada) as client:
+        assigned = await client.post(f"/api/tasks/{task}/assign", json={"to": "grace"})
+
+    for refused in (posted, assigned):
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == {
+            "error": "inbox_without_at",
+            "message": (
+                "grace is a member's handle, and their inbox is @grace; "
+                "a room of that name is '#grace'"
+            ),
+            "suggestions": ["@grace"],
+        }
+    assert await assignees(world, task) == []
+    assert await stored_messages(world) == []
+    room = await post(world, world.ada, channel="#grace", body="hello, room")
+    assert room.status_code == 201, room.text
+
+
 async def test_an_assign_to_an_inbox_nobody_owns_writes_nothing(world: SimpleNamespace) -> None:
     task = await create_task(world, world.shared)
     async with client_for(world, world.ada) as client:

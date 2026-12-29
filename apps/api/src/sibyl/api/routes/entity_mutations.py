@@ -2,8 +2,8 @@
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager, suppress
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -24,6 +24,7 @@ from sibyl.api.errors import (
 from sibyl.api.event_types import WSEvent
 from sibyl.api.idempotency import (
     idempotency_key,
+    refusals_give_the_key_back,
     release_refused_request,
     replay_idempotent_response,
     save_idempotent_response,
@@ -198,16 +199,6 @@ async def _raise_unless_created(result: Any, entity: EntityCreate, request: Requ
     # Whether the row landed is not known. A 5xx keeps the caller's copy, and
     # sending it again with the same idempotency key writes the same row.
     raise EntityCreationError(message)
-
-
-@asynccontextmanager
-async def _refusals_give_the_key_back(request: Request) -> AsyncGenerator[None]:
-    """Let a request that is refused before anything is saved be sent again."""
-    try:
-        yield
-    except HTTPException:
-        await release_refused_request(request)
-        raise
 
 
 async def _scope_under_a_title(
@@ -440,7 +431,7 @@ async def create_entity(
     # deleted or whose access was revoked since the first call must still
     # return the response that first call stored, not a fresh 404.
     reader_scope = await policy.reader_scope(ctx)
-    async with _refusals_give_the_key_back(request):
+    async with refusals_give_the_key_back(request):
         await policy.validate_related_to_targets_for_write(
             ctx=ctx,
             organization_id=group_id,

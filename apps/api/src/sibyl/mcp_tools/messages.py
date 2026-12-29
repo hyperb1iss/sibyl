@@ -32,6 +32,7 @@ MAX_MESSAGES = 100
 _ARGUMENTS = {"channel": "to", "project_id": "project"}
 # The routes name commands of the CLI in these.
 _REFUSALS = {
+    "inbox_without_at": "{to} is a member's handle.{close} A room of that name is #{to}.",
     "inbox_retired": "{to} has left the organization. `read_messages` still shows their inbox.",
     "unknown_inbox": "Nobody has the inbox {to}.{close} `list_inboxes` has all of them.",
 }

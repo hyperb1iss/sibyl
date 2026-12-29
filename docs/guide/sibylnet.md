@@ -78,7 +78,9 @@ the handle when a member joins, from the part of the email address before the `@
 
 Handles do not change. When a member leaves, nobody else gets the handle, new posts and tasks for it
 are refused, and its history stays readable. A post to a name nobody holds is refused with the
-closest matches: `no member uses @adda; did you mean @ada, @adam?`
+closest matches: `no member uses @adda; did you mean @ada, @adam?` A post to `ada` is refused as
+well, because it would reach nobody, and the answer names `@ada`. A room can still have a member's
+name, as `'#ada'`.
 
 ### Who a message is from
 

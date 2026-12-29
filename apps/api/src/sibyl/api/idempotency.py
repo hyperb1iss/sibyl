@@ -242,6 +242,16 @@ async def release_refused_request(request: object) -> None:
         log.warning("api_idempotency_release_failed", path=claim.path, error=str(exc))
 
 
+@contextlib.asynccontextmanager
+async def refusals_give_the_key_back(request: object) -> AsyncGenerator[None]:
+    """Let a request that is refused before anything is saved be sent again."""
+    try:
+        yield
+    except HTTPException:
+        await release_refused_request(request)
+        raise
+
+
 def store_request_claim(request: object, claim: ApiIdempotencyRecord) -> None:
     state = getattr(request, "state", request)
     setattr(state, _REQUEST_CLAIM_ATTRIBUTE, claim)

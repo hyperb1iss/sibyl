@@ -625,6 +625,24 @@ async def test_a_pinned_thread_refuses_only_a_plain_retarget(org: SimpleNamespac
     ]
 
 
+async def test_a_pinned_thread_names_its_project_to_whoever_may_open_it(
+    org: SimpleNamespace,
+) -> None:
+    pinned = await post(
+        org, org.grace, channel="#reviews", thread="t", body="start", project_id=org.secret
+    )
+    assert pinned.status_code == 201, pinned.text
+    refused = await post(
+        org, org.ada, channel="#reviews", thread="t", body="move", project_id=org.shared
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {
+        "error": "thread_project_pinned",
+        "message": "#reviews thread t is pinned to another project; post without a project.",
+        "project_id": None,
+    }
+
+
 async def test_agents_from_different_projects_share_one_inbox(org: SimpleNamespace) -> None:
     # Ada works in a repository linked to the shared project, Grace in one
     # linked to the other; the CLI names a project only on their decisions.
@@ -696,6 +714,32 @@ async def test_a_retried_decision_lands_once(org: SimpleNamespace) -> None:
     assert [row["uuid"] for row in await stored_captures(org)] == [
         first.json()["decision_memory_id"]
     ]
+
+
+async def test_a_refused_message_leaves_its_key_free_for_a_corrected_one(
+    org: SimpleNamespace,
+) -> None:
+    pinned = await post(
+        org, org.grace, channel="#reviews", thread="t", body="start", project_id=org.other
+    )
+    assert pinned.status_code == 201, pinned.text
+    wrong_and_right: list[tuple[dict[str, object], dict[str, object], int]] = [
+        ({"channel": "@nobody"}, {"channel": "@grace"}, 422),
+        ({"channel": "@nobody", "kind": "decision"}, {"channel": "@grace"}, 422),
+        ({"channel": "#reviews", "thread": "t", "project_id": org.shared}, {"thread": "u"}, 409),
+    ]
+    for wrong, right, status in wrong_and_right:
+        headers = {"Idempotency-Key": uuid4().hex}
+        body = {"body": "Which one?", **wrong}
+        refused = await post(org, org.ada, headers=headers, **body)
+        assert refused.status_code == status, refused.text
+        sent = await post(org, org.ada, headers=headers, **{**body, **right})
+        assert sent.status_code == 201, (wrong, sent.text)
+        again = await post(org, org.ada, headers=headers, **{**body, **right})
+        assert again.json()["message"]["id"] == sent.json()["message"]["id"]
+        other = await post(org, org.ada, headers=headers, **{**body, **right, "body": "Else"})
+        assert other.status_code == 409, other.text
+    assert len(await stored_messages(org)) == 4
 
 
 async def test_deleting_the_organization_purges_its_channels(

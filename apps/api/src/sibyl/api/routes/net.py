@@ -47,6 +47,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from sibyl.api.idempotency import (
+    refusals_give_the_key_back,
     replay_idempotent_response,
     save_idempotent_response,
     serialize_idempotent_request,
@@ -286,27 +287,28 @@ async def _remember_decision(
     principal_id = _caller_id(ctx)
     project_id = request.project_id
     thread = request.thread or ""
-    resolved = await memory_auth.resolve_capture_default_scope(ctx=ctx, project_id=project_id)
-    memory_scope = resolved.memory_scope.value
-    scope_key = resolved.scope_key
-    await memory_auth.authorize_project_filter(
-        ctx=ctx,
-        project_id=project_id,
-        required_project_role=ProjectRole.CONTRIBUTOR,
-        surface=NET_CAPTURE_SURFACE,
-        memory_scope=memory_scope,
-        scope_key=scope_key,
-        policy_action="write",
-        request=http_request,
-    )
-    write_decision = await memory_auth.authorize_memory_capture(
-        ctx=ctx,
-        memory_scope=memory_scope,
-        scope_key=scope_key,
-        surface=NET_CAPTURE_SURFACE,
-        request=http_request,
-        project_id=project_id,
-    )
+    async with refusals_give_the_key_back(http_request):
+        resolved = await memory_auth.resolve_capture_default_scope(ctx=ctx, project_id=project_id)
+        memory_scope = resolved.memory_scope.value
+        scope_key = resolved.scope_key
+        await memory_auth.authorize_project_filter(
+            ctx=ctx,
+            project_id=project_id,
+            required_project_role=ProjectRole.CONTRIBUTOR,
+            surface=NET_CAPTURE_SURFACE,
+            memory_scope=memory_scope,
+            scope_key=scope_key,
+            policy_action="write",
+            request=http_request,
+        )
+        write_decision = await memory_auth.authorize_memory_capture(
+            ctx=ctx,
+            memory_scope=memory_scope,
+            scope_key=scope_key,
+            surface=NET_CAPTURE_SURFACE,
+            request=http_request,
+            project_id=project_id,
+        )
     author = members[principal_id].name if principal_id in members else principal_id
     provenance = {"channel": request.channel, "thread": thread or None, "message_id": message_id}
     metadata: dict[str, object] = {
@@ -372,7 +374,19 @@ async def authorize_project_naming(ctx: AuthContext, project_id: str) -> None:
     )
 
 
-def _pinned_conflict(channel: str, thread: str, pinned: str | None) -> HTTPException:
+async def _pinned_conflict(
+    ctx: AuthContext, channel: str, thread: str, pinned: str | None
+) -> HTTPException:
+    """The refusal, with the thread's project for a caller who may open that one."""
+    if pinned is not None:
+        try:
+            await verify_entity_project_access(
+                None, ctx, pinned, required_role=ProjectRole.VIEWER, require_existing_project=True
+            )
+        except HTTPException as exc:
+            if exc.status_code >= 500:
+                raise
+            pinned = None
     where = f"{channel} thread {thread}" if thread else f"{channel} (no thread)"
     message = (
         f"{where} is pinned to project {pinned}; post without a project or name that one."
@@ -413,10 +427,23 @@ async def refuse_unknown_inbox(organization_id: str, channel: str) -> None:
     """Refuse an ``@`` channel no member's handle owns, naming the closest handles.
 
     An ``@name`` is one member's inbox, so a typo would otherwise post into a
-    channel nobody reads. ``#`` rooms and bare names stay free-form.
+    channel nobody reads. So would a member's handle without its ``@``. Rooms
+    and other bare names stay free-form.
     """
     if await reaches_someone(organization_id, channel):
-        return
+        if channel.startswith("#") or not await reaches_someone(organization_id, f"@{channel}"):
+            return
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "inbox_without_at",
+                "message": (
+                    f"{channel} is a member's handle, and their inbox is @{channel}; "
+                    f"a room of that name is '#{channel}'"
+                ),
+                "suggestions": [f"@{channel}"],
+            },
+        )
     wanted = channel.removeprefix("@")
     if await is_handle_retired(organization_id=organization_id, handle=wanted):
         raise HTTPException(
@@ -485,6 +512,7 @@ async def task_thread_pin(ctx: AuthContext, thread: str) -> str | None:
 async def refuse_pinned_elsewhere(
     *,
     organization_id: str,
+    ctx: AuthContext,
     channel: str,
     thread: str,
     project_id: str | None,
@@ -501,7 +529,7 @@ async def refuse_pinned_elsewhere(
         organization_id=organization_id, channel=channel, thread=thread
     )
     if pinned is not None and pinned != project_id:
-        raise _pinned_conflict(channel, thread, pinned)
+        raise await _pinned_conflict(ctx, channel, thread, pinned)
 
 
 async def deliver_net_message(
@@ -545,7 +573,7 @@ async def deliver_net_message(
         pinned = thread_pin or await net_thread_project(
             organization_id=organization_id, channel=channel, thread=thread
         )
-        raise _pinned_conflict(channel, thread, pinned) from exc
+        raise await _pinned_conflict(ctx, channel, thread, pinned) from exc
     await announce_net_message(
         organization_id=organization_id,
         channel=record.channel,
@@ -599,18 +627,20 @@ async def post_message(
     )
     if replayed is not None:
         return replayed
-    channel = await resolve_inbox(str(org.id), ctx, request.channel)
-    await refuse_unknown_inbox(str(org.id), channel)
-    request = request.model_copy(update={"channel": channel})
-    pin = await task_thread_pin(ctx, thread)
-    if not decision:
-        await refuse_pinned_elsewhere(
-            organization_id=str(org.id),
-            channel=request.channel,
-            thread=thread,
-            project_id=request.project_id,
-            thread_pin=pin,
-        )
+    async with refusals_give_the_key_back(http_request):
+        channel = await resolve_inbox(str(org.id), ctx, request.channel)
+        await refuse_unknown_inbox(str(org.id), channel)
+        request = request.model_copy(update={"channel": channel})
+        pin = await task_thread_pin(ctx, thread)
+        if not decision:
+            await refuse_pinned_elsewhere(
+                organization_id=str(org.id),
+                ctx=ctx,
+                channel=request.channel,
+                thread=thread,
+                project_id=request.project_id,
+                thread_pin=pin,
+            )
     message_id = new_message_id()
     members = await caller_author(str(org.id), ctx)
     decision_memory_id = (

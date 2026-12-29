@@ -137,6 +137,8 @@ async def test_a_message_that_reaches_nobody_is_refused(org: SimpleNamespace, us
     assert "Nobody has the inbox @grce. Did you mean @grace? `list_inboxes` has all" in close
     far = await refused(use("ada", "send_message", to="@zebra", body=BUG))
     assert "Nobody has the inbox @zebra. `list_inboxes` has all of them." in far
+    bare = await refused(use("ada", "send_message", to="grace", body=BUG))
+    assert "grace is a member's handle. Did you mean @grace? A room of that name is #grace." in bare
     assert "optionally prefixed with" in await refused(
         use("ada", "send_message", to="Ada Lovelace", body=BUG)
     )
