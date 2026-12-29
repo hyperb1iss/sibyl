@@ -679,78 +679,94 @@ jobs:
             task: api:test-live
             select: raw_repair_writes_stay_flat
             shard: 1/1
-          - part: runtime 1/18
+          - part: runtime 1/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 1/18
-          - part: runtime 2/18
+            shard: 1/22
+          - part: runtime 2/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 2/18
-          - part: runtime 3/18
+            shard: 2/22
+          - part: runtime 3/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 3/18
-          - part: runtime 4/18
+            shard: 3/22
+          - part: runtime 4/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 4/18
-          - part: runtime 5/18
+            shard: 4/22
+          - part: runtime 5/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 5/18
-          - part: runtime 6/18
+            shard: 5/22
+          - part: runtime 6/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 6/18
-          - part: runtime 7/18
+            shard: 6/22
+          - part: runtime 7/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 7/18
-          - part: runtime 8/18
+            shard: 7/22
+          - part: runtime 8/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 8/18
-          - part: runtime 9/18
+            shard: 8/22
+          - part: runtime 9/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 9/18
-          - part: runtime 10/18
+            shard: 9/22
+          - part: runtime 10/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 10/18
-          - part: runtime 11/18
+            shard: 10/22
+          - part: runtime 11/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 11/18
-          - part: runtime 12/18
+            shard: 11/22
+          - part: runtime 12/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 12/18
-          - part: runtime 13/18
+            shard: 12/22
+          - part: runtime 13/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 13/18
-          - part: runtime 14/18
+            shard: 13/22
+          - part: runtime 14/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 14/18
-          - part: runtime 15/18
+            shard: 14/22
+          - part: runtime 15/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 15/18
-          - part: runtime 16/18
+            shard: 15/22
+          - part: runtime 16/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 16/18
-          - part: runtime 17/18
+            shard: 16/22
+          - part: runtime 17/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 17/18
-          - part: runtime 18/18
+            shard: 17/22
+          - part: runtime 18/22
             task: api:test-live
             select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
-            shard: 18/18
+            shard: 18/22
+          - part: runtime 19/22
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 19/22
+          - part: runtime 20/22
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 20/22
+          - part: runtime 21/22
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 21/22
+          - part: runtime 22/22
+            task: api:test-live
+            select: not raw_repair_writes_stay_flat and not [embedded and not -embedded
+            shard: 22/22
           - part: core 1/5
             task: core:test-live
             select: not [embedded and not -embedded
@@ -845,7 +861,7 @@ jobs:
         run: moon run ${{ matrix.task }}
 
       - name: Run local embedding dimension backfill
-        if: matrix.part == 'runtime 1/18'
+        if: matrix.part == 'runtime 1/22'
         env:
           PYTEST_ADDOPTS: >-
             -k live_surreal_server_batches_fenced_entity_embedding_backfill -x
