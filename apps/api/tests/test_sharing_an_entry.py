@@ -94,6 +94,8 @@ async def everything_read_by(world: SimpleNamespace, person: str, entity_id: str
 
 
 async def rows_that_say(world: SimpleNamespace, word: str) -> list[dict[str, Any]]:
+    # The rows come with random ids, and a short word can turn up in one by chance.
+    assert len(word) >= 8, word
     return [
         row
         for table in ("entity", "relates_to", "mentions")
@@ -387,12 +389,14 @@ async def test_what_sibyl_knows_about_an_entry_survives_its_sharing(
 async def test_a_description_taken_from_the_content_follows_an_edit_of_it(
     world: SimpleNamespace, workers: Workers, cut: bool
 ) -> None:
-    held = await save(world, "?sync=true", {}, content=long_text("Old") if cut else "Old.")
+    held = await save(
+        world, "?sync=true", {}, content=long_text("Outdated") if cut else "Outdated."
+    )
 
     edited = await edit(world, held["id"], content=f" {OPEN} ")
 
     assert (edited["content"], edited["description"]) == (OPEN, OPEN)
-    assert await rows_that_say(world, "Old") == []
+    assert await rows_that_say(world, "Outdated") == []
 
 
 async def test_a_task_is_read_through_the_content_it_was_given_last(
