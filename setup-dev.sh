@@ -9,7 +9,7 @@ readonly REPO_ROOT
 
 readonly PROTO_INSTALLER_VERSION="0.61.1"
 readonly PROTO_INSTALLER_SHA256="71e0a91c9dab49b714c701d9ea62d4ac5016783b29d8d553463e1c16ac7a3047"
-readonly PROTO_INSTALLER_URL="https://github.com/moonrepo/proto/releases/download/v${PROTO_INSTALLER_VERSION}/proto_cli-installer.sh"
+readonly PROTO_INSTALLER_URL="https://github.com/titon/proto/releases/download/v${PROTO_INSTALLER_VERSION}/proto_cli-installer.sh"
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # SilkCircuit Neon Palette

@@ -73,7 +73,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup moonrepo toolchain
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true
@@ -270,7 +270,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup moonrepo toolchain
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true
@@ -495,7 +495,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup moonrepo toolchain
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           proto-version: "0.61.1"
           auto-install: true

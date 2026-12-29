@@ -1,8 +1,13 @@
 # https://moonrepo.dev/docs/config/toolchains
 $schema: ./cache/schemas/toolchains.json
 
+# moonrepo is called Titon now, and its plugins are gone from the old address
+# that moon 2.6.0 has built in. These are the versions it asks for. Remove the
+# three lines with an upgrade to a moon that knows the new address.
+
 # JavaScript ecosystem (required for node/bun/deno toolchains)
 javascript:
+  plugin: registry://ghcr.io/titon/javascript_toolchain:1.3.2
   packageManager: pnpm
   syncPackageManagerField: true
   inferTasksFromScripts: false
@@ -10,8 +15,10 @@ javascript:
   dedupeOnLockfileChange: false
 
 # Node.js and pnpm - versions managed by proto
-node: {}
-pnpm: {}
+node:
+  plugin: registry://ghcr.io/titon/node_toolchain:1.0.5
+pnpm:
+  plugin: registry://ghcr.io/titon/node_depman_toolchain:1.1.1
 
 # Tool versions managed by proto in .prototools
 # Python toolchain disabled - uv run handles environments automatically

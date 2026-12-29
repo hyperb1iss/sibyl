@@ -17,7 +17,7 @@ QUOTED_ARGUMENT_PATTERN = re.compile(r"(['\"])([^'\"]+)\1")
 # number: Dependabot moves the workflows and cannot edit this file. The
 # workflows follow the two first-party setup actions by major version, so
 # those accept a major tag as well as an exact release.
-SETUP_TOOLCHAIN_ACTION = re.compile(r"moonrepo/setup-toolchain@v\d+\.\d+\.\d+")
+SETUP_TOOLCHAIN_ACTION = re.compile(r"titon/setup-toolchain@v\d+\.\d+\.\d+")
 SETUP_NODE_ACTION = re.compile(r"actions/setup-node@v\d+(\.\d+){0,2}")
 SETUP_PYTHON_ACTION = re.compile(r"actions/setup-python@v\d+(\.\d+){0,2}")
 PROTO_VERSION = "0.61.1"
@@ -112,9 +112,11 @@ def test_moon_output_cache_keys_hash_files_that_exist() -> None:
 
 
 def test_every_moon_setup_uses_the_repo_proto_version() -> None:
-    setup_steps = list(_action_steps(_workflow_paths(WORKFLOWS_DIR), "moonrepo/setup-toolchain@"))
+    setup_steps = list(_action_steps(_workflow_paths(WORKFLOWS_DIR), "titon/setup-toolchain@"))
 
     assert setup_steps, "no moon setup-toolchain steps found"
+    # Titon's old name. Whoever registers it next decides what runs under it.
+    assert not list(_action_steps(_workflow_paths(WORKFLOWS_DIR), "moonrepo/"))
     assert len({step.get("uses") for _, step in setup_steps}) == 1, "mixed setup action releases"
     for label, step in setup_steps:
         assert SETUP_TOOLCHAIN_ACTION.fullmatch(str(step.get("uses"))), (
