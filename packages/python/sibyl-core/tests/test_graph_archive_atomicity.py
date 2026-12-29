@@ -80,14 +80,20 @@ async def test_late_mention_failure_rolls_back_all_graph_tables(
         )
     await destination.client.execute_query("DELETE entity WHERE uuid='retained-tombstone';")
     await episode(destination.client, "existing-episode")
+    await destination.client.execute_query(
+        "LET $episode = (SELECT VALUE id FROM episode)[0];"
+        "LET $entity = (SELECT VALUE id FROM entity WHERE uuid = 'must-survive')[0];"
+        "RELATE $episode->mentions->$entity SET uuid = 'taken', group_id = 'another-org',"
+        " created_at = time::now();"
+    )
     before = await fingerprint(destination.client)
     backup = await create_backup(organization_id=runtime.client.group_id)
     assert backup.success, backup.message
     backup.backup_data.mentions = [
         {
-            "uuid": "missing-endpoint",
+            "uuid": "taken",
             "source_id": "incoming-episode",
-            "target_id": "does-not-exist",
+            "target_id": "incoming",
             "created_at": STAMP,
         }
     ]
@@ -98,7 +104,7 @@ async def test_late_mention_failure_rolls_back_all_graph_tables(
         backup.backup_data, organization_id=runtime.client.group_id, clean=clean
     )
     assert not result.success
-    assert any("mention endpoint is missing" in error for error in result.errors)
+    assert any("belongs to another organization" in error for error in result.errors)
     assert (
         result.entities_restored == result.episodes_restored == result.relationships_restored == 0
     )

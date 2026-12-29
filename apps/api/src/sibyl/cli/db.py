@@ -639,19 +639,7 @@ def restore_db(
                 f"{getattr(result, 'episodes_restored', 0)} episodes, "
                 f"{getattr(result, 'mentions_restored', 0)} mentions"
             )
-            if (
-                result.entities_skipped
-                or result.relationships_skipped
-                or getattr(result, "episodes_skipped", 0)
-                or getattr(result, "mentions_skipped", 0)
-            ):
-                info(
-                    "Skipped: "
-                    f"{result.entities_skipped} entities, "
-                    f"{result.relationships_skipped} relationships, "
-                    f"{getattr(result, 'episodes_skipped', 0)} episodes, "
-                    f"{getattr(result, 'mentions_skipped', 0)} mentions"
-                )
+            report_what_was_skipped(result)
             info(f"Duration: {result.duration_seconds:.2f}s")
 
             if result.errors:
@@ -669,6 +657,21 @@ def restore_db(
             raise typer.Exit(code=1)
 
     _restore()
+
+
+def report_what_was_skipped(result: "RestoreResult") -> None:
+    """Say how much of the archive's graph a restore didn't write."""
+    skipped = {
+        "entities": result.entities_skipped,
+        "relationships": result.relationships_skipped,
+        "episodes": result.episodes_skipped,
+        "mentions": result.mentions_skipped,
+    }
+    if any(skipped.values()):
+        info(
+            f"Skipped: {', '.join(f'{count} {kind}' for kind, count in skipped.items())} "
+            "(already here, deleted here, or a link with an end that isn't there)"
+        )
 
 
 def warn_if_nothing_came_back(result: "RestoreResult", *, archived: int) -> bool:

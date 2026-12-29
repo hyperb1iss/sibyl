@@ -377,21 +377,32 @@ async def plan_companions(
     clean: bool,
     entities: set[str],
     retired: set[str],
-    deleted_since: set[str],
 ) -> CompanionRestoreWrites:
-    """Decide every companion write and check every endpoint before any write.
+    """Decide every companion write before the first one is sent.
 
     ``entities`` are the archive entities that hold a row once the sources
     land and ``retired`` the archive entities that do not, whatever the
-    destination holds for them now. Any other endpoint must already be in the
-    destination, and a clean restore deletes every entity the archive does
-    not carry.
+    destination holds for them now. Any other endpoint can be in the
+    destination already, unless the restore is a clean one, which deletes
+    every entity the archive does not carry.
 
-    ``deleted_since`` are the archive entities that stay out because the
-    destination deleted them after the archive was made. What is attached to
-    one stays out with it, and counts as skipped.
+    A relationship or a mention with an end that is in neither stays out, and
+    counts as skipped. The rest of the archive is restored without it.
     """
     organization_id = plan.organization_id
+    ends = {
+        uuid for edge in plan.relationships for uuid in (edge["source_id"], edge["target_id"])
+    } | {mention["target_node_uuid"] for mention in plan.mentions}
+    sources = {mention["source_node_uuid"] for mention in plan.mentions}
+    present = set(entities)
+    present_episodes = {row["uuid"] for row in plan.episodes}
+    if not clean:
+        present |= await _destination_identities(
+            client, "entity", ends - present - retired, organization_id
+        )
+        present_episodes |= await _destination_identities(
+            client, "episode", sources - present_episodes, organization_id
+        )
     writes: list[_CompanionWrite] = []
     common = {"organization_id": organization_id, "clean": clean, "writes": writes}
     episodes = await _plan_kind(
@@ -415,7 +426,7 @@ async def plan_companions(
         [
             edge
             for edge in plan.relationships
-            if deleted_since.isdisjoint((edge["source_id"], edge["target_id"]))
+            if edge["source_id"] in present and edge["target_id"] in present
         ],
         label="relationship",
         keep=lambda existing: skip_existing or _protected(existing),
@@ -425,37 +436,17 @@ async def plan_companions(
     mentions = await _plan_kind(
         client,
         "mentions",
-        [row for row in plan.mentions if row["target_node_uuid"] not in deleted_since],
+        [
+            mention
+            for mention in plan.mentions
+            if mention["source_node_uuid"] in present_episodes
+            and mention["target_node_uuid"] in present
+        ],
         label="mention",
         keep=lambda _existing: skip_existing,
         statements=_mention_parameters,
         **common,
     )
-
-    endpoints = {
-        uuid for edge in relationships for uuid in (edge["source_id"], edge["target_id"])
-    } | {mention["target_node_uuid"] for mention in mentions}
-    sources = {mention["source_node_uuid"] for mention in mentions}
-    present = set(entities)
-    present_episodes = {row["uuid"] for row in plan.episodes}
-    if not clean:
-        present |= await _destination_identities(
-            client, "entity", endpoints - present - retired, organization_id
-        )
-        present_episodes |= await _destination_identities(
-            client, "episode", sources - present_episodes, organization_id
-        )
-    if any(
-        edge["source_id"] not in present or edge["target_id"] not in present
-        for edge in relationships
-    ):
-        raise ValueError("archive relationship endpoint is missing from restore organization")
-    if any(
-        mention["source_node_uuid"] not in present_episodes
-        or mention["target_node_uuid"] not in present
-        for mention in mentions
-    ):
-        raise ValueError("archive mention endpoint is missing from restore organization")
 
     return CompanionRestoreWrites(
         counts=CompanionRestoreResult(

@@ -399,11 +399,18 @@ you may not see, gets `404`. `supersedes:` for an entity that you may not
 DELETE /api/entities/{entity_id}
 ```
 
-This removes the entity from the graph. Notes on a task or an epic go with it, except those you may
-not delete, such as another person's private note. A memory saved with `sibyl remember` also has the
-note it was last saved from, and agents go on recalling that. The texts of earlier saves under its
-title stay out of recall, except one that had readers who can't read the last. To take such a memory
-out of recall, send the action `delete` to
+This removes the entity from the graph, together with what was made from it:
+
+- **Names, facts and passages** found in its text go with it. A name or a fact that another entry
+  mentions too stays.
+- **Notes** on a task or an epic go with it, except those you may not delete, such as another
+  person's private note.
+- **What a finished task taught** goes with it, unless you may not delete that, or somebody edited
+  it or linked an entry to it.
+
+A memory saved with `sibyl remember` also has the note it was last saved from, and agents go on
+recalling that. The texts of earlier saves under its title stay out of recall, except one that had
+readers who can't read the last. To take such a memory out of recall, send the action `delete` to
 [the corrections route](./rest-memory.md#correct-a-memory) with the `raw_memory_id` from the
 entity's `metadata`. The graph entry goes with it.
 

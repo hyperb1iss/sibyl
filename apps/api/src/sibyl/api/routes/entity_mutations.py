@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from functools import partial
@@ -97,6 +97,7 @@ from sibyl_core.services.bookkeeping import (
     requested_metadata,
 )
 from sibyl_core.services.graph_entity_store import entity_as_updated
+from sibyl_core.services.graph_records import lesson_ids
 from sibyl_core.services.graph_runtime import GraphRuntime
 from sibyl_core.services.graph_visibility import GraphRowReader, graph_row_only_reader
 from sibyl_core.services.graph_write_authority import (
@@ -1362,25 +1363,74 @@ async def _deletable_notes(runtime: Any, existing: Any, *, ctx: AuthContext) -> 
     """
     if existing.entity_type not in _TYPES_WITH_NOTES:
         return []
-    task_project_id = policy.entity_read_project_id(existing)
-    notes: list[Any] = []
-    for note in await runtime.entity_manager.get_notes_for_task(existing.id):
+    notes = await runtime.entity_manager.get_notes_for_task(existing.id)
+    return await _deletable_with(existing, notes, ctx=ctx)
+
+
+async def _deletable_lessons(runtime: Any, existing: Any, *, ctx: AuthContext) -> list[str]:
+    """The ids of what a finished task taught that the caller may delete."""
+    if existing.entity_type != EntityType.TASK:
+        return []
+    lessons = await runtime.entity_manager.get_many(lesson_ids(existing.id))
+    return [lesson.id for lesson in await _deletable_with(existing, lessons, ctx=ctx)]
+
+
+async def _deletable_with(task: Any, parts: Sequence[Any], *, ctx: AuthContext) -> list[Any]:
+    project_id = policy.entity_read_project_id(task)
+    deletable: list[Any] = []
+    for part in parts:
         try:
-            await _require_delete_access(note.id, note, ctx=ctx, project_id=task_project_id)
+            await _require_delete_access(part.id, part, ctx=ctx, project_id=project_id)
         except HTTPException as exc:
             log.info(
-                "entity_delete_kept_note",
-                entity_id=existing.id,
-                note_id=note.id,
+                "entity_delete_kept_part",
+                entity_id=task.id,
+                part_id=part.id,
                 status_code=exc.status_code,
             )
             continue
-        notes.append(note)
-    return notes
+        deletable.append(part)
+    return deletable
 
 
 def _passages_of(note: Any) -> list[str]:
     return possible_passage_ids(note.id) if should_project_passages(note) else []
+
+
+async def _delete_what_came_late(
+    runtime: Any, existing: Any, notes: Sequence[Any], *, ctx: AuthContext
+) -> set[str]:
+    """Delete what was stored for an entry between the look at its parts and its delete.
+
+    A note can join its task until the task is gone, a passage its note until the
+    note is, and a job can store a lesson until its task is gone. None of them can
+    from then on. The entry is deleted by now, so a failure here is only logged.
+    """
+    deleted: set[str] = set()
+    try:
+        late = await _deletable_notes(runtime, existing, ctx=ctx)
+        lessons = await _deletable_lessons(runtime, existing, ctx=ctx)
+        if orphans := [passage_id for note in notes for passage_id in _passages_of(note)]:
+            await runtime.entity_manager.delete_many(orphans)
+        if late or lessons:
+            # Once the task is saved again, under the same ID, they belong to that
+            # one. No row is at revision 0, so this deletes while there is none.
+            with suppress(RevisionConflictError):
+                deleted = set(
+                    await runtime.entity_manager.delete_many(
+                        [existing.id, *(i for n in late for i in (n.id, *_passages_of(n)))],
+                        at_revision=(existing.id, 0),
+                        made_from=existing.id,
+                        lessons=lessons,
+                    )
+                )
+    except Exception as exc:
+        log.warning(
+            "entity_delete_late_parts_failed",
+            entity_id=existing.id,
+            error_type=type(exc).__name__,
+        )
+    return deleted
 
 
 async def _check_delete(
@@ -1462,7 +1512,7 @@ async def delete_entity(
         ),
     ),
 ) -> None:
-    """Delete an entity. The notes on a task go with it."""
+    """Delete an entity with what was made from it, such as the notes on a task."""
     from sibyl.locks import LockAcquisitionError, entity_lock
 
     _refuse_raw_memory_reference(entity_id)
@@ -1489,6 +1539,7 @@ async def delete_entity(
             )
 
             notes = await _deletable_notes(runtime, existing, ctx=ctx)
+            lessons = await _deletable_lessons(runtime, existing, ctx=ctx)
             # A passage without its memory would go on answering searches with the
             # deleted text, and a memory without its passages can't be found by
             # what they say. So all of them go in one commit, or none does. A task
@@ -1500,26 +1551,17 @@ async def delete_entity(
                 # What was saved since this request read the entry isn't what it
                 # was asked to delete.
                 deleted = await runtime.entity_manager.delete_many(
-                    doomed, at_revision=(entity_id, at_revision or existing.revision)
+                    doomed,
+                    at_revision=(entity_id, at_revision or existing.revision),
+                    made_from=entity_id,
+                    lessons=lessons,
                 )
             except RevisionConflictError as exc:
                 raise revision_conflict(exc) from exc
             if entity_id not in deleted:
                 raise HTTPException(status_code=500, detail="Delete failed")
 
-            # A note can join its task until the task is gone, and a passage its note
-            # until the note is. Neither can from here on.
-            late = await _deletable_notes(runtime, existing, ctx=ctx)
-            if orphans := [passage_id for note in notes for passage_id in _passages_of(note)]:
-                await runtime.entity_manager.delete_many(orphans)
-            if late:
-                # Once the task is saved again, under the same ID, they are the notes on
-                # that one. No row is at revision 0, so this deletes while there is none.
-                with suppress(RevisionConflictError):
-                    await runtime.entity_manager.delete_many(
-                        [id_ for note in late for id_ in (note.id, *_passages_of(note))],
-                        at_revision=(entity_id, 0),
-                    )
+            deleted |= await _delete_what_came_late(runtime, existing, notes, ctx=ctx)
 
             if existing.entity_type == EntityType.PROJECT:
                 await delete_project_record(
@@ -1544,7 +1586,8 @@ async def delete_entity(
                 org_id=str(org.id),
             )
             # Last, because the deletion is complete without it.
-            await redraw_shared_names(runtime.client, group_id, [entity_id])
+            left = [entity_id, *(each for each in lesson_ids(entity_id) if each in deleted)]
+            await redraw_shared_names(runtime.client, group_id, left)
 
     except LockAcquisitionError as e:
         raise entity_locked() from e

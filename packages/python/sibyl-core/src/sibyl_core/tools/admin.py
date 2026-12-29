@@ -807,9 +807,8 @@ async def restore_backup(
             companions,
             skip_existing=skip_existing,
             clean=clean,
-            entities={identity for _, identity in plan.present},
-            retired={identity for _, identity in plan.absent},
-            deleted_since=plan.deleted_since,
+            entities={identity for _, identity in plan.present} - plan.gone,
+            retired=plan.gone,
         )
         await check_unique_writes(
             driver.execute_query,

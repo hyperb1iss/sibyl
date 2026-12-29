@@ -108,7 +108,7 @@ async def named_in(ways: SimpleNamespace, entry: str) -> str:
 async def reads(ways: SimpleNamespace, who: str, shop: str, *near: str) -> dict[str, str]:
     """Every answer that has the shop, with the words of the answer."""
     caller, words = ways.member(who), {"query": NAME, "limit": 50}
-    kind = (await ways.graph.entity_manager.get(shop)).entity_type.value
+    kind = shop.rpartition("_")[0]
     asked = [
         ("open", "GET", f"/entities/{shop}", {}),
         ("list", "GET", "/entities", {"params": {"page_size": 200}}),

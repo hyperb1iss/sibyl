@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from sibyl_core.errors import RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType, RelationshipType
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
 from sibyl_core.projection import (
@@ -803,3 +804,55 @@ async def test_project_memory_entities_skips_a_memory_that_is_one_persons_own(
     assert result.relationships == 0
     entity_manager.create_direct_bulk.assert_not_awaited()
     relationship_manager.create_bulk.assert_not_awaited()
+
+
+async def _draw_from_two(manager: SimpleNamespace) -> list[str]:
+    """Draw a shop from each of two memories, and say how that went."""
+    links = AsyncMock(side_effect=lambda rows, **_: [row.id for row in rows])
+    result = await project_extracted_memory_entities(
+        entity_manager=manager,
+        relationship_manager=SimpleNamespace(create_direct_bulk=links),
+        sources=[_session("I went shopping.", entity_id=each) for each in ("first", "second")],
+        extractions_by_source_id={
+            each: [ExtractedMemoryEntity(name=f"Shop {each}", summary="A shop.", evidence="Shop")]
+            for each in ("first", "second")
+        },
+        group_id="org-123",
+        generate_embeddings=False,
+    )
+    assert links.await_count == 1
+    return [result.projection_state, *result.errors]
+
+
+async def test_a_memory_that_was_saved_again_keeps_no_other_from_being_checked() -> None:
+    conflict = RevisionConflictError("first", expected_revision=0, actual_revision=1)
+    manager = SimpleNamespace(
+        create_direct_bulk=AsyncMock(side_effect=lambda rows, **_: [row.id for row in rows]),
+        get_many=AsyncMock(return_value=[]),
+        delete_many=AsyncMock(side_effect=conflict),
+    )
+
+    assert await _draw_from_two(manager) == ["complete"]
+
+    asked = {call.args[0][0]: call.kwargs for call in manager.delete_many.await_args_list}
+    assert asked == {
+        each: {"at_revision": (each, 0), "made_from": each} for each in ("first", "second")
+    }
+
+
+async def _all_of_them(ids: list[str], **_options: object) -> list[SimpleNamespace]:
+    return [SimpleNamespace(id=each) for each in ids]
+
+
+@pytest.mark.parametrize("answer", [_all_of_them, ConnectionError("the store is away")])
+async def test_what_was_drawn_stays_unless_its_memory_is_known_to_be_gone(answer: object) -> None:
+    manager = SimpleNamespace(
+        create_direct_bulk=AsyncMock(side_effect=lambda rows, **_: [row.id for row in rows]),
+        get_many=AsyncMock(side_effect=answer),
+        delete_many=AsyncMock(),
+    )
+
+    assert await _draw_from_two(manager) == ["complete"]
+
+    assert manager.create_direct_bulk.await_count == 1
+    manager.delete_many.assert_not_awaited()

@@ -11,7 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from sibyl.cli import db as db_cli, migrate as migrate_cli
-from sibyl_core.tools.admin import BackupData
+from sibyl_core.tools.admin import BackupData, RestoreResult
 
 runner = CliRunner()
 
@@ -387,7 +387,7 @@ def test_restore_accepts_graph_export_payload(tmp_path: Path) -> None:
     )
 
     restore_backup = AsyncMock(
-        return_value=SimpleNamespace(
+        return_value=RestoreResult(
             success=True,
             quarantined=[],
             integrity_conflicts=[],
@@ -436,14 +436,15 @@ def test_a_restore_that_brings_nothing_back_says_so(
     backup = {"entities": [{"id": "one"}, {"id": "two"}]}
     graph_file = tmp_path / "graph-export.json"
     graph_file.write_text(json.dumps(backup))
-    answer = SimpleNamespace(
+    answer = RestoreResult(
         success=True,
         quarantined=[],
         integrity_conflicts=[{"reason": "retained_tombstone"}] * deleted,
         entities_restored=2 - deleted,
         relationships_restored=0,
         entities_skipped=deleted,
-        relationships_skipped=0,
+        relationships_skipped=3,
+        mentions_skipped=1,
         episodes_restored=episodes,
         duration_seconds=0.1,
         errors=[],
@@ -468,6 +469,8 @@ def test_a_restore_that_brings_nothing_back_says_so(
     assert f"deleted on this server, and stay deleted: {deleted}" in said
     assert ("Nothing of the graph was restored." in said) is nothing
     assert (done in said) is not nothing
+    assert f"Skipped: {deleted} entities, 3 relationships, 0 episodes, 1 mentions" in said
+    assert "a link with an end that isn't there" in said
 
 
 def test_restore_prefers_top_level_backup_metadata(tmp_path: Path) -> None:
@@ -493,7 +496,7 @@ def test_restore_prefers_top_level_backup_metadata(tmp_path: Path) -> None:
     )
 
     restore_backup = AsyncMock(
-        return_value=SimpleNamespace(
+        return_value=RestoreResult(
             success=True,
             quarantined=[],
             integrity_conflicts=[],
@@ -537,7 +540,7 @@ def test_restore_prepares_graph_runtime_before_restore(tmp_path: Path) -> None:
     )
 
     restore_backup = AsyncMock(
-        return_value=SimpleNamespace(
+        return_value=RestoreResult(
             success=True,
             quarantined=[],
             integrity_conflicts=[],
@@ -588,7 +591,7 @@ def _restore_exit_code(tmp_path: Path, restore_backup: AsyncMock) -> int:
 
 def test_restore_exits_nonzero_when_the_restore_reports_failure(tmp_path: Path) -> None:
     restore_backup = AsyncMock(
-        return_value=SimpleNamespace(
+        return_value=RestoreResult(
             success=False,
             quarantined=[],
             integrity_conflicts=[],

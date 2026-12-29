@@ -6,15 +6,17 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import wraps
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
 import structlog
 
 from sibyl_core.auth.memory_policy import memory_row_names_audience
-from sibyl_core.errors import EntityNotFoundError
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.memory_pipeline.source_lifecycle import (
@@ -297,6 +299,32 @@ def extract_projected_memory_facts(
     return ordered[:max_facts]
 
 
+def _drawn_again[**P](
+    project: Callable[P, Awaitable[MemoryProjectionBatchResult]],
+) -> Callable[P, Awaitable[MemoryProjectionBatchResult]]:
+    """Draw once more if a delete took a part of it, from the memories that are left."""
+
+    @wraps(project)
+    async def draw(*args: P.args, **asked: P.kwargs) -> MemoryProjectionBatchResult:
+        result = await project(*args, **asked)
+        drawn = result.projected_entity_ids_by_source_id
+        gone = await _gone_meanwhile(asked["entity_manager"], drawn)
+        if not gone:
+            return result
+        rows = {row.id: row for row in result.created_projected_entities if row.id not in gone}
+        if drawn.keys() - gone:
+            result = await project(*args, **asked)
+            rows |= {row.id: row for row in result.created_projected_entities}
+            drawn = result.projected_entity_ids_by_source_id
+            for row_id in await _gone_meanwhile(asked["entity_manager"], drawn, rows):
+                rows.pop(row_id, None)
+        return replace(
+            result, projected_entities=len(rows), created_projected_entities=tuple(rows.values())
+        )
+
+    return draw
+
+
 async def project_memory_entity(
     *,
     entity_manager: Any,
@@ -339,6 +367,7 @@ async def project_memory_entity(
     )
 
 
+@_drawn_again
 async def project_memory_entities(
     *,
     entity_manager: Any,
@@ -433,6 +462,7 @@ async def project_memory_entities(
     )
 
 
+@_drawn_again
 async def project_extracted_memory_entities(
     *,
     entity_manager: Any,
@@ -771,6 +801,32 @@ async def _take_back_outdated_links(
         ]
     if outdated:
         await relationship_manager.delete_bulk(outdated)
+
+
+async def _gone_meanwhile(
+    entity_manager: Any, drawn: Mapping[str, Sequence[str]], rows: Iterable[str] = ()
+) -> set[str]:
+    """The memories, the rows drawn from them, and those of `rows` that are gone by now.
+
+    What was drawn from a memory that is deleted by now is deleted as well. If
+    that fails, the answer has what is known to be gone until then.
+    """
+    get_many = getattr(entity_manager, "get_many", None)
+    ids = {*drawn, *chain(*drawn.values()), *rows}
+    gone: set[str] = set()
+    if not ids or not callable(get_many):
+        return gone
+    try:
+        gone = ids - {row.id for row in await get_many([*ids], include_embeddings=False)}
+        for source_id in drawn.keys() & gone:
+            # No row is at revision 0, so this deletes only while the memory is gone.
+            with suppress(RevisionConflictError):
+                gone |= await entity_manager.delete_many(
+                    [source_id], at_revision=(source_id, 0), made_from=source_id
+                )
+    except Exception as exc:
+        log.warning("memory_projection_rows_unchecked", error_type=type(exc).__name__)
+    return gone
 
 
 async def _create_projected_entities(
