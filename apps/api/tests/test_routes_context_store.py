@@ -15,6 +15,7 @@ import pytest
 from sibyl.api.routes import (
     context as context_routes,
     memory as memory_routes,
+    memory_raw as raw_routes,
     synthesis as synthesis_routes,
 )
 from sibyl.persistence import content_runtime
@@ -104,8 +105,6 @@ async def test_a_project_that_is_gone_is_not_an_empty_one(
     [
         ("/api/context/reflect", {"content": NOTES, "persist": True}),
         ("/api/synthesis/draft", {"goal": "session cookie", "remember": True}),
-        ("/api/memory/raw", {"title": "Cookie", "raw_content": NOTES}),
-        ("/api/net/messages", {"channel": "general", "body": "Cookie is done."}),
     ],
 )
 async def test_a_write_that_a_retry_would_copy_asks_for_a_look_first(
@@ -127,6 +126,40 @@ async def test_a_write_that_a_retry_would_copy_asks_for_a_look_first(
     assert saved.status_code == 409, saved.text
     assert saved.json()["detail"]["error"] == "idempotency_reconciliation_required"
     assert "look for the first one" in saved.json()["detail"]["message"]
+
+
+@pytest.mark.parametrize(
+    ("module", "step"),
+    [
+        (raw_routes, "publish_raw_capture_changed"),
+        (content_runtime, "complete_api_idempotency_record"),
+    ],
+)
+async def test_an_interrupted_memory_is_there_once_after_a_retry(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, module: object, step: str
+) -> None:
+    """`sibyl` sends a 5xx again by itself, and the second run finds the first one's text."""
+    world.app.include_router(memory_routes.router, prefix="/api")
+    body = {"title": "Cookie", "raw_content": NOTES}
+    headers = {"Idempotency-Key": "key-1"}
+    async with client_for(world, world.ada) as client:
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(module, step, AsyncMock(side_effect=ConnectionError))
+            first = await client.post("/api/memory/raw", json=body, headers=headers)
+        assert first.status_code in {500, 503}, first.text
+        # Somebody corrects it before the retry.
+        await world.content.execute_query(
+            "UPDATE raw_captures SET title = 'Session cookie' WHERE organization_id = $org;",
+            org=world.id,
+        )
+
+        saved = await client.post("/api/memory/raw", json=body, headers=headers)
+        again = await client.post("/api/memory/raw", json=body, headers=headers)
+
+    assert saved.status_code == 200, saved.text
+    assert await _saved_memories(world) == [saved.json()["id"]]
+    assert saved.json()["title"] == "Session cookie"
+    assert again.json()["id"] == saved.json()["id"]
 
 
 async def test_a_refusal_is_not_counted_as_a_server_failure(

@@ -261,11 +261,11 @@ A retry after a request that was cut off runs the write again, unless you send
 `5xx` answer runs again too. A `5xx` does not say whether the write was saved, so keep your copy and
 send it again with the same key.
 
-What the second run finds depends on the write. For entities, tasks, and task notes, it finishes
-what the first run saved. A raw memory, a reflection, a synthesis, or a sibylnet message can be
-saved twice, so look for the first copy before you retry one of those. When the server knows that it
-saved one of these four but could not store the answer, it returns
-`idempotency_reconciliation_required` at once, and `sibyl` does not send the write again by itself.
+The second run finishes what the first one saved, so a memory, a message, an entity, a task or a
+task note is there once. A reflection or a synthesis can be saved twice, so look for the first copy
+before you retry one of those. When the server knows that it saved one of these two but could not
+store the answer, it returns `idempotency_reconciliation_required` at once, and `sibyl` does not
+send the write again by itself.
 
 ## Limits
 

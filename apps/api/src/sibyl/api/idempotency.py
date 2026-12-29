@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import replace
 from functools import wraps
 from inspect import signature
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import structlog
 from fastapi import HTTPException, Request
@@ -238,7 +238,7 @@ async def release_refused_request(request: object) -> None:
     key stays claimed: the same request can be sent again, and no other one.
     """
     claim = _request_claim(request)
-    if claim is None or getattr(_state(request), _TAKEN_OVER_ATTRIBUTE, False):
+    if claim is None or took_over(request):
         return
     try:
         await content_runtime.release_api_idempotency_record(None, record=claim)
@@ -254,6 +254,21 @@ async def refusals_give_the_key_back(request: object) -> AsyncGenerator[None]:
     except HTTPException:
         await release_refused_request(request)
         raise
+
+
+def took_over(request: object) -> bool:
+    """Whether an earlier run under this key stopped before it had its answer."""
+    return getattr(_state(request), _TAKEN_OVER_ATTRIBUTE, False)
+
+
+def id_to_save_under(request: object, kind: str) -> str:
+    """The ID of what this request is about to save.
+
+    Every run under one key gets the same one. So a run that took over finds
+    what the earlier one saved, and doesn't save it a second time.
+    """
+    claim = _request_claim(request)
+    return str(uuid5(claim.id, kind) if claim else uuid4())
 
 
 def _state(request: object) -> object:

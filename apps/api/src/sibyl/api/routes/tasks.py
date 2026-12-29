@@ -17,6 +17,7 @@ from sibyl.api.decorators import handle_workflow_errors
 from sibyl.api.errors import entity_locked, revision_conflict
 from sibyl.api.event_types import WSEvent
 from sibyl.api.idempotency import (
+    id_to_save_under,
     idempotent_progress,
     mutation_receipt,
     note_saved_progress,
@@ -31,6 +32,7 @@ from sibyl.api.routes.net import (
     authorize_project_naming,
     caller_author,
     deliver_net_message,
+    message_of_an_earlier_run,
     net_message,
     refuse_unknown_inbox,
     resolve_inbox,
@@ -1364,10 +1366,13 @@ async def _hand_off(
     message: NetMessage | None = None
     if told:
         project_id = _project_id_for_policy(task)
-        record = await deliver_net_message(
+        message_id = id_to_save_under(http_request, "message")
+        record = await message_of_an_earlier_run(
+            http_request, organization_id=group_id, message_id=message_id
+        ) or await deliver_net_message(
             organization_id=group_id,
             ctx=auth,
-            message_id=new_message_id(),
+            message_id=message_id,
             channel=channel,
             thread=f"{TASK_THREAD_PREFIX}{task_id}",
             kind="message",

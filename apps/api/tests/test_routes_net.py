@@ -28,6 +28,7 @@ from sibyl.api.pubsub import get_pubsub
 from sibyl.api.routes import net as net_routes
 from sibyl.auth.dependencies import _api_key_claims
 from sibyl.auth.jwt import create_access_token, verify_access_token
+from sibyl.persistence import content_runtime
 from sibyl.persistence.surreal import content as surreal_content, organization_runtime
 from sibyl.persistence.surreal.auth import SurrealAuthContextResolver
 from sibyl.persistence.surreal.auth_runtime import _common as auth_common
@@ -745,6 +746,35 @@ async def test_a_retried_decision_lands_once(org: SimpleNamespace) -> None:
     assert [row["uuid"] for row in await stored_captures(org)] == [
         first.json()["decision_memory_id"]
     ]
+
+
+@pytest.mark.parametrize("kind", ["message", "decision"])
+@pytest.mark.parametrize(
+    ("module", "step"),
+    [
+        (net_routes, "post_net_message"),
+        (net_routes, "announce_net_message"),
+        (content_runtime, "complete_api_idempotency_record"),
+    ],
+)
+async def test_an_interrupted_message_is_there_once_after_a_retry(
+    org: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, module: object, step: str, kind: str
+) -> None:
+    headers = {"Idempotency-Key": uuid4().hex}
+    body = {"channel": "#reviews", "body": "Keyset paging", "kind": kind, "project_id": org.shared}
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(module, step, AsyncMock(side_effect=HTTPException(503)))
+        first = await post(org, org.ada, headers=headers, **body)
+    assert first.status_code == 503, first.text
+
+    sent = await post(org, org.ada, headers=headers, **body)
+    again = await post(org, org.ada, headers=headers, **body)
+
+    assert sent.status_code == 201, sent.text
+    assert again.json() == sent.json()
+    assert [row["uuid"] for row in await stored_messages(org)] == [sent.json()["message"]["id"]]
+    remembered = [row["uuid"] for row in await stored_captures(org)]
+    assert remembered == ([sent.json()["decision_memory_id"]] if kind == "decision" else [])
 
 
 async def test_a_refused_message_leaves_its_key_free_for_a_corrected_one(

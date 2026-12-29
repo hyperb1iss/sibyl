@@ -13,10 +13,12 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from sibyl.api.routes import tasks as task_routes
 from sibyl.persistence.graph_runtime import get_task_graph_runtime
@@ -304,6 +306,24 @@ async def test_an_interrupted_assign_posts_its_handoff_on_retry(
     assert retried.json()["message"]["thread"] == f"task:{world.task}"
     assert len(await stored_messages(world)) == 1
     assert await assignees(world) == ["@grace"]
+
+
+async def test_an_assign_without_its_answer_posts_nothing_again_on_retry(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = {"Idempotency-Key": f"assign-{uuid4()}"}
+    with monkeypatch.context() as interrupted:
+        lost = AsyncMock(side_effect=HTTPException(503))
+        interrupted.setattr(task_routes, "save_idempotent_response", lost)
+        first = await assign(world, world.ada, headers=key, to="@grace")
+    assert first.status_code == 503, first.text
+
+    retried = await assign(world, world.ada, headers=key, to="@grace")
+
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["changed"] is True
+    stored = [row["uuid"] for row in await stored_messages(world)]
+    assert stored == [retried.json()["message"]["id"]]
 
 
 async def test_an_interrupted_unassign_posts_its_notice_on_retry(
