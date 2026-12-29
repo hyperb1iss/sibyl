@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 from pydantic import TypeAdapter
 
+from sibyl_core.backends.surreal.value_digests import recorded_digests
 from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS
 from sibyl_core.services.source_observations import SourceUnavailableError
 from sibyl_core.services.validation_dependencies import dependency_reference
@@ -31,9 +32,9 @@ async def made_from(
 ) -> bool:
     """Whether a stored draft was made from these sources as they are now.
 
-    The second look is for drafts that 1.7.1 or earlier made and that still
-    wait for review: their digest covers recall counts too. Once none waits,
-    the first comparison is all this needs.
+    The second look is for what an earlier release recorded. Releases up to
+    1.7.1 hashed recall counts too, and up to 1.10.0 an embedded engine gave
+    text with line breaks another digest.
     """
     if stored == prepared.snapshot_sha256:
         return True
@@ -41,23 +42,27 @@ async def made_from(
 
     if isinstance(prepared, ordinary_cohort.PreparedCohort):
         memory, ids = prepared.sources[0].memory, prepared.ids
-        snapshot = ordinary_cohort.COHORT_SNAPSHOT
+        today = ordinary_cohort.COHORT_SNAPSHOT
         fields = (
             "* OMIT embedding, retrieval_count, citation_count, misled_count, "
             "last_recalled_at, last_used_at, metadata.embedding_metadata"
         )
     else:
         memory, ids = prepared.memory, prepared.source_ids
-        snapshot, fields = reflection_validation.ORDINARY_SNAPSHOT, "*"
-    snapshot = snapshot.replace(EDITED_CAPTURE_FIELDS, fields)
+        today, fields = reflection_validation.ORDINARY_SNAPSHOT, "*"
+    digests = recorded_digests("$snapshot")
     rows = await _read_query(
-        "RETURN {" + snapshot + "RETURN {token:$snapshot_digest}; };",
+        "RETURN {"
+        + today
+        + f"LET $recorded={digests};"
+        + today.replace(EDITED_CAPTURE_FIELDS, fields)
+        + f"RETURN {{recorded:array::concat($recorded,{digests})}}; }};",
         execute_query=read.content_execute_query if read is not None else None,
         org=memory.organization_id,
         source_ids=ids,
         validated_parent=memory.id,
     )
-    return rows == [{"token": stored}]
+    return len(rows) == 1 and stored in rows[0]["recorded"]
 
 
 async def evidence_for_reflection(

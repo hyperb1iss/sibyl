@@ -9,6 +9,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
 from sibyl_core.ai.llm.extractor import Extractor
+from sibyl_core.backends.surreal.value_digests import recorded_digests
 from sibyl_core.services import (
     automatic_reflection,
     ordinary_cohort,
@@ -65,6 +66,7 @@ async def create_candidate(
     statement="Preserve packet scope",
     complete=False,
     recalled=False,
+    title="",
 ):
     monkeypatch.setattr(
         "sibyl_core.services.content_models.configured_raw_memory_embedding_provider", lambda: None
@@ -74,6 +76,7 @@ async def create_candidate(
         organization_id="org",
         principal_id="owner",
         source_id="controller",
+        title=title,
         raw_content=artifact.decode(),
         embedding_provider=None,
     )
@@ -299,6 +302,32 @@ async def test_a_draft_made_by_1_7_is_still_reviewed(content_store, monkeypatch,
         draft = await waiting_draft(
             content_store, monkeypatch, result, complete=complete, recalled=True
         )
+    await assert_reviewable_until_edited(content_store, *draft)
+
+
+def as_the_engine_of_1_10(patch):
+    """Give each snapshot the digest that the embedded engine of 1.10.0 gave it."""
+    today = "crypto::sha256(type::string($snapshot))"
+    earlier = recorded_digests("$snapshot") + "[1]"
+    cohort = ordinary_cohort.COHORT_SNAPSHOT
+    assert today in cohort and cohort in ordinary_cohort.COHORT_GUARD
+    for name in ("COHORT_SNAPSHOT", "COHORT_GUARD"):
+        patch.setattr(ordinary_cohort, name, getattr(ordinary_cohort, name).replace(today, earlier))
+    for module in (automatic_reflection, ordinary_publication, reflection_validation):
+        assert today in module.ORDINARY_SNAPSHOT
+        patch.setattr(module, "ORDINARY_SNAPSHOT", module.ORDINARY_SNAPSHOT.replace(today, earlier))
+
+
+@pytest.mark.parametrize("result", ["proposal", "correction"])
+@pytest.mark.parametrize("release", ["1.7", "1.10"])
+async def test_a_draft_from_before_the_engine_changed_is_still_reviewed(
+    content_store, monkeypatch, result, release
+):
+    with monkeypatch.context() as patch:
+        if release == "1.7":
+            as_release_1_7(patch)
+        as_the_engine_of_1_10(patch)
+        draft = await waiting_draft(content_store, monkeypatch, result, title="two\nlines")
     await assert_reviewable_until_edited(content_store, *draft)
 
 
