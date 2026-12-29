@@ -533,6 +533,59 @@ async def test_execute_query_retries_server_declared_transaction_conflicts(monke
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ends_after", [12.0, None], ids=["it ends", "it never ends"])
+async def test_a_write_waits_until_a_slow_commit_is_through(monkeypatch, ends_after) -> None:
+    """A commit that waits for its disk refuses every other write to the row until then."""
+    clock = 1000.0
+
+    class FakeAsyncSurreal:
+        def __init__(self, _url: str, **_options: object) -> None:
+            pass
+
+        async def signin(self, _credentials: dict[str, str]) -> None:
+            return None
+
+        async def use(self, _namespace: str, _database: str) -> None:
+            return None
+
+        async def query_raw(self, query: str, _params: object | None = None) -> object:
+            if query != "RETURN true;" and (ends_after is None or clock < 1000.0 + ends_after):
+                raise RuntimeError(
+                    "Cannot COMMIT: Transaction conflict: Transaction write conflict. "
+                    "This transaction can be retried"
+                )
+            return {"result": [{"status": "OK", "result": True}]}
+
+        async def close(self) -> None:
+            return None
+
+    async def fake_sleep(seconds: float) -> None:
+        nonlocal clock
+        clock += seconds
+
+    monkeypatch.setattr("surrealdb.AsyncSurreal", FakeAsyncSurreal)
+    monkeypatch.setattr(dedicated_client_module.time, "monotonic", lambda: clock)
+    monkeypatch.setattr(dedicated_client_module.asyncio, "sleep", fake_sleep)
+    client = DedicatedSurrealClient(
+        url="ws://localhost:8000/rpc",
+        username="root",
+        password="root",
+        namespace="org_slow_commit",
+        database="graph",
+        pool_size=1,
+    )
+
+    write = client.execute_query("UPDATE entity SET updated_at = time::now();")
+    if ends_after is not None:
+        assert await write is True
+        assert ends_after <= clock - 1000.0 < ends_after + 1
+    else:
+        with pytest.raises(RuntimeError, match="write conflict"):
+            await write
+        assert 15.0 <= clock - 1000.0 < 16.0
+
+
+@pytest.mark.asyncio
 async def test_execute_query_does_not_retry_unmarked_transaction_conflicts(monkeypatch) -> None:
     calls = 0
 

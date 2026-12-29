@@ -56,7 +56,7 @@ from sibyl.persistence.surreal.auth_runtime.sessions import (
     validate_access_session,
 )
 from sibyl_core.auth import GitHubUserIdentity
-from sibyl_core.backends.surreal import SurrealAuthClient
+from sibyl_core.backends.surreal import SurrealAuthClient, dedicated_client
 from sibyl_core.backends.surreal.auth_schema import bootstrap_auth_schema
 from sibyl_core.backends.surreal.records import normalize_records, utcnow
 
@@ -754,19 +754,21 @@ async def test_a_lockout_outlasts_whoever_keeps_writing_the_account(
         auth_users, "soft_delete_private_raw_captures_for_user", AsyncMock(return_value=0)
     )
     monkeypatch.setattr(auth_users, "log_memory_audit_event", AsyncMock())
-    execute = auth.execute_query
+    monkeypatch.setattr(dedicated_client, "_transaction_conflict_retry_delay", lambda _count: 0)
+    send = auth._send_query
     refused: list[str] = []
 
-    async def lose_to_the_thief(query: str, **params: object) -> object:
-        if "LET $ended" in query and await execute(
-            "SELECT uuid FROM user_sessions WHERE device_name = 'thief' AND revoked_at = NONE;"
-        ):
+    async def lose_to_the_thief(
+        client: object, query: str, *, params: dict[str, object], raw: bool
+    ) -> object:
+        thief = "SELECT uuid FROM user_sessions WHERE device_name = 'thief' AND revoked_at = NONE;"
+        if "LET $ended" in query and await send(client, thief, params={}, raw=False):
             refused.append(query)
             msg = "Transaction conflict: Write conflict. This transaction can be retried"
             raise RuntimeError(msg)
-        return await execute(query, **params)
+        return await send(client, query, params=params, raw=raw)
 
-    monkeypatch.setattr(auth, "execute_query", lose_to_the_thief)
+    monkeypatch.setattr(auth, "_send_query", lose_to_the_thief)
     async with _signed_in(auth) as client:
         response = await change(client)
 

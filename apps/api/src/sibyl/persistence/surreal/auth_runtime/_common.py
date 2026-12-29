@@ -620,7 +620,7 @@ async def _until_committed(
     give_up_at = time.monotonic() + _CONFLICT_PATIENCE_SECONDS
     while True:
         try:
-            return await client.execute_query(query, **params)
+            return await client.execute_query(query, **params, _conflict_patience_seconds=0.0)
         except Exception as exc:
             if not is_retryable_transaction_conflict(exc) or time.monotonic() >= give_up_at:
                 raise
