@@ -12,14 +12,6 @@ from sibyl_core.migrate.source_integrity import build_integrity_archive
 _WORK_ITEM_TYPES = frozenset({"project", "task", "epic", "team", "milestone"})
 
 
-def legacy_memory_requires_quarantine(row: dict[str, Any], kind: SourceKind) -> bool:
-    return (
-        kind is SourceKind.RAW_CAPTURE
-        or row.get("derivation_required") is True
-        or row.get("entity_type") not in _WORK_ITEM_TYPES
-    )
-
-
 def build_legacy_source_archive(
     rows: list[dict[str, Any]], *, kind: SourceKind, organizations: list[str]
 ) -> tuple[dict[str, Any], set[str]]:

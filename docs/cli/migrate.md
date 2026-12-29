@@ -34,6 +34,9 @@ The team server builds topics, passages and extracted facts again by itself. Mem
 of recall stay behind, and so does anything scoped to a team or an agent, because those exist only
 on your server. The dry run counts them.
 
+Raw memories that are not shared with the project stay behind too, and the dry run does not count
+them. The same goes for memories without a project, channels, crawled pages and published artifacts.
+
 A memory saved with `--expires` ends on the team server at the same time. One that has already ended
 stays behind, and so does an item other than a memory that has an end date.
 
@@ -69,7 +72,11 @@ saved one of the items. Ask its administrator to check that operation.
 
 The command saves everything it copies under your account. If other people used your server too,
 what they shared with the project arrives as yours. Their private records stay on your server, with
-or without `--share-private`, and the dry run counts them. Each person can move their own.
+or without `--share-private`, and the dry run counts them.
+
+Let one person move the project. A second run from another account copies what the project shares
+once more. The command also needs the login of your server's database, which opens everybody's
+records, so don't pass it on. The others can save their private records again on the team server.
 
 To tell whose records are private to you, the command looks for the email you use on the team
 server. When no user on your server has it, and there is more than one, the command stops before it

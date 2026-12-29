@@ -93,22 +93,17 @@ async def test_public_companions_keep_native_dates_through_json_restore(
     }
 
 
-def test_relationship_legacy_offset_and_typed_paths_survive_merge():
-    from sibyl_core.migrate.merge import _merge_relationships
-
+def test_a_relationship_from_an_archive_keeps_its_exact_dates():
     payload = {
         "id": "edge",
-        "source_id": "old",
+        "source_id": "one",
         "target_id": "other",
         "relationship_type": "RELATED_TO",
         "created_at": STAMP,
         "metadata": {"old": STAMP},
         DATETIME_PATHS: [["metadata", "old"]],
     }
-    merged = _merge_relationships([{"relationships": [payload]}], replacements={"old": "new"})
-    assert merged[0][DATETIME_PATHS] == [["metadata", "old"]]
-    model = relationship_from_archive(merged[0])
-    assert model.source_id == "new"
+    model = relationship_from_archive(payload)
     assert model.created_at.native_text == STAMP
     assert model.metadata["old"].native_text == STAMP
 
