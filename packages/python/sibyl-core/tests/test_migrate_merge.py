@@ -658,3 +658,49 @@ def test_merge_archives_can_coalesce_users_by_email() -> None:
     assert content["tables"]["raw_captures"][0]["scope_key"] == "user-a"
     assert content["tables"]["source_imports"][0]["principal_id"] == "user-a"
     assert content["tables"]["source_imports"][0]["target_scope_key"] == "user-a"
+
+
+def test_merged_accounts_are_one_in_the_graph_too() -> None:
+    """A private task names its reader and who wrote, changed and finished it."""
+
+    def server(org: str, user: str) -> LoadedArchive:
+        private = {"memory_scope": "private", "principal_id": user, "scope_key": user}
+        task = {
+            "id": f"task-{org}",
+            "entity_type": "task",
+            "name": f"Water the plants in {org}",
+            "created_by": user,
+            "modified_by": user,
+            "metadata": {**private, "completed_by": user, "metadata": json.dumps(private)},
+        }
+        bot = {"uuid": f"bot-{org}", "kind": "bot", "sponsor_user_id": user}
+        users = [{"uuid": user, "email": "alice@example.com"}, bot]
+        page = {"uuid": f"page-{org}", "organization_id": org, "author_id": user}
+        return _archive(
+            org,
+            graph={"version": "2.0", "organization_id": org, "entities": [task]},
+            auth={"version": "1.0", "tables": {"users": users}},
+            content={"version": "1.0", "tables": {"artifact_revisions": [page]}},
+        )
+
+    merged = merge_archives(
+        [server("org-a", "alice-a"), server("org-b", "alice-b")],
+        options=ArchiveMergeOptions(
+            canonical_org_id=CANONICAL_ORG_ID,
+            user_collision_policy=UserCollisionPolicy.PROVIDER_OR_EMAIL,
+        ),
+    )
+
+    assert merged.user_alias_count == 1
+    graph = graph_payload_from_archive(merged.archive)
+    assert graph is not None
+    private = {"memory_scope": "private", "principal_id": "alice-a", "scope_key": "alice-a"}
+    for task in graph["entities"]:
+        assert (task["created_by"], task["modified_by"]) == ("alice-a", "alice-a")
+        assert task["metadata"].items() >= {**private, "completed_by": "alice-a"}.items()
+        assert task["metadata"]["metadata"] == private
+    auth = json.loads(merged.archive.files[AUTH_FILENAME])
+    bots = [user for user in auth["tables"]["users"] if user.get("kind") == "bot"]
+    assert [bot["sponsor_user_id"] for bot in bots] == ["alice-a", "alice-a"]
+    pages = json.loads(merged.archive.files[CONTENT_FILENAME])["tables"]["artifact_revisions"]
+    assert [page["author_id"] for page in pages] == ["alice-a", "alice-a"]

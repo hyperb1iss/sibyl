@@ -31,10 +31,15 @@ REFERENCE_FIELDS = {
     "api_key_id",
     "accepted_by_user_id",
     "actor_user_id",
+    "author_id",
+    "author_user_id",
+    "completed_by",
+    "created_by",
     "created_by_user_id",
     "document_id",
     "entity_id",
     "group_id",
+    "modified_by",
     "organization_id",
     "org_id",
     "owner_user_id",
@@ -42,6 +47,7 @@ REFERENCE_FIELDS = {
     "project_id",
     "source_id",
     "source_node_uuid",
+    "sponsor_user_id",
     "target_id",
     "target_node_uuid",
     "target_principal_id",
@@ -127,6 +133,13 @@ def merge_archives(
     auth_row_counts: dict[str, int] = {}
     content_row_counts: dict[str, int] = {}
 
+    # First, because entries name their readers and writers.
+    merged_users, user_id_map, user_alias_count = _merge_user_payloads(
+        auth_payloads,
+        policy=options.user_collision_policy,
+    )
+    replacements |= user_id_map
+
     if graph_payloads:
         graph_payload, entity_id_map, entity_alias_count = _merge_graph_payloads(
             graph_payloads,
@@ -151,23 +164,16 @@ def merge_archives(
     else:
         entity_id_map = {}
 
-    user_id_map: dict[str, str] = {}
-    user_alias_count = 0
-
     if auth_payloads:
-        merged_users, user_id_map, user_alias_count = _merge_user_payloads(
-            auth_payloads,
-            policy=options.user_collision_policy,
-        )
         auth_payload = _merge_tabular_payloads(
             auth_payloads,
-            replacements=replacements | user_id_map,
+            replacements=replacements,
             canonical_org_id=options.canonical_org_id,
             canonical_org_name=options.canonical_org_name,
             canonical_org_slug=options.canonical_org_slug,
             force_canonical_org=True,
             drop_tables=VOLATILE_AUTH_TABLES if options.drop_volatile_auth else set(),
-            table_overrides={"users": merged_users},
+            table_overrides={"users": _rewrite_value(merged_users, replacements)},
         )
         auth_row_counts = dict(auth_payload["row_counts"])
         files[AUTH_FILENAME] = _json_bytes(auth_payload)
@@ -180,7 +186,7 @@ def merge_archives(
     if content_payloads:
         content_payload = _merge_tabular_payloads(
             content_payloads,
-            replacements=replacements | entity_id_map | user_id_map,
+            replacements=replacements | entity_id_map,
             canonical_org_id=options.canonical_org_id,
             canonical_org_name=options.canonical_org_name,
             canonical_org_slug=options.canonical_org_slug,
