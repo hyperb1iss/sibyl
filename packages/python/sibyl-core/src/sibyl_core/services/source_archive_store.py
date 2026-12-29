@@ -348,10 +348,11 @@ def _moved_association(
     """The association of a shared copy that gets an earlier text back, as an edit leaves it.
 
     It stays the one that is stored here, and only names the other text. So the copy
-    has to be shown for it now, and to the same readers, and the archive has to have it
-    from the same sources, on the same authority. Otherwise somebody has to share it again.
+    has to be shown for it now, and the archive has to have it from the same sources, on
+    the same authority. Otherwise somebody has to share it again. A copy that has other
+    readers in the archive doesn't get this far.
     """
-    from sibyl_core.services.graph_derivations import graph_target_digest, same_target_readers
+    from sibyl_core.services.graph_derivations import graph_target_digest
     from sibyl_core.services.graph_records import _entity_from_row
 
     if archived is None or stored is None or row is None or stored["active"] is not True:
@@ -360,7 +361,6 @@ def _moved_association(
     moved = {**stored, "body_sha256": graph_target_digest(after)}
     if (
         stored["body_sha256"] != graph_target_digest(before)
-        or not same_target_readers(before, after)
         or {**archived, "body_sha256": moved["body_sha256"]} != moved
     ):
         return None
@@ -1183,9 +1183,10 @@ async def plan_source_restore(
         )
 
     # Units without an incoming row only retire destination rows. Planning and
-    # writing them first frees any physical key a later unit's row reuses. The
-    # passages come after their entries, those of the archive and any others that
-    # are stored here, whether the archive lists them as deleted or not at all.
+    # writing them first frees any physical key a later unit's row reuses. Facts and
+    # names come after their entries, and passages after both, because a long fact
+    # has some too. They are those of the archive and any others that are stored
+    # here, whether the archive lists them as deleted or not at all.
     # A clean restore deletes every row that isn't listed, so it has no unit.
     drawn_from = {
         key: entry
@@ -1198,7 +1199,7 @@ async def plan_source_restore(
         if incoming_rows[key].get("entity_type") == "passage"
     }
     if kind is SourceKind.GRAPH_ENTITY:
-        entries = [key for key in incoming_states if key not in drawn_from]
+        entries = [key for key in incoming_states if key not in cut_from]
         for key, entry in (await _stored_for(execute_query, _PASSAGES, entries)).items():
             has_unit = key in incoming_states or not clean
             if has_unit and key not in incoming_rows and entry in incoming_states:
@@ -1207,7 +1208,7 @@ async def plan_source_restore(
     cut_from = {key: entry for key, entry in cut_from.items() if entry not in cut_from}
     keys = sorted(
         {*incoming_states, *cut_from},
-        key=lambda key: (key in cut_from or key in drawn_from, key in incoming_rows, key),
+        key=lambda key: (key in cut_from, key in drawn_from, key in incoming_rows, key),
     )
     decided: dict[tuple[str, str], _UnitDecision] = {}
     for batch_keys in restore_batches(keys):
@@ -1352,15 +1353,16 @@ async def plan_source_restore(
 
     if clean and kind is SourceKind.GRAPH_ENTITY:
         # What was drawn since from an entry that stays isn't in the archive.
-        for what in (_PASSAGES, _FACTS_AND_NAMES):
+        for what in (_FACTS_AND_NAMES, _PASSAGES):
             stored = await _stored_for(execute_query, what, plan.staying | plan.drawn_here)
             plan.staying |= stored.keys() - incoming_states.keys()
     kept: set[tuple[object, object]] = {*incoming_states, *plan.staying}
     if clean_graph_auxiliary:
-        there = plan.present | plan.staying
-        links = await _stored_for(execute_query, _LINKS, plan.staying)
-        links |= await _stored_for(execute_query, _DRAWN_LINKS, plan.drawn_here)
-        kept_links = {link for link, end in links.items() if end in there}
+        # Those to an entry that goes are deleted with it.
+        kept_links = {
+            *await _stored_for(execute_query, _LINKS, plan.staying),
+            *await _stored_for(execute_query, _DRAWN_LINKS, plan.drawn_here),
+        }
         for companion in ("relates_to", "mentions", "episode"):
             plan.cleanup += await plan_cleanup(
                 execute_query,

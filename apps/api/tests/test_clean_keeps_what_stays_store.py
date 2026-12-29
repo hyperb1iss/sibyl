@@ -25,7 +25,7 @@ from sibyl.cli import db, migrate
 from sibyl.persistence import content_archive
 from sibyl_core.memory_pipeline.source_lifecycle import CORRECTION_BLOCKERS_KEY
 from sibyl_core.models.entities import EntityType
-from sibyl_core.services import content_client, graph_client
+from sibyl_core.services import content_client, graph_client, source_archive_store
 from sibyl_core.services.content_raw_persistence import remember_raw_memory
 from sibyl_core.services.surreal_content import get_raw_memory
 from sibyl_core.services.unfinished_corrections import finish_corrections
@@ -549,11 +549,124 @@ async def test_an_entry_that_stays_keeps_what_was_made_from_it(
         assert await parts_of(ways, other) == beside
 
 
+async def fact_of(ways: SimpleNamespace, entry: str, kind: str) -> str:
+    [fact] = [each for each in await drawn_from(ways, entry) if each.startswith(f"{kind}_")]
+    return fact
+
+
+async def lengthen(ways: SimpleNamespace, fact: str, word: str) -> None:
+    """Edit a fact on its page into a text that is cut into passages, as any long one."""
+    body = {"content": long(word, 4)}
+    answer = await ways.member("grace").ask("PATCH", f"/entities/{fact}", json=body)
+    assert answer.status_code == 200, answer.text
+
+
+# The ID of a preference comes after that of a passage, and the ID of an event before it.
+SAID = {"preference": "I prefer the {} lamp from Zephyr Hardware.", "event": BOUGHT}
+
+
+@pytest.mark.parametrize("way", ["clean", "clean graph", "merge", "overwrite"])
+@pytest.mark.parametrize("kind", SAID)
+async def test_a_long_fact_comes_back_with_its_passages(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, kind: str, way: str
+) -> None:
+    entry = await save("grace", f"Shop {uuid4().hex}", SAID[kind].format(OLD), kind="episode")
+    fact = await fact_of(ways, entry, kind)
+    await lengthen(ways, fact, OLD)
+    before = await parts_of(ways, fact)
+    assert len(before[0]) > 1
+    await backup.take()
+
+    if way == "overwrite":
+        await backup.overwrite()
+    else:
+        more = ("--skip-content",) if way == "clean graph" else ()
+        await backup.restore("backup", *more, clean=way != "merge")
+
+    assert await parts_of(ways, fact) == before
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+@pytest.mark.parametrize("kind", SAID)
+async def test_a_fact_that_goes_back_loses_the_passages_of_its_newer_text(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, kind: str, way: str
+) -> None:
+    entry = await save("grace", f"Shop {uuid4().hex}", SAID[kind].format(OLD), kind="episode")
+    fact = await fact_of(ways, entry, kind)
+    before = await parts_of(ways, fact)
+    await backup.take()
+    await lengthen(ways, fact, NEW)
+    assert len((await parts_of(ways, fact))[0]) > 1
+
+    await (backup.restore if way == "clean" else backup.overwrite)()
+
+    assert await parts_of(ways, fact) == before
+
+
+async def test_an_entry_that_stays_keeps_a_newer_fact_and_its_passages(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace
+) -> None:
+    title = f"Shop {uuid4().hex}"
+    entry = await save("grace", title, "Nothing yet.", kind="episode")
+    await backup.take()
+    assert await save("grace", title, BOUGHT.format(NEW), kind="episode") == entry
+    fact = await fact_of(ways, entry, "event")
+    await lengthen(ways, fact, NEW)
+    await patched(ways, entry, project_id=ways.secret)
+    before = await parts_of(ways, entry), await parts_of(ways, fact)
+    assert len(before[1][0]) > 1
+
+    for _run in range(2):
+        await backup.restore()
+
+        assert (await parts_of(ways, entry), await parts_of(ways, fact)) == before
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+async def test_an_entry_that_stays_keeps_the_links_that_people_made(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, way: str
+) -> None:
+    async def link(target: str) -> None:
+        revision = (await ways.graph.entity_manager.get(note)).revision
+        body = {"related_to": [target], "expected_revision": revision}
+        answer = await ways.member("grace").ask("POST", f"/entities/{note}/links", json=body)
+        assert answer.status_code == 200, answer.text
+
+    async def linked() -> set[str]:
+        links = await ways.graph.relationship_manager.get_for_entity(note, direction="outgoing")
+        return {each.target_id for each in links}
+
+    note = await note_on(ways, "What the shops sell", {})
+    [first, second] = [await note_on(ways, f"Shop {street}", {}) for street in ("Elm", "Oak")]
+    await link(first)
+    await backup.take()
+    for each in await ways.graph.relationship_manager.get_for_entity(note, direction="outgoing"):
+        await ways.graph.relationship_manager.delete(each.id)
+    newer = await note_on(ways, "Shop Birch", {})
+    await link(second)
+    await link(newer)
+    await patched(ways, note, project_id=ways.secret)
+    assert await linked() == {second, newer}
+
+    for _run in range(2):
+        await (backup.restore if way == "clean" else backup.overwrite)()
+
+        # With --clean, what is newer than the backup goes, and the link to it.
+        assert await linked() == ({second} if way == "clean" else {first, second, newer})
+
+
 @pytest.mark.parametrize("whose", ["one organization", "all organizations"])
 @pytest.mark.parametrize("since", ["saved again", "revised", "new"])
 async def test_without_the_graph_the_memory_of_every_entry_stays(
-    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, since: str, whose: str
+    ways: SimpleNamespace,
+    save: Save,
+    backup: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    since: str,
+    whose: str,
 ) -> None:
+    # The entries are read a page at a time, and there is more than one page.
+    monkeypatch.setattr(source_archive_store, "ARCHIVE_RESTORE_BATCH_SIZE", 2)
     every = whose == "all organizations"
     title = f"Gate {uuid4().hex}"
     entry = None if since == "new" else await save("grace", title, OLD_TEXT)
@@ -566,6 +679,9 @@ async def test_without_the_graph_the_memory_of_every_entry_stays(
     else:
         entry = await save("grace", title, NEW_TEXT)
     later = await say(ways, "A later capture.")
+    diary = await say(ways, "A page of the diary.")
+    drill = await say(ways, "The first drill.", **{diary: 1})
+    await note_on(ways, "What the drills showed", {drill: 1})
     before = await found(ways, title, NEW)
     assert before.keys() == {"ada", "grace"}
 
@@ -578,7 +694,8 @@ async def test_without_the_graph_the_memory_of_every_entry_stays(
         assert await found(ways, title, NEW) == before
         assert await found(ways, ASKED_FOR_THE_OLD, OLD) == {}
         assert await text_now(ways, later) is None
-        assert await text_now(ways, plain) is not None
+        for each in (plain, drill, diary):
+            assert await text_now(ways, each) is not None
 
 
 @pytest.mark.parametrize("way", ["clean", "overwrite"])
