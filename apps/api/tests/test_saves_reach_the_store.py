@@ -253,10 +253,7 @@ async def test_the_last_save_wins_whichever_job_runs_first(
 async def test_a_save_that_waits_overtakes_one_that_is_queued(
     world: SimpleNamespace, workers: Workers
 ) -> None:
-    """The first vector of an organization comes to a row that was stored without one.
-
-    The embedded engine takes the whole process down when an upsert brings it.
-    """
+    """The first vector of an organization comes to a row that was stored without one."""
     workers.hold("create_entity")
     first = await save(world, world.ada, long_text("Quasarwombat"))
     last = await save(world, world.ada, long_text("Nebulaferret", sections=6), sync=True)

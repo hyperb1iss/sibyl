@@ -17,8 +17,8 @@ stream) in the feed's ``(created_ns, id)`` order. The test reports duplicates an
 after its ``created_at`` each post's response came back: an upper bound on how
 long the write took to commit, against the two-second margin.
 
-Live SurrealDB only: the embedded engine is clamped to one connection and
-misses write-write conflicts, so it cannot contend. Size it with
+Live SurrealDB only: the embedded engine gets one connection, so its writers
+cannot contend. Size it with
 ``SIBYL_NET_CONTENTION_WRITERS`` (16), ``SIBYL_NET_CONTENTION_MESSAGES`` (50),
 ``SIBYL_NET_CONTENTION_READERS`` (6) and ``SIBYL_NET_CONTENTION_ROUNDS`` (1);
 ``SIBYL_NET_CONTENTION_REPORT`` names a JSON file to append each round's

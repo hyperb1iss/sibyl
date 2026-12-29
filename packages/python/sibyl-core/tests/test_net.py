@@ -916,8 +916,8 @@ async def test_a_post_after_the_pending_count_keeps_the_thread_pending(
 
 
 # --- concurrency, on a server only ------------------------------------------
-# The embedded engine misses write-write conflicts and is clamped to one
-# connection, so it cannot show what concurrent writers do; these run live.
+# The embedded engine gets one connection, so it cannot show what concurrent
+# writers do; these run live.
 
 
 @pytest.fixture

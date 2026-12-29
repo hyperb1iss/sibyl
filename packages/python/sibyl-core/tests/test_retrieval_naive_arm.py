@@ -380,11 +380,6 @@ async def _seed_corpus(client: SurrealGraphClient, provider: Any, *, group_id: s
     similarity lands around zero and often below it, and the vector lane drops
     anything under ``vector_min_score``, so raw test embeddings would leave the
     dense half of the arm silently untested while the suite stayed green.
-
-    Rows carry no ``project_id``: the embedded engine returns zero rows for an
-    OR predicate sitting beside an HNSW ``<|k, ef|>`` bracket even when the row
-    satisfies each half on its own, which would take the dense lane out for a
-    reason that has nothing to do with the arm.
     """
 
     texts = {

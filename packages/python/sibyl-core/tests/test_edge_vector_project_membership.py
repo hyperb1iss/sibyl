@@ -4,9 +4,8 @@ A project-filtered vector search must return only edges that carry the project
 themselves or end on an entity in it (by column or by attribute bag), and an
 entity that moves project must move its edges with it on the next search. The
 lane has two reads for that, one that scans a small project's own edges and
-one that filters inside the HNSW bracket, and both must keep the rule. The
-SDK's embedded engine drops a parenthesized group inside an HNSW bracket and
-returns nothing for a project-filtered vector lane, so this runs on a server.
+one that filters inside the HNSW bracket, and both must keep the rule. Runs on
+the embedded engine and, with SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 """
 
 from __future__ import annotations
@@ -44,13 +43,13 @@ def _vector(rng: random.Random) -> list[float]:
     return [value / norm for value in raw]
 
 
-@pytest.fixture
-async def graph() -> AsyncIterator[SurrealGraphClient]:
-    if os.environ.get("SIBYL_LIVE_SURREAL_TESTS") != "1":
-        pytest.skip("live SurrealDB tests are disabled")
-    url = os.environ.get("SIBYL_SURREAL_URL", "")
-    if not url or is_embedded_surreal_url(url):
-        pytest.skip("the embedded engine returns no rows for a project-filtered vector lane")
+@pytest.fixture(params=["embedded", "live"])
+async def graph(request: pytest.FixtureRequest) -> AsyncIterator[SurrealGraphClient]:
+    url = "memory://"
+    if request.param == "live":
+        url = os.environ.get("SIBYL_SURREAL_URL", "")
+        if os.environ.get("SIBYL_LIVE_SURREAL_TESTS") != "1" or is_embedded_surreal_url(url):
+            pytest.skip("needs SIBYL_LIVE_SURREAL_TESTS=1 and a server URL")
     client = SurrealGraphClient(
         group_id=f"edge-membership-{uuid4().hex[:10]}",
         url=url,

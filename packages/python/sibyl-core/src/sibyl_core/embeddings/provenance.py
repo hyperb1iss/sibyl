@@ -214,9 +214,7 @@ def vector_space_predicate(path: str, param: str, *, admit_unstamped: bool = Fal
 
     With ``admit_unstamped``, a row with no stamp matches too, for a plane
     whose unstamped vectors count as the configured model while adoption
-    stamps them. A bare AND chain, never parenthesized and never OR: callers
-    AND-join it, and the embedded engine silently drops a parenthesized
-    group inside an HNSW bracket, which would empty every vector lane there.
+    stamps them. A bare AND chain without an OR, so callers can AND-join it.
     """
     if admit_unstamped:
         return " AND ".join(
