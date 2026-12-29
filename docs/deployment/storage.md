@@ -39,61 +39,60 @@ Run SurrealDB 4.0.1 and pin that version. A store that a 3.x server wrote needs 
 The database runs inside the Sibyl process and keeps its files in the directory you name.
 [`sibyl serve`](../cli/server.md#serve) works this way, with its data in `~/.sibyl/data/surreal`.
 
-- **Only one Sibyl process may use the directory.** The embedded engine does not notice two writes
-  that conflict, so Sibyl also limits itself to one connection. A server locks the directory while
-  it runs, and so do the commands `sibyld migrate scope-backfill` and `collapse-epics`, and
-  `sibyld db rebuild-search`. Whoever comes second is refused. To run several processes or serve
-  many people, run SurrealDB as a server.
+- **Only one Sibyl process may use the directory,** and it keeps to one connection. A server locks
+  the directory while it runs, and so do the commands `sibyld migrate scope-backfill` and
+  `collapse-epics`. Whoever comes second is refused. To run several processes or serve many people,
+  run SurrealDB as a server.
 - **Give it a directory of its own.** Never point it at the files of a SurrealDB server. The
-  embedded engine is a different SurrealDB release.
+  database is in the folder `surrealdb-4` of your directory. A question mark can't be in its path.
 - **In production** it also needs `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER=1`. Without it, startup fails.
-- **After Sibyl 1.9.0 or an earlier version, its search indexes are built again, once.** See below.
+- **To copy it,** stop Sibyl and copy the whole directory. A [backup](../admin/backup-restore.md)
+  works while Sibyl runs.
+- **After Sibyl 1.10.0 or an earlier version, the server converts the files once.** See below.
 
-#### Repair the Search Indexes
+#### The First Start After an Upgrade {#first-start}
 
-Sibyl 1.9.0 and earlier versions damaged the search indexes of an embedded database when they saved
-many entries at once. A search misses some entries and can find others that don't match, and saving
-or changing an entry can fail with a server error. The entries themselves are all there.
+Sibyl 1.10.0 and earlier versions kept the database in files that later versions don't read. The
+first start converts them, and the server answers when that is done. The log says how many rows it
+converted and how long that took. In tests, 2,100 rows took less than 10 seconds, and 27,000 rows in
+7 GB of files took 46 seconds.
 
-With up to 2,000 entries, counting links, raw memories and document passages, the server builds the
-indexes again at its first start after the upgrade. It answers when that is done, after about two
-minutes with 2,000 entries. If a service or a container gives up on a slow start, run the server by
-hand once.
+- **It needs the network, this one time.** Sibyl downloads the old engine, a file of about 6 MB,
+  from the Python Package Index and checks it. Without a network, the start fails and names the
+  file. Download it on another computer, put it into the directory of your database and start Sibyl
+  again.
+- **It needs free space** for a copy of the old files and 200 MB more.
+- **The old files stay.** They are `clog` and `manifest`, beside the new folder `surrealdb-4`. When
+  everything works, you can delete these two. In the same tests, 200 MB of old files became 55 MB,
+  and 7 GB became 450 MB.
+- **If something goes wrong, your database is unchanged.** The server says what happened and what to
+  do. Without a terminal, for example as a service, it tries again every five minutes.
+- **Damaged files are not converted.** The old engine reads what was saved before the damage and
+  leaves out the rest. When later saves would be lost, the server refuses, repeats what the engine
+  said, and names two ways on: your last copy of the directory, or what is left. A last save that a
+  power cut interrupted is no reason to refuse.
+- **Other `sibyld` commands wait for it.** Until the server has converted the database, a command
+  such as `sibyld migrate scope-backfill` refuses to run.
+- **It also repairs the search indexes** and half-saved edits that 1.9.0 and earlier versions could
+  leave behind.
 
-With more entries, the server starts with the damaged indexes. At every start it logs
-`embedded_search_incomplete`, with the number of rows, about how many minutes the repair takes, and
-the command for it with the folder of your database. Run that soon, at a time when you can do
-without Sibyl for as long. It repairs saving as well as search. For the folder that `sibyl serve`
-uses by default:
+To go back to the version you had, stop Sibyl and install that version. It goes on with the old
+files, and doesn't have what you saved since the conversion:
 
 ```bash
-sibyl down    # or stop the service that you installed
-SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld db rebuild-search
+sibyl down
+uv tool install sibyld==1.10.0
 sibyl serve --background
 ```
 
-It takes about 3 minutes for 3,000 entries, and 15 minutes and 1 GB of memory for 10,000. On a busy
-machine it takes longer. The files grew by about a quarter in a test, so have some disk space free.
-It shows how far it is, and you can stop it with Ctrl-C. Search then finds less than before until
-you run it again, and it goes on with the rest.
+The old version writes to the old files each time it starts, even if you save nothing. So when you
+then start the new one, there are two databases in the directory, and Sibyl refuses to choose
+between them:
 
-A `sibyld` command that changes many entries, such as `sibyld migrate scope-backfill --apply`, could
-stop halfway at a damaged index. So it refuses to write until the database is repaired. This is the
-order for an upgrade from 1.9.0 or earlier, whatever the size of the database:
-
-1. Run `sibyl down`, and copy the folder of the database.
-2. Upgrade `sibyld`, and run `sibyld db rebuild-search` as above.
-3. From 1.7.2 or earlier, [apply the scopes](../guide/sharing-memory.md#old-memories-upgrade).
-4. Start the server.
-
-When the server restarted, those versions could also lose a part of an edit. A task could show its
-new description while search still found the old text, and a backup could fail with
-`archive source revision does not match retained ledger`. The first start after the upgrade puts
-this right, whatever the size of the database. If a damaged index prevents that, the server logs
-`embedded_rows_not_finished`, and the command above does it. With hundreds of such entries that
-takes about a minute, once, before the server answers. It then gives them new vectors within about
-an hour. A task that somebody edited again in the meantime can still have its old text. To replace
-that, save its description once more.
+- **If you saved nothing with the old version,** move `clog` and `manifest` to another place. Sibyl
+  goes on with the database in `surrealdb-4`.
+- **To go on with what you saved with the old version,** move `surrealdb-4` to another place. Sibyl
+  then converts the old files again, without what you saved in `surrealdb-4`.
 
 ### Memory
 

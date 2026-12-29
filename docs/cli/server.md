@@ -181,8 +181,6 @@ them.
 A background server logs to `~/.sibyl/run/sibyld.log`, and the service to
 `~/.sibyl/run/sibyld.service.log`.
 
-After an upgrade from Sibyl 1.9.0 or an earlier version, the first start can take about two minutes,
-because the server
-[builds the search indexes again](../deployment/storage.md#repair-the-search-indexes) before it
-answers. A database with more than 2,000 entries needs a command for that, and until then saving can
-fail.
+After an upgrade from Sibyl 1.10.0 or an earlier version, the first start
+[converts the database](../deployment/storage.md#first-start) before the server answers, and it
+needs the network once for that.

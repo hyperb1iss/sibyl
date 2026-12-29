@@ -129,9 +129,8 @@ a bare `host:port`. `rocksdb://` is a storage path for the SurrealDB server, not
 connect to: point `SIBYL_SURREAL_URL` at the server's `ws://` endpoint.
 
 "Embedded" means SurrealDB runs inside the Sibyl process. It always uses one connection, whatever
-the pool sizes say, because the embedded engine does not notice two writes that conflict. In
-production, set `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER=1` only when a single `sibyld` process owns the
-files; without it, startup fails.
+the pool sizes say. In production, set `SIBYL_ALLOW_EMBEDDED_SINGLE_WRITER=1` only when a single
+`sibyld` process owns the files; without it, startup fails.
 
 Errors, logs, and status output show only the scheme, host, and port of this URL, never a password
 or path, so you can paste them into an issue. The exception is the startup message of

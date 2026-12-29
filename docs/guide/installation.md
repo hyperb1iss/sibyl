@@ -184,9 +184,10 @@ agents. With Homebrew, run `brew upgrade hyperb1iss/tap/sibyl` first.
 version of the database.
 
 For a server without Docker, run `sibyl down` and `uv tool install --upgrade sibyld`. Then start it
-again with `sibyl serve --background`. If you come from Sibyl 1.9.0 or earlier, there is more to do
-before that start: copy the database and repair it, in
-[this order](../deployment/storage.md#repair-the-search-indexes).
+again with `sibyl serve --background`. After Sibyl 1.10.0 or an earlier version, that start converts
+the database, once, and [needs the network for it](../deployment/storage.md#first-start). If you
+come from Sibyl 1.7.2 or earlier, also
+[give your old memories their readers](./sharing-memory.md#old-memories-upgrade).
 
 ## Move to a team server
 
