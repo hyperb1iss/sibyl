@@ -30,11 +30,26 @@ from mcp.server.mcpserver.resources import TextResource
 
 from sibyl.mcp_tools.context import McpContext
 from sibyl.server import create_mcp_server
+from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.models.memory_scope import MemoryScope
+from sibyl_core.services.surreal_content import RawMemory
 from tests.harness.auth import stub_auth_context
 
 # Tools that mutate state. Registering a tool without listing it here fails the
 # inventory test, which is what forces a new tool to be classified and gated.
-WRITE_TOOLS = frozenset({"add", "remember", "reflect", "manage", "send_message", "synthesis_draft"})
+WRITE_TOOLS = frozenset(
+    {
+        "add",
+        "change_task",
+        "cite",
+        "correct_memory",
+        "crawl_docs",
+        "reflect",
+        "remember",
+        "send_message",
+        "synthesis_draft",
+    }
+)
 
 READ_TOOLS = frozenset(
     {
@@ -43,6 +58,7 @@ READ_TOOLS = frozenset(
         "explore",
         "expand_neighbors",
         "fetch_slice",
+        "analyze_tasks",
         "synthesis_plan",
         "synthesis_verify",
         "read_messages",
@@ -68,9 +84,28 @@ STORE_BOUNDARIES: tuple[tuple[str, str], ...] = (
     ("sibyl_core.services.surreal_content", "remember_raw_memory"),
     ("sibyl_core.tools.manage", "manage"),
     ("sibyl_core.services.memory", "apply_memory_correction"),
+    ("sibyl_core.tools.usage_citation", "record_cited_item_usages"),
     ("sibyl.mcp_tools.management", "log_memory_audit_event"),
     ("sibyl.services.work_item_workflow", "transition_work_item"),
     ("sibyl.api.routes.net", "deliver_net_message"),
+)
+
+PLACE = {"memory_scope": "project", "scope_key": "project-a"}
+OPEN_TASK = Entity(
+    id="task_1",
+    entity_type=EntityType.TASK,
+    name="probe",
+    metadata={**PLACE, "project_id": "project-a"},
+)
+OPEN_MEMORY = RawMemory(
+    id="memory_1",
+    source_id="",
+    organization_id="org",
+    principal_id="somebody",
+    memory_scope=MemoryScope.PROJECT,
+    scope_key="project-a",
+    title="probe",
+    raw_content="probe",
 )
 
 # Reads the gated code performs on its way to the store boundaries above.
@@ -78,6 +113,11 @@ STORE_BOUNDARIES: tuple[tuple[str, str], ...] = (
 READ_SCAFFOLDING: tuple[tuple[str, str, Any], ...] = (
     ("sibyl.mcp_tools.context", "get_accessible_projects", {"project-a"}),
     ("sibyl.mcp_tools.context", "resolve_project_graph_grants", ({"project-a"}, {"project-a"})),
+    ("sibyl.mcp_tools.changes", "_readable_target", OPEN_TASK),
+    ("sibyl.mcp_tools.management", "_readable_target", OPEN_TASK),
+    ("sibyl.mcp_tools.management", "_require_project_write", None),
+    ("sibyl.mcp_tools.management", "get_raw_memory", OPEN_MEMORY),
+    ("sibyl.api.routes.memory_auth", "list_accessible_project_graph_ids", {"project-a"}),
     ("sibyl.api.routes.net", "refuse_pinned_elsewhere", None),
     ("sibyl.api.routes.net", "caller_author", {}),
 )
@@ -96,7 +136,11 @@ TOOL_ARGUMENTS: dict[str, dict[str, Any]] = {
     "add": {"title": "probe", "content": "probe", "project": "project-a"},
     "remember": {"title": "probe", "content": "probe", "project": "project-a"},
     "reflect": {"content": "probe", "project": "project-a"},
-    "manage": {"action": "crawl", "data": {"url": "https://example.com"}},
+    "change_task": {"action": "start", "task_id": "task_1"},
+    "cite": {"memory_ids": ["decision_1"]},
+    "correct_memory": {"action": "stale", "memory_id": "memory_1", "reason": "probe"},
+    "crawl_docs": {"action": "crawl", "url": "https://example.com"},
+    "analyze_tasks": {"question": "estimate", "entity_id": "task_1"},
     "read_messages": {},
     "send_message": {"to": "#probe", "body": "probe"},
     "list_inboxes": {},

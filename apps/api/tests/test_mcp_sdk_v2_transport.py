@@ -25,7 +25,7 @@ async def test_mcp_server_serves_modern_and_legacy_clients(mode: str) -> None:
         tools = await client.list_tools()
         resources = await client.list_resources()
 
-    assert {tool.name for tool in tools.tools} >= {"search", "add", "manage"}
+    assert {tool.name for tool in tools.tools} >= {"search", "add", "change_task"}
     assert {resource.uri for resource in resources.resources} == {
         "sibyl://health",
         "sibyl://stats",
@@ -53,7 +53,7 @@ async def test_streamable_http_app_serves_the_legacy_handshake(
             tools = await session.list_tools()
 
     assert initialize.server_info.name
-    assert {tool.name for tool in tools.tools} >= {"search", "add", "manage"}
+    assert {tool.name for tool in tools.tools} >= {"search", "add", "change_task"}
 
 
 @pytest.mark.asyncio
@@ -99,7 +99,7 @@ async def test_streamable_http_app_serves_modern_client_at_configured_proxy_orig
                 headers={"Origin": "https://memory.example.com"},
             )
 
-    assert {tool.name for tool in tools.tools} >= {"search", "add", "manage"}
+    assert {tool.name for tool in tools.tools} >= {"search", "add", "change_task"}
     assert rejected.status_code == 421
     assert rejected_origin.status_code == 403
     assert allowed_origin.status_code != 403
@@ -138,7 +138,7 @@ async def test_streamable_http_auth_uses_the_oauth_provider(
             await session.initialize()
             tools = await session.list_tools()
 
-    assert {tool.name for tool in tools.tools} >= {"search", "add", "manage"}
+    assert {tool.name for tool in tools.tools} >= {"search", "add", "change_task"}
     assert checked_tokens
     assert set(checked_tokens) == {"token-test"}
 
@@ -243,7 +243,7 @@ async def test_clients_need_no_replica_affinity(monkeypatch: pytest.MonkeyPatch,
         resources = await client.list_resources()
         again = await client.list_tools()
 
-    assert {tool.name for tool in tools.tools} >= {"search", "add", "manage"}
+    assert {tool.name for tool in tools.tools} >= {"search", "add", "change_task"}
     assert {resource.uri for resource in resources.resources} == {
         "sibyl://health",
         "sibyl://stats",

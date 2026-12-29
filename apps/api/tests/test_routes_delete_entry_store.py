@@ -31,6 +31,7 @@ from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_records import lesson_ids
 from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.tools.admin import create_backup, restore_backup
+from tests.harness.mcp_changes import as_tool
 from tests.test_deleted_account_purge_store import (
     add_task,
     app as app,  # noqa: PLC0414
@@ -117,8 +118,7 @@ async def finish(
         if scope == "private":
             await ask(app.member(who), f"/tasks/{task}/complete", **done)
         else:
-            said = {"action": "complete_task", "entity_id": task, "data": done}
-            status, answer = await app.member(who).use("manage", said)
+            status, answer = await app.member(who).use(*as_tool("complete_task", task, done))
             assert status == 200, answer
     await draw(app, f"episode_{task}", f"Shop {word}")
     return task

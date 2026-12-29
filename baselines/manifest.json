@@ -32,7 +32,7 @@
     }
   },
   "mcp_add": {
-    "note": "The replay corpus asserts current MCP add and manage org-context behavior.",
+    "note": "The replay corpus asserts current MCP add and crawl_docs org-context behavior.",
     "title": "Baseline MCP Smoke Pattern"
   },
   "rest_seed": {

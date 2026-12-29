@@ -2,13 +2,13 @@
 name: sibyl-tools
 description: >-
   Look up and save what a person and their team know, with the tools of a Sibyl server (context,
-  search, remember, add, explore, manage). Use it when somebody asks "what did we decide about",
-  "have we seen this before", "where did I leave off" or "what am I working on", or says "remember
-  this", "that is out of date", "make a task for this", "mark it done" or "ask Ada's agent". Use it
-  as well before work that builds on earlier decisions, and after you learn something that would be
-  needed again. It covers finding the project, reading a memory in full, saving, who can read what
-  you save, correcting, tasks, messages and refusals. This skill is for agents that reach Sibyl
-  through its tools only. If you have a shell with the sibyl command, use the installed sibyl skill.
+  search, remember, add, change_task). Use it when somebody asks "what did we decide about", "have
+  we seen this before", "where did I leave off" or "what am I working on", or says "remember this",
+  "that is out of date", "make a task for this", "mark it done" or "ask Ada's agent". Use it as well
+  before work that builds on earlier decisions, and after you learn something that would be needed
+  again. It covers finding the project, reading a memory in full, saving, who can read what you
+  save, correcting, tasks, messages and refusals. This skill is for agents that reach Sibyl through
+  its tools only. If you have a shell with the sibyl command, use the installed sibyl skill.
 ---
 
 # Sibyl through its tools
@@ -38,6 +38,8 @@ a document. Both tools take `all_projects=true` instead of `project`.
 **Read a memory in full before you rely on it.** `search` returns previews. Open a result with
 `fetch_slice(entity_id="<id>", window=64, content_max_chars=50000)`. One memory can come back twice,
 as `decision_...` and as `raw_memory:...`. That is not a duplicate.
+
+Name what helped with `cite(memory_ids=["<id>"])`, or what led you astray, with `misled=true`.
 
 The closest match can be the wrong one, and `search` can miss what `context` finds. If nothing fits,
 say so. Do not guess.
@@ -84,14 +86,14 @@ and what they taught.
 
 If two memories disagree, ask which one holds, and correct the other:
 
-`manage(action="correct_memory", entity_id="<raw_memory_id>", data={"action": "revise", "revised_content": "<the whole new text>", "reason": "..."})`
+`correct_memory(action="revise", memory_id="<raw_memory_id>", revised_content="<the whole new text>", reason="...")`
 
-Every `action` in `data` needs a `reason`:
+Every `action` needs a `reason`:
 
 - `revise`, with `revised_content`: the memory is incomplete, or something has changed.
-- `superseded`, with `replacement_source_id`: another memory has replaced it. Name that one's
+- `superseded`, with `other_memory_id`: another memory has replaced it. Name that one's
   `raw_memory_id`.
-- `duplicate`, with `duplicate_of_source_id`: it was saved twice. Name the one that stays.
+- `duplicate`, with `other_memory_id`: it was saved twice. Name the one that stays.
 - `stale`: it is outdated, and nothing has replaced it.
 - `wrong`: it was never true.
 - `delete`: it is no longer wanted. The server keeps the text.
@@ -113,7 +115,7 @@ Before you correct:
 - The `raw_memory_id` is in the answer of `remember`, and in `metadata` of what `context` and
   `search` return. An ID that starts with `raw_memory:` works in its place.
 - An entry that has none cannot be corrected here. If it is what a finished task taught
-  (`episode_task_...`, `procedure_task_...`), run `complete_task` again with the right `learnings`.
+  (`episode_task_...`, `procedure_task_...`), `complete` the task again with the right `learnings`.
   They take the place of the old ones after a few seconds.
 
 ## Tasks from start to finish
@@ -122,14 +124,14 @@ Before you correct:
   `project` for one project. `assignees` says whose task it is.
 - New:
   `add(entity_type="task", title="...", content="<what is wrong, and how to tell it is done>", project="project_...")`.
-- Then `manage(action="...", entity_id="task_...", data={...})`:
-  - `start_task` before you begin, so that others see it is taken.
-  - `add_note` with `content`, for what you found on the way. Set `author_type` to `agent`.
-  - `block_task` with `reason`, and `unblock_task` when it goes on.
-  - `complete_task` with `learnings`: what the next person should know. They become memories for all
-    who can read the task.
-  - `assign_task` with `to` and a `note`, to hand it to somebody's agents.
-  - `archive_task` for work that is dropped.
+- `change_task(action="start", task_id="task_...")` before you begin, so that others see it is
+  taken. Then, with the same `task_id`:
+  - `add_note` with `note`, for what you found on the way.
+  - `block` with `reason`, and `unblock` when it goes on.
+  - `complete` with `learnings`: what the next person should know. They become memories for all who
+    can read the task.
+  - `assign` with `to` and a `note`, to hand it to somebody's agents.
+  - `archive` for work that is dropped.
 
 Finish or archive a task only when the person agrees.
 
@@ -151,9 +153,9 @@ Finish or archive a task only when the person agrees.
 
 If a credential was stored, `delete` the memory at once. Begin your reply with the request to
 replace the credential, because the server keeps deleted text. In a task, overwrite the
-`description` with `update_task`, and what it taught by running `complete_task` again. An old task
-title and notes cannot be removed here, and others can still read them after `archive_task`. Tell
-the person what is left.
+`description` (`update` with `fields`), and `complete` it again with other `learnings`. An old task
+title and notes cannot be removed here, and others can still read them after `archive`. Tell the
+person what is left.
 
 ## When a tool refuses
 

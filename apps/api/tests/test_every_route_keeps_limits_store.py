@@ -57,6 +57,12 @@ from sibyl.jobs import queue as job_queue
 from sibyl.jobs.lifecycle_repair import resolve_source_authority
 from sibyl.mcp_tools import context as mcp_context
 from sibyl.mcp_tools.boundary import SibylMCPServer
+from sibyl.mcp_tools.changes import (
+    _CORRECTION_NEEDS,
+    _EPIC_CHANGES,
+    _SOURCE_CHANGES,
+    _TASK_CHANGES,
+)
 from sibyl.mcp_tools.registration import register_tools
 from sibyl.persistence.content_common import (
     ChunkType,
@@ -72,7 +78,6 @@ from sibyl_core.logging.capture import LogEntry
 from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.services import content_client
 from sibyl_core.services.surreal_content import remember_raw_memory
-from sibyl_core.tools.manage import ALL_ACTIONS
 from sibyl_core.tools.usage_exposure import drain_pending_exposure_stamps
 from tests.test_every_read_agrees_store import (
     add,
@@ -140,6 +145,8 @@ NOT_MADE_UP = {
 }
 # What the server knows about itself, which is the same for everybody.
 THE_SERVER_ITSELF = {"GET /ingestion/import-adapters"}
+# Tools that answer with counts, jobs and the IDs that they were asked about.
+COUNTING_TOOLS = {"cite", "crawl_docs"}
 # What reading a memory or an entry counts on it.
 READ_COUNTS = {"last_recalled_at", "last_used_at", "retrieval_count"}
 # Everything else that a viewer's requests write: who they are and where they are
@@ -375,7 +382,8 @@ async def operations(app: FastAPI, tools: SibylMCPServer) -> list[Operation]:
             Field(name, "body", {**schema, **plain(schema, {})}, name in needed)
             for name, schema in tool.input_schema["properties"].items()
         ]
-        found.append(Operation(f"MCP {tool.name}", "MCP", tool.name, "mcp", fields, True))
+        shows_text = tool.name not in COUNTING_TOOLS
+        found.append(Operation(f"MCP {tool.name}", "MCP", tool.name, "mcp", fields, shows_text))
     return found
 
 
@@ -400,7 +408,10 @@ def values(app: SimpleNamespace, about: str, project: str) -> dict[str, Any]:
         "mcp.entity_id": Each(
             (row, capture, app.tasks[project], app.epics[project], project, app.manual)
         ),
-        "mcp.data": {"action": "revise", "reason": TEXT, "revised_content": TEXT},
+        "mcp.task_id": Each((app.tasks[project], app.epics[project])),
+        "mcp.memory_id": capture,
+        "mcp.memory_ids": Each((capture, row)),
+        "mcp.fields": {"description": TEXT},
         **dict.fromkeys(OTHER_MEMORIES, capture),
         "derived_id": row,
         **dict.fromkeys(("source_id", "source_ids", "capture_id"), capture),
@@ -472,7 +483,6 @@ def values(app: SimpleNamespace, about: str, project: str) -> dict[str, Any]:
         "source_uri": str(app.notes),
         "adapter_name": "document_file",
         "action": "revise",
-        "mcp.action": "correct_memory",
         "skip_conflicts": True,
         "expected_revision": 1,
         **dict.fromkeys(
@@ -505,7 +515,7 @@ def values(app: SimpleNamespace, about: str, project: str) -> dict[str, Any]:
 
 
 # Fields that name another memory beside the one that a request is about.
-OTHER_MEMORIES = ("replacement_source_id", "duplicate_of_source_id")
+OTHER_MEMORIES = ("replacement_source_id", "duplicate_of_source_id", "other_memory_id")
 
 
 class Requests:
@@ -535,6 +545,8 @@ class Requests:
                 value = self.values[known]
                 if isinstance(value, Each):
                     value = value[0]
+                if value is not None and value not in schema.get("enum", [value]):
+                    value = schema["enum"][0]
                 listed = schema.get("type") == "array" and not isinstance(value, list | None)
                 return [value] if listed else value
         if "enum" in schema or "const" in schema:
@@ -591,8 +603,6 @@ class Requests:
         """Each choice for a field, and whether it is a scope and has its key with it."""
         for field in operation.fields:
             choices = field.schema.get("enum", ())
-            if operation.name == "MCP manage" and field.name == "action":
-                choices = sorted(ALL_ACTIONS)
             key_of = field.name.replace("memory_", "") + "_key"
             keys = [other[:2] for other in operation.fields if other.name == key_of]
             is_scope = field.name.endswith("scope") and bool(keys)
@@ -634,6 +644,23 @@ def turned_booleans(operation: Operation) -> Request:
         for field in operation.fields
         if field.schema.get("type") == "boolean" and not field.required
     }
+
+
+def fitting(app: SimpleNamespace, operation: Operation, request: Request) -> Request:
+    """The request without what a tool refuses beside its action, before it reads anything."""
+    given = {name: value for (name, _place), value in request.items()}
+    action = given.get("action")
+    if operation.name == "MCP change_task":
+        changes = _EPIC_CHANGES if given["task_id"] in app.epics.values() else _TASK_CHANGES
+        fits = changes.get(action, ("", frozenset()))[1] | {"task_id"}
+    elif operation.name == "MCP correct_memory":
+        fits = {"memory_id", "reason", *_CORRECTION_NEEDS.get(action, ())}
+    elif operation.name == "MCP crawl_docs":
+        fits = _SOURCE_CHANGES[action]
+    else:
+        return request
+    kept = {"action", "idempotency_key", *fits}
+    return {field: value for field, value in request.items() if field[0] in kept}
 
 
 def each_once(requests: Iterable[Request]) -> list[Request]:
@@ -1130,8 +1157,11 @@ async def test_every_route_and_tool_keeps_to_the_limits_of_its_caller(
     for operation in (await operations(app.api, app.tools))[part::PARTS]:
         requests.nameless.clear()
         asked = Asked(app, stores, operation)
-        asked.requests = each_once(requests.of(operation))
-        both = each_once([*asked.requests, *requests.at_home(operation)])
+        asked.requests = each_once(
+            fitting(app, operation, request) for request in requests.of(operation)
+        )
+        at_home = (fitting(app, operation, request) for request in requests.at_home(operation))
+        both = each_once([*asked.requests, *at_home])
         answers = [await asked.answer(mine, request) for request in both]
         for answer in answers:
             wrong[f"{operation.name} shows"] |= answer.shown - caller.reads

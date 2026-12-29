@@ -22,6 +22,7 @@ const MOVED: Record<string, string> = {
   "users/bot-accounts": "guide/bot-accounts",
   "users/login": "guide/signing-in",
   "admin/installing": "deployment/kubernetes",
+  "api/mcp-manage": "api/mcp-change-task",
   "deployment/tilt-minikube": "deployment/kubernetes",
 
   "cli/add": "cli/memory",

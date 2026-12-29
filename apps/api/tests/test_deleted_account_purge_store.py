@@ -43,6 +43,7 @@ from sibyl_core.services.graph_runtime import background_graph_runtime, get_surr
 from sibyl_core.services.graph_visibility import graph_row_only_reader
 from sibyl_core.tasks.distillation import build_learning_episode
 from sibyl_core.tools.admin import create_backup, restore_backup
+from tests.harness.mcp_changes import as_tool
 from tests.test_every_named_entry_store import Caller, Jobs
 from tests.test_every_read_agrees_store import add, read as read  # noqa: PLC0414
 from tests.test_routes_net import (
@@ -136,8 +137,7 @@ async def add_task(caller: Caller, name: str, **metadata: Any) -> str:
 
 
 async def note_over_mcp(caller: Caller, task: str, text: str) -> None:
-    said = {"action": "add_note", "entity_id": task, "data": {"content": text}}
-    status, answer = await caller.use("manage", said)
+    status, answer = await caller.use(*as_tool("add_note", task, {"content": text}))
     assert status == 200, answer
 
 

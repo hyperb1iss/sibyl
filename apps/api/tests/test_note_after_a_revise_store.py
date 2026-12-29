@@ -23,6 +23,7 @@ from sibyl_cli import memory as cli_memory, memory_admin
 from sibyl_cli.config_store import set_path_mapping
 
 from sibyl_core.models.entities import EntityType
+from tests.harness.mcp_changes import as_tool
 from tests.test_cli_remember_store import sibyl
 from tests.test_corrected_memory_store import found, rows_with
 from tests.test_every_read_agrees_store import read as read  # noqa: PLC0414
@@ -124,8 +125,7 @@ async def follow_the_note(desk: SimpleNamespace, way: str, memory: str, text: st
         note = answer["recall_impact"]["note"]
     else:
         change = {"action": "revise", "reason": "Moved.", "revised_content": text}
-        call = {"action": "correct_memory", "entity_id": memory, "data": change}
-        status, answer = await grace.use("manage", call)
+        status, answer = await grace.use(*as_tool("correct_memory", memory, change))
         assert status == 200, answer
         note = re.search(r'"message":\s*"([^"]+)"', answer.replace("\\", "")).group(1)
     shared = await grace.ask("POST", "/memory/share", json=request_in(note))
@@ -196,8 +196,7 @@ async def test_who_reads_the_new_text_of_a_copy_is_left_open(
             assert answer.status_code == 200, answer.text
             return answer.text
         data = {**change, "idempotency_key": key}
-        call = {"action": "correct_memory", "entity_id": memory, "data": data}
-        status, said = await caller.use("manage", call)
+        status, said = await caller.use(*as_tool("correct_memory", memory, data))
         assert status == 200, said
         return said
 

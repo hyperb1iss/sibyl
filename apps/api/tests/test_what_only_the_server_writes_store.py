@@ -20,6 +20,7 @@ from sibyl.api.routes import experience as experience_routes
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.graph_records import is_part_of_task
+from tests.harness.mcp_changes import as_tool
 from tests.test_deleted_account_purge_store import (
     add_task,
     app as app,  # noqa: PLC0414
@@ -153,8 +154,8 @@ async def write_everywhere(
     await send("add a note", "POST", f"/tasks/{task}/notes", content=tag)
     await send("add a task", "POST", "/tasks", title=tag, project_id=app.shared)
     for action, field in {"update_task": "feature", "add_note": "content"}.items():
-        data = {**planted, "metadata": metadata, field: uuid4().hex}
-        await use(action, "manage", action=action, entity_id=task, data=data)
+        tool, asked = as_tool(action, task, {**planted, field: uuid4().hex})
+        await use(action, tool, **asked)
 
     text = {"title": f"Five {tag}", "raw_content": f"Decision: {tag} lamps glow."}
     answer = await send("save a text", "POST", "/memory/raw", **text, memory_scope="private")
@@ -219,7 +220,7 @@ async def test_no_way_to_write_changes_what_shows_whose_an_entry_is(
     answers = await write_everywhere(app, there, tag, planted)
     if field is None:
         refused = {way for way, answer in answers.items() if answer[0] not in {200, 201}}
-        assert refused == {f"link the {kind}" for kind in there}
+        assert refused == {f"link the {kind}" for kind in there} | {"add_note", "update_task"}
     await app.graph.client.execute_query(
         "UPDATE entity SET created_by = NONE, attributes.created_by = NONE;"
     )

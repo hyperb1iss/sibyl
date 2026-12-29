@@ -170,8 +170,8 @@ interface RememberResponse {
 
 The raw memory and the graph entity are both stored when the call returns, and
 `mutation_receipt.applied` is `true` only then. Its `revision` is the raw memory's. To mark a memory
-wrong or out of date, or to replace it, call `manage` with
-[`correct_memory`](./mcp-manage.md#memory-corrections) and the `raw_memory_id`.
+wrong or out of date, or to replace it, call [`correct_memory`](./mcp-correct-memory.md) with the
+`raw_memory_id`.
 
 When `failure` is `unfinished`, the raw memory is saved and the graph entity may not be. If you sent
 an `idempotency_key`, call again with the same one, and the server finishes that memory.

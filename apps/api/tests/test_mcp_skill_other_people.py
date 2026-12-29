@@ -58,12 +58,8 @@ class Person:
         )
 
     async def correct(self, memory: dict[str, Any], action: str, **data: Any) -> None:
-        answer = await self.call(
-            "manage",
-            action="correct_memory",
-            entity_id=memory["raw_memory_id"],
-            data={"action": action, "reason": "It changed.", **data},
-        )
+        named = {"memory_id": memory["raw_memory_id"], "reason": "It changed."}
+        answer = await self.call("correct_memory", action=action, **named, **data)
         if not answer["success"]:
             raise RefusedError(answer["message"])
 
@@ -366,13 +362,10 @@ async def test_the_id_of_a_hidden_text_answers_like_one_that_names_nothing(
             ("fetch_slice", {"entity_id": form}),
             ("explore", {"mode": "related", "entity_id": form}),
             ("expand_neighbors", {"entity_ids": [form]}),
+            ("cite", {"memory_ids": [form]}),
             (
-                "manage",
-                {
-                    "action": "correct_memory",
-                    "entity_id": form,
-                    "data": {"action": "delete", "reason": "It changed."},
-                },
+                "correct_memory",
+                {"action": "delete", "memory_id": form, "reason": "It changed."},
             ),
             (
                 "add",
@@ -526,51 +519,27 @@ async def test_a_retry_that_names_other_readers_is_a_different_request(shop: Sho
 
 
 @pytest.mark.asyncio
-async def test_manage_takes_the_key_and_the_revision_beside_data_or_in_it(shop: Shop) -> None:
+async def test_a_change_is_made_once_per_key_and_only_to_the_revision_that_was_read(
+    shop: Shop,
+) -> None:
     async with shop.people() as (ada, _ben):
         task = {"entity_type": "task", "title": "Wax the counter", "content": "It is dull."}
-        task_id = (await ada.call("add", **task, project=ada.project))["id"]
-        note = {"content": "Use the beeswax.", "author_type": "agent"}
+        named = {"task_id": (await ada.call("add", **task, project=ada.project))["id"]}
+        note = {**named, "action": "add_note", "note": "Use the beeswax."}
+        saved = await ada.call("change_task", **note, idempotency_key="wax")
+        again = await ada.call("change_task", **note, idempotency_key="wax")
+        assert again["data"]["mutation_receipt"]["replayed"] is True
+        assert again["data"]["note_id"] == saved["data"]["note_id"]
+        (stored,) = shop.as_ada("GET", f"/tasks/{named['task_id']}/notes")["notes"]
+        assert stored["author_type"] == "agent"
 
-        async def noted(data: dict[str, Any] = note, **beside: Any) -> dict[str, Any]:
-            return await ada.call(
-                "manage", action="add_note", entity_id=task_id, data=data, **beside
-            )
-
-        # A retry can send it in the other place.
-        saved = await noted(idempotency_key="wax")
-        for again in (
-            await noted(idempotency_key="wax"),
-            await noted({**note, "idempotency_key": "wax"}),
-            await noted({**note, "idempotency_key": "wax"}, idempotency_key="wax"),
-        ):
-            assert again["data"]["mutation_receipt"]["replayed"] is True
-            assert again["data"]["note_id"] == saved["data"]["note_id"]
-        with pytest.raises(RefusedError, match="`idempotency_key` and the one in `data` differ"):
-            await noted({**note, "idempotency_key": "wax"}, idempotency_key="polish")
-        assert len(shop.as_ada("GET", f"/tasks/{task_id}/notes")["notes"]) == 1
-
-        async def revised(title: str, *, data: dict[str, Any], **beside: Any) -> dict[str, Any]:
-            return await ada.call(
-                "manage",
-                action="update_task",
-                entity_id=task_id,
-                data={"title": title, **data},
-                **beside,
-            )
-
-        read = shop.as_ada("GET", f"/entities/{task_id}")["revision"]
-        await revised("Wax the long counter", data={}, expected_revision=read)
-        for outdated in (
-            {"data": {}, "expected_revision": read},
-            {"data": {"expected_revision": read}},
-        ):
-            refused = await revised("Wax the shelf", **outdated)
-            assert refused["success"] is False
-            assert "revision" in refused["message"].lower(), refused
-        with pytest.raises(RefusedError, match="`expected_revision` and the one in `data` differ"):
-            await revised("Wax the shelf", data={"expected_revision": read}, expected_revision=99)
-        assert shop.as_ada("GET", f"/entities/{task_id}")["name"] == "Wax the long counter"
+        read = shop.as_ada("GET", f"/entities/{named['task_id']}")["revision"]
+        edit = {**named, "action": "update", "expected_revision": read}
+        await ada.call("change_task", **edit, fields={"title": "Wax the long counter"})
+        refused = await ada.call("change_task", **edit, fields={"title": "Wax the shelf"})
+        assert refused["success"] is False
+        assert "revision" in refused["message"].lower(), refused
+        assert shop.as_ada("GET", f"/entities/{named['task_id']}")["name"] == "Wax the long counter"
 
 
 @pytest.mark.asyncio
@@ -621,9 +590,8 @@ async def test_a_private_replacement_leaves_a_shared_memory_to_everybody_else(
         assert new["memory_scope"] == "private"
         await ada.finds(f"Returns {how}", f"Thirty days, {how}.")
         if how != "related_to":
-            other = {"superseded": "replacement_source_id", "duplicate": "duplicate_of_source_id"}
             with pytest.raises(RefusedError, match="has_fewer_readers"):
-                await ada.correct(old, how, **{other[how]: new["raw_memory_id"]})
+                await ada.correct(old, how, other_memory_id=new["raw_memory_id"])
 
         found = [await ben.search(f"Returns {how}"), await ben.context(f"Returns {how}")]
         hers = [await ada.search(f"Returns {how}"), await ada.context(f"Fourteen days, {how}")]
@@ -657,7 +625,7 @@ async def test_what_a_task_holds_cannot_be_deleted_and_stays_readable(shop: Shop
     async with shop.people() as (ada, ben):
 
         async def task(action: str, **data: Any) -> dict[str, Any]:
-            return await ada.call("manage", action=action, entity_id=task_id, data=data)
+            return await ada.call("change_task", action=action, task_id=task_id, **data)
 
         added = await ada.call(
             "add",
@@ -667,8 +635,8 @@ async def test_what_a_task_holds_cannot_be_deleted_and_stays_readable(shop: Shop
             project=ada.project,
         )
         task_id = added["id"]
-        await task("add_note", content="The spring is bent.", author_type="agent")
-        await task("complete_task", learnings="Oil the spring each month.")
+        await task("add_note", note="The spring is bent.")
+        await task("complete", learnings="Oil the spring each month.")
         lesson = f"episode_{task_id}"
 
         async def read(entity_id: str) -> str:
@@ -691,22 +659,22 @@ async def test_what_a_task_holds_cannot_be_deleted_and_stays_readable(shop: Shop
             with pytest.raises(RefusedError, match="Entity not found"):
                 await ada.correct({"raw_memory_id": entity_id}, "delete")
 
-        await task("update_task", title="Mend it", description="Removed.")
+        await task("update", fields={"title": "Mend it", "description": "Removed."})
         assert "Oil the spring each month." in await read(lesson)
-        await task("complete_task", learnings="Nothing more.")
+        await task("complete", learnings="Nothing more.")
         taught = await says(lesson, "Nothing more.")
         assert "Oil the spring" not in taught
         assert "drawer is jammed" not in taught
         assert "Oil the spring" not in await ben.search("Mend the till oil the spring each month")
 
-        await task("archive_task")
+        await task("archive")
         assert await read(task_id) == "Removed."
         assert "The spring is bent." in await ben.search("spring bent")
         archived = await ben.call("explore", mode="list", types=["task"], status="archived")
         assert "Mend the till" in json.dumps(archived)
         assert "The drawer is jammed." not in json.dumps(archived)
-    assert "overwrite the `description` with `update_task`" in SKILL
-    assert "and what it taught by running `complete_task` again. An old task title and" in SKILL
+    assert "overwrite the `description` (`update` with `fields`)" in SKILL
+    assert "and `complete` it again with other `learnings`. An old task title and" in SKILL
     assert "They take the place of the old ones after a few seconds." in SKILL
 
 
@@ -792,10 +760,7 @@ async def test_a_restore_that_found_nothing_hidden_does_nothing_later_either(sho
         async def restored(way: str) -> dict[str, Any]:
             if way == "mcp":
                 return await ada.call(
-                    "manage",
-                    action="correct_memory",
-                    entity_id=saved_id,
-                    data={**body, "idempotency_key": "quinces"},
+                    "correct_memory", memory_id=saved_id, **body, idempotency_key="quinces"
                 )
             path = f"/memory/inspect/{saved_id}/corrections"
             answer = shop.as_ada("POST", path, body, key="quinces")
@@ -832,10 +797,10 @@ async def test_a_restored_memory_keeps_the_text_that_it_has(shop: Shop) -> None:
         await ada.correct(memory, "stale")
         await ada.correct(memory, "revise", revised_content="Medlars cost nine euros.")
         answer = await ada.call(
-            "manage",
-            action="correct_memory",
-            entity_id=memory["raw_memory_id"],
-            data={"action": "restore", "reason": "It is right after all."},
+            "correct_memory",
+            action="restore",
+            memory_id=memory["raw_memory_id"],
+            reason="It is right after all.",
         )
         assert answer["message"].endswith("Its text is the same as before.")
         await ada.finds("Price of medlars", "Medlars cost nine euros.")
@@ -856,7 +821,7 @@ async def test_a_restore_does_not_blame_a_correction_for_a_newer_entry(shop: Sho
 @pytest.mark.asyncio
 async def test_a_client_that_adds_to_every_call_can_save_and_correct(shop: Shop) -> None:
     async with shop.people() as (ada, _ben):
-        # `manage` has an `action` of its own.
+        # `correct_memory` has an `action` of its own.
         added = {name: value for name, value in ADDED_BY_CLIENTS.items() if name != "action"}
         note = {"content": "Rowan berries cost six euros.", "project": shop.project}
         saved = await ada.call("remember", title="Price of rowan berries", **note, **added)
@@ -866,10 +831,10 @@ async def test_a_client_that_adds_to_every_call_can_save_and_correct(shop: Shop)
             "add": {"title": "Rowan berries again", **note},
             "reflect": note,
             "synthesis_draft": {"goal": "rowan", "remember": True, "project": shop.project},
-            "manage": {
-                "action": "correct_memory",
-                "entity_id": saved["raw_memory_id"],
-                "data": {"action": "stale", "reason": "Out of season."},
+            "correct_memory": {
+                "action": "stale",
+                "memory_id": saved["raw_memory_id"],
+                "reason": "Out of season.",
             },
         }.items():
             answer = await ada.call(tool, **arguments, **added)
@@ -928,9 +893,9 @@ async def test_a_change_that_was_only_to_be_tried_is_not_made(shop: Shop) -> Non
         task = {"entity_type": "task", "title": "Sweep the cellar", "content": "It is dusty."}
         task_id = (await ada.call("add", **task, project=ada.project))["id"]
         done = {
-            "action": "complete_task",
-            "entity_id": task_id,
-            "data": {"learnings": "Sweep the cellar before the coal comes."},
+            "action": "complete",
+            "task_id": task_id,
+            "learnings": "Sweep the cellar before the coal comes.",
         }
 
         def stored() -> tuple[int, str]:
@@ -939,9 +904,9 @@ async def test_a_change_that_was_only_to_be_tried_is_not_made(shop: Shop) -> Non
 
         before = stored()
         with pytest.raises(RefusedError, match=r"Nothing was done.*no trial run"):
-            await ada.call("manage", **done, dryRun=True)
+            await ada.call("change_task", **done, dryRun=True)
         assert stored() == before
-        answer = await ada.call("manage", **done, dryRun=False)
+        answer = await ada.call("change_task", **done, dryRun=False)
         assert answer["ignored_arguments"] == ["dryRun"]
         assert stored() == (before[0] + 1, "done")
 
@@ -1005,10 +970,10 @@ async def test_a_private_task_keeps_its_notes_and_lessons_and_answers_like_nothi
 
     async with shop.people() as (ada, _ben), shop.person("cem") as cem:
         for action, data in (
-            ("add_note", {"content": "A lamp would do."}),
-            ("complete_task", {"learnings": "The market sells lamps."}),
+            ("add_note", {"note": "A lamp would do."}),
+            ("complete", {"learnings": "The market sells lamps."}),
         ):
-            await cem.call("manage", action=action, entity_id=task_id, data=data)
+            await cem.call("change_task", action=action, task_id=task_id, **data)
         await cem.finds("Buy a gift, market sells lamps", "The market sells lamps.")
         await cem.finds("A lamp would do", "A lamp would do.")
 
@@ -1017,7 +982,7 @@ async def test_a_private_task_keeps_its_notes_and_lessons_and_answers_like_nothi
         assert not [text for text in ("secret", "lamp") if text in found]
         for unknown in (task_id, "task_000000000000"):
             with pytest.raises(RefusedError, match=f"Entity not found: {unknown}"):
-                await ada.call("manage", action="start_task", entity_id=unknown)
+                await ada.call("change_task", action="start", task_id=unknown)
             with pytest.raises(RefusedError, match=f"Entity not found: {unknown}"):
                 await ada.call("fetch_slice", entity_id=unknown)
     assert "**`Entity not found`:** no entry has this ID, a correction hid it, or this" in SKILL

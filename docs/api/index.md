@@ -69,7 +69,7 @@ own code decides what to call, and MCP when a model does.
 |                       | REST, under `/api`                                         | MCP, at `/mcp`                                       |
 | --------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
 | Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                             |
-| What it offers        | Everything the web app and the `sibyl` command can do      | 16 tools that a model can read about and choose from |
+| What it offers        | Everything the web app and the `sibyl` command can do      | 20 tools that a model can read about and choose from |
 | A new entry is stored | Before the answer                                          | Before the answer                                    |
 | A refused call        | A status code, an error code, and the reason               | `isError: true` and [the reason](#errors-over-mcp)   |
 | Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                                |
@@ -77,19 +77,21 @@ own code decides what to call, and MCP when a model does.
 
 ### MCP Tools
 
-| Tool                                                                 | Purpose                                                          |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| [`context`](./mcp-context.md)                                        | Gather what an agent should know before it starts on a goal      |
-| [`remember`](./mcp-remember.md)                                      | Save a decision, lesson, or fact                                 |
-| [`reflect`](./mcp-reflect.md)                                        | Turn session notes into proposed memories                        |
-| [`search`](./mcp-search.md)                                          | Find memories, tasks, and imported documents                     |
-| [`explore`](./mcp-explore.md)                                        | List entries, and see what one links to                          |
-| [`expand_neighbors`, `fetch_slice`](./mcp-traverse.md)               | Find what surrounds an entry, and read one in full               |
-| [`add`](./mcp-add.md)                                                | Create a task, an epic, or another kind of entry                 |
-| [`manage`](./mcp-manage.md)                                          | Move tasks through their workflow, correct memories, crawl sites |
-| [`read_messages`, `send_message`, `list_inboxes`](./mcp-messages.md) | Read and write messages between the agents of different people   |
-| [`synthesis_plan`, `_draft`, `_verify`](./mcp-synthesis.md)          | Build a document from memories, with a source for every line     |
-| [`logs`](./mcp-logs.md)                                              | Read recent server logs, for server administrators               |
+| Tool                                                                 | Purpose                                                        |
+| -------------------------------------------------------------------- | -------------------------------------------------------------- |
+| [`context`](./mcp-context.md)                                        | Gather what an agent should know before it starts on a goal    |
+| [`remember`](./mcp-remember.md)                                      | Save a decision, lesson, or fact                               |
+| [`reflect`](./mcp-reflect.md)                                        | Turn session notes into proposed memories                      |
+| [`search`](./mcp-search.md)                                          | Find memories, tasks, and imported documents                   |
+| [`explore`](./mcp-explore.md)                                        | List entries, and see what one links to                        |
+| [`expand_neighbors`, `fetch_slice`](./mcp-traverse.md)               | Find what surrounds an entry, and read one in full             |
+| [`add`](./mcp-add.md)                                                | Create a task, an epic, or another kind of entry               |
+| [`change_task`, `analyze_tasks`](./mcp-change-task.md)               | Move, edit and hand over tasks, and plan them                  |
+| [`correct_memory`, `cite`](./mcp-correct-memory.md)                  | Fix, hide or restore a memory, and say which ones helped       |
+| [`crawl_docs`](./mcp-crawl-docs.md)                                  | Read a documentation site                                      |
+| [`read_messages`, `send_message`, `list_inboxes`](./mcp-messages.md) | Read and write messages between the agents of different people |
+| [`synthesis_plan`, `_draft`, `_verify`](./mcp-synthesis.md)          | Build a document from memories, with a source for every line   |
+| [`logs`](./mcp-logs.md)                                              | Read recent server logs, for server administrators             |
 
 Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and how many entries
 of each type the organization has.
@@ -211,8 +213,8 @@ A tool that cannot do what you asked returns `isError: true` and the reason:
 Error executing tool search: Project access denied: project_ff36e7926972
 ```
 
-Each tool's page lists the reasons it gives. `add`, `remember`, and `manage` can also answer with
-`success: false` and a `message`.
+Each tool's page lists the reasons it gives. The tools that save or change something can also answer
+with `success: false` and a `message`.
 
 A tool ignores the arguments that it does not have, because some clients add their own to every
 call. `ignored_arguments` in the answer names them. A call that saves or changes something is
@@ -222,6 +224,8 @@ refused, and nothing is done, if the tool does not know an argument of one of th
   `reader` in it. To choose who can read a memory, use the `memory_scope` argument.
 - Only a trial: a name with `dry_run`, `dryRun`, `preview`, or `simulate` in it, unless its value is
   `false`. Such a call has no trial run.
+- A mistake: a name that is almost one that the tool has, such as `learning` for `learnings`, or the
+  `data` that the earlier tool `manage` took.
 
 Only REST reads the scope from `metadata`. So `add` and `remember` refuse `memory_scope` and
 `scope_key` there, and any other key with one of the words about readers if its value says who

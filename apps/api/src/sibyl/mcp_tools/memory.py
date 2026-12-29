@@ -764,9 +764,9 @@ def register_memory_tools(mcp: MCPServer) -> None:
         takes `memory_scope`. Every member of the organization can read a project and the tasks
         that you add to it.
 
-        For a task, say in `content` what is wrong and how to tell that it is done. `manage` changes
-        it later. Adding your own title again edits that entry: the content is replaced, and what you
-        leave out stays, such as a task's status and assignees.
+        For a task, say in `content` what is wrong and how to tell that it is done. `change_task`
+        changes it later. Adding your own title again edits that entry: the content is replaced, and
+        what you leave out stays, such as a task's status and assignees.
         """
         return await _add_mcp_entity(
             title=title,
@@ -879,8 +879,8 @@ def register_memory_tools(mcp: MCPServer) -> None:
         """Save one thing that will be needed again: a decision, a rule, how a problem was solved.
 
         Save when the person asks, and offer it when something was decided or took effort to find
-        out. Look with `context` first: if it is there already, correct it with `manage`, and
-        don't save a second version. Never save passwords, keys or other credentials.
+        out. Look with `context` first: if it is there already, use `correct_memory`, and don't save
+        a second version. Never save passwords, keys or other credentials.
 
         Always pass `memory_scope`, and tell the person who can read the memory. Use `private`
         when they did not say.

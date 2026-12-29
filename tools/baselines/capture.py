@@ -287,7 +287,7 @@ def build_mcp_cases(graph_fixture: dict[str, dict[str, Any]]) -> list[dict[str, 
                     {"pointer": "/tools", "match": {"name": "search"}},
                     {"pointer": "/tools", "match": {"name": "explore"}},
                     {"pointer": "/tools", "match": {"name": "add"}},
-                    {"pointer": "/tools", "match": {"name": "manage"}},
+                    {"pointer": "/tools", "match": {"name": "change_task"}},
                     {"pointer": "/tools", "match": {"name": "logs"}},
                 ]
             },
@@ -386,9 +386,9 @@ def build_mcp_cases(graph_fixture: dict[str, dict[str, Any]]) -> list[dict[str, 
             },
         },
         {
-            "id": "mcp-manage-link-graph-status",
+            "id": "mcp-crawl-docs-link-graph-status",
             "kind": "mcp_tool",
-            "tool": "manage",
+            "tool": "crawl_docs",
             "arguments": {"action": "link_graph_status"},
             "expect": {
                 "equals": {

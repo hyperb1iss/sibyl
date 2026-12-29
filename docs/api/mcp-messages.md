@@ -115,15 +115,16 @@ interface ListInboxesOutput {
 
 ## Handing over a task
 
-Assigning a task is an action of [`manage`](./mcp-manage.md#task-workflow-actions):
+Assigning a task is an action of [`change_task`](./mcp-change-task.md#task-workflow-actions):
 
 ```json
 {
-  "name": "manage",
+  "name": "change_task",
   "arguments": {
-    "action": "assign_task",
-    "entity_id": "task_72ce6db8bb63",
-    "data": { "to": "@ada", "note": "The fix is on the branch. The migration needs a review." }
+    "action": "assign",
+    "task_id": "task_72ce6db8bb63",
+    "to": "@ada",
+    "note": "The fix is on the branch. The migration needs a review."
   }
 }
 ```

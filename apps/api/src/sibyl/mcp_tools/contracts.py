@@ -124,7 +124,7 @@ DeclaredRelatedTo = Annotated[
             "IDs of entries to link. A word in front says what this one does to the other: "
             '"supports:<id>", "contradicts:<id>", "requires:<id>", "decides:<id>". '
             '"supersedes:<id>" hides the other one from everybody who can read this one. If one '
-            "memory is enough, correct it with `manage` instead."
+            "memory is enough, use `correct_memory` instead."
         )
     ),
 ]

@@ -127,19 +127,19 @@ async def hand_over(
 ) -> dict[str, Any]:
     """Assign a task to an inbox or a room, or take it back, and tell those who read there.
 
-    ``request`` has the claim of `manage`. If the task was changed and nobody was
+    ``request`` has the claim of the tool. If the task was changed and nobody was
     told, the route notes that there, and a retry sends the message.
     """
     if not task_id:
-        raise ToolRefusedError(f"{action} needs `entity_id`, the ID of the task.")
+        raise ToolRefusedError("Which task? Name its ID.")
     caller, org = rest_caller(ctx)
     assigns = action == "assign_task"
     named = data.get("to" if assigns else "assignee")
     if not isinstance(named, str) or not named.strip():
         raise ToolRefusedError(
-            "assign_task needs `to`, such as @ada, in `data`."
+            "`assign` needs `to`, such as @ada."
             if assigns
-            else "unassign_task needs `assignee`, such as @ada, in `data`."
+            else "`unassign` needs `assignee`, such as @ada."
         )
     with explained(named):
         if assigns:

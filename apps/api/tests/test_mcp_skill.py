@@ -239,7 +239,8 @@ def test_every_call_is_one_that_the_server_accepts() -> None:
         problems += [f"{span}: {error.message}" for error in errors]
 
     assert problems == []
-    assert called >= {"add", "context", "explore", "fetch_slice", "manage", "remember", "search"}
+    assert called >= {"add", "context", "explore", "fetch_slice", "remember", "search"}
+    assert called >= {"change_task", "cite", "correct_memory"}
 
 
 def test_every_value_in_a_call_means_something_to_the_server() -> None:
@@ -247,14 +248,14 @@ def test_every_value_in_a_call_means_something_to_the_server() -> None:
     for _span, _tool, arguments in _calls():
         kinds |= {*arguments.get("types", []), arguments.get("entity_type")} - {None}
         statuses |= set(arguments.get("status", "").split(",")) - {""}
-        actions |= {arguments.get("action")} - {None, "..."}
+        actions |= {arguments.get("action")} - {None}
 
     assert kinds == {EntityType.PROJECT.value, EntityType.TASK.value}
     # The list of open work has to show a task that was just made.
     finished = {TaskStatus.DONE, TaskStatus.ARCHIVED}
     assert Task.model_fields["status"].default not in finished
     assert statuses == {status.value for status in set(TaskStatus) - finished}
-    assert actions == {"correct_memory"} <= manage.ALL_ACTIONS
+    assert actions == {"revise", "start"}
 
 
 def test_every_number_and_default_is_the_servers() -> None:
@@ -336,7 +337,7 @@ def test_every_other_name_is_in_the_code() -> None:
         *manage.ALL_ACTIONS,
         *_corrections(),
         *(choice.value for choice in (*AuthorType, *MemoryScope)),
-        *_keys_in_code(mcp_tools, "management.py", "memory.py", "messages.py"),
+        *_keys_in_code(mcp_tools, "changes.py", "management.py", "memory.py", "messages.py"),
         *_keys_in_code(core_tools, "manage.py"),
         *(
             field.name
@@ -389,6 +390,6 @@ async def test_the_list_of_corrections_is_what_the_server_does(
     assert {await answer(action) for action in _corrections()} == {"memory_source_not_found"}
     assert {action: needs for action, needs in _corrections().items() if needs} == {
         "revise": "revised_content",
-        "superseded": "replacement_source_id",
-        "duplicate": "duplicate_of_source_id",
+        "superseded": "other_memory_id",
+        "duplicate": "other_memory_id",
     }

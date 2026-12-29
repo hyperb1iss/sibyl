@@ -27,6 +27,7 @@ from sibyl_core.services import memory_lineage, revised_entries
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.surreal_content import get_raw_memory
 from tests.harness.cases import each_case, every
+from tests.harness.mcp_changes import as_tool
 from tests.test_every_read_agrees_store import link
 from tests.test_routes_net import (
     api_key,
@@ -300,8 +301,7 @@ async def test_a_text_that_is_cut_into_fewer_passages_is_applied(
         assert "partially_applied" not in answer["recall_impact"], answer
     else:
         body = {"action": "revise", "reason": "Too long.", "revised_content": shorter}
-        asked = {"action": "correct_memory", "entity_id": capture, "data": body}
-        _, told = await ada.use("manage", asked)
+        _, told = await ada.use(*as_tool("correct_memory", capture, body))
         assert "Memory correction applied: revise" in told
 
     assert await rows_with(ways, "We deploy on Fridays.") == {"decision"}

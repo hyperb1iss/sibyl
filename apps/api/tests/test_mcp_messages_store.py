@@ -26,6 +26,7 @@ from sibyl.mcp_tools import context as mcp_context, management, memory as mcp_me
 from sibyl.mcp_tools.policy import rest_context
 from sibyl.persistence.graph_runtime import get_task_graph_runtime
 from sibyl_core.services.net import MAX_BODY_CHARS
+from tests.harness.mcp_changes import as_tool
 from tests.harness.mcp_client import ask_tool
 from tests.test_routes_net import (
     api_key,
@@ -312,7 +313,8 @@ def test_a_caller_has_the_limits_of_their_key() -> None:
 async def hand_over(
     use: Use, name: str, task: str, action: str = "assign_task", **data: Any
 ) -> Any:
-    return await use(name, "manage", action=action, entity_id=task, data=data)
+    tool, asked = as_tool(action, task, data)
+    return await use(name, tool, **asked)
 
 
 async def test_a_task_changes_hands_with_a_note(world: SimpleNamespace, use: Use) -> None:
@@ -428,6 +430,5 @@ async def test_a_handover_that_cannot_be_is_refused(world: SimpleNamespace, use:
     assert "Did you mean @grace?" in await refused(hand_over(use, "ada", world.task, to="@grce"))
     for action, needs in (("assign_task", "`to`"), ("unassign_task", "`assignee`")):
         assert needs in await refused(hand_over(use, "ada", world.task, action))
-        assert "`entity_id`" in await refused(use("ada", "manage", action=action, data={}))
     assert await assignees(world) == []
     assert await stored_messages(world) == []

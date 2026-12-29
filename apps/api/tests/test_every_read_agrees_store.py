@@ -34,6 +34,7 @@ from sibyl.server import create_mcp_server
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.tools import conflicts
 from sibyl_core.tools.manage import ANALYSIS_ACTIONS
+from tests.harness.mcp_changes import as_tool
 from tests.test_event_payloads import OpenPage, page as page  # noqa: PLC0414
 from tests.test_routes_net import (
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -102,13 +103,13 @@ NAMELESS = {
     "GET /metrics/projects",
 }
 ABOUT_TASKS = {
-    "MCP manage detect_cycles",
-    "MCP manage estimate",
-    "MCP manage prioritize",
+    "MCP analyze_tasks detect_cycles",
+    "MCP analyze_tasks estimate",
+    "MCP analyze_tasks prioritize",
 }
 ABOUT_KNOWLEDGE = {
     "GET /synthesis/handbook",
-    "MCP manage suggest",
+    "MCP analyze_tasks suggest",
     "MCP synthesis_draft",
     "MCP synthesis_plan",
     "MCP synthesis_verify",
@@ -206,6 +207,10 @@ SIGN_IN = {"/_oauth/login", "/_oauth/org"}
 # Tools that answer with what the caller wrote, messages, and the server's log.
 OTHER_TOOLS = {
     "add",
+    "change_task",
+    "cite",
+    "correct_memory",
+    "crawl_docs",
     "remember",
     "reflect",
     "logs",
@@ -511,8 +516,8 @@ def tool_calls(
         ("synthesis_plan", goal),
         ("synthesis_draft", goal),
         ("synthesis_verify", goal),
-        ("manage", {"action": "prioritize", "entity_id": app.shared}),
-        ("manage", {"action": "detect_cycles", "entity_id": app.shared}),
+        as_tool("prioritize", app.shared),
+        as_tool("detect_cycles", app.shared),
         *(
             call_
             for neighbour in app.neighbours
@@ -521,11 +526,7 @@ def tool_calls(
                 ("expand_neighbors", {"entity_ids": [neighbour]}),
             )
         ),
-        *(
-            ("manage", {"action": action, "entity_id": task})
-            for task in app.alike
-            for action in ("suggest", "estimate")
-        ),
+        *(as_tool(action, task) for task in app.alike for action in ("suggest", "estimate")),
         *(("fetch_slice", {"entity_id": row}) for row in rows),
     ]
 
@@ -615,7 +616,7 @@ async def test_every_read_agrees_with_opening_the_entry(
                 answered = str(await tools.call_tool(tool, asked))
             except Exception as refused:
                 answered = str(refused)
-            where = f"MCP {tool} {asked.get('action', '')}".strip()
+            where = f"MCP {tool} {asked.get('question', '')}".strip()
             answers.append((where, asked, answered))
         for where, asked, answered in answers:
             named = {
@@ -702,7 +703,7 @@ async def test_every_route_and_tool_is_asked_or_names_no_entry() -> None:
     assert {tool.name for tool in await tools.list_tools()} == OTHER_TOOLS | {
         name for name, _ in calls
     }
-    assert {call_["action"] for _, call_ in calls if "action" in call_} == ANALYSIS_ACTIONS
+    assert {call_["question"] for _, call_ in calls if "question" in call_} == ANALYSIS_ACTIONS
 
 
 async def test_nothing_else_answers_about_an_entry() -> None:

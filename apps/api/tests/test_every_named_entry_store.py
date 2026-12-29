@@ -30,7 +30,8 @@ from sibyl.server import create_mcp_server
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.tools import usage_citation
-from sibyl_core.tools.manage import ALL_ACTIONS, ANALYSIS_ACTIONS, EPIC_ACTIONS, TASK_ACTIONS
+from sibyl_core.tools.manage import ANALYSIS_ACTIONS, EPIC_ACTIONS, TASK_ACTIONS
+from tests.harness.mcp_changes import as_tool
 from tests.harness.mcp_client import ask_tool
 from tests.test_every_read_agrees_store import (
     NAMED_OR_WRITTEN,
@@ -85,8 +86,8 @@ SAYS_NOTHING = {
         "PATCH /tasks/task_<id> remove_depends_on"
     },
     "is about a project": {
-        "MCP manage detect_cycles entity_id",
-        "MCP manage prioritize entity_id",
+        "MCP analyze_tasks detect_cycles entity_id",
+        "MCP analyze_tasks prioritize entity_id",
     },
     "compares the word that a message was posted with": {
         "GET /net/feed thread",
@@ -118,6 +119,7 @@ OTHER_IDS = {
         "capture_id",
         "derived_id",
         "duplicate_of_source_id",
+        "other_memory_id",
         "replacement_source_id",
         "source_ids",
         "space_id",
@@ -159,8 +161,8 @@ NO_ENTRY = {"POST /memory/eval/assignments task_id"}
 NAMES_SOMETHING = re.compile(
     r"id|ids|.*_ids?|related_to|.*depends_on|supersedes|epic|parent|thread|prefix|metadata|data"
 )
-# Actions that name a crawled source.
-ABOUT_A_CRAWL = {"crawl", "sync", "refresh", "link_graph", "link_graph_status"}
+# Tools that do one of several things, and the argument that says which.
+CHOICES = {"analyze_tasks": "question", "change_task": "action"}
 
 
 def get(field: str, path: str, **params: Any) -> Rest:
@@ -400,17 +402,24 @@ def tool_calls(
     text = {"title": words, "content": words, "project": app.shared}
     noted = {"content": f"Decision: {words} stays.", "persist": True, "project": app.shared}
     data = {
-        "content": "Seen.",
-        "learnings": "Drain it first.",
-        "priority": "high",
-        "reason": "Late.",
+        "add_note": {"content": "Seen."},
+        "archive_epic": {"reason": "Late."},
+        "assign_task": {"to": "#reviews"},
+        "block_task": {"reason": "Late."},
+        "complete_epic": {"learnings": "Drain it first."},
+        "complete_task": {"learnings": "Drain it first."},
+        "unassign_task": {"assignee": "#reviews"},
+        "update_epic": {"priority": "high"},
+        "update_task": {"priority": "high"},
     }
-    actions = {EntityType.TASK: TASK_ACTIONS, EntityType.EPIC: EPIC_ACTIONS}.get(kind, frozenset())
+    actions = {
+        EntityType.TASK: TASK_ACTIONS | {"assign_task", "unassign_task"},
+        EntityType.EPIC: EPIC_ACTIONS,
+    }.get(kind, frozenset())
     calls: list[Tool] = [
-        *(
-            ("entity_id", "manage", {"action": action, "entity_id": row, "data": data})
-            for action in sorted(actions | ANALYSIS_ACTIONS)
-        ),
+        *(("task_id", *as_tool(action, row, data.get(action))) for action in sorted(actions)),
+        *(("entity_id", *as_tool(question, row)) for question in sorted(ANALYSIS_ACTIONS)),
+        ("memory_ids", "cite", {"memory_ids": [row]}),
         *(
             ("entity_id", "explore", {"mode": mode, "entity_id": row})
             for mode in ("related", "traverse", "dependencies")
@@ -421,22 +430,13 @@ def tool_calls(
         # Another request posts to this thread in #reviews, and a new message shows up
         # two seconds later. In a room without one, the answer doesn't depend on that.
         ("thread", "read_messages", {"channel": "#ops", "thread": f"task:{row}"}),
-        (
-            "data",
-            "manage",
-            {"action": "complete_task", "entity_id": own.task, "data": {"cited_ids": [row]}},
-        ),
+        ("cited_ids", *as_tool("complete_task", own.task, {"cited_ids": [row]})),
         *(
             (
-                f"data of a capture, {change}",
-                "manage",
-                {
-                    "action": "correct_memory",
-                    "entity_id": own.corrected,
-                    "data": {"action": change, "reason": words},
-                },
+                "memory_id",
+                *as_tool("correct_memory", own.corrected, {"action": change, "reason": words}),
             )
-            for change in ("mark_wrong", "restore")
+            for change in ("wrong", "restore")
         ),
     ]
     for related in (row, f"supersedes:{row}"):
@@ -632,7 +632,7 @@ class Caller:
             return where, answer.status_code, answer.text, about
         field, tool, arguments = json.loads(words)
         status, text = await self.use(tool, arguments)
-        action = [arguments["action"]] if tool == "manage" else []
+        action = [arguments[CHOICES[tool]]] if tool in CHOICES else []
         return " ".join(["MCP", tool, *action, field]), status, text, about
 
     async def syntheses(self, row: str, word: str) -> list[Answer]:
@@ -755,7 +755,7 @@ async def test_every_field_that_names_an_entry_is_asked_about() -> None:
 
     places = SimpleNamespace(shared="{own}", secret="{own}")
     asked: set[str] = set()
-    actions: set[str] = set()
+    chosen: dict[str, set[str]] = {tool: set() for tool in CHOICES}
     for kind in (EntityType.TASK, EntityType.EPIC, EntityType.RULE):
         over_rest, over_mcp = syntheses(kind, "{row}", "{word}")
         for field, method, path, _ in requests(places, kind, "{row}", own) + over_rest:
@@ -764,7 +764,8 @@ async def test_every_field_that_names_an_entry_is_asked_about() -> None:
             operation = f"{method} {template(schema['paths'], path.partition('?')[0])}"
             asked |= {f"{operation} {name}" for name in names}
         for field, tool, arguments in tool_calls(places, kind, "{row}", own) + over_mcp:
-            actions |= {arguments["action"]} if tool == "manage" else set()
+            if tool in CHOICES:
+                chosen[tool].add(arguments[CHOICES[tool]])
             asked |= {f"MCP {tool} {name.partition('.')[0]}" for name in field.split()}
 
     named: set[str] = set()
@@ -779,7 +780,8 @@ async def test_every_field_that_names_an_entry_is_asked_about() -> None:
                 if NAMES_SOMETHING.fullmatch(name)
             }
     server = create_mcp_server()
-    for tool in await server.list_tools():
+    tools = {tool.name: tool for tool in await server.list_tools()}
+    for tool in tools.values():
         taken = fields_of(tool.input_schema, tool.input_schema.get("$defs", {}))
         named |= {f"MCP {tool.name} {name}" for name in taken if NAMES_SOMETHING.fullmatch(name)}
 
@@ -788,4 +790,7 @@ async def test_every_field_that_names_an_entry_is_asked_about() -> None:
     assert named - asked - KEPT_NOTES - NO_ENTRY == set()
     assert named >= KEPT_NOTES | NO_ENTRY
     assert {where.rpartition(" ")[0] for where in asked} >= NO_ENTRIES[NAMED_OR_WRITTEN]
-    assert actions == ALL_ACTIONS - ABOUT_A_CRAWL
+    assert chosen == {
+        name: set(tools[name].input_schema["properties"][choice]["enum"])
+        for name, choice in CHOICES.items()
+    }

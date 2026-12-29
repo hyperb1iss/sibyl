@@ -1,14 +1,11 @@
-"""Knowledge graph management MCP tools."""
+"""What the MCP tools for changes run: who may do it, once per key, and the answer."""
 
 from copy import deepcopy
 from types import SimpleNamespace
-from typing import Annotated, Any, cast
+from typing import Any, cast
 from uuid import UUID
 
 import structlog
-from mcp.server import MCPServer
-from mcp.types import ToolAnnotations
-from pydantic import Field
 
 import sibyl.mcp_tools.context as mcp_context
 import sibyl.mcp_tools.idempotency as mcp_idempotency
@@ -24,7 +21,6 @@ from sibyl.api.idempotency import (
 from sibyl.api.routes.task_notices import assigned_channels, assignment_warnings
 from sibyl.auth.authorization import ProjectAuthorizationError
 from sibyl.mcp_tools import serialization
-from sibyl.mcp_tools.completion import uninterruptible
 from sibyl.mcp_tools.contracts import ToolRefusedError
 from sibyl.persistence.auth_runtime import (
     log_memory_audit_event,
@@ -439,31 +435,8 @@ async def _manage_memory_correction(
     from sibyl_core.services.memory import apply_memory_correction
 
     if not entity_id:
-        return {
-            "success": False,
-            "action": "correct_memory",
-            "entity_id": None,
-            "message": "entity_id (raw memory ID) required for correct_memory action",
-            "data": {},
-        }
-    correction_action = data.get("action")
-    if not isinstance(correction_action, str) or not correction_action.strip():
-        return {
-            "success": False,
-            "action": "correct_memory",
-            "entity_id": entity_id,
-            "message": "data.action required for correct_memory action",
-            "data": {},
-        }
-    reason = data.get("reason")
-    if not isinstance(reason, str) or not reason.strip():
-        return {
-            "success": False,
-            "action": "correct_memory",
-            "entity_id": entity_id,
-            "message": "data.reason required for correct_memory action",
-            "data": {},
-        }
+        raise _target_not_found("")
+    correction_action, reason = data["action"], data["reason"]
     expected_revision = data.get("expected_revision")
     if expected_revision is not None and (
         isinstance(expected_revision, bool)
@@ -592,18 +565,6 @@ async def _manage_memory_correction(
     if policy_decision is not None:
         payload["policy_reason"] = policy_decision.reason
     return payload
-
-
-def _with_arguments_beside_it(data: dict[str, Any] | None, **beside: Any) -> dict[str, Any]:
-    """Put what came beside `data` into it, where callers can still send it themselves."""
-    merged = dict(data or {})
-    for name, value in beside.items():
-        if value is None:
-            continue
-        if merged.get(name) not in (None, value):
-            raise ToolRefusedError(f"`{name}` and the one in `data` differ. Send it once.")
-        merged[name] = value
-    return merged
 
 
 async def _unheard_assignees(
@@ -795,93 +756,3 @@ async def _manage_mcp_action(
             content_session=None,
         )
     return payload
-
-
-def register_management_tools(mcp: MCPServer) -> None:
-    """Register the unified state-management tool."""
-
-    # One tool reads, changes, deletes and visits websites, so it carries the hints of
-    # the strongest thing that it can do.
-    @mcp.tool(
-        title="Change tasks, memories and sources",
-        annotations=ToolAnnotations(
-            read_only_hint=False,
-            destructive_hint=True,
-            idempotent_hint=False,
-            open_world_hint=True,
-        ),
-    )
-    @uninterruptible
-    async def manage(
-        action: Annotated[str, Field(description="An action from the description.")],
-        entity_id: Annotated[
-            str | None,
-            Field(description="ID of the task, epic, project, source or memory that it is about."),
-        ] = None,
-        data: Annotated[
-            dict[str, Any] | None,
-            Field(description="What the action needs, by the names in the description."),
-        ] = None,
-        idempotency_key: Annotated[
-            str | None,
-            Field(description="Send the same one when you retry, and the change happens once."),
-        ] = None,
-        expected_revision: Annotated[
-            int | None,
-            Field(
-                description=(
-                    "The revision that you read. If the task or memory has a newer one, the "
-                    "change is refused. Notes, epics and assignments ignore it."
-                )
-            ),
-        ] = None,
-    ) -> dict[str, Any]:
-        """Change what is already there: tasks, epics, memories and crawled documentation.
-
-        Tasks, with what goes in `data`:
-        - start_task when somebody begins, archive_task for work that is dropped, unblock_task
-        - block_task: `reason`
-        - submit_review: `pr_url`, `commit_shas`
-        - complete_task: `learnings`, `cited_ids` (memories that helped). The learnings become
-          memories for everybody who can read the task, and correct_memory can't change those.
-        - assign_task: `to` (an inbox from `list_inboxes`, such as "@ada"), `note` (what whoever
-          takes it should know). Their agents get a message with it. unassign_task: `assignee`
-        - add_note: `content`, `author_type` ("agent" for a note of yours)
-        - update_task: the fields to change, such as `title`, `description`, `status`, `priority`,
-          `assignees` or `due_date`
-
-        Epics: start_epic, complete_epic (`learnings`), archive_epic (`reason`), update_epic (the
-        fields to change).
-
-        correct_memory: `entity_id` is the memory's `raw_memory_id`. `data` needs a `reason`, and an
-        `action`:
-        - revise: something changed or was missing. `revised_content` is the whole new text. The
-          title stays, so if it no longer fits, say so in the first sentence.
-        - superseded, with `replacement_source_id`, or duplicate, with `duplicate_of_source_id`: the
-          `raw_memory_id` of the other one. Refused if somebody who can read this memory can't
-          read that one.
-        - stale: outdated. wrong: it was never true.
-        - delete: hides it from all its readers. The server keeps the text, so if that was a
-          password or a code, tell the person to change it.
-        - restore: brings back a memory that a correction hid. To undo a `revise`, `revise` again
-          with the old text.
-        Only the account that saved a memory, a maintainer of its project or an admin can correct it.
-        A correction counts for everybody who can read the memory. If others can, ask the person
-        first, unless they just asked for it.
-
-        Documentation: crawl (`url`, `depth`, `max_pages`), sync (one source), refresh (all
-        sources), link_graph, link_graph_status.
-
-        These only read: estimate and suggest (a task), prioritize and detect_cycles (a project).
-
-        `success: false` means that it was refused or did not finish, and `message` says why.
-        """
-        if entity_id and action.lower().strip() == "correct_memory":
-            entity_id = mcp_policy.raw_memory_id(entity_id)
-        return await _manage_mcp_action(
-            action=action,
-            entity_id=entity_id,
-            data=_with_arguments_beside_it(
-                data, idempotency_key=idempotency_key, expected_revision=expected_revision
-            ),
-        )
