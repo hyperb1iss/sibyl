@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any
 
 from sibyl_core.backends.surreal.in_clumps import clumped
@@ -1043,6 +1044,7 @@ async def plan_source_restore(
     taken_back: Set[str] = frozenset(),
     left_alone: Set[str] = frozenset(),
     reopened: Set[str] = frozenset(),
+    closed_by: Mapping[str, Set[str]] = MappingProxyType({}),
     global_scope: bool = False,
     clean_graph_auxiliary: bool = False,
 ) -> SourceRestorePlan:
@@ -1055,6 +1057,8 @@ async def plan_source_restore(
     those in ``left_alone`` stay as they are, but a raw memory among them still
     takes a correction that the archive has. Those in ``reopened`` are closed
     here for no other reason than one that this restore undoes, so they go back.
+    ``closed_by`` says which revised memories a row was closed by. It has their
+    earlier texts, so it is no reason to keep the later ones.
     """
     from sibyl_core.migrate.source_integrity import validate_integrity_archive
 
@@ -1216,10 +1220,11 @@ async def plan_source_restore(
                     and previous_row is not None
                     and decision.conflict
                     and not decision.write
-                    and key[1] not in reopened
                     and _entry_of(previous_row) is None
                 ):
-                    plan.still_named |= captures_named_by(previous_row)
+                    plan.still_named |= captures_named_by(previous_row).difference(
+                        closed_by.get(key[1], ())
+                    )
             else:
                 plan.absent.add(key)
             if decision.write is not None:

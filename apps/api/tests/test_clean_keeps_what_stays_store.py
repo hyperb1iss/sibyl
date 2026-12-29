@@ -22,6 +22,7 @@ from typer.testing import CliRunner
 
 from sibyl.cli import migrate
 from sibyl.persistence import content_archive
+from sibyl_core.memory_pipeline.source_lifecycle import CORRECTION_BLOCKERS_KEY
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services import content_client, graph_client
 from sibyl_core.services.content_raw_persistence import remember_raw_memory
@@ -374,6 +375,51 @@ async def test_an_edited_entry_goes_back_with_what_was_made_from_it(
 
         assert await opened(ways, made) == made
         assert await found(ways, title, OLD) == before
+    assert await found(ways, title, NEW) == {}
+
+
+@pytest.mark.parametrize("closed", ["itself", "by its other memory", "a fact"])
+async def test_a_note_that_stays_closed_does_not_keep_an_edited_entry(
+    ways: SimpleNamespace,
+    save: Save,
+    backup: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    closed: str,
+) -> None:
+    """It has the entry's earlier text, so it needs no later one."""
+    title = f"Shop {uuid4().hex}"
+    entry = await save("grace", title, BOUGHT.format(OLD), kind="episode")
+    text = await text_of(ways, entry)
+    drill = await say(ways, "The first drill.")
+    note = await note_on(ways, "What the shops sell", {text: 1, drill: 1})
+    other = await note_on(ways, "Where the shops are", {text: 1})
+    made = [other, *await drawn_from(ways, entry)]
+    before = await found(ways, title, OLD)
+    await backup.take()
+    if closed == "a fact":
+        note = made.pop()
+        await patched(ways, note, excluded_from_recall=True)
+    elif closed == "itself":
+        await patched(ways, note, excluded_from_recall=True)
+    else:
+        await correct(ways, drill, "hide", by="grace")
+    await correct(ways, text, "revise", by="grace", revised_content=BOUGHT.format(NEW))
+    assert await opened(ways, [note, *made]) == []
+    if closed == "a fact":
+        # It is in the new text too, so it was drawn again.
+        revised = await get_raw_memory(organization_id=ways.id, memory_id=text)
+        assert revised is not None
+        fields = {"metadata": {**sources({text: revised.revision}), CORRECTION_BLOCKERS_KEY: {}}}
+        await ways.graph.entity_manager.update(note, fields)
+
+    for finishes in (False, True):
+        with monkeypatch.context() as patch:
+            if not finishes:
+                patch.setattr(admin, "_settle_texts", AsyncMock(return_value=[]))
+            await backup.restore()
+
+        assert await opened(ways, [note, *made]) == made
+    assert await found(ways, title, OLD) == before
     assert await found(ways, title, NEW) == {}
 
 

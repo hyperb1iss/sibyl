@@ -610,11 +610,14 @@ async def _taken_back_since(
     return hidden, left_alone
 
 
-async def _closed_by_a_revise(graph: Any, organization_id: str, entries: list[str]) -> set[str]:
-    """Those of these entries that nobody gets only because a memory behind them was revised.
+async def _closed_by_a_revise(
+    graph: Any, organization_id: str, entries: list[str]
+) -> tuple[set[str], dict[str, set[str]]]:
+    """Those of these entries that a revise closed, and the revised memories of each.
 
-    One that is hidden itself isn't among them, and neither is one that is made
-    from a memory that was hidden or deleted.
+    The first set has those that nobody gets for no other reason. One that is
+    hidden itself isn't in it, and neither is one that is also made from a memory
+    that was hidden or deleted.
     """
     from sibyl_core.backends.surreal.in_clumps import clumped
     from sibyl_core.backends.surreal.records import normalize_records
@@ -651,16 +654,19 @@ async def _closed_by_a_revise(graph: Any, organization_id: str, entries: list[st
         if memory.deleted_at is None and raw_memory_lifecycle_recallable(memory)
     }
 
-    def without_their_revises(metadata: dict[str, Any]) -> dict[str, Any]:
-        blockers = metadata[CORRECTION_BLOCKERS_KEY].items()
-        others = {root: state for root, state in blockers if root not in shown}
-        return {**metadata, CORRECTION_BLOCKERS_KEY: others}
-
-    return {
-        uuid
-        for uuid, metadata in closed.items()
-        if graph_metadata_recallable(without_their_revises(metadata))
-    }
+    reopened: set[str] = set()
+    closed_by: dict[str, set[str]] = {}
+    for uuid, metadata in closed.items():
+        blockers = metadata[CORRECTION_BLOCKERS_KEY]
+        others = {root: state for root, state in blockers.items() if root not in shown}
+        if graph_metadata_recallable({**metadata, CORRECTION_BLOCKERS_KEY: others}):
+            reopened.add(uuid)
+        closed_by[uuid] = {
+            root
+            for root in blockers.keys() & shown
+            if correction_blocked({CORRECTION_BLOCKERS_KEY: {root: blockers[root]}})
+        }
+    return reopened, closed_by
 
 
 def _with_integrity(
@@ -732,7 +738,7 @@ async def what_stays(backup_data: BackupData, *, organization_id: str) -> WhatSt
         driver, organization_id, _texts_in(integrity), clean=True
     )
     records = [row["record"] for row in (integrity or {}).get("source_rows", [])]
-    reopened = await _closed_by_a_revise(
+    reopened, closed_by = await _closed_by_a_revise(
         driver, organization_id, [record["uuid"] for record in records]
     )
     while True:
@@ -745,6 +751,7 @@ async def what_stays(backup_data: BackupData, *, organization_id: str) -> WhatSt
             taken_back=taken_back,
             left_alone=left_alone,
             reopened=reopened,
+            closed_by=closed_by,
             clean=True,
         )
         behind = await captures_behind(organization_id, plan.still_named)
