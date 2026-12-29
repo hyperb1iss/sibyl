@@ -362,3 +362,85 @@ async def test_an_entry_stays_with_its_text_when_an_earlier_one_was_corrected(
         assert page.status_code == 200
         assert await ways_to_find(ways, "grace", title, NEW) == before
         assert await ways_to_find(ways, "grace", ASKED_FOR_THE_OLD, OLD) == set()
+
+
+def long(word: str, parts: int) -> str:
+    """A text that is cut into about one passage for each part."""
+    return "\n\n".join(f"Part {part}. " + f"We say {word} here. " * 50 for part in range(parts))
+
+
+async def passages_of(ways: SimpleNamespace, entry: str) -> dict[str, str]:
+    """What the passages of an entry say. Each is linked to it."""
+    found = await ways.graph.client.execute_query(
+        "SELECT uuid, content FROM entity WHERE attributes.parent_entity_id = $entry;", entry=entry
+    )
+    links = await ways.graph.relationship_manager.get_for_entity(entry, direction="incoming")
+    passages = {str(row["uuid"]): str(row["content"]) for row in found}
+    assert passages.keys() <= {link.source_id for link in links}
+    return passages
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
+@pytest.mark.parametrize(
+    "edited", ["fewer passages", "fewer, then as many", "on the web", "revise"]
+)
+async def test_a_long_entry_comes_back_with_all_its_passages(
+    ways: SimpleNamespace,
+    save: Save,
+    backups: SimpleNamespace,
+    mode: dict[str, bool],
+    edited: str,
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, long(OLD, 9))
+    before = await passages_of(ways, entry)
+    assert len(before) > 7
+    found = await ways_to_find(ways, "grace", title, OLD)
+    assert {"pack", "search", "raw recall"} <= found
+    backup = await backups.take()
+    if edited == "on the web":
+        body = {"content": long(NEW, 9)}
+        answer = await ways.member("ada").ask("PATCH", f"/entities/{entry}", json=body)
+        assert answer.status_code == 200, answer.text
+    elif edited == "revise":
+        await correct(ways, await text_of(ways, entry), "revise", revised_content=long(NEW, 9))
+    else:
+        for parts in (7, 9) if "then" in edited else (7,):
+            assert await save("ada", title, long(NEW, parts)) == entry
+    assert not any(OLD in text for text in (await passages_of(ways, entry)).values())
+
+    await backups.restore(backup, mode)
+
+    assert await passages_of(ways, entry) == before
+    # Without --clean the memory of the entry keeps an edit that was made in it.
+    if mode is CLEAN or "fewer" in edited:
+        assert await ways_to_find(ways, "grace", title, OLD) == found
+    assert (await backups.restore(backup, mode)).entities_restored == 0
+    assert await passages_of(ways, entry) == before
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+@pytest.mark.parametrize("corrected", ["first", "last"])
+async def test_the_passages_of_an_entry_that_is_held_back_do_not_change_either(
+    ways: SimpleNamespace,
+    save: Save,
+    backups: SimpleNamespace,
+    mode: dict[str, bool],
+    corrected: str,
+) -> None:
+    """The entry stays with its last text, or stays out of a new graph if that is withheld."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, long(OLD, 9))
+    first = await text_of(ways, entry)
+    backup = await backups.take()
+    assert await save("ada", title, long(NEW, 7)) == entry
+    before = await passages_of(ways, entry)
+    await correct(ways, first if corrected == "first" else await text_of(ways, entry), "hide")
+    if corrected == "last":
+        before = {}
+        await lose_the_graph(ways)
+
+    for _run in range(2):
+        await backups.restore(backup, mode)
+
+        assert await passages_of(ways, entry) == before

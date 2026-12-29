@@ -479,3 +479,426 @@ def test_a_row_that_was_saved_again_is_younger(archived, stored, again):
     assert (
         source_archive_store._saved_again(row, history, held, history | {"generation": 4}) is again
     )
+
+
+CUTS = [f"cut-{number}" for number in range(6)]
+
+
+async def cut(graph, words: str, pieces: int, *, in_place: bool = False) -> None:
+    """Cut the decision into passages. Their IDs sort before the entry's.
+
+    A revise and an edit by an agent delete the old passages first. An edit on the
+    web writes the new ones over them and deletes those that are left over.
+    """
+    there = await rows(graph)
+    kept = [uuid for uuid in CUTS[:pieces] if in_place and uuid in there]
+    await graph.entity_manager.delete_many([uuid for uuid in CUTS if uuid not in kept])
+    says = {uuid: f"{words} {uuid}/{pieces}" for uuid in CUTS[:pieces]}
+    for uuid in kept:
+        await graph.entity_manager.update(uuid, {"content": says[uuid]})
+    made = [uuid for uuid in says if uuid not in kept]
+    now, project = datetime.now(UTC), there["decision"]["project_id"]
+    await graph.entity_manager.create_direct_bulk(
+        [
+            Entity(
+                id=uuid,
+                entity_type=EntityType.PASSAGE,
+                name=uuid,
+                content=says[uuid],
+                metadata={"parent_entity_id": "decision"}
+                | ({"project_id": project} if project else {}),
+                created_at=now,
+            )
+            for uuid in made
+        ]
+    )
+    await graph.relationship_manager.create_direct_bulk(
+        [
+            Relationship(
+                id=f"part-{uuid}",
+                source_id=uuid,
+                target_id="decision",
+                relationship_type=RelationshipType.PART_OF,
+            )
+            for uuid in made
+        ]
+    )
+
+
+async def cuts(graph) -> dict[str, str]:
+    """What each passage says that is linked to the decision."""
+    found = await graph.client.execute_query(
+        "SELECT in.uuid AS uuid, in.content AS content FROM relates_to WHERE name = 'PART_OF';"
+    )
+    linked = {row["uuid"]: row["content"] for row in normalize_records(found)}
+    assert linked.keys() == {uuid for uuid in await rows(graph) if uuid in CUTS}
+    return linked
+
+
+def archived(archive, *uuids: str) -> dict[str, str]:
+    """What these rows say in a backup, if it has them."""
+    records = [row["record"] for row in archive.source_integrity["source_rows"]]
+    return {row["uuid"]: row["content"] for row in records if row["uuid"] in uuids}
+
+
+def known_to(archive) -> set[str]:
+    """The rows that a backup knows, with those that were deleted before it."""
+    return {row["source_id"] for row in archive.source_integrity["source_states"]}
+
+
+async def live_in_the_ledger(graph) -> set[str]:
+    """The rows that are there, as their histories have it."""
+    found = await graph.client.execute_query(
+        "SELECT source_id FROM source_states WHERE deleted = false;"
+    )
+    return {row["source_id"] for row in normalize_records(found)}
+
+
+async def make_empty(graph) -> None:
+    """Leave the graph like that of a server which never had one."""
+    for table in ("entity", "relates_to", "source_states"):
+        await graph.client.execute_query(f"DELETE {table} RETURN NONE;")
+
+
+@pytest.fixture
+async def in_pieces(graph, monkeypatch):
+    """A backup of a decision with three passages."""
+    # An entry and its passages are often in different batches.
+    monkeypatch.setattr(source_archive_store, "ARCHIVE_RESTORE_BATCH_SIZE", 1)
+    await graph.entity_manager.create_direct(
+        Entity(
+            id="decision",
+            entity_type=EntityType.DECISION,
+            name="Where the gate is",
+            content="The words from before",
+            metadata={"project_id": "project_a"},
+        )
+    )
+    await cut(graph, "Before", 3)
+    return await archive_of(graph)
+
+
+async def after(graph, first, steps):
+    """Take these steps after the first backup. Returns the last one that was made."""
+    last = first
+    for number, (step, *value) in enumerate(steps):
+        match step:
+            case "edit" | "edit on the web":
+                await graph.entity_manager.update("decision", {"content": f"Words {number}"})
+                await cut(graph, f"Words {number}", *value, in_place=step != "edit")
+            case "rename":
+                await graph.entity_manager.update("decision", {"name": f"Name {number}"})
+                await cut(graph, f"Name {number}", *value)
+            case "cut again":
+                await cut(graph, f"Before, cut {number}", *value)
+            case "move":
+                for uuid in ("decision", *await cuts(graph)):
+                    await graph.entity_manager.update(
+                        uuid, {"metadata": {"project_id": "project_b"}}
+                    )
+            case "delete":
+                await graph.entity_manager.delete_many(value)
+            case "backup":
+                last = await archive_of(graph)
+            case "new server":
+                await make_empty(graph)
+            case "older backup":
+                await restore(graph, first, CLEAN)
+    return last
+
+
+WAYS = {
+    "as many": [("edit", 3)],
+    "fewer": [("edit", 2)],
+    "more": [("edit", 5)],
+    "fewer, then more": [("edit", 2), ("edit", 4)],
+    "fewer on the web": [("edit on the web", 2)],
+    "more on the web": [("edit on the web", 5)],
+    "cut into fewer": [("cut again", 1)],
+    "cut into as many": [("cut again", 3)],
+    "cut into more": [("cut again", 5)],
+    "one deleted": [("delete", "cut-1")],
+    "all deleted": [("delete", *CUTS)],
+    "all deleted, and the entry edited": [("edit", 0)],
+    "never here": [("new server",)],
+    # The rest restores a newer backup after the first one.
+    "listed as deleted": [("edit", 2), ("backup",), ("older backup",)],
+    "listed as deleted on the web": [("edit on the web", 2), ("backup",), ("older backup",)],
+    "listed as deleted by another cut": [("cut again", 1), ("backup",), ("older backup",)],
+    "more in the backup": [("edit", 5), ("backup",), ("older backup",)],
+    "new server, listed as deleted": [
+        *(("edit", 2), ("backup",), ("new server",), ("older backup",)),
+        ("cut again", 4),
+    ],
+    "new server, listed as deleted by another cut": [
+        *(("cut again", 1), ("backup",), ("new server",), ("older backup",)),
+    ],
+    "new server, more in the backup": [
+        *(("edit", 2), ("edit", 5), ("backup",), ("new server",), ("older backup",)),
+        ("cut again", 2),
+    ],
+    "new server, edited often in the backup": [
+        *(("edit", 2), ("edit", 5), ("edit", 5), ("backup",), ("new server",), ("older backup",)),
+        ("delete", "cut-1"),
+    ],
+    "new server, moved in the backup": [
+        *(("edit", 2), ("move",), ("backup",), ("new server",), ("older backup",)),
+        ("cut again", 4),
+    ],
+    "new server, entry deleted in the backup": [
+        *(("delete", "decision", *CUTS), ("backup",), ("new server",), ("older backup",)),
+        ("cut again", 4),
+    ],
+    # Each server edited the entry once, which gives both edits the same generation.
+    "edited on both servers": [
+        *(("edit", 5), ("backup",), ("new server",), ("older backup",)),
+        ("edit", 2),
+    ],
+    "renamed on both servers": [
+        *(("rename", 5), ("backup",), ("new server",), ("older backup",)),
+        ("rename", 2),
+    ],
+}
+
+
+async def stopped_after_the_entry(graph, archive, mode, monkeypatch) -> None:
+    execute = graph.client.execute_query
+    stored = await execute(
+        "SELECT VALUE type::string(id) FROM entity WHERE string::starts_with(uuid, 'cut-');"
+    )
+
+    async def stops_at_the_passages(query, **parameters):
+        written = [row["record"]["uuid"] for row in parameters.get("writes", [])]
+        if any(uuid in CUTS for uuid in written) or (
+            set(stored) & set(parameters.get("deletes", []))
+        ):
+            raise ConnectionError("the graph is away")
+        return await execute(query, **parameters)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(graph.client, "execute_query", stops_at_the_passages)
+        stopped = await restore_backup(archive, organization_id=graph.client.group_id, **mode)
+    assert not stopped.success
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
+@pytest.mark.parametrize("stopped", [False, True], ids=["in one go", "stopped first"])
+@pytest.mark.parametrize("steps", WAYS.values(), ids=WAYS)
+async def test_an_entry_ends_with_exactly_the_passages_of_the_backup(
+    graph, in_pieces, monkeypatch, steps, stopped, mode
+):
+    archive = await after(graph, in_pieces, steps)
+    if stopped:
+        await stopped_after_the_entry(graph, archive, mode, monkeypatch)
+
+    await restore(graph, archive, mode)
+
+    found = await rows(graph)
+    assert {uuid: found[uuid]["content"] for uuid in ("decision", *CUTS) if uuid in found} == (
+        archived(archive, "decision", *CUTS)
+    )
+    assert await cuts(graph) == archived(archive, *CUTS)
+    assert {found[uuid]["project_id"] for uuid in ("decision", *CUTS) if uuid in found} <= {
+        "project_b" if ("move",) in steps else "project_a"
+    }
+    assert await live_in_the_ledger(graph) == found.keys()
+    sent = record_requests(monkeypatch, graph.client)
+    await restore(graph, archive, mode)
+    assert [query for query, parameters in sent if "ledger_writes" in parameters] == []
+    assert await rows(graph) == found
+
+
+@pytest.mark.parametrize("steps", WAYS.values(), ids=WAYS)
+async def test_a_merge_takes_no_passage_from_an_entry_and_mixes_no_texts(graph, in_pieces, steps):
+    archive = await after(graph, in_pieces, steps)
+    was_there = "decision" in await rows(graph)
+    before = await cuts(graph)
+
+    result = await restore(graph, archive, MERGE)
+
+    found = await rows(graph)
+    is_there = "decision" in found
+    assert await cuts(graph) == (before if was_there and is_there else archived(archive, *CUTS))
+    assert await live_in_the_ledger(graph) == found.keys()
+    assert {row["source_id"] for row in result.integrity_conflicts} <= known_to(archive)
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [("move",)],
+        [("edit", 2), ("move",)],
+        [("edit", 5), ("move",)],
+        [("edit", 2), ("backup",), ("older backup",), ("move",), ("cut again", 4)],
+    ],
+    ids=["as many", "fewer", "more", "listed as deleted"],
+)
+async def test_an_entry_that_is_held_back_keeps_its_passages(graph, in_pieces, steps, mode):
+    archive = await after(graph, in_pieces, steps)
+    before = await rows(graph)
+    # Clean takes what the backup doesn't list, whatever became of the entry.
+    goes = {uuid for uuid in CUTS if mode is CLEAN and uuid not in known_to(archive)}
+
+    result = await restore(graph, archive, mode)
+
+    held = {row["source_id"]: row["reason"] for row in result.integrity_conflicts}
+    assert mode is MERGE or held["decision"] == "retained_source_authority"
+    assert await rows(graph) == {uuid: row for uuid, row in before.items() if uuid not in goes}
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
+async def test_only_a_passage_goes_the_way_of_its_entry(graph, in_pieces, mode):
+    """An older row of another kind can name an entry too, and so can one of another group."""
+    says_so = "UPDATE entity SET attributes.parent_entity_id = 'decision' WHERE uuid = $task;"
+    await seed(graph)
+    await graph.client.execute_query(says_so, task="task-0")
+    archive = await archive_of(graph)
+    await graph.entity_manager.update("task-0", {"metadata": {"project_id": "project_b"}})
+    await after(graph, archive, [("edit", 2), ("delete", "task-1")])
+    await graph.entity_manager.create_direct(
+        Entity(id="later", entity_type=EntityType.TASK, name="later", content="Later")
+    )
+    await graph.client.execute_query(says_so, task="later")
+    await graph.client.execute_query(
+        "CREATE entity SET uuid = 'elsewhere', name = 'elsewhere', entity_type = 'passage', "
+        "group_id = 'another', content = 'Later', revision = 1, "
+        "attributes = { parent_entity_id: 'decision' };"
+    )
+
+    await restore(graph, archive, mode)
+
+    found = await rows(graph)
+    assert found["decision"]["content"] == "The words from before"
+    assert found["task-0"]["project_id"] == "project_b"
+    assert ("later" in found) is (mode is OVERWRITE)
+    assert found["elsewhere"]["content"] == "Later"
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+@pytest.mark.parametrize("when", ["in the backup", "since the backup"])
+async def test_a_passage_that_names_a_passage_is_a_row_like_any_other(graph, in_pieces, when, mode):
+    """An older server let a request name any parent. These IDs sort before and after it."""
+    names = {"a-note": "cut-2", "z-note": "cut-2", "own-note": "own-note", "b-note": "a-note"}
+    notes = [
+        Entity(
+            id=uuid,
+            entity_type=EntityType.PASSAGE,
+            name=uuid,
+            content=f"Note {uuid}",
+            metadata={"parent_entity_id": parent, "project_id": "project_a"},
+        )
+        for uuid, parent in names.items()
+    ]
+    if when == "in the backup":
+        await graph.entity_manager.create_direct_bulk(notes)
+        archive = await after(graph, in_pieces, [("backup",), ("edit", 2)])
+        await graph.entity_manager.update("a-note", {"content": "Another note"})
+    else:
+        # The backup lists the passage that they name as deleted.
+        steps = [("edit", 2), ("backup",), ("older backup",)]
+        archive = await after(graph, in_pieces, steps)
+        await graph.entity_manager.create_direct_bulk(notes)
+    before = await rows(graph)
+
+    await restore(graph, archive, mode)
+
+    found = await rows(graph)
+    if when == "in the backup":
+        first = "Another note" if mode is MERGE else "Note a-note"
+        assert {uuid: found[uuid]["content"] for uuid in names} == {
+            uuid: first if uuid == "a-note" else f"Note {uuid}" for uuid in names
+        }
+    else:
+        assert found.keys() & names.keys() == (set() if mode is CLEAN else names.keys())
+    kept = before if mode is MERGE else archived(archive, *CUTS)
+    assert (await cuts(graph)).keys() == kept.keys() & set(CUTS)
+
+
+async def test_a_merge_that_was_stopped_after_a_new_entry_brings_its_passages_next_time(
+    graph, in_pieces, monkeypatch
+):
+    await make_empty(graph)
+    await stopped_after_the_entry(graph, in_pieces, MERGE, monkeypatch)
+    assert "decision" in await rows(graph)
+    assert await cuts(graph) == {}
+
+    await restore(graph, in_pieces, MERGE)
+
+    assert await cuts(graph) == archived(in_pieces, *CUTS)
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+async def test_a_passage_decides_for_itself_when_the_backup_has_no_entry_for_it(
+    graph, in_pieces, mode
+):
+    archive = await after(graph, in_pieces, [("delete", "decision"), ("backup",)])
+    await graph.entity_manager.delete("cut-0")
+    await graph.entity_manager.update("cut-1", {"metadata": {"project_id": "project_b"}})
+    before = await rows(graph)
+
+    result = await restore(graph, archive, mode)
+
+    assert await rows(graph) == before
+    held = {row["source_id"]: row["reason"] for row in result.integrity_conflicts}
+    assert held == {"cut-0": "retained_tombstone"} | (
+        {} if mode is MERGE else {"cut-1": "retained_source_authority"}
+    )
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+async def test_what_a_deleted_entry_left_behind_goes_unless_the_backup_is_merged(
+    graph, in_pieces, mode
+):
+    await after(graph, in_pieces, [("cut again", 5), ("delete", "decision")])
+
+    await restore(graph, in_pieces, mode)
+
+    left = {uuid for uuid in await rows(graph) if uuid in ("decision", *CUTS)}
+    assert left == (set(CUTS[:5]) if mode is MERGE else set())
+
+
+async def title_used_again(graph, pieces: int) -> None:
+    """The entry is deleted, and another one is saved under its title."""
+    await graph.entity_manager.delete("decision")
+    await graph.entity_manager.create_direct(
+        Entity(
+            id="decision",
+            entity_type=EntityType.DECISION,
+            name="Where the gate is",
+            content="The words from after",
+            metadata={"project_id": "project_a"},
+            created_at=datetime.now(UTC),
+        )
+    )
+    await cut(graph, "After", pieces)
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])
+@pytest.mark.parametrize("pieces", [2, 3, 5])
+async def test_the_passages_of_a_new_entry_stay_or_go_with_it(graph, in_pieces, mode, pieces):
+    await title_used_again(graph, pieces)
+    passages = await cuts(graph)
+
+    result = await restore(graph, in_pieces, mode)
+
+    assert await cuts(graph) == ({} if mode is CLEAN else passages)
+    assert {row["reason"] for row in result.integrity_conflicts} == {"retained_tombstone"}
+
+
+@pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])
+@pytest.mark.parametrize("pieces", [2, 3, 5])
+async def test_the_passages_of_a_new_entry_go_when_clean_was_stopped_after_it(
+    graph, in_pieces, monkeypatch, pieces, mode
+):
+    """On the next run the entry is gone, as if it was only deleted."""
+    await title_used_again(graph, pieces)
+
+    await stopped_after_the_entry(graph, in_pieces, CLEAN, monkeypatch)
+
+    left = await rows(graph)
+    assert "decision" not in left
+    assert not left.keys().isdisjoint(CUTS)
+    for _run in range(2):
+        await restore(graph, in_pieces, mode)
+        assert await cuts(graph) == {}
