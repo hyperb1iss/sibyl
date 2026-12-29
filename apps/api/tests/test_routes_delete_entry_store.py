@@ -707,11 +707,18 @@ async def test_a_lesson_goes_that_a_job_stores_while_its_task_is_deleted(
             assert done[0]["episode_id"] in await stored(app)
         return lessons
 
+    redrawn: list[str] = []
+
+    async def redrawing(_client: Any, _organization_id: str, left: list[str]) -> bool:
+        redrawn.extend(left)
+        return True
+
     monkeypatch.setattr(entity_mutations, "_deletable_lessons", storing_after_the_look)
+    monkeypatch.setattr(entity_mutations, "redraw_shared_names", redrawing)
 
     await delete(app, "grace", task)
 
-    assert done
+    assert redrawn == [task, done[0]["episode_id"]]
     assert (await stored(app)).keys() == kept
 
 

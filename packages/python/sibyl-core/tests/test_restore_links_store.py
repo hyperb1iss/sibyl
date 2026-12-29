@@ -191,8 +191,9 @@ async def test_a_backup_has_the_links_whose_ends_it_has(
     assert await verified(archive) == []
 
 
+@MERGE_OR_CLEAN
 async def test_a_backup_has_the_links_of_an_entry_whose_id_has_spaces(
-    graphs: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    graphs: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, clean: bool
 ) -> None:
     await add(graphs.filled, " shelf ")
     links = {"lamp to shelf": ("lamp", " shelf "), "shelf to desk": (" shelf ", "desk")}
@@ -202,6 +203,8 @@ async def test_a_backup_has_the_links_of_an_entry_whose_id_has_spaces(
     archive = await backup_of(graphs.filled, monkeypatch)
 
     assert {link["id"] for link in archive.relationships} == {"lamp to desk", *links}
+    await restore(graphs.empty, archive, monkeypatch, clean=clean)
+    assert await stored(graphs.empty.client, "relates_to") == sorted(["lamp to desk", *links])
 
 
 @MERGE_OR_CLEAN

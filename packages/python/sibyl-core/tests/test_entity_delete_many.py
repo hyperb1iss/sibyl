@@ -21,10 +21,11 @@ from typing import Any
 
 import pytest
 
+from sibyl_core.backends.surreal.connection import SurrealConnectTimeout
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
-from sibyl_core.services import graph_entities
+from sibyl_core.services import graph_entities, graph_entity_store
 from sibyl_core.services.graph import (
     EntityManager,
     RelationshipManager,
@@ -551,6 +552,33 @@ async def test_what_is_made_from_an_entry_is_stored_while_that_row_is(
     )
     state = {"generation": 1, "revision": 1, "deleted": False}
     assert states == [{"source_id": each, **state} for each in ("lesson", "memory")]
+
+
+async def test_a_lesson_still_needs_its_memory_after_a_lost_connection(
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entities = EntityManager(client, group_id=GROUP)
+    await put(client, [row("memory")], [])
+    read = await entities.get("memory")
+    write = graph_entity_store._execute_replace_entities_with_schema_retry
+    tries: list[object] = []
+
+    async def losing_the_first(*arguments: Any) -> object:
+        tries.append(arguments)
+        if len(tries) == 1:
+            await entities.delete("memory")
+            raise SurrealConnectTimeout(url="", attempt=1, timeout_seconds=1)
+        return await write(*arguments)
+
+    monkeypatch.setattr(
+        graph_entity_store, "_execute_replace_entities_with_schema_retry", losing_the_first
+    )
+
+    with pytest.raises(EntityNotFoundError):
+        await entities.create_direct(lesson(), made_from=read)
+
+    assert len(tries) == 2
+    assert await stored(client, "entity") == set()
 
 
 @pytest.mark.parametrize("has_state", [True, False])

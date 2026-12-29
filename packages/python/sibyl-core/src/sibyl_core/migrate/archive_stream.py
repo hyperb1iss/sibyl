@@ -500,15 +500,21 @@ class GraphArchiveCapture:
         uuids = self.source.record_uuids
         for row in rows:
             # A delete can leave a link behind whose other end is gone.
-            if row["source_record_key"] not in uuids or row["target_record_key"] not in uuids:
+            source, target = (
+                uuids.get(row["source_record_key"]),
+                uuids.get(row["target_record_key"]),
+            )
+            if source is None or target is None:
                 continue
+            # As the entities have their IDs in the archive, where the model trims them.
+            ends = {"source_id": source, "target_id": target}
             self._relationships.add(
                 (
                     order_value(row.get("created_at")),
                     order_value(row.get("uuid")),
                     order_value(row.get("archive_record_key")),
                 ),
-                relationship_payload(row),
+                {**relationship_payload(row), **ends},
             )
 
     def add_mentions(self, rows: list[dict[str, Any]]) -> None:
