@@ -884,7 +884,7 @@ async def execute_surreal_graph_query(
     group_id: str,
     query: str,
     **params: object,
-) -> list[dict[str, object]] | None:
+) -> list[dict[str, object]]:
     runtime = await _get_graph_runtime(group_id)
     result = await runtime.client.execute_query(query, group_id=group_id, **params)
     return _normalize_result(result)
