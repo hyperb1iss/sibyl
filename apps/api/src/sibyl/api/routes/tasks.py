@@ -47,7 +47,6 @@ from sibyl.api.routes.task_notices import (
 )
 from sibyl.api.schemas import EntityCreate, EntityResponse, MutationReceipt
 from sibyl.api.schemas.net import NetAgentLabels, NetMessage
-from sibyl.api.stored_text import readable_body
 from sibyl.api.websocket import broadcast_event
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
@@ -223,7 +222,7 @@ async def verify_named_tasks(
 router = APIRouter(
     prefix="/tasks",
     tags=["tasks"],
-    dependencies=[Depends(require_org_role(*_WRITE_ROLES)), Depends(readable_body)],
+    dependencies=[Depends(require_org_role(*_WRITE_ROLES))],
 )
 
 

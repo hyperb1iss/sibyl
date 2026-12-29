@@ -32,7 +32,6 @@ from sibyl.api.schemas import (
     RAGSearchResponse,
     SourcePagesResponse,
 )
-from sibyl.api.stored_text import readable_body
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
     get_auth_context,
@@ -589,7 +588,6 @@ def _estimate_token_count(content: str) -> int:
             )
         ),
         Depends(require_unbound_credential("Changing documentation sources")),
-        Depends(readable_body),
     ],
 )
 async def update_document(

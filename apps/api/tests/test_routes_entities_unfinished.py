@@ -20,16 +20,9 @@ import sibyl.mcp_tools.context as mcp_context
 from sibyl.api import idempotency
 from sibyl.api.app import create_api_app
 from sibyl.api.routes import (
-    artifacts as artifact_routes,
-    context as context_routes,
-    continuity as continuity_routes,
     entities as entity_routes,
     epics as epic_routes,
-    experience as experience_routes,
-    ingestion as ingestion_routes,
     memory as memory_routes,
-    rag as rag_routes,
-    synthesis as synthesis_routes,
     tasks as task_routes,
 )
 from sibyl.auth.dependencies import get_current_user
@@ -39,7 +32,6 @@ from sibyl.mcp_tools.management import _manage_mcp_action
 from sibyl.mcp_tools.memory import _remember_mcp_memory
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
 from sibyl.services import work_item_workflow
-from sibyl_core.config import settings
 from sibyl_core.errors import WriteRefusedError
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import graph_write_authority
@@ -202,112 +194,19 @@ async def test_names_that_are_not_text_are_a_client_error(
 
 
 @pytest.mark.parametrize("org", ["embedded"], indirect=True)
-async def test_text_the_embedded_engine_cannot_return_is_a_client_error(
-    world: SimpleNamespace,
-) -> None:
-    for routes in (
-        artifact_routes,
-        context_routes,
-        continuity_routes,
-        experience_routes,
-        ingestion_routes,
-        rag_routes,
-        synthesis_routes,
-    ):
-        world.app.include_router(routes.router, prefix="/api")
-    await _task(world, "task_1")
-    pattern = {"name": "Pool", "entity_type": "pattern", "skip_conflicts": True}
-    writes = {
-        "/entities?sync=true": pattern | {"content": "a\x00"},
-        "/entities/bulk": {"entities": [pattern | {"content": "a\x00"}]},
-        "PATCH /entities/task_1?sync=true": {"content": "a\x00"},
-        "/tasks": {"title": "a\x00", "project_id": world.shared},
-        "PATCH /tasks/task_1?sync=true": {"title": "a\x00"},
-        "/tasks/task_1/notes": {"content": "a\x00"},
-        "/tasks/task_1/complete": {"learnings": "a\x00"},
-        "/memory/raw": {"title": "Pool", "raw_content": "a\x00"},
-        "/memory/raw ": {"title": "Pool", "raw_content": "a", "metadata": {"a\x00": 1}},
-        "/memory/inspect/raw_1/corrections": {"action": "correct", "reason": "a\x00"},
-        "/memory/experience": {"content": "a\x00"},
-        "/context/reflect": {"content": "a\x00", "persist": True},
-        "/synthesis/draft": {"goal": "a\x00", "remember": True},
-        "PATCH /epics/epic_1": {"title": "a\x00"},
-        "/net/messages": {"channel": "general", "body": "a\x00"},
-        "/artifacts": {"title": "Pool", "content": "a\x00"},
-        "/continuity/reasons": {"reason": "a\x00"},
-        "/ingestion/imports": {"source_uri": "a\x00"},
-        "PATCH /rag/pages/page_1": {"content": "a\x00"},
-        "/ingestion/documents": {"kind": "text", "text": "a\x00", "target_scope_key": "pool"},
-    }
-
-    answers, viewed = {}, {}
-    async with client_for(world, world.ada) as client, client_for(world, world.vic) as viewer:
-        for route, body in writes.items():
-            method, _, url = route.strip().rpartition(" ")
-            answers[route] = await client.request(method or "POST", f"/api{url}", json=body)
-            viewed[route] = await viewer.request(method or "POST", f"/api{url}", json=body)
-        spelled_out = await client.post(
-            "/api/memory/raw", json={"title": "Pool", "raw_content": r"a \u0000 b"}
-        )
-        searched = await client.post("/api/memory/raw/recall", json={"query": "a\x00"})
-
-    assert {route: answer.status_code for route, answer in answers.items()} == dict.fromkeys(
-        writes, 400
-    )
-    assert all("NUL character" in answer.text for answer in answers.values())
-    # A viewer hears that they may not write. Two routes that also answer
-    # readers check who may store the result only once they run.
-    assert {route for route, answer in viewed.items() if answer.status_code != 403} == {
-        "/context/reflect",
-        "/synthesis/draft",
-    }
-    # Nothing was saved that a later list could not read back.
-    assert await _patterns(world) == []
-    assert [task.name for task in await _stored(world, EntityType.TASK)] == ["task_1"]
-    # The escape written out as text is not the character, and a search saves nothing.
-    assert spelled_out.json()["raw_content"] == r"a \u0000 b"
-    assert searched.status_code == 200, searched.text
-
-
-@pytest.mark.parametrize(
-    ("content_type", "body", "answer"),
-    [
-        ("text/plain", rb"not JSON \u0000", 422),
-        ("application/json", rb"not JSON \u0000", 422),
-        ("application/json", b"", 422),
-        ("application/json", '{"title": "a\\u0000"}'.encode("utf-16"), 400),
-        (
-            "application/json",
-            rb'{"title": "\u0000", "tags": ' + b"[" * 900 + b"]" * 900 + b"}",
-            400,
-        ),
-    ],
-    ids=["text", "not-json", "empty", "utf-16", "deep"],
-)
-async def test_a_body_is_read_before_it_is_searched_for_a_nul(
-    world: SimpleNamespace, content_type: str, body: bytes, answer: int
-) -> None:
-    async with client_for(world, world.ada) as client:
-        created = await client.post(
-            "/api/tasks", content=body, headers={"Content-Type": content_type}
-        )
-        # A route that reads no body has nothing to say about one.
-        deleted = await client.request("DELETE", "/api/entities/nothing_here", content=b"\\u0000")
-
-    embedded = settings.resolved_surreal_url == "memory://"
-    assert created.status_code == (answer if embedded else 422), created.text
-    assert deleted.status_code == 404, deleted.text
-
-
-@pytest.mark.parametrize("org", ["live"], indirect=True)
-async def test_a_server_keeps_the_text_the_embedded_engine_refuses(world: SimpleNamespace) -> None:
+async def test_text_keeps_a_nul_character(world: SimpleNamespace) -> None:
+    metadata = {"a\x00": ["b\x00"]}
     async with client_for(world, world.ada) as client:
         saved = await client.post(
-            "/api/memory/raw", json={"title": "Pool", "raw_content": "a\x00b"}
+            "/api/memory/raw",
+            json={"title": "Pool", "raw_content": "a\x00b", "metadata": metadata},
         )
+        found = await client.post("/api/memory/raw/recall", json={"query": "pool"})
     created = await _create(world, world.ada, content="a\x00b")
 
     assert saved.json()["raw_content"] == "a\x00b"
+    assert metadata.items() <= saved.json()["metadata"].items()
+    assert [memory["raw_content"] for memory in found.json()["memories"]] == ["a\x00b"]
     assert created.status_code == 201, created.text
     assert [row.content for row in await _patterns(world)] == ["a\x00b"]
 

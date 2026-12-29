@@ -33,7 +33,6 @@ from sibyl.api.schemas import (
     RawMemoryRememberRequest,
     RawMemoryResponse,
 )
-from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import may_change_row, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
@@ -203,7 +202,7 @@ async def _with_the_readers_of_its_entry(
 @router.post(
     "/raw",
     response_model=RawMemoryResponse,
-    dependencies=[Depends(require_org_role(*_WRITE_ROLES)), Depends(readable_body)],
+    dependencies=[Depends(require_org_role(*_WRITE_ROLES))],
 )
 @serialize_idempotent_request
 async def remember_raw(
