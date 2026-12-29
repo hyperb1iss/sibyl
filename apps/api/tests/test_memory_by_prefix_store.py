@@ -38,7 +38,7 @@ async def test_a_memory_is_found_by_its_whole_name_or_the_beginning(
 ) -> None:
     source = f"import:{uuid4().hex}"
     memory = await imported(app, source)
-    elsewhere = await imported(app, source, organization=str(uuid4()))
+    elsewhere = await imported(app, source, organization=app.other_org)
     references = (memory.id, memory.id[:13], source, source[:-4])
 
     for reference in references:
