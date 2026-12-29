@@ -48,7 +48,7 @@ from sibyl_core.models.context import (
     ContextPack,
     ContextSection,
 )
-from sibyl_core.models.entities import EntityType
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.reflection import ReflectionCandidate, ReflectionPack
 from sibyl_core.services.memory_contract import MemoryCorrectionPreview, MemoryCorrectionResult
 from sibyl_core.services.surreal_content import MemoryScope
@@ -930,8 +930,11 @@ async def test_add_mcp_entity_checks_the_epic_a_task_names(
         AsyncMock(side_effect=epic)
         if isinstance(epic, KeyError)
         else AsyncMock(
-            return_value=SimpleNamespace(
-                id="epic-1", entity_type=EntityType(epic[0]), metadata={"project_id": epic[1]}
+            return_value=Entity(
+                id="epic-1",
+                name="Payments",
+                entity_type=EntityType(epic[0]),
+                metadata={"project_id": epic[1]},
             )
         )
     )
@@ -1188,8 +1191,11 @@ async def test_manage_mcp_complete_task_routes_through_workflow_service(monkeypa
     manage = AsyncMock()
     entity_manager = SimpleNamespace(
         get=AsyncMock(
-            return_value=SimpleNamespace(
-                id="task-1", entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
+            return_value=Entity(
+                id="task-1",
+                name="Ship it",
+                entity_type=EntityType.TASK,
+                metadata={"project_id": "project-a"},
             )
         )
     )
@@ -1424,8 +1430,11 @@ async def test_manage_mcp_complete_task_records_cited_memories(monkeypatch) -> N
     manage = AsyncMock()
     entity_manager = SimpleNamespace(
         get=AsyncMock(
-            return_value=SimpleNamespace(
-                id="task-1", entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
+            return_value=Entity(
+                id="task-1",
+                name="Ship it",
+                entity_type=EntityType.TASK,
+                metadata={"project_id": "project-a"},
             )
         )
     )
@@ -1569,7 +1578,12 @@ async def test_manage_mcp_action_denies_inaccessible_task_project(monkeypatch) -
     manage = AsyncMock()
     entity_manager = SimpleNamespace(
         get=AsyncMock(
-            return_value=SimpleNamespace(id="task-1", metadata={"project_id": "project-b"})
+            return_value=Entity(
+                id="task-1",
+                name="Ship it",
+                entity_type=EntityType.TASK,
+                metadata={"project_id": "project-b"},
+            )
         )
     )
     runtime = SimpleNamespace(entity_manager=entity_manager)
@@ -1606,8 +1620,11 @@ async def test_manage_mcp_action_denies_missing_actor_with_policy_reason() -> No
     manage = AsyncMock()
     entity_manager = SimpleNamespace(
         get=AsyncMock(
-            return_value=SimpleNamespace(
-                id="task-1", entity_type=EntityType.TASK, metadata={"project_id": "project-a"}
+            return_value=Entity(
+                id="task-1",
+                name="Ship it",
+                entity_type=EntityType.TASK,
+                metadata={"project_id": "project-a"},
             )
         )
     )
@@ -2001,12 +2018,13 @@ async def test_require_mcp_context_denies_non_writer_roles(role: str | None) -> 
     [
         pytest.param(None, id="absent"),
         pytest.param(
-            SimpleNamespace(
+            Entity(
                 id="decision_hidden",
-                entity_type="decision",
+                name="Hidden",
+                entity_type=EntityType.DECISION,
                 metadata={"memory_scope": "private", "principal_id": "other-user"},
             ),
-            id="hidden-untyped",
+            id="hidden",
         ),
     ],
 )
@@ -2304,21 +2322,17 @@ async def test_manage_refuses_a_private_target_owned_by_another_principal(monkey
     bob = str(uuid4())
     ctx = McpContext(org_id=str(uuid4()), user_id=bob, scopes=["mcp"])
 
-    def _target(memory_scope: str | None, owner: str | None) -> SimpleNamespace:
+    def _target(memory_scope: str | None, owner: str | None) -> Entity:
         metadata: dict[str, str] = {"project_id": "project-shared"}
         if memory_scope:
             metadata["memory_scope"] = memory_scope
         if owner:
             metadata["principal_id"] = owner
-        return SimpleNamespace(
-            id="task_target",
-            entity_type=EntityType.TASK,
-            name="Target",
-            project_id="project-shared",
-            metadata=metadata,
+        return Entity(
+            id="task_target", entity_type=EntityType.TASK, name="Target", metadata=metadata
         )
 
-    async def _decide(entity: SimpleNamespace):
+    async def _decide(entity: Entity):
         runtime = SimpleNamespace(
             entity_manager=SimpleNamespace(get=AsyncMock(return_value=entity))
         )
@@ -2360,18 +2374,14 @@ async def test_manage_dispatch_does_not_mutate_a_foreign_private_target(monkeypa
     transitions: list[str] = []
     reservations: list[str] = []
 
-    def _target(memory_scope: str | None, owner: str | None) -> SimpleNamespace:
+    def _target(memory_scope: str | None, owner: str | None) -> Entity:
         metadata: dict[str, str] = {"project_id": "project-shared"}
         if memory_scope:
             metadata["memory_scope"] = memory_scope
         if owner:
             metadata["principal_id"] = owner
-        return SimpleNamespace(
-            id="task_target",
-            entity_type=EntityType.TASK,
-            name="Target",
-            project_id="project-shared",
-            metadata=metadata,
+        return Entity(
+            id="task_target", entity_type=EntityType.TASK, name="Target", metadata=metadata
         )
 
     async def _spy_transition(**kwargs: Any) -> dict[str, Any]:
@@ -2382,9 +2392,7 @@ async def test_manage_dispatch_does_not_mutate_a_foreign_private_target(monkeypa
         reservations.append(str(kwargs.get("idempotency_key")))
         raise AssertionError("a refused action must not reserve idempotency")
 
-    async def _dispatch(
-        entity: SimpleNamespace, user_id: str, *, idempotency_key: str | None = None
-    ) -> str:
+    async def _dispatch(entity: Entity, user_id: str, *, idempotency_key: str | None = None) -> str:
         ctx = McpContext(org_id=str(uuid4()), user_id=user_id, scopes=["mcp"])
         runtime = SimpleNamespace(
             entity_manager=SimpleNamespace(get=AsyncMock(return_value=entity))
