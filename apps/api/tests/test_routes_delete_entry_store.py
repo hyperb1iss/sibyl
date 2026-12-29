@@ -690,6 +690,40 @@ async def test_a_lesson_goes_with_its_task_when_its_job_failed(
     assert (await stored(app)).keys() == kept
 
 
+@pytest.mark.parametrize("fails", ["_deletable_notes", "_deletable_lessons"])
+async def test_a_delete_succeeds_when_the_last_look_fails(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    app = people
+    task = await add_task(app.member("ada"), new_word(), **readers(app, "project"))
+    look = getattr(entity_mutations, fails)
+    looks: list[str] = []
+    said: list[object] = []
+
+    async def failing_after_the_commit(*arguments: Any, **named: Any) -> list[Any]:
+        looks.append(fails)
+        if len(looks) == 2:
+            assert task not in await stored(app)
+            raise ConnectionError("no answer")
+        return await look(*arguments, **named)
+
+    async def telling(event: WSEvent, data: dict[str, Any], **_: Any) -> None:
+        said.append((event, data["id"]))
+
+    async def redrawing(_client: Any, _organization_id: str, left: list[str]) -> bool:
+        said.append(left)
+        return True
+
+    monkeypatch.setattr(entity_mutations, fails, failing_after_the_commit)
+    monkeypatch.setattr(entity_mutations, "broadcast_event", telling)
+    monkeypatch.setattr(entity_mutations, "redraw_shared_names", redrawing)
+
+    await delete(app, "grace", task)
+
+    assert len(looks) == 2
+    assert said == [(WSEvent.ENTITY_DELETED, task), [task]]
+
+
 async def test_a_lesson_goes_that_a_job_stores_while_its_task_is_deleted(
     people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
