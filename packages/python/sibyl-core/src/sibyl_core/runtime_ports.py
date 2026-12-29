@@ -46,22 +46,6 @@ class QueuePort(Protocol):
         """Have a model look for names in these entries, where that is switched on."""
         ...
 
-    async def enqueue_create_learning_episode(
-        self,
-        task_data: Mapping[str, Any],
-        organization_id: str,
-        *,
-        policy_context: Mapping[str, Any],
-    ) -> str: ...
-
-    async def enqueue_create_learning_procedure(
-        self,
-        task_data: Mapping[str, Any],
-        organization_id: str,
-        *,
-        policy_context: Mapping[str, Any],
-    ) -> str: ...
-
     async def enqueue_crawl(
         self,
         source_id: str,
@@ -122,30 +106,6 @@ class GraphLinkPort(Protocol):
     ) -> Any: ...
 
 
-class AuditPort(Protocol):
-    async def log_memory_audit_event(
-        self,
-        *,
-        action: str,
-        user_id: str | None,
-        organization_id: str,
-        request: Any,
-        memory_scope: str | None,
-        scope_key: str | None,
-        project_id: str | None,
-        source_surface: str,
-        source_ids: Sequence[str],
-        policy_allowed: bool,
-        policy_reason: str,
-        details: Mapping[str, Any],
-    ) -> str | None: ...
-
-
-class _NoAuditPort:
-    async def log_memory_audit_event(self, **_kwargs: Any) -> str | None:
-        return None
-
-
 type GraphUpdateAnnouncer = Callable[[str], Awaitable[None]]
 
 _source_authority_resolver: SourceAuthorityResolver | None = None
@@ -153,7 +113,6 @@ _queue_port: QueuePort | None = None
 _graph_update_announcer: GraphUpdateAnnouncer | None = None
 _content_port: ContentPort | None = None
 _graph_link_port: GraphLinkPort | None = None
-_audit_port: AuditPort = _NoAuditPort()
 
 
 def install_source_authority_resolver(resolver: SourceAuthorityResolver) -> None:
@@ -193,20 +152,14 @@ def install_graph_link_port(port: GraphLinkPort) -> None:
     _graph_link_port = port
 
 
-def install_audit_port(port: AuditPort) -> None:
-    global _audit_port
-    _audit_port = port
-
-
 def reset_runtime_ports() -> None:
-    global _audit_port, _content_port, _graph_link_port, _queue_port, _source_authority_resolver
+    global _content_port, _graph_link_port, _queue_port, _source_authority_resolver
     global _graph_update_announcer
     _graph_update_announcer = None
     _source_authority_resolver = None
     _queue_port = None
     _content_port = None
     _graph_link_port = None
-    _audit_port = _NoAuditPort()
 
 
 def get_queue_port() -> QueuePort:
@@ -227,21 +180,14 @@ def get_graph_link_port() -> GraphLinkPort:
     return _graph_link_port
 
 
-def get_audit_port() -> AuditPort:
-    return _audit_port
-
-
 __all__ = [
-    "AuditPort",
     "ContentPort",
     "GraphLinkPort",
     "QueuePort",
     "RuntimePortUnavailable",
-    "get_audit_port",
     "get_content_port",
     "get_graph_link_port",
     "get_queue_port",
-    "install_audit_port",
     "install_content_port",
     "install_graph_link_port",
     "install_queue_port",

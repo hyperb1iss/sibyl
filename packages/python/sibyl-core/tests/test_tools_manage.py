@@ -2,8 +2,8 @@
 
 Covers the manage() function and its action handlers:
 - Input validation (action, entity_id, organization_id)
-- Task workflow actions (start, block, complete, update, add_note)
-- Epic workflow actions (start, complete, archive, update)
+- Edits of tasks and epics, and notes
+- Sources and planning questions
 - Response formatting (success/error cases)
 """
 
@@ -17,11 +17,9 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from sibyl_core.errors import EntityNotFoundError, InvalidTransitionError
+from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
-from sibyl_core.models.tasks import TaskStatus
 from sibyl_core.services.graph_visibility import ReaderScope
-from sibyl_core.services.memory_contract import MemoryCorrectionResult
 from sibyl_core.tasks.dependencies import CycleResult
 from sibyl_core.tools.link_graph_status import (
     LinkGraphSourceStatusData,
@@ -45,20 +43,6 @@ from .conftest import (
     make_entity,
 )
 
-POLICY_PAYLOAD = {
-    "actor_user_id": "user-123",
-    "organization_id": "org_123",
-    "organization_role": None,
-    "accessible_projects": ["project-123"],
-    "accessible_delegations": None,
-    "delegated_authority": None,
-    "agent_id": None,
-    "project_id": "project-123",
-    "memory_space": "project",
-    "scope_key": "project-123",
-    "source_surface": "mcp_manage",
-}
-
 # =============================================================================
 # Action Constants Tests
 # =============================================================================
@@ -68,33 +52,21 @@ class TestActionConstants:
     """Test action type constants."""
 
     def test_task_actions_contains_expected(self) -> None:
-        """TASK_ACTIONS contains all expected task workflow actions."""
+        """TASK_ACTIONS contains all expected task actions."""
         expected = {
-            "start_task",
-            "block_task",
-            "unblock_task",
-            "submit_review",
-            "complete_task",
-            "archive_task",
             "update_task",
             "add_note",
         }
         assert expected == TASK_ACTIONS
 
     def test_epic_actions_contains_expected(self) -> None:
-        """EPIC_ACTIONS contains all expected epic workflow actions."""
-        expected = {
-            "start_epic",
-            "complete_epic",
-            "archive_epic",
-            "update_epic",
-        }
+        """EPIC_ACTIONS contains all expected epic actions."""
+        expected = {"update_epic"}
         assert expected == EPIC_ACTIONS
 
     def test_source_actions_contains_expected(self) -> None:
         """SOURCE_ACTIONS contains all expected source operations."""
         expected = {
-            "correct_memory",
             "crawl",
             "sync",
             "refresh",
@@ -154,15 +126,15 @@ class TestManageResponse:
         """ManageResponse for successful operation."""
         response = ManageResponse(
             success=True,
-            action="start_task",
+            action="update_task",
             entity_id="task_123",
-            message="Task started",
+            message="Task updated",
             data={"status": "doing"},
         )
         assert response.success is True
-        assert response.action == "start_task"
+        assert response.action == "update_task"
         assert response.entity_id == "task_123"
-        assert response.message == "Task started"
+        assert response.message == "Task updated"
         assert response.data["status"] == "doing"
         assert response.timestamp.tzinfo == UTC
 
@@ -170,7 +142,7 @@ class TestManageResponse:
         """ManageResponse for failed operation."""
         response = ManageResponse(
             success=False,
-            action="complete_task",
+            action="update_task",
             entity_id="task_456",
             message="Invalid transition: todo -> done",
             data={"from_status": "todo", "to_status": "done"},
@@ -206,7 +178,7 @@ class TestInputValidation:
         assert "Unknown action" in response.message
         assert "nonexistent_action" in response.message
         # The clean-rejection message points the caller at the valid surface.
-        for valid in ("start_task", "crawl", "estimate"):
+        for valid in ("update_task", "crawl", "estimate"):
             assert valid in response.message
 
     @pytest.mark.asyncio
@@ -226,7 +198,7 @@ class TestInputValidation:
         """Action is normalized to lowercase."""
         # Should not error on case (but will fail on missing entity_id)
         response = await manage(
-            action="START_TASK",
+            action="UPDATE_TASK",
             organization_id="org_123",
         )
         # Should get entity_id required error, not unknown action
@@ -236,7 +208,7 @@ class TestInputValidation:
     async def test_action_is_trimmed(self) -> None:
         """Action whitespace is trimmed."""
         response = await manage(
-            action="  start_task  ",
+            action="  update_task  ",
             organization_id="org_123",
         )
         # Should get entity_id required, not unknown action
@@ -246,25 +218,12 @@ class TestInputValidation:
     async def test_missing_organization_id(self) -> None:
         """Missing organization_id returns error."""
         response = await manage(
-            action="start_task",
+            action="update_task",
             entity_id="task_123",
             organization_id=None,
         )
         assert response.success is False
         assert "organization_id required" in response.message
-
-    @pytest.mark.asyncio
-    async def test_task_action_requires_entity_id(self) -> None:
-        """Task actions require entity_id."""
-        mock_client = AsyncMock()
-        with patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client):
-            response = await manage(
-                action="start_task",
-                entity_id=None,
-                organization_id="org_123",
-            )
-            assert response.success is False
-            assert "entity_id required" in response.message
 
     @pytest.mark.asyncio
     async def test_update_task_requires_entity_id(self) -> None:
@@ -286,7 +245,7 @@ class TestInputValidation:
         mock_client = AsyncMock()
         with patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client):
             response = await manage(
-                action="start_epic",
+                action="update_epic",
                 entity_id=None,
                 organization_id="org_123",
             )
@@ -297,538 +256,6 @@ class TestInputValidation:
 # =============================================================================
 # Task Action Tests
 # =============================================================================
-
-
-class TestTaskActions:
-    """Test task workflow actions."""
-
-    @pytest.mark.asyncio
-    async def test_start_task_success(self) -> None:
-        """start_task moves task to doing status."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.DOING
-        mock_task.branch_name = "feature/task-123"
-
-        mock_workflow = AsyncMock()
-        mock_workflow.start_task = AsyncMock(return_value=mock_task)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-        ):
-            response = await manage(
-                action="start_task",
-                entity_id="task_123",
-                data={"assignee": "bliss"},
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert response.message == "Task started"
-            assert response.data["status"] == "doing"
-            mock_workflow.start_task.assert_called_once_with("task_123", "bliss")
-
-    @pytest.mark.asyncio
-    async def test_start_task_without_an_assignee_names_nobody(self) -> None:
-        """The core tool does not know who is calling, so it adds no name."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.DOING
-        mock_task.branch_name = None
-
-        mock_workflow = AsyncMock()
-        mock_workflow.start_task = AsyncMock(return_value=mock_task)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-        ):
-            await manage(
-                action="start_task",
-                entity_id="task_123",
-                organization_id="org_123",
-            )
-            mock_workflow.start_task.assert_called_once_with("task_123", None)
-
-    @pytest.mark.asyncio
-    async def test_block_task_success(self) -> None:
-        """block_task marks task as blocked with reason."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.BLOCKED
-
-        mock_workflow = AsyncMock()
-        mock_workflow.block_task = AsyncMock(return_value=mock_task)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-        ):
-            response = await manage(
-                action="block_task",
-                entity_id="task_123",
-                data={"reason": "Waiting for API access"},
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert "blocked" in response.message.lower()
-            assert response.data["reason"] == "Waiting for API access"
-            mock_workflow.block_task.assert_called_once_with("task_123", "Waiting for API access")
-
-    @pytest.mark.asyncio
-    async def test_block_task_default_reason(self) -> None:
-        """block_task uses default reason when not provided."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.BLOCKED
-
-        mock_workflow = AsyncMock()
-        mock_workflow.block_task = AsyncMock(return_value=mock_task)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-        ):
-            await manage(
-                action="block_task",
-                entity_id="task_123",
-                organization_id="org_123",
-            )
-            mock_workflow.block_task.assert_called_once_with("task_123", "No reason provided")
-
-    @pytest.mark.asyncio
-    async def test_unblock_task_success(self) -> None:
-        """unblock_task removes blocked status."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.DOING
-
-        mock_workflow = AsyncMock()
-        mock_workflow.unblock_task = AsyncMock(return_value=mock_task)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-        ):
-            response = await manage(
-                action="unblock_task",
-                entity_id="task_123",
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert "unblocked" in response.message.lower()
-
-    @pytest.mark.asyncio
-    async def test_submit_review_success(self) -> None:
-        """submit_review moves task to review status."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.REVIEW
-        mock_task.pr_url = "https://github.com/org/repo/pull/42"
-
-        mock_workflow = AsyncMock()
-        mock_workflow.submit_for_review = AsyncMock(return_value=mock_task)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-        ):
-            response = await manage(
-                action="submit_review",
-                entity_id="task_123",
-                data={
-                    "commit_shas": ["abc123", "def456"],
-                    "pr_url": "https://github.com/org/repo/pull/42",
-                },
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert "review" in response.message.lower()
-            assert response.data["pr_url"] == "https://github.com/org/repo/pull/42"
-
-    @pytest.mark.asyncio
-    async def test_complete_task_success(self) -> None:
-        """complete_task marks task as done with learnings."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.DONE
-        mock_task.model_dump.return_value = {
-            "id": "task_123",
-            "title": "Complete MCP policy path",
-        }
-        task_entity = SimpleNamespace(
-            entity_type="task",
-            metadata={"project_id": "project-123"},
-            project_id=None,
-        )
-        mock_entity_manager = MagicMock()
-        mock_entity_manager.get = AsyncMock(return_value=task_entity)
-
-        mock_workflow = AsyncMock()
-        mock_workflow.complete_task = AsyncMock(return_value=mock_task)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch(
-                "sibyl_core.tools.manage._entity_manager_factory",
-                return_value=mock_entity_manager,
-            ),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-            patch(
-                "sibyl_core.tools.manage._enqueue_task_learning_jobs",
-                AsyncMock(
-                    return_value={
-                        "learning_episode_job_id": "episode-job-123",
-                        "learning_procedure_job_id": "procedure-job-123",
-                    }
-                ),
-            ) as enqueue_learning_jobs,
-        ):
-            response = await manage(
-                action="complete_task",
-                entity_id="task_123",
-                data={
-                    "learnings": "Discovered a better approach using async iterators",
-                    "actual_hours": 4.5,
-                    "_memory_policy_context": POLICY_PAYLOAD,
-                },
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert "completed" in response.message.lower()
-            assert "learnings captured" in response.message
-            assert (
-                response.data["learnings"] == "Discovered a better approach using async iterators"
-            )
-            assert response.data["learning_episode_job_id"] == "episode-job-123"
-            assert response.data["learning_procedure_job_id"] == "procedure-job-123"
-            mock_entity_manager.get.assert_awaited_once_with("task_123")
-            mock_workflow.complete_task.assert_awaited_once_with(
-                "task_123",
-                4.5,
-                "Discovered a better approach using async iterators",
-                create_episode=False,
-                completed_by=None,
-            )
-            enqueue_learning_jobs.assert_awaited_once_with(
-                task_data={"id": "task_123", "title": "Complete MCP policy path"},
-                organization_id="org_123",
-                policy_payload=POLICY_PAYLOAD,
-            )
-
-    @pytest.mark.asyncio
-    async def test_complete_task_records_cited_memories(self) -> None:
-        """complete_task records cited IDs as usage feedback."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.DONE
-        mock_task.project_id = "project-123"
-
-        mock_workflow = AsyncMock()
-        mock_workflow.complete_task = AsyncMock(return_value=mock_task)
-        record_citations = AsyncMock(
-            return_value={"cited_count": 2, "coverage_complete": True, "stamped_count": 2}
-        )
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-            patch(
-                "sibyl_core.tools.usage_citation.record_cited_item_usages",
-                record_citations,
-            ),
-        ):
-            response = await manage(
-                action="complete_task",
-                entity_id="task_123",
-                data={
-                    "cited_ids": ["decision-1", "raw_memory:raw-1"],
-                    "user_id": "user-123",
-                },
-                organization_id="org_123",
-            )
-
-        record_citations.assert_awaited_once_with(
-            ["decision-1", "raw_memory:raw-1"],
-            organization_id="org_123",
-            principal_id="user-123",
-            project_id="project-123",
-            source_surface="manage_complete_task",
-            accessible_projects=None,
-            accessible_teams=None,
-            accessible_delegations=None,
-            allowed_memory_scope_keys=None,
-            request_metadata={
-                "action": "complete_task",
-                "actual_hours": None,
-                "has_learnings": False,
-                "task_id": "task_123",
-            },
-        )
-        assert response.data["citation_usage"]["stamped_count"] == 2
-
-    @pytest.mark.asyncio
-    async def test_complete_task_with_learnings_requires_policy_context(self) -> None:
-        """complete_task refuses learning capture without policy context."""
-        mock_client = AsyncMock()
-        mock_workflow = AsyncMock()
-        mock_workflow.complete_task = AsyncMock()
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-            patch(
-                "sibyl_core.tools.manage._log_task_learning_capture_denied",
-                AsyncMock(),
-            ) as audit,
-        ):
-            response = await manage(
-                action="complete_task",
-                entity_id="task_123",
-                data={"learnings": "Missing policy should fail closed."},
-                organization_id="org_123",
-            )
-
-        assert response.success is False
-        assert response.data["policy_reason"] == "missing_policy_context"
-        mock_workflow.complete_task.assert_not_awaited()
-        audit.assert_awaited_once()
-        assert audit.await_args.kwargs["policy_reason"] == "missing_policy_context"
-        assert audit.await_args.kwargs["task_id"] == "task_123"
-
-    @pytest.mark.asyncio
-    async def test_complete_task_with_learnings_denies_project_mismatch(self) -> None:
-        """complete_task refuses learnings when context lacks task project."""
-        mock_client = AsyncMock()
-        task_entity = SimpleNamespace(
-            entity_type="task",
-            metadata={"project_id": "project-denied"},
-            project_id=None,
-        )
-        mock_entity_manager = MagicMock()
-        mock_entity_manager.get = AsyncMock(return_value=task_entity)
-        mock_workflow = AsyncMock()
-        mock_workflow.complete_task = AsyncMock()
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch(
-                "sibyl_core.tools.manage._entity_manager_factory",
-                return_value=mock_entity_manager,
-            ),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-            patch(
-                "sibyl_core.tools.manage._log_task_learning_capture_denied",
-                AsyncMock(),
-            ) as audit,
-        ):
-            response = await manage(
-                action="complete_task",
-                entity_id="task_123",
-                data={
-                    "learnings": "Denied project should fail closed.",
-                    "_memory_policy_context": POLICY_PAYLOAD,
-                },
-                organization_id="org_123",
-            )
-
-        assert response.success is False
-        assert response.data["policy_reason"] == "unverified_membership"
-        mock_entity_manager.get.assert_awaited_once_with("task_123")
-        mock_workflow.complete_task.assert_not_awaited()
-        audit.assert_awaited_once()
-        assert audit.await_args.kwargs["project_id"] == "project-denied"
-        assert audit.await_args.kwargs["policy_reason"] == "unverified_membership"
-        assert audit.await_args.kwargs["task_id"] == "task_123"
-
-    @pytest.mark.asyncio
-    async def test_complete_task_with_learnings_denies_org_mismatch(self) -> None:
-        """complete_task refuses learnings with a cross-org policy payload."""
-        mock_client = AsyncMock()
-        mock_entity_manager = MagicMock()
-        mock_entity_manager.get = AsyncMock()
-        mock_workflow = AsyncMock()
-        mock_workflow.complete_task = AsyncMock()
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch(
-                "sibyl_core.tools.manage._entity_manager_factory",
-                return_value=mock_entity_manager,
-            ),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-            patch(
-                "sibyl_core.tools.manage._log_task_learning_capture_denied",
-                AsyncMock(),
-            ) as audit,
-        ):
-            response = await manage(
-                action="complete_task",
-                entity_id="task_123",
-                data={
-                    "learnings": "Cross-org payload should fail closed.",
-                    "_memory_policy_context": {
-                        **POLICY_PAYLOAD,
-                        "organization_id": "org_other",
-                    },
-                },
-                organization_id="org_123",
-            )
-
-        assert response.success is False
-        assert response.data["policy_reason"] == "organization_mismatch"
-        mock_entity_manager.get.assert_not_awaited()
-        mock_workflow.complete_task.assert_not_awaited()
-        audit.assert_awaited_once()
-        assert audit.await_args.kwargs["organization_id"] == "org_123"
-        assert audit.await_args.kwargs["policy_reason"] == "organization_mismatch"
-        assert audit.await_args.kwargs["task_id"] == "task_123"
-
-    @pytest.mark.asyncio
-    async def test_complete_task_without_learnings(self) -> None:
-        """complete_task works without learnings."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.DONE
-
-        mock_workflow = AsyncMock()
-        mock_workflow.complete_task = AsyncMock(return_value=mock_task)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-        ):
-            response = await manage(
-                action="complete_task",
-                entity_id="task_123",
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert "learnings captured" not in response.message
-            mock_workflow.complete_task.assert_awaited_once_with(
-                "task_123",
-                None,
-                "",
-                create_episode=False,
-                completed_by=None,
-            )
-
-    @pytest.mark.asyncio
-    async def test_archive_task_success(self) -> None:
-        """archive_task archives task."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.ARCHIVED
-
-        mock_workflow = AsyncMock()
-        mock_workflow.archive_task = AsyncMock(return_value=mock_task)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-        ):
-            response = await manage(
-                action="archive_task",
-                entity_id="task_123",
-                data={"reason": "Duplicate of task_456"},
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert "archived" in response.message.lower()
-
-    @pytest.mark.asyncio
-    async def test_invalid_transition_error(self) -> None:
-        """InvalidTransitionError is handled gracefully."""
-        mock_client = AsyncMock()
-        mock_workflow = AsyncMock()
-        mock_workflow.start_task = AsyncMock(
-            side_effect=InvalidTransitionError(
-                from_status="done",
-                to_status="doing",
-                allowed=["archived"],
-            )
-        )
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
-            patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
-        ):
-            response = await manage(
-                action="start_task",
-                entity_id="task_123",
-                organization_id="org_123",
-            )
-            assert response.success is False
-            assert "Invalid transition" in response.message
-            assert response.data["from_status"] == "done"
-            assert response.data["to_status"] == "doing"
 
 
 # =============================================================================
@@ -853,7 +280,6 @@ class TestUpdateTask:
                 return_value=mock_entity_manager,
             ),
             patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch("sibyl_core.tasks.workflow.TaskWorkflowEngine"),
         ):
             response = await manage(
                 action="update_task",
@@ -884,7 +310,6 @@ class TestUpdateTask:
                 return_value=mock_entity_manager,
             ),
             patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch("sibyl_core.tasks.workflow.TaskWorkflowEngine"),
         ):
             response = await manage(
                 action="update_task",
@@ -909,7 +334,6 @@ class TestUpdateTask:
             patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
             patch("sibyl_core.tools.manage._entity_manager_factory"),
             patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch("sibyl_core.tasks.workflow.TaskWorkflowEngine"),
         ):
             response = await manage(
                 action="update_task",
@@ -934,7 +358,6 @@ class TestUpdateTask:
                 return_value=mock_entity_manager,
             ),
             patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch("sibyl_core.tasks.workflow.TaskWorkflowEngine"),
         ):
             response = await manage(
                 action="update_task",
@@ -999,7 +422,6 @@ class TestAddNote:
                 "sibyl_core.tools.manage._relationship_manager_factory",
                 return_value=mock_rel_manager,
             ),
-            patch("sibyl_core.tasks.workflow.TaskWorkflowEngine"),
         ):
             response = await manage(
                 action="add_note",
@@ -1030,7 +452,6 @@ class TestAddNote:
                 return_value=mock_entity_manager,
             ),
             patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch("sibyl_core.tasks.workflow.TaskWorkflowEngine"),
         ):
             response = await manage(
                 action="add_note",
@@ -1055,7 +476,6 @@ class TestAddNote:
                 return_value=mock_entity_manager,
             ),
             patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch("sibyl_core.tasks.workflow.TaskWorkflowEngine"),
         ):
             response = await manage(
                 action="add_note",
@@ -1089,7 +509,6 @@ class TestAddNote:
                 "sibyl_core.tools.manage._relationship_manager_factory",
                 return_value=mock_rel_manager,
             ),
-            patch("sibyl_core.tasks.workflow.TaskWorkflowEngine"),
         ):
             response = await manage(
                 action="add_note",
@@ -1123,7 +542,6 @@ class TestAddNote:
                 "sibyl_core.tools.manage._relationship_manager_factory",
                 return_value=mock_rel_manager,
             ),
-            patch("sibyl_core.tasks.workflow.TaskWorkflowEngine"),
         ):
             response = await manage(
                 action="add_note",
@@ -1141,87 +559,10 @@ class TestAddNote:
 
 
 class TestEpicActions:
-    """Test epic workflow actions."""
+    """Test what an edit of an epic is refused for."""
 
     @pytest.mark.asyncio
-    async def test_start_epic_success(self) -> None:
-        """start_epic moves epic to in_progress status."""
-        mock_client = AsyncMock()
-        mock_entity_manager = AsyncMock()
-        mock_epic = make_entity(entity_type=EntityType.EPIC)
-        mock_entity_manager.get = AsyncMock(return_value=mock_epic)
-        mock_entity_manager.update = AsyncMock(return_value=mock_epic)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch(
-                "sibyl_core.tools.manage._entity_manager_factory",
-                return_value=mock_entity_manager,
-            ),
-        ):
-            response = await manage(
-                action="start_epic",
-                entity_id="epic_123",
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert "started" in response.message.lower()
-            assert response.data["status"] == "in_progress"
-
-    @pytest.mark.asyncio
-    async def test_complete_epic_success(self) -> None:
-        """complete_epic marks epic as completed."""
-        mock_client = AsyncMock()
-        mock_entity_manager = AsyncMock()
-        mock_epic = make_entity(entity_type=EntityType.EPIC)
-        mock_entity_manager.get = AsyncMock(return_value=mock_epic)
-        mock_entity_manager.update = AsyncMock(return_value=mock_epic)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch(
-                "sibyl_core.tools.manage._entity_manager_factory",
-                return_value=mock_entity_manager,
-            ),
-        ):
-            response = await manage(
-                action="complete_epic",
-                entity_id="epic_123",
-                data={"learnings": "Epic-level insights about the project"},
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert "completed" in response.message.lower()
-            assert "learnings captured" in response.message
-
-    @pytest.mark.asyncio
-    async def test_archive_epic_success(self) -> None:
-        """archive_epic archives the epic."""
-        mock_client = AsyncMock()
-        mock_entity_manager = AsyncMock()
-        mock_epic = make_entity(entity_type=EntityType.EPIC)
-        mock_entity_manager.get = AsyncMock(return_value=mock_epic)
-        mock_entity_manager.update = AsyncMock(return_value=mock_epic)
-
-        with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch(
-                "sibyl_core.tools.manage._entity_manager_factory",
-                return_value=mock_entity_manager,
-            ),
-        ):
-            response = await manage(
-                action="archive_epic",
-                entity_id="epic_123",
-                data={"reason": "Superseded by new epic"},
-                organization_id="org_123",
-            )
-            assert response.success is True
-            assert "archived" in response.message.lower()
-            assert "Superseded" in response.message
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("action", ["add_note", "start_epic", "estimate", "suggest"])
+    @pytest.mark.parametrize("action", ["add_note", "update_epic", "estimate", "suggest"])
     @pytest.mark.parametrize(
         ("error", "message"),
         [
@@ -1267,7 +608,7 @@ class TestEpicActions:
             ),
         ):
             response = await manage(
-                action="start_epic",
+                action="update_epic",
                 entity_id="epic_123",
                 organization_id="org_123",
             )
@@ -1291,7 +632,7 @@ class TestEpicActions:
             ),
         ):
             response = await manage(
-                action="start_epic",
+                action="update_epic",
                 entity_id="task_123",  # This is actually a task
                 organization_id="org_123",
             )
@@ -1414,69 +755,6 @@ class TestSourceActions:
         )
         assert response.success is False
         assert "entity_id" in response.message or "source ID" in response.message
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("complete", [True, False])
-    async def test_correct_memory_returns_revision_aware_receipt(self, complete: bool) -> None:
-        preview = SimpleNamespace(
-            allowed=True,
-            action="mark_wrong",
-            reason="Incorrect",
-            affected_source_ids=["raw-1"],
-            affected_derived_ids=["decision-1"],
-        )
-        result = MemoryCorrectionResult(
-            applied=True,
-            preview=preview,
-            updated_memory=SimpleNamespace(revision=3),
-            propagation_complete=complete,
-        )
-
-        with patch(
-            "sibyl_core.services.memory.apply_memory_correction",
-            AsyncMock(return_value=result),
-        ) as apply_correction:
-            response = await manage(
-                action="correct_memory",
-                entity_id="raw-1",
-                data={
-                    "action": "mark_wrong",
-                    "reason": "Incorrect",
-                    "user_id": "user-1",
-                    "expected_revision": 2,
-                    "idempotency_key": "correct-1",
-                },
-                organization_id="org-1",
-                principal_id="user-1",
-            )
-
-        assert response.success is complete
-        assert response.data["partially_applied"] is not complete
-        assert response.data["revision"] == 3
-        assert response.data["mutation_receipt"] == {
-            "operation_id": "correct-1",
-            "applied": True,
-            "revision": 3,
-            "affected_records": ["raw_captures:raw-1"],
-            "idempotency_key": "correct-1",
-            "replayed": False,
-        }
-        apply_correction.assert_awaited_once_with(
-            organization_id="org-1",
-            source_id="raw-1",
-            principal_id="user-1",
-            action="mark_wrong",
-            reason="Incorrect",
-            accessible_projects=None,
-            writable_projects=set(),
-            allowed_memory_scope_keys=None,
-            accessible_teams=None,
-            accessible_delegations=None,
-            replacement_source_id=None,
-            duplicate_of_source_id=None,
-            revised_content=None,
-            expected_revision=2,
-        )
 
     @pytest.mark.asyncio
     async def test_link_graph_scopes_chunks_by_org_and_forwards_create_new(
@@ -1908,22 +1186,18 @@ class TestErrorHandling:
     @pytest.mark.asyncio
     async def test_exception_returns_error_response(self) -> None:
         """Unhandled exceptions return error response."""
-        mock_client = AsyncMock()
-        mock_workflow = AsyncMock()
-        mock_workflow.start_task = AsyncMock(side_effect=RuntimeError("Unexpected error"))
+        manager = AsyncMock()
+        manager.update = AsyncMock(side_effect=RuntimeError("Unexpected error"))
 
         with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
+            patch("sibyl_core.tools.manage.get_graph_client", return_value=AsyncMock()),
+            patch("sibyl_core.tools.manage._entity_manager_factory", return_value=manager),
             patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
         ):
             response = await manage(
-                action="start_task",
+                action="update_task",
                 entity_id="task_123",
+                data={"title": "New"},
                 organization_id="org_123",
             )
             assert response.success is False
@@ -1933,36 +1207,19 @@ class TestErrorHandling:
     @pytest.mark.asyncio
     async def test_null_data_handled(self) -> None:
         """None data is handled gracefully (converted to empty dict)."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.BLOCKED
-
-        mock_workflow = AsyncMock()
-        mock_workflow.block_task = AsyncMock(return_value=mock_task)
-
         with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
+            patch("sibyl_core.tools.manage.get_graph_client", return_value=AsyncMock()),
             patch("sibyl_core.tools.manage._entity_manager_factory"),
             patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
         ):
             response = await manage(
-                action="block_task",
+                action="update_task",
                 entity_id="task_123",
-                data=None,  # None data
+                data=None,
                 organization_id="org_123",
             )
-            # Should use default reason
-            assert response.success is True
-            mock_workflow.block_task.assert_called_once_with("task_123", "No reason provided")
-
-
-# =============================================================================
-# Deprecation Tests
-# =============================================================================
+        assert response.success is False
+        assert "No valid fields" in response.message
 
 
 # =============================================================================
@@ -1976,31 +1233,23 @@ class TestResponseFormatting:
     @pytest.mark.asyncio
     async def test_success_response_structure(self) -> None:
         """Success responses have correct structure."""
-        mock_client = AsyncMock()
-        mock_task = MagicMock()
-        mock_task.status = TaskStatus.DOING
-        mock_task.branch_name = "feature/test"
-
-        mock_workflow = AsyncMock()
-        mock_workflow.start_task = AsyncMock(return_value=mock_task)
+        manager = AsyncMock()
+        manager.update = AsyncMock(return_value=make_entity())
 
         with (
-            patch("sibyl_core.tools.manage.get_graph_client", return_value=mock_client),
-            patch("sibyl_core.tools.manage._entity_manager_factory"),
+            patch("sibyl_core.tools.manage.get_graph_client", return_value=AsyncMock()),
+            patch("sibyl_core.tools.manage._entity_manager_factory", return_value=manager),
             patch("sibyl_core.tools.manage._relationship_manager_factory"),
-            patch(
-                "sibyl_core.tasks.workflow.TaskWorkflowEngine",
-                return_value=mock_workflow,
-            ),
         ):
             response = await manage(
-                action="start_task",
+                action="update_task",
                 entity_id="task_123",
+                data={"title": "New"},
                 organization_id="org_123",
             )
             assert isinstance(response, ManageResponse)
             assert response.success is True
-            assert response.action == "start_task"
+            assert response.action == "update_task"
             assert response.entity_id == "task_123"
             assert isinstance(response.message, str)
             assert isinstance(response.data, dict)

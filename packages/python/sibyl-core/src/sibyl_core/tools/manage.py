@@ -1,16 +1,8 @@
-"""Manage tool for Sibyl MCP Server.
+"""What the server's MCP tools run in the graph: edits and notes, sources, and planning.
 
-The fourth tool: manage() handles operations that modify state.
-Includes task workflow, source operations, and analysis actions.
-
-Layering note (audit H8): the task/epic transition bodies here are the pure
-domain path — they delegate the status state machine to ``TaskWorkflowEngine``
-and apply epic status writes directly, with no entity lock, WebSocket
-broadcast, or project-activity side effects. The live MCP server does not call
-these transition bodies directly; ``apps/api`` intercepts transition actions and
-routes them through its shared ``work_item_workflow`` service, so the served MCP
-path gains locking, broadcasting, and project-activity by construction, exactly
-like REST. These bodies remain for direct/programmatic callers and tests.
+Moving a task or an epic to another status and correcting a memory are not here.
+Those are shared with REST: `work_item_workflow` in the server, and
+`services.memory`.
 """
 
 import json
@@ -22,7 +14,6 @@ from uuid import NAMESPACE_OID, uuid4, uuid5
 
 import structlog
 
-from sibyl_core.auth import MemoryPolicyContext, authorize_memory_write
 from sibyl_core.errors import (
     EntityNotFoundError,
     InvalidTransitionError,
@@ -32,10 +23,8 @@ from sibyl_core.errors import (
 )
 from sibyl_core.models.entities import EntityType
 from sibyl_core.runtime_ports import (
-    get_audit_port,
     get_content_port,
     get_graph_link_port,
-    get_queue_port,
 )
 from sibyl_core.services.crawl_sources import (
     _crawl_source_exists,
@@ -52,10 +41,9 @@ from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.dependencies import detect_dependency_cycles
 from sibyl_core.tasks.notes import write_task_note
-from sibyl_core.tools.helpers import MAX_TITLE_LENGTH, _project_id_for_policy
+from sibyl_core.tools.helpers import MAX_TITLE_LENGTH
 
 log = structlog.get_logger()
-MEMORY_POLICY_CONTEXT_DATA_KEY = "_memory_policy_context"
 DEFAULT_CRAWL_DEPTH = 2
 DEFAULT_CRAWL_MAX_PAGES = 50
 MAX_CRAWL_MAX_PAGES = 500
@@ -93,11 +81,6 @@ async def _default_get_graph_client(group_id: str | None = None) -> Any:
 
 
 GraphIntegrationService: Any = None
-
-
-def _memory_policy_payload(data: dict[str, Any]) -> dict[str, Any] | None:
-    payload = data.get(MEMORY_POLICY_CONTEXT_DATA_KEY)
-    return payload if isinstance(payload, dict) else None
 
 
 async def get_graph_client(group_id: str | None = None) -> Any:
@@ -175,178 +158,6 @@ def _manage_mutation_receipt(
     }
 
 
-async def _log_task_learning_capture_denied(
-    *,
-    task_id: str,
-    organization_id: str,
-    user_id: str | None,
-    memory_scope: str | None,
-    project_id: str | None,
-    policy_reason: str,
-    source_surface: str,
-) -> None:
-    try:
-        await get_audit_port().log_memory_audit_event(
-            action="memory.task_learning.manage_denied",
-            user_id=user_id,
-            organization_id=organization_id,
-            request=None,
-            memory_scope=memory_scope,
-            scope_key=project_id,
-            project_id=project_id,
-            source_surface=source_surface,
-            source_ids=[task_id],
-            policy_allowed=False,
-            policy_reason=policy_reason,
-            details={"task_id": task_id},
-        )
-    except Exception as exc:
-        log.warning("task_learning_manage_deny_audit_failed", error=str(exc), exc_info=True)
-
-
-async def _authorize_task_learning_capture(
-    entity_manager: Any,
-    *,
-    task_id: str,
-    organization_id: str,
-    data: dict[str, Any],
-) -> ManageResponse | None:
-    policy_payload = _memory_policy_payload(data)
-    if policy_payload is None:
-        await _log_task_learning_capture_denied(
-            task_id=task_id,
-            organization_id=organization_id,
-            user_id=str(data["user_id"]) if data.get("user_id") else None,
-            memory_scope=None,
-            project_id=None,
-            policy_reason="missing_policy_context",
-            source_surface="manage",
-        )
-        return ManageResponse(
-            success=False,
-            action="complete_task",
-            entity_id=task_id,
-            message="memory policy context required for task learning capture",
-            data={"policy_reason": "missing_policy_context"},
-        )
-
-    policy_context = MemoryPolicyContext.from_payload(policy_payload)
-    if policy_context.organization_id != str(organization_id):
-        await _log_task_learning_capture_denied(
-            task_id=task_id,
-            organization_id=organization_id,
-            user_id=policy_context.actor_user_id,
-            memory_scope=None,
-            project_id=None,
-            policy_reason="organization_mismatch",
-            source_surface=policy_context.source_surface,
-        )
-        return ManageResponse(
-            success=False,
-            action="complete_task",
-            entity_id=task_id,
-            message="task learning capture denied: organization_mismatch",
-            data={"policy_reason": "organization_mismatch"},
-        )
-
-    entity = await entity_manager.get(task_id)
-    project_id = _project_id_for_policy(entity)
-    memory_scope = "project" if project_id else "private"
-    decision = authorize_memory_write(
-        policy_context=policy_context,
-        memory_scope=memory_scope,
-        scope_key=project_id,
-    )
-    if decision.allowed:
-        return None
-    await _log_task_learning_capture_denied(
-        task_id=task_id,
-        organization_id=organization_id,
-        user_id=policy_context.actor_user_id,
-        memory_scope=memory_scope,
-        project_id=project_id,
-        policy_reason=decision.reason,
-        source_surface=policy_context.source_surface,
-    )
-    return ManageResponse(
-        success=False,
-        action="complete_task",
-        entity_id=task_id,
-        message=f"task learning capture denied: {decision.reason}",
-        data={"policy_reason": decision.reason},
-    )
-
-
-async def _enqueue_task_learning_jobs(
-    *,
-    task_data: dict[str, Any],
-    organization_id: str,
-    policy_payload: dict[str, Any],
-) -> dict[str, str]:
-    queue = get_queue_port()
-    episode_job_id = await queue.enqueue_create_learning_episode(
-        task_data,
-        organization_id,
-        policy_context=policy_payload,
-    )
-    procedure_job_id = await queue.enqueue_create_learning_procedure(
-        task_data,
-        organization_id,
-        policy_context=policy_payload,
-    )
-    return {
-        "learning_episode_job_id": episode_job_id,
-        "learning_procedure_job_id": procedure_job_id,
-    }
-
-
-async def _record_task_completion_citations(
-    *,
-    cited_ids: Any,
-    organization_id: str | None,
-    principal_id: str | None,
-    task_id: str,
-    task_project_id: str | None,
-    learnings: str,
-    actual_hours: Any,
-    policy_payload: dict[str, Any] | None,
-) -> dict[str, object] | None:
-    from sibyl_core.tools.usage_citation import (
-        normalize_cited_ids,
-        record_cited_item_usages,
-    )
-
-    normalized_ids = normalize_cited_ids(cited_ids)
-    if not normalized_ids:
-        return None
-
-    policy_context = (
-        MemoryPolicyContext.from_payload(policy_payload) if policy_payload is not None else None
-    )
-    policy_project_id = None
-    if policy_context is not None:
-        policy_project_id = policy_context.project_id or (
-            policy_context.scope_key if policy_context.memory_space == "project" else None
-        )
-    return await record_cited_item_usages(
-        normalized_ids,
-        organization_id=organization_id,
-        principal_id=principal_id or (policy_context.actor_user_id if policy_context else None),
-        project_id=task_project_id or policy_project_id,
-        source_surface="manage_complete_task",
-        accessible_projects=policy_context.accessible_projects if policy_context else None,
-        accessible_teams=policy_context.accessible_teams if policy_context else None,
-        accessible_delegations=policy_context.accessible_delegations if policy_context else None,
-        allowed_memory_scope_keys=None,
-        request_metadata={
-            "action": "complete_task",
-            "actual_hours": actual_hours,
-            "has_learnings": bool(learnings),
-            "task_id": task_id,
-        },
-    )
-
-
 # =============================================================================
 # Action Types
 # =============================================================================
@@ -355,25 +166,14 @@ async def _record_task_completion_citations(
 # static call sites; the runtime frozensets below are derived from these so the
 # type and the validation surface can never drift apart.
 
-# Task workflow
+# Tasks
 type TaskAction = Literal[
-    "start_task",  # Move task to doing status
-    "block_task",  # Mark task as blocked with reason
-    "unblock_task",  # Remove blocked status
-    "submit_review",  # Move task to review status
-    "complete_task",  # Mark task as done, capture learnings
-    "archive_task",  # Archive without completing
     "update_task",  # Update task fields
     "add_note",  # Add a note to a task
 ]
 
-# Epic workflow
-type EpicAction = Literal[
-    "start_epic",  # Move epic to in_progress status
-    "complete_epic",  # Mark epic as completed with learnings
-    "archive_epic",  # Archive epic
-    "update_epic",  # Update epic fields
-]
+# Epics
+type EpicAction = Literal["update_epic"]  # Update epic fields
 
 # Source operations
 type SourceAction = Literal[
@@ -382,7 +182,6 @@ type SourceAction = Literal[
     "refresh",  # Sync all sources
     "link_graph",  # Link documents to knowledge graph entities
     "link_graph_status",  # Get linking job status
-    "correct_memory",  # Correct or revise a raw memory source
 ]
 
 # Analysis (no REST equivalent)
@@ -452,7 +251,6 @@ async def manage(
     organization_id: str | None = None,
     principal_id: str | None = None,
     accessible_projects: set[str] | None = None,
-    writable_projects: set[str] | None = None,
     accessible_teams: set[str] | None = None,
     accessible_delegations: set[str] | None = None,
     allowed_memory_scope_keys: set[str] | None = None,
@@ -461,20 +259,11 @@ async def manage(
 
     Actions by category:
 
-    Task Workflow:
-        - start_task: Begin work on a task (sets status to 'doing')
-        - block_task: Mark task as blocked (requires data.reason)
-        - unblock_task: Remove blocked status
-        - submit_review: Submit for code review (sets status to 'review')
-        - complete_task: Mark done and capture learnings (data.learnings optional)
-        - archive_task: Archive without completing
+    Tasks:
         - update_task: Update task fields (data contains field updates)
         - add_note: Add a note to a task (data.content, data.author_type, data.author_name)
 
-    Epic Workflow:
-        - start_epic: Move epic to in_progress status
-        - complete_epic: Mark epic as completed (data.learnings optional)
-        - archive_epic: Archive epic (data.reason optional)
+    Epics:
         - update_epic: Update epic fields (data contains field updates)
 
     Source Operations:
@@ -529,7 +318,6 @@ async def manage(
             organization_id=organization_id,
             principal_id=principal_id,
             accessible_projects=accessible_projects,
-            writable_projects=writable_projects,
             accessible_teams=accessible_teams,
             accessible_delegations=accessible_delegations,
             allowed_memory_scope_keys=allowed_memory_scope_keys,
@@ -568,7 +356,6 @@ async def _dispatch(
     organization_id: str,
     principal_id: str | None = None,
     accessible_projects: set[str] | None = None,
-    writable_projects: set[str] | None = None,
     accessible_teams: set[str] | None = None,
     accessible_delegations: set[str] | None = None,
     allowed_memory_scope_keys: set[str] | None = None,
@@ -588,16 +375,7 @@ async def _dispatch(
         )
     if action in SOURCE_ACTIONS:
         return await _handle_source_action(
-            cast("SourceAction", action),
-            entity_id,
-            data,
-            organization_id=organization_id,
-            principal_id=principal_id,
-            accessible_projects=accessible_projects,
-            writable_projects=writable_projects,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
+            cast("SourceAction", action), entity_id, data, organization_id=organization_id
         )
     return await _handle_analysis_action(
         cast("AnalysisAction", action),
@@ -627,19 +405,12 @@ async def _handle_task_action(
     organization_id: str | None,
     principal_id: str | None = None,
 ) -> ManageResponse:
-    """Handle task workflow actions.
-
-    Uses the TaskWorkflowEngine for proper state machine validation.
-    """
+    """Edit a task's fields, or add a note to it."""
     if not entity_id:
         return ManageResponse(
             success=False,
             action=action,
-            message=(
-                "entity_id required for update_task"
-                if action == "update_task"
-                else "entity_id required for task actions"
-            ),
+            message=f"entity_id required for {action}",
         )
 
     if not organization_id:
@@ -650,188 +421,10 @@ async def _handle_task_action(
         )
 
     runtime = await get_graph_runtime(organization_id)
-    client = runtime.client
     entity_manager = runtime.entity_manager
     relationship_manager = runtime.relationship_manager
 
-    # Use workflow engine for state-validated transitions
-    from sibyl_core.tasks.workflow import TaskWorkflowEngine
-
-    workflow = TaskWorkflowEngine(entity_manager, relationship_manager, client, organization_id)
-    expected_revision = data.get("expected_revision")
-    if expected_revision is not None and (
-        isinstance(expected_revision, bool)
-        or not isinstance(expected_revision, int)
-        or expected_revision < 1
-    ):
-        return ManageResponse(
-            success=False,
-            action=action,
-            entity_id=entity_id,
-            message="expected_revision must be an integer greater than zero",
-        )
-    revision_kwargs = (
-        {"expected_revision": expected_revision} if expected_revision is not None else {}
-    )
-
-    def _task_receipt(task: Any) -> dict[str, Any]:
-        revision = getattr(task, "revision", None)
-        revision = revision if isinstance(revision, int) else None
-        return _manage_mutation_receipt(
-            data,
-            applied=True,
-            revision=revision,
-            affected_records=[f"entity:{entity_id}"],
-        )
-
-    # All actions below require entity_id (validated above except for update_task)
     try:
-        if action == "start_task":
-            assert entity_id is not None  # validated above
-            task = await workflow.start_task(entity_id, data.get("assignee"), **revision_kwargs)
-            return ManageResponse(
-                success=True,
-                action=action,
-                entity_id=entity_id,
-                message="Task started",
-                data={
-                    "status": task.status.value,
-                    "branch_name": task.branch_name,
-                    "mutation_receipt": _task_receipt(task),
-                },
-            )
-
-        if action == "block_task":
-            assert entity_id is not None  # validated above
-            reason = data.get("reason", "No reason provided")
-            task = await workflow.block_task(entity_id, reason, **revision_kwargs)
-            return ManageResponse(
-                success=True,
-                action=action,
-                entity_id=entity_id,
-                message=f"Task blocked: {reason}",
-                data={
-                    "status": task.status.value,
-                    "reason": reason,
-                    "mutation_receipt": _task_receipt(task),
-                },
-            )
-
-        if action == "unblock_task":
-            assert entity_id is not None  # validated above
-            task = await workflow.unblock_task(entity_id, **revision_kwargs)
-            return ManageResponse(
-                success=True,
-                action=action,
-                entity_id=entity_id,
-                message="Task unblocked, resuming work",
-                data={
-                    "status": task.status.value,
-                    "mutation_receipt": _task_receipt(task),
-                },
-            )
-
-        if action == "submit_review":
-            assert entity_id is not None  # validated above
-            commit_shas = data.get("commit_shas", [])
-            pr_url = data.get("pr_url")
-            task = await workflow.submit_for_review(
-                entity_id,
-                commit_shas,
-                pr_url,
-                **revision_kwargs,
-            )
-            return ManageResponse(
-                success=True,
-                action=action,
-                entity_id=entity_id,
-                message="Task submitted for review",
-                data={
-                    "status": task.status.value,
-                    "pr_url": task.pr_url,
-                    "mutation_receipt": _task_receipt(task),
-                },
-            )
-
-        if action == "complete_task":
-            assert entity_id is not None  # validated above
-            learnings = data.get("learnings", "")
-            actual_hours = data.get("actual_hours")
-            policy_payload = _memory_policy_payload(data)
-            if learnings:
-                policy_error = await _authorize_task_learning_capture(
-                    entity_manager,
-                    task_id=entity_id,
-                    organization_id=organization_id,
-                    data=data,
-                )
-                if policy_error is not None:
-                    return policy_error
-            task = await workflow.complete_task(
-                entity_id,
-                actual_hours,
-                learnings,
-                create_episode=False,
-                completed_by=principal_id,
-                **revision_kwargs,
-            )
-            response_data = {
-                "status": task.status.value,
-                "learnings": learnings,
-                "mutation_receipt": _task_receipt(task),
-            }
-            try:
-                citation_usage = await _record_task_completion_citations(
-                    cited_ids=data.get("cited_ids"),
-                    organization_id=organization_id,
-                    principal_id=str(data["user_id"]) if data.get("user_id") else None,
-                    task_id=entity_id,
-                    task_project_id=task.project_id,
-                    learnings=learnings,
-                    actual_hours=actual_hours,
-                    policy_payload=policy_payload,
-                )
-            except Exception as exc:
-                log.warning(
-                    "task_completion_citation_recording_failed",
-                    task_id=entity_id,
-                    error_type=type(exc).__name__,
-                    exc_info=True,
-                )
-                citation_usage = None
-            if citation_usage is not None:
-                response_data["citation_usage"] = citation_usage
-            if learnings and policy_payload is not None:
-                response_data.update(
-                    await _enqueue_task_learning_jobs(
-                        task_data=task.model_dump(mode="json"),
-                        organization_id=organization_id,
-                        policy_payload=policy_payload,
-                    )
-                )
-            return ManageResponse(
-                success=True,
-                action=action,
-                entity_id=entity_id,
-                message="Task completed" + (" with learnings captured" if learnings else ""),
-                data=response_data,
-            )
-
-        if action == "archive_task":
-            assert entity_id is not None  # validated above
-            reason = data.get("reason", "")
-            task = await workflow.archive_task(entity_id, reason, **revision_kwargs)
-            return ManageResponse(
-                success=True,
-                action=action,
-                entity_id=entity_id,
-                message="Task archived",
-                data={
-                    "status": task.status.value,
-                    "mutation_receipt": _task_receipt(task),
-                },
-            )
-
         if action == "update_task":
             return await _update_task(
                 entity_manager,
@@ -1134,15 +727,12 @@ async def _handle_epic_action(
     *,
     organization_id: str | None,
 ) -> ManageResponse:
-    """Handle epic workflow actions.
-
-    Epics have simpler state transitions than tasks (no workflow engine needed).
-    """
-    if not entity_id and action != "update_epic":
+    """Edit an epic's fields."""
+    if not entity_id:
         return ManageResponse(
             success=False,
             action=action,
-            message="entity_id required for epic actions",
+            message=f"entity_id required for {action}",
         )
 
     if not organization_id:
@@ -1157,15 +747,15 @@ async def _handle_epic_action(
 
     # Get the epic
     try:
-        epic = await entity_manager.get(entity_id) if entity_id else None
-        if entity_id and not epic:
+        epic = await entity_manager.get(entity_id)
+        if not epic:
             return ManageResponse(
                 success=False,
                 action=action,
                 entity_id=entity_id,
                 message=f"Epic not found: {entity_id}",
             )
-        if epic and epic.entity_type != EntityType.EPIC:
+        if epic.entity_type != EntityType.EPIC:
             return ManageResponse(
                 success=False,
                 action=action,
@@ -1180,69 +770,15 @@ async def _handle_epic_action(
             message=f"Epic not found: {entity_id}",
         )
 
-    # Actions below require entity_id (already validated above except for update_epic)
-    if action == "start_epic":
-        assert entity_id is not None  # validated above
-        updates = {"status": "in_progress"}
-        await entity_manager.update(entity_id, updates)
-        return ManageResponse(
-            success=True,
-            action=action,
-            entity_id=entity_id,
-            message="Epic started",
-            data={"status": "in_progress"},
-        )
-
-    if action == "complete_epic":
-        assert entity_id is not None  # validated above
-        learnings = data.get("learnings", "")
-        updates = {
-            "status": "completed",
-            "completed_date": datetime.now(UTC).isoformat(),
-        }
-        if learnings:
-            updates["learnings"] = learnings
-        await entity_manager.update(entity_id, updates)
-        return ManageResponse(
-            success=True,
-            action=action,
-            entity_id=entity_id,
-            message="Epic completed" + (" with learnings captured" if learnings else ""),
-            data={"status": "completed", "learnings": learnings},
-        )
-
-    if action == "archive_epic":
-        assert entity_id is not None  # validated above
-        reason = data.get("reason", "")
-        updates = {"status": "archived"}
-        await entity_manager.update(entity_id, updates)
-        return ManageResponse(
-            success=True,
-            action=action,
-            entity_id=entity_id,
-            message="Epic archived" + (f": {reason}" if reason else ""),
-            data={"status": "archived"},
-        )
-
-    if action == "update_epic":
-        return await _update_epic(entity_manager, entity_id, data)
-
-    return ManageResponse(success=False, action=action, message="Unknown epic action")
+    return await _update_epic(entity_manager, entity_id, data)
 
 
 async def _update_epic(
     entity_manager: Any,
-    entity_id: str | None,
+    entity_id: str,
     data: dict[str, Any],
 ) -> ManageResponse:
     """Update epic fields."""
-    if not entity_id:
-        return ManageResponse(
-            success=False,
-            action="update_epic",
-            message="entity_id required for update_epic",
-        )
-
     updates = {k: v for k, v in data.items() if k in EPIC_FIELDS}
 
     if not updates:
@@ -1282,12 +818,6 @@ async def _handle_source_action(
     data: dict[str, Any],
     *,
     organization_id: str | None,
-    principal_id: str | None = None,
-    accessible_projects: set[str] | None = None,
-    writable_projects: set[str] | None = None,
-    accessible_teams: set[str] | None = None,
-    accessible_delegations: set[str] | None = None,
-    allowed_memory_scope_keys: set[str] | None = None,
 ) -> ManageResponse:
     """Handle source operations (crawl, sync, refresh)."""
     # Validate inputs BEFORE connecting to database
@@ -1305,13 +835,6 @@ async def _handle_source_action(
             success=False,
             action=action,
             message="entity_id (source ID) required for sync action",
-        )
-
-    if action == "correct_memory" and not entity_id:
-        return ManageResponse(
-            success=False,
-            action=action,
-            message="entity_id (raw memory ID) required for correct_memory action",
         )
 
     if not organization_id:
@@ -1338,90 +861,6 @@ async def _handle_source_action(
 
     if action == "link_graph_status":
         return await _link_graph_status(organization_id)
-
-    if action == "correct_memory":
-        assert entity_id is not None
-        correction_action = data.get("action")
-        if not isinstance(correction_action, str) or not correction_action.strip():
-            return ManageResponse(
-                success=False,
-                action=action,
-                entity_id=entity_id,
-                message="data.action required for correct_memory action",
-            )
-        reason = data.get("reason")
-        if not isinstance(reason, str) or not reason.strip():
-            return ManageResponse(
-                success=False,
-                action=action,
-                entity_id=entity_id,
-                message="data.reason required for correct_memory action",
-            )
-        expected_revision = data.get("expected_revision")
-        if expected_revision is not None and (
-            isinstance(expected_revision, bool)
-            or not isinstance(expected_revision, int)
-            or expected_revision < 1
-        ):
-            return ManageResponse(
-                success=False,
-                action=action,
-                entity_id=entity_id,
-                message="expected_revision must be an integer greater than zero",
-            )
-        from sibyl_core.services.memory import apply_memory_correction
-
-        result = await apply_memory_correction(
-            organization_id=organization_id,
-            source_id=entity_id,
-            principal_id=principal_id,
-            action=correction_action,
-            reason=reason.strip(),
-            accessible_projects=accessible_projects,
-            writable_projects=writable_projects or set(),
-            allowed_memory_scope_keys=allowed_memory_scope_keys,
-            accessible_teams=accessible_teams,
-            accessible_delegations=accessible_delegations,
-            replacement_source_id=(
-                str(data["replacement_source_id"]) if data.get("replacement_source_id") else None
-            ),
-            duplicate_of_source_id=(
-                str(data["duplicate_of_source_id"]) if data.get("duplicate_of_source_id") else None
-            ),
-            revised_content=(
-                str(data["revised_content"]) if data.get("revised_content") is not None else None
-            ),
-            expected_revision=expected_revision,
-        )
-        revision = result.updated_memory.revision if result.updated_memory else None
-        affected_records = (
-            [f"raw_captures:{source_id}" for source_id in result.preview.affected_source_ids]
-            if result.applied
-            else []
-        )
-        return ManageResponse(
-            success=result.applied and not result.partially_applied,
-            action=action,
-            entity_id=entity_id,
-            message=result.summary,
-            data={
-                "allowed": result.preview.allowed,
-                "applied": result.applied,
-                "partially_applied": result.partially_applied,
-                "outdated_entity_ids": list(result.outdated_entity_ids),
-                "correction_action": result.preview.action,
-                "reason": result.preview.reason,
-                "revision": revision,
-                "affected_source_ids": list(result.preview.affected_source_ids),
-                "affected_derived_ids": list(result.preview.affected_derived_ids),
-                "mutation_receipt": _manage_mutation_receipt(
-                    data,
-                    applied=result.applied,
-                    revision=revision,
-                    affected_records=affected_records,
-                ),
-            },
-        )
 
     return ManageResponse(success=False, action=action, message="Unknown source action")
 

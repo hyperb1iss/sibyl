@@ -9,7 +9,6 @@ from uuid import UUID
 
 from sibyl_core.models import CrawlStatus, SourceType
 from sibyl_core.runtime_ports import (
-    install_audit_port,
     install_content_port,
     install_graph_link_port,
     install_queue_port,
@@ -80,36 +79,6 @@ class ApiQueuePort:
         from sibyl.jobs.memory_extraction import enqueue_memory_extraction_batches
 
         await enqueue_memory_extraction_batches([dict(source) for source in sources_data], group_id)
-
-    async def enqueue_create_learning_episode(
-        self,
-        task_data: Mapping[str, Any],
-        organization_id: str,
-        *,
-        policy_context: Mapping[str, Any],
-    ) -> str:
-        from sibyl.jobs.queue import enqueue_create_learning_episode
-
-        return await enqueue_create_learning_episode(
-            dict(task_data),
-            organization_id,
-            policy_context=dict(policy_context),
-        )
-
-    async def enqueue_create_learning_procedure(
-        self,
-        task_data: Mapping[str, Any],
-        organization_id: str,
-        *,
-        policy_context: Mapping[str, Any],
-    ) -> str:
-        from sibyl.jobs.queue import enqueue_create_learning_procedure
-
-        return await enqueue_create_learning_procedure(
-            dict(task_data),
-            organization_id,
-            policy_context=dict(policy_context),
-        )
 
     async def enqueue_crawl(
         self,
@@ -298,13 +267,6 @@ class ApiGraphLinkPort:
         return await integration.process_chunks(list(chunks), source_name=source_name)
 
 
-class ApiAuditPort:
-    async def log_memory_audit_event(self, **kwargs: Any) -> str | None:
-        from sibyl.persistence.auth_runtime import log_memory_audit_event
-
-        return await log_memory_audit_event(**kwargs)
-
-
 def install_core_runtime_ports() -> None:
     from sibyl.api.pubsub import announce_graph_update
     from sibyl.jobs.lifecycle_repair import resolve_source_authority
@@ -320,7 +282,6 @@ def install_core_runtime_ports() -> None:
     install_queue_port(ApiQueuePort())
     install_content_port(ApiContentPort())
     install_graph_link_port(ApiGraphLinkPort())
-    install_audit_port(ApiAuditPort())
 
 
 __all__ = ["install_core_runtime_ports"]

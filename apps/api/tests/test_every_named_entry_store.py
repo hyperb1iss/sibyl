@@ -30,8 +30,8 @@ from sibyl.server import create_mcp_server
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.tools import usage_citation
-from sibyl_core.tools.manage import ANALYSIS_ACTIONS, EPIC_ACTIONS, TASK_ACTIONS
-from tests.harness.mcp_changes import as_tool
+from sibyl_core.tools.manage import ANALYSIS_ACTIONS
+from tests.harness.mcp_changes import EPIC_ACTIONS, TASK_ACTIONS, as_tool
 from tests.harness.mcp_client import ask_tool
 from tests.test_every_read_agrees_store import (
     NAMED_OR_WRITTEN,
@@ -413,7 +413,7 @@ def tool_calls(
         "update_task": {"priority": "high"},
     }
     actions = {
-        EntityType.TASK: TASK_ACTIONS | {"assign_task", "unassign_task"},
+        EntityType.TASK: TASK_ACTIONS,
         EntityType.EPIC: EPIC_ACTIONS,
     }.get(kind, frozenset())
     calls: list[Tool] = [
