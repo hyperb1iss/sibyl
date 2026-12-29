@@ -36,7 +36,7 @@ WORKFLOW_FILE = "nightly-regression.yml"
 WORKFLOW_PATH = f".github/workflows/{WORKFLOW_FILE}"
 WORKFLOW_NAME = "Nightly Regression"
 
-DEFAULT_TIMEOUT_MINUTES = 50
+DEFAULT_TIMEOUT_MINUTES = 90
 DEFAULT_POLL_SECONDS = 20
 # A dispatched run takes a few seconds to show up in the run list. Inside this
 # window an empty list means "not listed yet", not "nothing is running".

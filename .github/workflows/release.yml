@@ -347,14 +347,15 @@ jobs:
   # tools/release/nightly_evidence.py holds that rule and its tests. An
   # explicit nightly_run_id is validated instead of searched for.
   #
-  # The job timeout outlasts the script's own 50 minute deadline so a slow
-  # nightly fails with a message that names the run rather than a bare
-  # cancellation. Nightly's longest job has a 45 minute timeout.
+  # Nightly's longest job has a 45 minute timeout, and on a busy evening its
+  # parts can wait as long again for a machine. The job timeout outlasts the
+  # script's own 90 minute deadline, so a slow nightly fails with a message
+  # that names the run rather than a bare cancellation.
   nightly-evidence:
     name: "◇ Nightly Regression evidence"
     needs: preflight
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     permissions:
       actions: write
       contents: read
@@ -380,7 +381,7 @@ jobs:
             --sha "$GITHUB_SHA" \
             --ref "$GITHUB_REF" \
             --run-id "$NIGHTLY_RUN_ID" \
-            --timeout-minutes 50
+            --timeout-minutes 90
 
   # CI still owns checks the release does not repeat, such as the shipped
   # dependency audit and the Storybook build, so the candidate's own CI run
@@ -392,7 +393,7 @@ jobs:
     name: "◇ CI evidence"
     needs: preflight
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     permissions:
       actions: read
       contents: read
@@ -413,7 +414,7 @@ jobs:
           python3 -m tools.release.ci_evidence \
             --repo "$GITHUB_REPOSITORY" \
             --sha "$GITHUB_SHA" \
-            --timeout-minutes 50
+            --timeout-minutes 90
 
   release:
     name: Release

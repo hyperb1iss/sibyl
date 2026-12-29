@@ -96,7 +96,8 @@ Pass `nightly_run_id` only to cite one specific run. The workflow then validates
 refuses it without falling back to a search.
 
 Allow an hour. The first dry run with the RC gate in parts took 40 minutes, 32 of them for the
-nightly. Slow or busy runners make it longer. A dry run never waits for a real run or cancels one.
+nightly. Slow or busy runners make it longer, and the workflow waits up to 90 minutes for the
+nightly and for CI. A dry run never waits for a real run or cancels one.
 
 You can also dispatch a dry run on another branch to rehearse. It then prints no command for the
 real run, which works only on `main`.
