@@ -1794,8 +1794,8 @@ async def restore_content_archive_payload(
 ) -> ContentArchiveRestoreResult:
     """Restore a content payload into the Surreal content namespace.
 
-    The raw memories in ``left_alone`` stay as they are, because an entry that
-    the graph restore leaves alone is made from them.
+    The raw memories in ``left_alone`` stay, because an entry that the graph
+    restore leaves alone is made from them. Only a newer correction changes them.
     """
 
     raw_tables = payload.get("tables")

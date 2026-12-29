@@ -768,10 +768,11 @@ Three things around it:
   project, person, or scope since the backup, or hidden, the import leaves the whole entry as it is
   and reports it. A task that was moved to another project therefore stays there with its current
   values. With `--clean`, the raw memories that such an entry was made from stay as well, also those
-  that are newer than the backup. If one of them was revised since, the other entries made from it
-  stay at their current version too. If you want the backup's version, move the task back before you
-  run the import. If the import brings a newer version of an entry than the server has, the entry
-  also gets the readers that it has in the backup.
+  that are newer than the backup. If the backup has a later correction of one of them, it is
+  applied. If one of them was revised since the backup, the other entries made from it stay at their
+  current version too. If you want the backup's version, move the task back before you run the
+  import. If the import brings a newer version of an entry than the server has, the entry also gets
+  the readers that it has in the backup.
 - **A backup can be restored after the embedding model or the vector size changed.** Search by
   meaning finds those entries again when the background job has made new vectors for them.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.

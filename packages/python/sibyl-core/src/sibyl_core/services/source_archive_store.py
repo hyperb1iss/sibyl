@@ -948,8 +948,8 @@ async def withheld_since(
 
     The marks of replaced texts lead from one to the next, and each is read once.
     With ``gone``, a later text that is no longer there counts as withheld. A
-    first one never does: nothing is known about it here. Those in ``also`` count
-    as withheld in any case.
+    first one never does: nothing is known about it here. What led to a text in
+    ``also`` is part of the answer too.
     """
     first = set(texts)
     seen: set[str] = set()
@@ -974,13 +974,13 @@ async def withheld_since(
         ahead = set()
         for row in rows:
             text, following = str(row["uuid"]), _later_text(row)
-            if text in also or not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]:
+            if not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]:
                 withheld.add(text)
             if following:
                 later[text] = [following]
                 earlier.setdefault(following, []).append(text)
                 ahead |= {following} - seen
-    return WithheldTexts(withheld, _reached(withheld, earlier), _reached(withheld, later))
+    return WithheldTexts(withheld, _reached(withheld | also, earlier), _reached(withheld, later))
 
 
 async def _stored_passages(
@@ -1041,7 +1041,8 @@ async def plan_source_restore(
     row lands on a physical key another source holds, fails here.
     ``keep_edited`` leaves a row alone unless the archive has a newer text of
     it, or another incarnation. The rows in ``taken_back`` count as hidden, and
-    those in ``left_alone`` stay as they are.
+    those in ``left_alone`` stay as they are, but a raw memory among them still
+    takes a correction that the archive has.
     """
     from sibyl_core.migrate.source_integrity import validate_integrity_archive
 
@@ -1165,8 +1166,10 @@ async def plan_source_restore(
                 previous=held_states.get(key),
                 previous_row=previous_row,
                 prior_association=held_associations.get(key),
-                skip_existing=skip_existing or key[1] in left_alone,
-                keep_edited=keep_edited,
+                skip_existing=skip_existing
+                or (kind is SourceKind.GRAPH_ENTITY and key[1] in left_alone),
+                # A raw memory that stays still takes a correction from the archive.
+                keep_edited=keep_edited or key[1] in left_alone,
                 taken_back=key[1] in taken_back,
                 clean=clean,
                 entry=decided[entry] if entry else None,

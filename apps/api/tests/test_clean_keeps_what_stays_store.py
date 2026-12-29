@@ -94,14 +94,15 @@ async def command(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Com
 @pytest.fixture
 def backup(command: Command, ways: SimpleNamespace, tmp_path: Path) -> SimpleNamespace:
     """What a person does: make a backup, and restore it later with --clean."""
-    path = str(tmp_path / "backup.tar.gz")
     kind = ("--source-type", "surreal-archive", "--target-mode", "surreal")
 
-    async def take() -> None:
+    async def take(name: str = "backup") -> None:
+        path = str(tmp_path / f"{name}.tar.gz")
         await command("export", "--org-id", ways.id, "--skip-auth", "--output", path)
 
-    async def restore(*, clean: bool = True, fails: bool = False) -> str:
+    async def restore(name: str = "backup", *, clean: bool = True, fails: bool = False) -> str:
         flags = ("--yes", "--clean") if clean else ("--yes",)
+        path = str(tmp_path / f"{name}.tar.gz")
         return await command("import", path, *kind, *flags, fails=fails)
 
     return SimpleNamespace(take=take, restore=restore)
@@ -212,8 +213,10 @@ async def note_on(ways: SimpleNamespace, title: str, made_from: dict[str, int]) 
     return await add(ways, EntityType.EPISODE, title, **fields)
 
 
-async def made_again(ways: SimpleNamespace, note: str, made_from: dict[str, int]) -> None:
-    fields = {"content": f"Two drills, both {NEW}.", "metadata": sources(made_from)}
+async def made_again(
+    ways: SimpleNamespace, note: str, made_from: dict[str, int], word: str = NEW
+) -> None:
+    fields = {"content": f"Two drills, both {word}.", "metadata": sources(made_from)}
     await ways.graph.entity_manager.update(note, fields)
 
 
@@ -259,9 +262,11 @@ async def test_a_revised_memory_stays_for_every_entry_that_is_made_from_it(
     await correct(ways, hook, "revise", by="grace", revised_content="It hangs on a nail.")
     revised = await get_raw_memory(organization_id=ways.id, memory_id=text)
     assert revised is not None
-    await made_again(ways, note, {drill: 1, text: revised.revision})
+    # Not the word of the revised entry, because a search for the note may find that too.
+    await made_again(ways, note, {drill: 1, text: revised.revision}, OLD)
     await patched(ways, note, project_id=ways.secret)
-    before = [await found(ways, about, NEW) for about in (title, "What the drills showed")]
+    questions = ((title, NEW), ("What the drills showed", OLD))
+    before = [await found(ways, *question) for question in questions]
     assert before[0].keys() == {"ada", "grace"}
     assert before[1].keys() >= {"grace"}
 
@@ -269,12 +274,61 @@ async def test_a_revised_memory_stays_for_every_entry_that_is_made_from_it(
         told = await backup.restore()
 
         assert "existing source preserved: 1" in told
-        assert [
-            await found(ways, about, NEW) for about in (title, "What the drills showed")
-        ] == before
+        assert [await found(ways, *question) for question in questions] == before
         # Nothing that stays is made from this one.
         assert await text_now(ways, hook) == "It hangs on a hook."
         assert (await ways.graph.entity_manager.get(other)).content == "It hangs on a hook."
+
+
+@pytest.mark.parametrize("correction", ["hide", "redact", "delete"])
+async def test_a_memory_that_stays_takes_the_correction_that_the_backup_has(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, correction: str
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    text = await text_of(ways, await save("grace", title, OLD_TEXT))
+    note = await note_on(ways, "What the drills showed", {text: 1})
+    await backup.take("older")
+    await correct(ways, text, correction, by="grace")
+    await backup.take("newer")
+    # The server is lost, and at first only the older backup is at hand.
+    for table in ("entity", "relates_to", "episode", "mentions", "source_states"):
+        await ways.graph.client.execute_query(f"DELETE {table} RETURN NONE;")
+    for table in ("raw_captures", "source_states"):
+        await ways.content.execute_query(
+            f"DELETE {table} WHERE organization_id = $org RETURN NONE;", org=ways.id
+        )
+    await backup.restore("older")
+    assert await found(ways, title, OLD) != {}
+    # By now the note is newer than in the backup, so it stays, and needs its memory.
+    for drills in (2, 3, 4):
+        await ways.graph.entity_manager.update(note, {"content": f"{drills} drills."})
+    await patched(ways, note, project_id=ways.secret)
+
+    for _run in range(2):
+        await backup.restore("newer")
+
+        assert await found(ways, title, OLD) == {}
+
+
+async def test_the_newer_text_of_an_entry_that_goes_back_does_not_stay(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace
+) -> None:
+    """A note that stays needs only the first text, which was replaced since."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("grace", title, OLD_TEXT)
+    first = await text_of(ways, entry)
+    note = await note_on(ways, "What the drills showed", {first: 1})
+    await backup.take()
+    assert await save("grace", title, NEW_TEXT) == entry
+    newer = await text_of(ways, entry)
+    await patched(ways, note, project_id=ways.secret)
+
+    await backup.restore()
+
+    assert await text_of(ways, entry) == first
+    assert await text_now(ways, first) == OLD_TEXT
+    assert await text_now(ways, newer) is None
+    assert await found(ways, title, NEW) == {}
 
 
 async def test_the_memory_of_an_entry_that_did_not_change_goes_back_to_the_backup(
