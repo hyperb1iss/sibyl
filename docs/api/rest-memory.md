@@ -610,7 +610,8 @@ body and changes nothing. Its `allowed` is `true` when every memory would be sha
 list the memories that would be left out.
 
 Sharing a memory again answers with the copy that is there, and its edits stay. There is a new copy
-if the memory was corrected or restored since, or if the copy was moved to another project.
+if the memory was corrected or restored since, or if the copy was moved to another project. Only you
+can move a copy that you shared, also when others may edit it.
 
 ## Inspection and Audit
 

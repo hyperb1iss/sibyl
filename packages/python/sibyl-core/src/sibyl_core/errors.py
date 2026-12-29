@@ -78,6 +78,18 @@ class SharedEntryError(EntityExistsError):
     """A write that would take the row at its id away from people who read it."""
 
 
+class SharedByAnotherError(WriteRefusedError):
+    """A move of a shared copy by somebody else than the person who shared it."""
+
+    remediation = "Ask the person who shared it. You can still change its words, tags and status."
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Only the person who shared this memory can change who reads the copy, "
+            "and they can share the memory with the other project instead"
+        )
+
+
 class SameEntryTwiceError(WriteRefusedError):
     """Two entries of one write that would be the same row, so one text would be lost."""
 

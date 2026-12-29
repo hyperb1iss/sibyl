@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from sibyl_core.backends.surreal.schema_source_witness import advance_graph_state
+from sibyl_core.errors import SharedByAnotherError
 from sibyl_core.models.entities import Entity
 from sibyl_core.services.bookkeeping import FACTS_DUE
 from sibyl_core.services.graph_client import SurrealGraphClient
@@ -30,7 +31,7 @@ _WORDS = frozenset({"name", "description", "content"})
 
 _LOAD_PROOF = """
 RETURN {
-    LET $proofs = SELECT body_sha256 FROM memory_derivations
+    LET $proofs = SELECT body_sha256, principal_id FROM memory_derivations
         WHERE organization_id = $group_id AND target_kind = 'graph_entity'
             AND target_id = $uuid AND active = true;
     RETURN IF array::len($proofs) = 1 THEN {
@@ -87,7 +88,11 @@ async def proof_move(
     One that says what is stored already has one, because another update can come first.
     """
     # Validating a proof imports the managers that write one.
-    from sibyl_core.services.graph_derivations import TARGET_READER_KEYS, graph_target_digest
+    from sibyl_core.services.graph_derivations import (
+        TARGET_READER_KEYS,
+        graph_target_digest,
+        same_target_readers,
+    )
 
     attributes = patch.get("attributes") or {}
     if _WORDS.isdisjoint(patch) and not any(key in attributes for key in TARGET_READER_KEYS):
@@ -100,6 +105,11 @@ async def proof_move(
         return None
     stored = entity_from_surreal_row(row)
     updated = _row_as_updated(row, patch, mirrors=mirrors)
+    # A route that can change the readers has to put its caller here, from the credentials
+    # and never from the request. Without one it's a job of the server.
+    editor = patch.get("modified_by")
+    if editor not in (None, proof["principal_id"]) and not same_target_readers(stored, updated):
+        raise SharedByAnotherError
     before = graph_target_digest(stored)
     if proof["body_sha256"] != before:
         return None
