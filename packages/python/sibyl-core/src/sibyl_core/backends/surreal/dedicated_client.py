@@ -373,22 +373,16 @@ def _checked_query_result(response: object, *, all_results: bool = False) -> obj
     return statements[0]["result"]
 
 
-# A commit that lost a race says so in two wordings. A SurrealDB 3.x server
-# reports "Transaction conflict: <reason>. This transaction can be retried";
-# the engine the Python SDK embeds (surrealdb-core 2.3) reports "Failed to
-# commit transaction due to a read or write conflict. This transaction can be
-# retried". Both markers require the retry suffix, so an error that merely
-# mentions a conflict is never replayed.
-_TRANSACTION_CONFLICT_MARKERS = ("transaction conflict", "read or write conflict")
-_TRANSACTION_RETRY_MARKER = "can be retried"
+# A server and the embedded engine report a commit that lost a race as
+# "Transaction conflict: <reason>. This transaction can be retried". Both parts
+# are asked for, so an error that merely mentions a conflict is never replayed.
+_TRANSACTION_CONFLICT_MARKERS = ("transaction conflict", "can be retried")
 
 
 def is_retryable_transaction_conflict(exc: BaseException | str) -> bool:
     """Whether SurrealDB rejected a commit only because another commit won."""
     message = str(exc).lower()
-    return _TRANSACTION_RETRY_MARKER in message and any(
-        marker in message for marker in _TRANSACTION_CONFLICT_MARKERS
-    )
+    return all(marker in message for marker in _TRANSACTION_CONFLICT_MARKERS)
 
 
 def _can_replay_query(query: str, response: object = None) -> bool:

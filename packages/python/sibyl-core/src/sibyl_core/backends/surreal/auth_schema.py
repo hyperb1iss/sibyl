@@ -888,10 +888,7 @@ async def _execute_auth_schema_query(
         return await execute_query(statement, **params)
     except Exception as exc:
         singleton_insert = split_statements(AUTH_REPLAY_IDENTITY_MIGRATION_DEFINITIONS)[-1]
-        conflict = str(exc).lower()
-        if statement != singleton_insert or not (
-            "transaction conflict" in conflict or "read or write conflict" in conflict
-        ):
+        if statement != singleton_insert or "transaction conflict" not in str(exc).lower():
             raise
         rows = normalize_records(
             await execute_query("SELECT instance_id FROM server_identity:singleton;")

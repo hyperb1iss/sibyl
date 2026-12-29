@@ -325,7 +325,7 @@ def test_secrets_are_caught_anywhere_in_the_exception_chain() -> None:
     "message",
     [
         "Database record `entity:one` already exists",
-        "Failed to commit transaction due to a read or write conflict. This transaction can be retried",
+        "Transaction conflict: Transaction write conflict. This transaction can be retried",
         "503 at /rpc",  # endpoint segments are not secret
         "host:8443",  # a clean host and port are not secret
     ],

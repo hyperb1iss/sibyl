@@ -625,23 +625,20 @@ async def test_execute_query_does_not_retry_unmarked_transaction_conflicts(monke
     assert calls == 1
 
 
-_SERVER_CONFLICT = "Transaction conflict: Resource busy. This transaction can be retried"
-_EMBEDDED_CONFLICT = (
-    "Failed to commit transaction due to a read or write conflict. This transaction can be retried"
-)
+_CONFLICT = "Transaction conflict: Resource busy. This transaction can be retried"
 
 
 @pytest.mark.parametrize(
     "message",
     [
-        _SERVER_CONFLICT,
+        _CONFLICT,
         "Transaction conflict: Write conflict. This transaction can be retried",
         "Cannot COMMIT: Transaction conflict: Write conflict, retry the transaction. "
         "This transaction can be retried",
-        # The engine the Python SDK embeds, bare and as a statement envelope
-        # reports it once its implicit transaction fails.
-        _EMBEDDED_CONFLICT,
-        f"The query was not executed due to a failed transaction. {_EMBEDDED_CONFLICT}",
+        # The embedded engine, with its data in files.
+        "Cannot COMMIT: Transaction conflict: Transaction write conflict. "
+        "This transaction can be retried",
+        f"The query was not executed due to a failed transaction. {_CONFLICT}",
     ],
 )
 def test_retryable_conflict_matches_server_and_embedded_wordings(message: str) -> None:
@@ -653,7 +650,6 @@ def test_retryable_conflict_matches_server_and_embedded_wordings(message: str) -
     "message",
     [
         "Transaction conflict: retry safety is unknown",
-        "Failed to commit transaction due to a read or write conflict",
         "This transaction can be retried",
         "The query was not executed due to a failed transaction",
         "Database record `entity:one` already exists",
@@ -665,8 +661,7 @@ def test_retryable_conflict_rejects_everything_else(message: str) -> None:
     assert not dedicated_client_module.is_retryable_transaction_conflict(message)
 
 
-@pytest.mark.parametrize("wording", [_SERVER_CONFLICT, _EMBEDDED_CONFLICT])
-async def test_statement_level_conflicts_retry_in_either_wording(monkeypatch, wording) -> None:
+async def test_statement_level_conflicts_retry(monkeypatch) -> None:
     calls = 0
 
     class FakeAsyncSurreal:
@@ -682,7 +677,7 @@ async def test_statement_level_conflicts_retry_in_either_wording(monkeypatch, wo
                 return {"result": [{"status": "OK", "result": True}]}
             calls += 1
             if calls == 1:
-                return {"result": [{"status": "ERR", "result": wording}]}
+                return {"result": [{"status": "ERR", "result": _CONFLICT}]}
             return {"result": [{"status": "OK", "result": [{"n": 2}]}]}
 
         async def close(self) -> None:

@@ -223,12 +223,7 @@ async def test_namespaces_stay_isolated_under_concurrent_mixed_traffic(tmp_path)
 
 
 async def test_same_namespace_writers_survive_commit_conflicts(monkeypatch, tmp_path) -> None:
-    """Writers racing on one record retry the engine's conflict instead of failing.
-
-    The embedded engine words a lost commit race differently from a server
-    ("read or write conflict"), and the retry used to miss it, so the losing
-    write surfaced as an InternalError.
-    """
+    """Writers racing on one record retry the engine's conflict instead of failing."""
     retries = 0
     retry_delay = dedicated_client_module._transaction_conflict_retry_delay
 

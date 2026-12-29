@@ -339,7 +339,7 @@ async def test_consolidation_transaction_fences_concurrent_source(proposal, monk
     assert not storing.done(), "Source write must commit inside the dependent transaction window"
     with pytest.raises(
         Exception,
-        match=r"original admitted source changed|read or write conflict|transaction.*conflict",
+        match=r"original admitted source changed|transaction.*conflict",
     ):
         await storing
     assert not await rows("eval_consolidations")
