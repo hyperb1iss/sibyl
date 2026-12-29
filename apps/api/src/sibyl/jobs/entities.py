@@ -9,6 +9,7 @@ with. So it does not matter in which order the jobs of two saves run.
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -1106,7 +1107,7 @@ async def _derive_from_task(
     entity_manager: Any,
     task_id: str,
     lesson_id: str,
-    derive: Callable[[Any], Awaitable[dict[str, Any]]],
+    derive: Callable[[Any, datetime], Awaitable[dict[str, Any]]],
 ) -> dict[str, Any] | None:
     """Derive from a task as it is stored, and once more if it changed meanwhile.
 
@@ -1116,15 +1117,16 @@ async def _derive_from_task(
     there is nothing to derive from: the task is gone, or it was deleted and
     saved again, and the new one has no learnings yet.
 
-    The lesson that this call stored for a task that is gone is deleted, also if
-    the call failed after that. One that was there before stays, because the
-    delete of the task has decided about it.
+    When the task is gone, the lesson is deleted only if this call created its row,
+    also if the call failed after that. The row has the `created_at` of this call
+    then, and is at revision 1, because a write that replaces a row raises that.
+    Any other lesson stays: the delete of the task may have decided to keep it.
     """
-    before = await _existing_row(entity_manager, lesson_id)
+    began = datetime.now(UTC)
     task = await _existing_row(entity_manager, task_id)
     while isinstance(task, Task) and task.learnings:
         try:
-            derived = await derive(task)
+            derived = await derive(task, began)
         except Exception:
             if await _existing_row(entity_manager, task_id) is not None:
                 raise
@@ -1139,14 +1141,14 @@ async def _derive_from_task(
     log.info("task_learning_nothing_stored", task_id=task_id, task_gone=task is None)
     if task is None:
         lesson = await _existing_row(entity_manager, lesson_id)
-        kept = before and lesson and before.observed_record == lesson.observed_record
+        created = lesson and lesson.created_at == began and lesson.revision == 1
         # No row is at revision 0, so this deletes only while the task is gone.
         with suppress(RevisionConflictError):
             await entity_manager.delete_many(
                 [task_id],
                 at_revision=(task_id, 0),
                 made_from=task_id,
-                lessons=() if kept else (lesson_id,),
+                lessons=(lesson_id,) if created else (),
             )
     return None
 
@@ -1185,7 +1187,7 @@ async def create_learning_episode(
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
-        async def derive(task: Any) -> dict[str, Any]:
+        async def derive(task: Any, began: datetime) -> dict[str, Any]:
             decision, restored_policy_context = await _authorize_learning_job_write(
                 action="memory.task_learning.episode",
                 task_id=task.id,
@@ -1195,6 +1197,7 @@ async def create_learning_episode(
             )
             episode = build_learning_episode(task)
             _attach_learning_policy_metadata(episode, decision, restored_policy_context)
+            episode.created_at = began
 
             episode_id = await entity_manager.create_direct(episode)
 
@@ -1303,7 +1306,7 @@ async def create_learning_procedure(
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
-        async def derive(task: Any) -> dict[str, Any]:
+        async def derive(task: Any, began: datetime) -> dict[str, Any]:
             decision, restored_policy_context = await _authorize_learning_job_write(
                 action="memory.task_learning.procedure",
                 task_id=task.id,
@@ -1325,6 +1328,7 @@ async def create_learning_procedure(
                 }
 
             _attach_learning_policy_metadata(procedure, decision, restored_policy_context)
+            procedure.created_at = began
             procedure_id = await entity_manager.create_direct(procedure)
 
             inherited = await _inherited_knowledge_links(
