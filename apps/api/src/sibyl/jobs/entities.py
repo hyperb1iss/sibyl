@@ -37,7 +37,6 @@ from sibyl_core.projection import (
 )
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.graph_embeddings import withheld_entity_ids
-from sibyl_core.services.graph_records import lesson_ids
 from sibyl_core.services.graph_write_authority import (
     ReadRow,
     description_is_filled_in,
@@ -1106,6 +1105,7 @@ async def _backfill_unbound_embeddings(
 async def _derive_from_task(
     entity_manager: Any,
     task_id: str,
+    lesson_id: str,
     derive: Callable[[Any], Awaitable[dict[str, Any]]],
 ) -> dict[str, Any] | None:
     """Derive from a task as it is stored, and once more if it changed meanwhile.
@@ -1114,12 +1114,22 @@ async def _derive_from_task(
     at the same time. The last thing each of them does is read the task again,
     so whichever writes last writes what the stored task says. None means that
     there is nothing to derive from: the task is gone, or it was deleted and
-    saved again, and the new one has no learnings yet. What was derived from a
-    task that is gone is deleted too, also what an earlier try of the job stored.
+    saved again, and the new one has no learnings yet.
+
+    The lesson that this call stored for a task that is gone is deleted, also if
+    the call failed after that. One that was there before stays, because the
+    delete of the task has decided about it.
     """
+    before = await _existing_row(entity_manager, lesson_id)
     task = await _existing_row(entity_manager, task_id)
     while isinstance(task, Task) and task.learnings:
-        derived = await derive(task)
+        try:
+            derived = await derive(task)
+        except Exception:
+            if await _existing_row(entity_manager, task_id) is not None:
+                raise
+            task = None
+            break
         now = await _existing_row(entity_manager, task_id)
         if now is not None and (
             not isinstance(now, Task) or not now.learnings or now.stored_state == task.stored_state
@@ -1128,13 +1138,15 @@ async def _derive_from_task(
         task = now
     log.info("task_learning_nothing_stored", task_id=task_id, task_gone=task is None)
     if task is None:
+        lesson = await _existing_row(entity_manager, lesson_id)
+        kept = before and lesson and before.observed_record == lesson.observed_record
         # No row is at revision 0, so this deletes only while the task is gone.
         with suppress(RevisionConflictError):
             await entity_manager.delete_many(
                 [task_id],
                 at_revision=(task_id, 0),
                 made_from=task_id,
-                lessons=lesson_ids(task_id),
+                lessons=() if kept else (lesson_id,),
             )
     return None
 
@@ -1226,7 +1238,7 @@ async def create_learning_episode(
                 "inherited_relationships": sum(1 for link in inherited if link.id in written),
             }
 
-        result = await _derive_from_task(entity_manager, task_id, derive)
+        result = await _derive_from_task(entity_manager, task_id, f"episode_{task_id}", derive)
         if result is None:
             return {"episode_id": None, "task_id": task_id, "inherited_relationships": 0}
 
@@ -1356,7 +1368,7 @@ async def create_learning_procedure(
                 "created": True,
             }
 
-        result = await _derive_from_task(entity_manager, task_id, derive)
+        result = await _derive_from_task(entity_manager, task_id, f"procedure_{task_id}", derive)
         if result is None or not result["created"]:
             result = result or {
                 "procedure_id": None,

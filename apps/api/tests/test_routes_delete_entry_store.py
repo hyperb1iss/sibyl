@@ -9,7 +9,6 @@ live server.
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -19,7 +18,7 @@ import pytest
 from sibyl.api.event_types import WSEvent
 from sibyl.api.routes import entity_mutations
 from sibyl.core_runtime_ports import ApiQueuePort
-from sibyl.jobs import entities as entity_jobs, queue
+from sibyl.jobs import queue
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
@@ -598,13 +597,17 @@ async def test_a_name_that_cannot_be_linked_stays_with_its_entry(
     assert await called(app, f"Shop {word}") in await made_from(app, entry)
 
 
-@pytest.mark.parametrize("then", ["deleted", "saved again"])
+@pytest.mark.parametrize("then", ["deleted", "deleted with its lessons", "saved again"])
 async def test_a_job_learns_nothing_from_a_task_that_goes_meanwhile(
     people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, then: str
 ) -> None:
     app = people
     task = await add_task(app.member("grace"), new_word())
     kept = (await stored(app)).keys() - {task}
+    monkeypatch.setattr(queue, "get_queue", LearningQueue)
+    if then == "deleted with its lessons":
+        await ask(app.member("grace"), f"/tasks/{task}/complete", learnings="1. Wait.\n2. Look.")
+        assert {*lesson_ids(task)} <= (await stored(app)).keys()
     create, delete_many = EntityManager.create_direct, EntityManager.delete_many
     written: list[str] = []
 
@@ -623,7 +626,6 @@ async def test_a_job_learns_nothing_from_a_task_that_goes_meanwhile(
 
     monkeypatch.setattr(EntityManager, "create_direct", deleting_first)
     monkeypatch.setattr(EntityManager, "delete_many", saving_first)
-    monkeypatch.setattr(queue, "get_queue", LearningQueue)
 
     done = {"learnings": STEPS}
     answer = await app.member("grace").ask("POST", f"/tasks/{task}/complete", json=done)
@@ -631,51 +633,91 @@ async def test_a_job_learns_nothing_from_a_task_that_goes_meanwhile(
     assert answer.status_code == 200, answer.text
     assert written
     left = (await stored(app)).keys() - kept
-    if then == "deleted":
-        assert left == set()
-    else:
+    if then == "saved again":
         assert task in left
         assert left & {*lesson_ids(task)}
+    else:
+        assert left == set()
 
 
-async def test_a_learning_job_that_is_tried_again_finds_its_task_gone(
+async def test_a_learning_job_that_fails_takes_its_lesson_back_when_the_task_is_gone(
     people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = people
     task = await add_task(app.member("grace"), new_word())
     kept = (await stored(app)).keys() - {task}
     create = EntityManager.create_direct
-    tries: list[str] = []
+    written: list[str] = []
 
     async def failing_after(self: EntityManager, entity: Any, **more: Any) -> str:
-        if entity.id not in lesson_ids(task) or entity.id in tries:
+        if entity.id not in lesson_ids(task):
             return await create(self, entity, **more)
-        tries.append(entity.id)
-        if len(tries) == 1:
+        if not written:
             await delete(app, "grace", task)
+        written.append(entity.id)
         await create(self, entity, **more)
         assert entity.id in await stored(app)
-        raise ConnectionError("the server restarts here")
-
-    class TriesAgain:
-        def __getattr__(self, name: str) -> Any:
-            async def enqueue(*arguments: Any, **named: Any) -> str:
-                if "learning" in name:
-                    job = getattr(entity_jobs, name.removeprefix("enqueue_"))
-                    with suppress(ConnectionError):
-                        await job({}, *arguments, **named)
-                    await job({}, *arguments, **named)
-                return "a job"
-
-            return enqueue
+        raise ConnectionError("no answer")
 
     monkeypatch.setattr(EntityManager, "create_direct", failing_after)
-    monkeypatch.setattr(queue, "get_queue", TriesAgain)
+    monkeypatch.setattr(queue, "get_queue", LearningQueue)
 
     await ask(app.member("grace"), f"/tasks/{task}/complete", learnings=STEPS)
 
-    assert tries
+    assert written
     assert (await stored(app)).keys() == kept
+
+
+@pytest.mark.parametrize("when", ["before the job", "during the job"])
+async def test_a_learning_job_leaves_a_lesson_that_the_delete_kept(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """Owen moves the task, and Grace deletes it. She may not delete what it taught."""
+    app = people
+    task = await finish(app, monkeypatch, "ada", new_word(), "project")
+    kept = {*lesson_ids(task), *await made_from(app, f"episode_{task}")}
+    await set_role(app, "grace", app.shared, "project_contributor")
+    await set_role(app, "grace", app.secret, "project_maintainer")
+    create = EntityManager.create_direct
+    gone: list[str] = []
+
+    async def moved_and_deleted() -> None:
+        if not gone:
+            gone.append(task)
+            moved = {"metadata": {"project_id": app.secret}}
+            await app.member("owen").ask("PATCH", f"/entities/{task}?sync=true", json=moved)
+            await delete(app, "grace", task)
+
+    async def deleting_first(self: EntityManager, entity: Any, **more: Any) -> str:
+        if entity.id in lesson_ids(task):
+            await moved_and_deleted()
+        return await create(self, entity, **more)
+
+    one_at_a_time = asyncio.Lock()
+
+    class OneAtATime(LearningQueue):
+        """A job that reads the task between the move and the delete may not go on."""
+
+        def __getattr__(self, name: str) -> Any:
+            enqueue = super().__getattr__(name)
+
+            async def in_turn(*arguments: Any, **named: Any) -> str:
+                async with one_at_a_time:
+                    if "learning" in name and when == "before the job":
+                        await moved_and_deleted()
+                    return await enqueue(*arguments, **named)
+
+            return in_turn
+
+    monkeypatch.setattr(EntityManager, "create_direct", deleting_first)
+    monkeypatch.setattr(queue, "get_queue", OneAtATime)
+
+    await ask(app.member("ada"), f"/tasks/{task}/complete", learnings=STEPS)
+
+    assert gone
+    left = await stored(app)
+    assert task not in left
+    assert kept <= left.keys()
 
 
 async def test_a_restore_brings_none_of_it_back(
