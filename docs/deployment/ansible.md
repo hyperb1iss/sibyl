@@ -37,7 +37,7 @@ Otherwise you lock yourself out.
   collections:
     - name: https://github.com/hyperb1iss/sibyl.git#/infra/ansible
       type: git
-      version: v1.9.1
+      version: v1.10.0
   ```
 
   ```bash
@@ -171,7 +171,7 @@ The ones most installations look at:
 | Variable                        | Default                      | Purpose                                                |
 | ------------------------------- | ---------------------------- | ------------------------------------------------------ |
 | `sibyl_domain`                  | `sibyl.example.com`          | Hostname Caddy serves                                  |
-| `sibyl_version`                 | `1.9.1`                      | ghcr.io image tag                                      |
+| `sibyl_version`                 | `1.10.0`                     | ghcr.io image tag                                      |
 | `sibyl_dir`                     | `/opt/sibyl`                 | Deployment directory                                   |
 | `sibyl_proxy_interface`         | `tailscale0`                 | The only interface that accepts SSH, HTTP, and HTTPS   |
 | `sibyl_bind_ip`                 | The Tailscale IPv4 address   | Address Caddy listens on                               |
