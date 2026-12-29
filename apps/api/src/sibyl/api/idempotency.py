@@ -122,8 +122,9 @@ async def complete_idempotency_record(
 ) -> None:
     """Store the answer to a finished write under its key.
 
-    ``repeatable`` says that a second run finishes what the first one saved. A
-    write that would save another copy instead must not be sent again unread.
+    ``repeatable`` says that the same request can be sent again to finish what this
+    one saved. A write that would save another copy instead, or whose caller asked not
+    to run twice, must not be sent again unread.
     """
     completed = replace(
         claim,
@@ -170,8 +171,7 @@ async def complete_idempotency_record(
         )
         if not repeatable:
             raise _reconcile_first(
-                "This was saved, but its receipt was not. A retry saves a second copy, "
-                "so look for the first one before you retry."
+                "This was saved, but its receipt was not. Look for it before you send it again."
             ) from exc
         raise HTTPException(
             status_code=503,
@@ -267,7 +267,10 @@ def id_to_save_under(request: object, kind: str) -> str:
     Every run under one key gets the same one. So a run that took over finds
     what the earlier one saved, and doesn't save it a second time.
     """
-    claim = _request_claim(request)
+    return id_under(_request_claim(request), kind)
+
+
+def id_under(claim: ApiIdempotencyRecord | None, kind: str) -> str:
     return str(uuid5(claim.id, kind) if claim else uuid4())
 
 
@@ -275,8 +278,13 @@ def _state(request: object) -> object:
     return getattr(request, "state", request)
 
 
-def store_request_claim(request: object, claim: ApiIdempotencyRecord) -> None:
+def store_request_claim(
+    request: object, claim: ApiIdempotencyRecord, *, taken_over: bool = False
+) -> None:
+    """Keep the claim with its request. One that is taken over is from a run that stopped."""
     setattr(_state(request), _REQUEST_CLAIM_ATTRIBUTE, claim)
+    if taken_over:
+        setattr(_state(request), _TAKEN_OVER_ATTRIBUTE, True)
 
 
 def _request_claim(request: object) -> ApiIdempotencyRecord | None:
@@ -447,8 +455,7 @@ async def replay_idempotent_response[ResponseModelT: BaseModel](
             path=path,
             organization_id=str(organization_id),
         )
-        store_request_claim(request, record)
-        setattr(_state(request), _TAKEN_OVER_ATTRIBUTE, True)
+        store_request_claim(request, record, taken_over=True)
         return None
     response = response_model.model_validate(record.response_body)
     receipt = getattr(response, "mutation_receipt", None)

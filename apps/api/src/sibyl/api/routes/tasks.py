@@ -1124,6 +1124,7 @@ async def update_task(
             response=response,
             status_code=200,
             content_session=None,
+            repeatable=replay_interrupted is not False,
         )
         return response
 

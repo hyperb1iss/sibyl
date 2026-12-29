@@ -14,6 +14,7 @@ import pytest
 
 from sibyl.api.routes import (
     context as context_routes,
+    entities as entity_routes,
     memory as memory_routes,
     memory_raw as raw_routes,
     synthesis as synthesis_routes,
@@ -105,9 +106,15 @@ async def test_a_project_that_is_gone_is_not_an_empty_one(
     [
         ("/api/context/reflect", {"content": NOTES, "persist": True}),
         ("/api/synthesis/draft", {"goal": "session cookie", "remember": True}),
+        # An import asks not to run twice, and reads what is there instead.
+        ("/api/memory/raw?replay_interrupted=false", {"title": "Cookie", "raw_content": NOTES}),
+        (
+            "/api/entities?replay_interrupted=false&sync=true",
+            {"name": "Cookie", "content": NOTES, "entity_type": "decision"},
+        ),
     ],
 )
-async def test_a_write_that_a_retry_would_copy_asks_for_a_look_first(
+async def test_a_write_that_must_not_run_twice_asks_for_a_look_first(
     world: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     path: str,
@@ -115,6 +122,7 @@ async def test_a_write_that_a_retry_would_copy_asks_for_a_look_first(
 ) -> None:
     """`sibyl` sends a 5xx again by itself, and parks this answer for a person."""
     world.app.include_router(memory_routes.router, prefix="/api")
+    world.app.include_router(entity_routes.router, prefix="/api")
     monkeypatch.setattr(
         content_runtime,
         "complete_api_idempotency_record",
@@ -125,7 +133,7 @@ async def test_a_write_that_a_retry_would_copy_asks_for_a_look_first(
 
     assert saved.status_code == 409, saved.text
     assert saved.json()["detail"]["error"] == "idempotency_reconciliation_required"
-    assert "look for the first one" in saved.json()["detail"]["message"]
+    assert "Look for it" in saved.json()["detail"]["message"]
 
 
 @pytest.mark.parametrize(
@@ -160,6 +168,64 @@ async def test_an_interrupted_memory_is_there_once_after_a_retry(
     assert await _saved_memories(world) == [saved.json()["id"]]
     assert saved.json()["title"] == "Session cookie"
     assert again.json()["id"] == saved.json()["id"]
+
+
+async def test_a_retry_does_not_say_what_was_taken_back_since(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.app.include_router(memory_routes.router, prefix="/api")
+    body = {"title": "Quasarwombat", "raw_content": "Quasarwombat drops packets."}
+    headers = {"Idempotency-Key": "key-1"}
+    async with client_for(world, world.ada) as client:
+        with monkeypatch.context() as interrupted:
+            away = AsyncMock(side_effect=ConnectionError)
+            interrupted.setattr(content_runtime, "complete_api_idempotency_record", away)
+            await client.post("/api/memory/raw", json=body, headers=headers)
+        (memory,) = await _saved_memories(world)
+        redacted = await client.post(
+            f"/api/memory/inspect/{memory}/corrections", json={"action": "redact", "reason": "no"}
+        )
+        assert redacted.json()["applied"] is True
+
+        saved = await client.post("/api/memory/raw", json=body, headers=headers)
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["id"] == memory
+    assert "uasarwombat" not in saved.text
+    receipts = await world.content.execute_query(
+        "SELECT VALUE response_body FROM api_idempotency_records WHERE organization_id = $org;",
+        org=world.id,
+    )
+    assert memory in str(receipts)
+    assert "uasarwombat" not in str(receipts)
+
+
+@pytest.mark.parametrize("mode", ["quick", "remember"])
+async def test_an_interrupted_capture_is_archived_once(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """The entry goes by its title, and the capture beside it by the key."""
+    world.app.include_router(entity_routes.router, prefix="/api")
+    body = {
+        "name": "Cookie",
+        "content": NOTES,
+        "entity_type": "decision",
+        "metadata": {"capture_mode": mode, "project_id": world.shared},
+    }
+    headers = {"Idempotency-Key": "key-1"}
+    async with client_for(world, world.ada) as client:
+        with monkeypatch.context() as interrupted:
+            away = AsyncMock(side_effect=ConnectionError)
+            interrupted.setattr(content_runtime, "complete_api_idempotency_record", away)
+            first = await client.post("/api/entities?sync=true", json=body, headers=headers)
+        assert first.status_code == 503, first.text
+        captures = await _saved_memories(world)
+        assert len(captures) == 1
+
+        saved = await client.post("/api/entities?sync=true", json=body, headers=headers)
+
+    assert saved.status_code == 201, saved.text
+    assert await _saved_memories(world) == captures
 
 
 async def test_a_refusal_is_not_counted_as_a_server_failure(

@@ -265,7 +265,7 @@ The second run finishes what the first one saved, so a memory, a message, an ent
 task note is there once. A reflection or a synthesis can be saved twice, so look for the first copy
 before you retry one of those. When the server knows that it saved one of these two but could not
 store the answer, it returns `idempotency_reconciliation_required` at once, and `sibyl` does not
-send the write again by itself.
+send the write again by itself. The same goes for every write with `?replay_interrupted=false`.
 
 ## Limits
 

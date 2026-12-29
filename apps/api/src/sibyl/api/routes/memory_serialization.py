@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -114,6 +115,17 @@ def raw_memory_response(
     receipt: MutationReceipt | None = None,
     scope_resolution: str | None = None,
 ) -> RawMemoryResponse:
+    if lifecycle_redacts_content(memory):
+        memory = replace(
+            memory,
+            source_id=memory.id,
+            title="",
+            raw_content="",
+            tags=[],
+            metadata=withheld_memory_metadata(memory.metadata),
+            provenance={},
+            snippet=None,
+        )
     return RawMemoryResponse(
         id=memory.id,
         organization_id=memory.organization_id,

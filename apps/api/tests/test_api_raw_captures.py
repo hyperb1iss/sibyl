@@ -542,6 +542,7 @@ async def test_archive_raw_capture_leaves_unprojected_quick_captures_alone() -> 
             tags=[],
             metadata={"capture_mode": "quick"},
             project_id=None,
+            capture_id=uuid4(),
         )
 
     save.assert_awaited_once()
