@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """What an earlier Sibyl left in an embedded database is put right once, before a server starts."""
 
 from __future__ import annotations

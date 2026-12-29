@@ -57,7 +57,7 @@ async def test_clients_in_different_namespaces_read_back_what_they_wrote(tmp_pat
     try:
         # The order the daemon writes in: content bootstraps, auth signs a
         # user up, content persists telemetry, auth opens a session.
-        await content.execute_query("CREATE settings SET pad = $pad;", pad=_PAD)
+        await content.execute_query("DEFINE TABLE users; CREATE settings SET pad = $pad;", pad=_PAD)
         await auth.execute_query("CREATE users:nova SET name = 'Nova', bio = $pad;", pad=_PAD)
         await content.execute_query("CREATE telemetry SET pad = $pad;", pad=_PAD)
         await auth.execute_query("CREATE sessions:one SET token = $pad;", pad=_PAD)
@@ -159,11 +159,12 @@ async def test_statement_results_exclude_the_namespace_scope(tmp_path) -> None:
         raw = await client.execute_query_raw("RETURN session::ns();")
         assert isinstance(raw, dict)
         assert [statement["result"] for statement in raw["result"]] == ["sibyl_auth"]
-        # A transaction's BEGIN and COMMIT add no envelopes, so its one write
-        # is still the first and only statement result the caller sees.
-        created = await client.execute_query("BEGIN; CREATE users:one SET name = 'Nova'; COMMIT;")
-        assert isinstance(created, list)
-        assert [record["name"] for record in created] == ["Nova"]
+        # A transaction answers with its one write. Newer engines answer to its
+        # BEGIN and COMMIT too, with nothing.
+        answers = await client.execute_query_batch(
+            "BEGIN; CREATE users:one SET name = 'Nova'; COMMIT;"
+        )
+        assert [record["name"] for answer in answers for record in answer or ()] == ["Nova"]
     finally:
         await client.close()
 
@@ -206,7 +207,7 @@ async def test_namespaces_stay_isolated_under_concurrent_mixed_traffic(tmp_path)
             assert len(batch) == 4
             assert batch[2] == [namespace, "graph"]
             assert batch[3] == [namespace, namespace]
-            committed = await client.execute_query(
+            committed = await client.execute_query_batch(
                 "BEGIN;"
                 " CREATE probe SET ns = $ns, tag = $tag, phase = 'tx1';"
                 " LET $pause = sleep(1ms);"
@@ -215,8 +216,7 @@ async def test_namespaces_stay_isolated_under_concurrent_mixed_traffic(tmp_path)
                 ns=namespace,
                 tag=tag,
             )
-            assert isinstance(committed, list)
-            assert [row["ns"] for row in committed] == [namespace]
+            assert [row["ns"] for answer in committed for row in answer or ()] == [namespace] * 2
             written += 4
         return written
 

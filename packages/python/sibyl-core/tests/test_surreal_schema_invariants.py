@@ -19,7 +19,11 @@ from sibyl_core.backends.surreal.schema_invariants import (
     ensure_schema_invariants,
     expected_unique_indexes,
 )
-from sibyl_core.backends.surreal.schema_version import SchemaMigration, SurrealExecute
+from sibyl_core.backends.surreal.schema_version import (
+    SchemaMigration,
+    SurrealExecute,
+    pin_schema_compatibility_level,
+)
 from sibyl_core.pytest_stores import ask
 
 _USAGE_EVENT_TEMPLATE = """
@@ -223,6 +227,7 @@ async def test_duplicate_rows_leave_dedupe_unenforced_after_a_clean_migration(
     records the migration as applied, so the plane sits at its target version while the
     deduplication the usage service depends on is not enforced at all.
     """
+    await pin_schema_compatibility_level(_execute(db), _execute(db))
     for index in range(2):
         await ask(db, _USAGE_EVENT_TEMPLATE.format(uuid="dup", item=f"item-{index}"))
 

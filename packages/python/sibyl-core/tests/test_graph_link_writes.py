@@ -346,7 +346,7 @@ class _DeferredNativeCommit:
             params["omitted_state"] = self.omit_state
         response = await self.connection.query_raw(
             f"USE NS {self.client.namespace} DB graph;\n" + body,
-            params=params,
+            params,
             txn_id=self.transaction,
         )
         if response.get("error"):

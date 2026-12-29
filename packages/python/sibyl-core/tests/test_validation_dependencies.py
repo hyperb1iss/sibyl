@@ -7,6 +7,7 @@ import os
 
 import pytest
 
+from sibyl_core.pytest_stores import index_reads
 from sibyl_core.services import validation_execution as owner
 from sibyl_core.services.validation_dependencies import (
     dependency_closure,
@@ -408,20 +409,10 @@ async def test_dependency_native_source_purge_deepest_first(historical, content_
 
 
 def assert_index(plan, expected):
-    # A plan is a list of steps or, in newer engines, one tree of operators.
-    pending = [plan] if isinstance(plan, dict) else list(plan)
-    seen = []
-    while pending:
-        node = pending.pop()
-        pending.extend(node.get("children", []))
-        assert node.get("operator") != "TableScan" and node.get("operation") != "Iterate Table", (
-            plan
-        )
-        if node.get("operation") == "Iterate Index":
-            seen.append(node["detail"]["plan"]["index"])
-        elif node.get("operator") == "IndexScan":
-            seen.append(node["attributes"]["index"])
-    assert seen == [expected], plan
+    # A planner may read a second index too, to narrow the first one down.
+    reads = index_reads(plan)
+    assert expected in reads, plan
+    assert None not in reads, plan
 
 
 async def test_dependency_legacy_progress_upgrade_and_archive(

@@ -10,8 +10,7 @@ schema makes its own client and prepares it.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable
-from functools import partial
+from collections.abc import Callable, Iterable
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
@@ -22,10 +21,7 @@ from sibyl_core.backends.surreal.schema import GRAPH_EDGES, GRAPH_TABLES
 if TYPE_CHECKING:
     import pytest
 
-    from sibyl_core.backends.surreal.dedicated_client import (
-        DedicatedSurrealClient,
-        _PooledConnection,
-    )
+    from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
     from sibyl_core.services.graph_client import SurrealGraphClient
 
 _SOURCE_TABLES = ("memory_derivations", "source_states")
@@ -43,6 +39,25 @@ async def ask(connection: Any, query: str, params: dict[str, Any] | None = None)
         if answer["status"] == "ERR":
             raise RuntimeError(answer["result"])
     return reply["result"][0]["result"]
+
+
+def index_reads(plan: Any) -> list[str | None]:
+    """The index behind every read of a table that EXPLAIN names, None for a read of all its rows.
+
+    A plan is a list of steps or one tree of operators, by engine version.
+    """
+    reads: list[str | None] = []
+    pending = [plan] if isinstance(plan, dict) else list(plan)
+    while pending:
+        node = pending.pop(0)
+        pending.extend(node.get("children", []))
+        if node.get("operation") == "Iterate Index":
+            reads.append(node["detail"]["plan"]["index"])
+        elif "index" in node.get("attributes", {}):
+            reads.append(node["attributes"]["index"])
+        elif node.get("operation") == "Iterate Table" or node.get("operator") == "TableScan":
+            reads.append(None)
+    return reads
 
 
 def content_client_with_tables(monkeypatch: pytest.MonkeyPatch, module: ModuleType) -> None:
@@ -65,17 +80,17 @@ def graph_stores_with_tables(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     from sibyl_core.services import graph_client
 
-    new_connection = graph_client.SurrealGraphClient._new_connection
-    tables = (*GRAPH_TABLES, *GRAPH_EDGES, *_SOURCE_TABLES)
+    init = graph_client.SurrealGraphClient.__init__
 
-    def with_tables(client: SurrealGraphClient) -> _PooledConnection:
-        return _defining(
-            new_connection(client),
-            tables,
+    def init_with_tables(client: SurrealGraphClient, **settings: Any) -> None:
+        init(client, **settings)
+        _open_with_tables(
+            client,
+            (*GRAPH_TABLES, *GRAPH_EDGES, *_SOURCE_TABLES),
             wanted=lambda: client.group_id in graph_client._prepared_groups,
         )
 
-    monkeypatch.setattr(graph_client.SurrealGraphClient, "_new_connection", with_tables)
+    monkeypatch.setattr(graph_client.SurrealGraphClient, "__init__", init_with_tables)
 
 
 def _with_tables(
@@ -86,31 +101,31 @@ def _with_tables(
     def build_with_tables() -> DedicatedSurrealClient:
         client = build()
         # A test may put a stand-in for the client here, which has no store.
-        for connection in getattr(client, "_pool", ()):
-            _defining(connection, tables, wanted=lambda: True)
+        if hasattr(client, "_execute"):
+            _open_with_tables(client, tables)
         return client
 
     monkeypatch.setattr(module, name, build_with_tables)
 
 
-def _defining(
-    connection: _PooledConnection, tables: Iterable[str], *, wanted: Callable[[], bool]
-) -> _PooledConnection:
-    if connection._url == "memory://":
-        define = " ".join(f"DEFINE TABLE {table} TYPE ANY SCHEMALESS;" for table in tables)
-        connection._handshake = partial(_open, connection._handshake, define, wanted)
-    return connection
-
-
-async def _open(
-    handshake: Callable[[Any], Awaitable[None]],
-    define: str,
-    wanted: Callable[[], bool],
-    client: Any,
+def _open_with_tables(
+    client: DedicatedSurrealClient, tables: Iterable[str], wanted: Callable[[], bool] = lambda: True
 ) -> None:
-    await handshake(client)
-    if wanted():
-        await client.query(define)
+    if client._url != "memory://":
+        return
+    define = " ".join(f"DEFINE TABLE {table} TYPE ANY SCHEMALESS;" for table in tables)
+    execute = client._execute
+
+    async def execute_with_tables(query: str, **options: Any) -> object:
+        # Whoever prepares the schema asks for its version, looks at the
+        # database and defines the real tables.
+        if "schema_version" not in query:
+            client._execute = execute
+            if not query.lstrip().startswith(("INFO FOR DB", "DEFINE", "REMOVE")) and wanted():
+                await client.execute_query(define)
+        return await execute(query, **options)
+
+    client._execute = execute_with_tables
 
 
 __all__ = [
@@ -118,4 +133,5 @@ __all__ = [
     "auth_client_with_tables",
     "content_client_with_tables",
     "graph_stores_with_tables",
+    "index_reads",
 ]

@@ -139,7 +139,7 @@ async def test_operator_root_complete_snapshot_fidelity_catalog_and_qualified_id
                 await writer_task
             return response
 
-    monkeypatch.setattr(product, "AsyncSurreal", lambda _: Observed())
+    monkeypatch.setattr(product, "AsyncSurreal", lambda _url, **_options: Observed())
 
     async def writer():
         await read.wait()
@@ -286,7 +286,7 @@ async def test_operator_root_native_failure_lifecycle(native_operator, monkeypat
             calls.append("close")
             return await self.connection.close()
 
-    monkeypatch.setattr(product, "AsyncSurreal", lambda _: Observed())
+    monkeypatch.setattr(product, "AsyncSurreal", lambda _url, **_options: Observed())
     decisions = 0
 
     async def authorize():
@@ -463,7 +463,7 @@ async def test_operator_root_cancel_grace_validation_precedes_authorization_and_
         calls.append("authorize")
         raise PermissionError("operator denied")
 
-    def connect(_):
+    def connect(_url, **_options):
         calls.append("connection")
         pytest.fail("invalid grace opened a connection")
 
@@ -483,7 +483,7 @@ async def test_operator_root_initial_denial_precedes_connection(monkeypatch):
         calls.append("authorize")
         raise PermissionError("operator denied")
 
-    def connect(_):
+    def connect(_url, **_options):
         pytest.fail("denied operator opened a connection")
 
     monkeypatch.setattr(product, "AsyncSurreal", connect)
@@ -557,7 +557,7 @@ async def test_operator_root_lost_cancel_ack_finishes_without_rescue(
             await self.connection.query_raw(query, params, txn_id=txn_id)
             raise ValueError("owned capture fault after native catalog read")
 
-    monkeypatch.setattr(product, "AsyncSurreal", lambda _: Observed())
+    monkeypatch.setattr(product, "AsyncSurreal", lambda _url, **_options: Observed())
 
     async def authorize():
         decisions.append(True)
@@ -634,7 +634,7 @@ async def test_operator_root_healthy_cancel_ack_uses_default_grace(native_operat
             cancels.append(txn)
             return await self.connection.cancel(txn)
 
-    monkeypatch.setattr(product, "AsyncSurreal", lambda _: Observed())
+    monkeypatch.setattr(product, "AsyncSurreal", lambda _url, **_options: Observed())
 
     async def authorize():
         return authorization
@@ -680,7 +680,7 @@ async def test_operator_root_partial_connect_closes_captured_socket(
             dispatches.append("signin")
             pytest.fail("partial connect dispatched signin")
 
-    monkeypatch.setattr(product, "AsyncSurreal", lambda _: Observed())
+    monkeypatch.setattr(product, "AsyncSurreal", lambda _url, **_options: Observed())
 
     async def authorize():
         return authorization
@@ -747,7 +747,7 @@ async def test_operator_root_query_and_commit_refuse_transport_migration(
             await switch(handles[0])
         return value
 
-    monkeypatch.setattr(product, "AsyncSurreal", lambda _: Observed())
+    monkeypatch.setattr(product, "AsyncSurreal", lambda _url, **_options: Observed())
     monkeypatch.setattr(product, "capture_archive_native_tree", capture)
 
     async def authorize():

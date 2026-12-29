@@ -6,6 +6,7 @@ import asyncio
 import re
 import time
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -87,6 +88,7 @@ from sibyl_core.backends.surreal.schema_helpers import split_statements
 from sibyl_core.backends.surreal.schema_version import (
     GRAPH_SCHEMA_CURRENT_VERSION,
     SCHEMA_VERSION_DEFINITIONS,
+    pin_schema_compatibility_level,
 )
 from sibyl_core.models.entities import EntityType
 from sibyl_core.pytest_stores import ask
@@ -1775,6 +1777,7 @@ async def test_usage_signal_migration_converts_auto_created_schemaless_table() -
     db = AsyncSurreal("memory://")
     try:
         await db.use("schemafull_repair", "content")
+        await pin_schema_compatibility_level(partial(ask, db), partial(ask, db))
         await ask(
             db,
             """

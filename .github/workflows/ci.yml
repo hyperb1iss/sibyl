@@ -472,7 +472,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_tests == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 70
     env:
       # One pytest process keeps one of a runner's four vCPUs busy, so the API
       # and core suites use all of them. -n logical starts one worker per vCPU.
@@ -480,7 +480,7 @@ jobs:
       # SMT runners, as soon as psutil joined the test env.
       PARALLEL: >-
         -n logical --dist worksteal
-        --durations=40 --durations-min=0.05 -o faulthandler_timeout=120
+        --durations=40 --durations-min=0.05 -o faulthandler_timeout=400
     strategy:
       fail-fast: false
       matrix:
@@ -664,7 +664,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_tests == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:

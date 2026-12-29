@@ -340,7 +340,7 @@ async def test_debug_query_serializes_surreal_native_values() -> None:
     mock_execute = AsyncMock(
         return_value=[
             {
-                "id": RecordID("entity", "00f2y7aye1xkzr1zdusw"),
+                "id": RecordID("entity", "a0f2y7aye1xkzr1zdusw"),
                 "metadata": {
                     "source": RecordID("raw_captures", "capture_1"),
                     "observed_at": SurrealDatetime("2026-07-10T16:48:19Z"),
@@ -355,7 +355,7 @@ async def test_debug_query_serializes_surreal_native_values() -> None:
     assert json.loads(response.model_dump_json()) == {
         "rows": [
             {
-                "id": "entity:00f2y7aye1xkzr1zdusw",
+                "id": "entity:a0f2y7aye1xkzr1zdusw",
                 "metadata": {
                     "source": "raw_captures:capture_1",
                     "observed_at": "2026-07-10T16:48:19Z",
