@@ -11,15 +11,18 @@ leaves links behind, and only the server limits the length of an indexed list.
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import json
 import re
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Any
 
 import pytest
 
-from sibyl_core.errors import RevisionConflictError
+from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import graph_entities
 from sibyl_core.services.graph import (
@@ -514,6 +517,87 @@ async def test_a_name_that_is_drawn_meanwhile_goes_with_its_entry(
     assert deleted == ({"memory"} if saved_again else {"memory", "a late name"})
     assert await stored(client, "entity") == ({"memory", "a late name"} if saved_again else set())
     assert await stored(client, "relates_to") == (links if saved_again else set())
+
+
+def lesson() -> Entity:
+    return Entity(id="lesson", entity_type=EntityType.EPISODE, name="Lesson", content="Look.")
+
+
+@pytest.mark.parametrize("memory", ["stored", "without its state", "deleted", "saved again"])
+async def test_what_is_made_from_an_entry_is_stored_while_that_row_is(
+    client: SurrealGraphClient, memory: str
+) -> None:
+    entities = EntityManager(client, group_id=GROUP)
+    await put(client, [row("memory")], [])
+    read = await entities.get("memory")
+    if memory == "without its state":
+        await client.execute_query("DELETE source_states;")
+    elif memory != "stored":
+        await entities.delete("memory")
+    if memory == "saved again":
+        await put(client, [row("memory")], [])
+    before = await stored(client, "entity")
+
+    if memory in ("deleted", "saved again"):
+        with pytest.raises(EntityNotFoundError):
+            await entities.create_direct(lesson(), made_from=read)
+        assert await stored(client, "entity") == before
+        return
+    assert await entities.create_direct(lesson(), made_from=read) == "lesson"
+
+    assert await stored(client, "entity") == {"memory", "lesson"}
+    states = await client.execute_query(
+        "SELECT source_id, generation, revision, deleted FROM source_states ORDER BY source_id;"
+    )
+    state = {"generation": 1, "revision": 1, "deleted": False}
+    assert states == [{"source_id": each, **state} for each in ("lesson", "memory")]
+
+
+@pytest.mark.parametrize("has_state", [True, False])
+@pytest.mark.parametrize("first", ["the delete", "the lesson"])
+async def test_a_delete_and_a_lesson_that_is_stored_meanwhile_see_each_other(
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch, first: str, has_state: bool
+) -> None:
+    """The first one has read the rows and waits, while the other one commits.
+
+    On a server its commit is refused then, and it runs again. The embedded
+    engine has one connection, so there the other one waits.
+    """
+    entities = EntityManager(client, group_id=GROUP)
+    await put(client, [row("memory")], [])
+    read = await entities.get("memory")
+    if not has_state:
+        await client.execute_query("DELETE source_states;")
+    end = "RETURN {deleted: $deleted" if first == "the delete" else "RETURN $written; };"
+
+    def slowly(run: Any) -> Any:
+        async def execute(self: SurrealGraphClient, query: str, **params: Any) -> Any:
+            return await run(self, query.replace(end, f"sleep(1s); {end}"), **params)
+
+        return execute
+
+    for name in ("execute_query", "execute_query_raw"):
+        monkeypatch.setattr(SurrealGraphClient, name, slowly(getattr(SurrealGraphClient, name)))
+
+    async def deleting() -> set[str]:
+        return await entities.delete_many(["memory"], made_from="memory", lessons=["lesson"])
+
+    async def storing() -> set[str]:
+        with suppress(EntityNotFoundError):
+            return {await entities.create_direct(lesson(), made_from=read)}
+        return set()
+
+    work = [deleting, storing] if first == "the delete" else [storing, deleting]
+    waits = asyncio.create_task(work[0]())
+    await asyncio.sleep(0.5)
+    assert not waits.done()
+    results = await asyncio.gather(waits, work[1]())
+
+    deleted, made = results if first == "the delete" else reversed(results)
+    lesson_came_first = (first == "the lesson") is is_embedded_surreal_url(client._url)
+    assert made == ({"lesson"} if lesson_came_first else set())
+    assert deleted == {"memory", *made}
+    assert await stored(client, "entity") == set()
 
 
 def private_to(person: str) -> dict[str, str]:

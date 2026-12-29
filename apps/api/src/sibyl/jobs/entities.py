@@ -9,7 +9,6 @@ with. So it does not matter in which order the jobs of two saves run.
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -28,7 +27,7 @@ from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
     configured_embedding_provider,
 )
-from sibyl_core.errors import EntityExistsError, RevisionConflictError
+from sibyl_core.errors import EntityExistsError, EntityNotFoundError, RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.models.tasks import Task
 from sibyl_core.projection import (
@@ -1106,8 +1105,7 @@ async def _backfill_unbound_embeddings(
 async def _derive_from_task(
     entity_manager: Any,
     task_id: str,
-    lesson_id: str,
-    derive: Callable[[Any, datetime], Awaitable[dict[str, Any]]],
+    derive: Callable[[Any], Awaitable[dict[str, Any]]],
 ) -> dict[str, Any] | None:
     """Derive from a task as it is stored, and once more if it changed meanwhile.
 
@@ -1117,21 +1115,14 @@ async def _derive_from_task(
     there is nothing to derive from: the task is gone, or it was deleted and
     saved again, and the new one has no learnings yet.
 
-    When the task is gone, the lesson is deleted only if this call created its row,
-    also if the call failed after that. The row has the `created_at` of this call
-    then, and is at revision 1, because a write that replaces a row raises that.
-    Any other lesson stays: the delete of the task may have decided to keep it.
+    A lesson is stored only while the task is, and never deleted here. So the
+    delete of the task finds every lesson and decides about it.
     """
-    began = datetime.now(UTC)
     task = await _existing_row(entity_manager, task_id)
     while isinstance(task, Task) and task.learnings:
-        try:
-            derived = await derive(task, began)
-        except Exception:
-            if await _existing_row(entity_manager, task_id) is not None:
-                raise
-            task = None
-            break
+        derived = None
+        with suppress(EntityNotFoundError):
+            derived = await derive(task)
         now = await _existing_row(entity_manager, task_id)
         if now is not None and (
             not isinstance(now, Task) or not now.learnings or now.stored_state == task.stored_state
@@ -1139,17 +1130,6 @@ async def _derive_from_task(
             return derived
         task = now
     log.info("task_learning_nothing_stored", task_id=task_id, task_gone=task is None)
-    if task is None:
-        lesson = await _existing_row(entity_manager, lesson_id)
-        created = lesson and lesson.created_at == began and lesson.revision == 1
-        # No row is at revision 0, so this deletes only while the task is gone.
-        with suppress(RevisionConflictError):
-            await entity_manager.delete_many(
-                [task_id],
-                at_revision=(task_id, 0),
-                made_from=task_id,
-                lessons=(lesson_id,) if created else (),
-            )
     return None
 
 
@@ -1187,7 +1167,7 @@ async def create_learning_episode(
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
-        async def derive(task: Any, began: datetime) -> dict[str, Any]:
+        async def derive(task: Any) -> dict[str, Any]:
             decision, restored_policy_context = await _authorize_learning_job_write(
                 action="memory.task_learning.episode",
                 task_id=task.id,
@@ -1197,9 +1177,8 @@ async def create_learning_episode(
             )
             episode = build_learning_episode(task)
             _attach_learning_policy_metadata(episode, decision, restored_policy_context)
-            episode.created_at = began
 
-            episode_id = await entity_manager.create_direct(episode)
+            episode_id = await entity_manager.create_direct(episode, made_from=task)
 
             log.info(
                 "create_learning_episode_entity_created",
@@ -1241,7 +1220,7 @@ async def create_learning_episode(
                 "inherited_relationships": sum(1 for link in inherited if link.id in written),
             }
 
-        result = await _derive_from_task(entity_manager, task_id, f"episode_{task_id}", derive)
+        result = await _derive_from_task(entity_manager, task_id, derive)
         if result is None:
             return {"episode_id": None, "task_id": task_id, "inherited_relationships": 0}
 
@@ -1306,7 +1285,7 @@ async def create_learning_procedure(
         entity_manager = runtime.entity_manager
         relationship_manager = runtime.relationship_manager
 
-        async def derive(task: Any, began: datetime) -> dict[str, Any]:
+        async def derive(task: Any) -> dict[str, Any]:
             decision, restored_policy_context = await _authorize_learning_job_write(
                 action="memory.task_learning.procedure",
                 task_id=task.id,
@@ -1328,8 +1307,7 @@ async def create_learning_procedure(
                 }
 
             _attach_learning_policy_metadata(procedure, decision, restored_policy_context)
-            procedure.created_at = began
-            procedure_id = await entity_manager.create_direct(procedure)
+            procedure_id = await entity_manager.create_direct(procedure, made_from=task)
 
             inherited = await _inherited_knowledge_links(
                 relationship_manager,
@@ -1372,7 +1350,7 @@ async def create_learning_procedure(
                 "created": True,
             }
 
-        result = await _derive_from_task(entity_manager, task_id, f"procedure_{task_id}", derive)
+        result = await _derive_from_task(entity_manager, task_id, derive)
         if result is None or not result["created"]:
             result = result or {
                 "procedure_id": None,
@@ -1540,8 +1518,6 @@ async def update_task(
 
 
 async def _entity_exists(entity_manager: Any, entity_id: str) -> bool:
-    from sibyl_core.errors import EntityNotFoundError
-
     try:
         return await entity_manager.get(entity_id) is not None
     except (EntityNotFoundError, KeyError):

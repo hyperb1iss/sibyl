@@ -150,9 +150,23 @@ class EntityManager(_EntityWorkItemManager):
         )
         return _entity_from_row(row), created
 
-    async def create_direct(self, entity: Entity, *, generate_embedding: bool = True) -> str:
+    async def create_direct(
+        self,
+        entity: Entity,
+        *,
+        generate_embedding: bool = True,
+        made_from: Entity | None = None,
+    ) -> str:
+        """Store an entity, new or over the one that has its id.
+
+        With ``made_from``, an entry as it was read, only while that row is stored.
+        A delete of it that runs at the same time comes before this or after it.
+
+        Raises:
+            EntityNotFoundError: If the row of ``made_from`` is gone.
+        """
         entity = await self._prepared(entity, generate_embedding=generate_embedding)
-        await _replace_entity(self._client, entity, group_id=self._group_id)
+        await _replace_entity(self._client, entity, group_id=self._group_id, made_from=made_from)
         return entity.id
 
     async def _prepared(self, entity: Entity, *, generate_embedding: bool) -> Entity:

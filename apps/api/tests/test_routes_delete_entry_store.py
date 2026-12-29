@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from functools import partial
 from types import SimpleNamespace
 from typing import Any
@@ -642,7 +643,7 @@ async def test_a_job_learns_nothing_from_a_task_that_goes_meanwhile(
     if then == "deleted with its lessons":
         await ask(app.member("grace"), f"/tasks/{task}/complete", learnings="1. Wait.\n2. Look.")
         assert {*lesson_ids(task)} <= (await stored(app)).keys()
-    create, delete_many = EntityManager.create_direct, EntityManager.delete_many
+    create = EntityManager.create_direct
     written: list[str] = []
 
     async def deleting_first(self: EntityManager, entity: Any, **more: Any) -> str:
@@ -650,55 +651,67 @@ async def test_a_job_learns_nothing_from_a_task_that_goes_meanwhile(
             written.append(entity.id)
             if len(written) == 1:
                 await delete(app, "grace", task)
+                if then == "saved again":
+                    again = Entity(id=task, name="Lamps", entity_type=EntityType.TASK)
+                    await create(self, again, generate_embedding=False)
         return await create(self, entity, **more)
 
-    async def saving_first(self: EntityManager, ids: list[str], **more: Any) -> set[str]:
-        if then == "saved again" and written and more.get("at_revision") == (task, 0):
-            again = Entity(id=task, name="Lamps", entity_type=EntityType.TASK)
-            await create(self, again, generate_embedding=False)
-        return await delete_many(self, ids, **more)
-
     monkeypatch.setattr(EntityManager, "create_direct", deleting_first)
-    monkeypatch.setattr(EntityManager, "delete_many", saving_first)
 
     done = {"learnings": STEPS}
     answer = await app.member("grace").ask("POST", f"/tasks/{task}/complete", json=done)
 
     assert answer.status_code == 200, answer.text
     assert written
-    left = (await stored(app)).keys() - kept
-    if then == "saved again":
-        assert task in left
-        assert left & {*lesson_ids(task)}
-    else:
-        assert left == set()
+    assert (await stored(app)).keys() - kept == ({task} if then == "saved again" else set())
 
 
-async def test_a_learning_job_that_fails_takes_its_lesson_back_when_the_task_is_gone(
+async def test_a_lesson_goes_with_its_task_when_its_job_failed(
     people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = people
-    task = await add_task(app.member("grace"), new_word())
+    task = await add_task(app.member("ada"), new_word(), **readers(app, "project"))
     kept = (await stored(app)).keys() - {task}
+    job = await learning_job(app, monkeypatch, task)
     create = EntityManager.create_direct
-    written: list[str] = []
+    lesson = f"episode_{task}"
 
     async def failing_after(self: EntityManager, entity: Any, **more: Any) -> str:
-        if entity.id not in lesson_ids(task):
-            return await create(self, entity, **more)
-        if not written:
-            await delete(app, "grace", task)
-        written.append(entity.id)
-        await create(self, entity, **more)
-        assert entity.id in await stored(app)
+        assert await create(self, entity, **more) == lesson
+        assert lesson in await stored(app)
+        await delete(app, "grace", task)
         raise ConnectionError("no answer")
 
     monkeypatch.setattr(EntityManager, "create_direct", failing_after)
-    monkeypatch.setattr(queue, "get_queue", LearningQueue)
+    with pytest.raises(ConnectionError):
+        await job()
+    await job()
 
-    await ask(app.member("grace"), f"/tasks/{task}/complete", learnings=STEPS)
+    assert (await stored(app)).keys() == kept
 
-    assert written
+
+async def test_a_lesson_goes_that_a_job_stores_while_its_task_is_deleted(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = people
+    task = await add_task(app.member("ada"), new_word(), **readers(app, "project"))
+    kept = (await stored(app)).keys() - {task}
+    job = await learning_job(app, monkeypatch, task)
+    look = entity_mutations._deletable_lessons
+    done: list[Any] = []
+
+    async def storing_after_the_look(*arguments: Any, **named: Any) -> list[str]:
+        lessons = await look(*arguments, **named)
+        if not done:
+            done.append(await job())
+            assert done[0]["episode_id"] in await stored(app)
+        return lessons
+
+    monkeypatch.setattr(entity_mutations, "_deletable_lessons", storing_after_the_look)
+
+    await delete(app, "grace", task)
+
+    assert done
     assert (await stored(app)).keys() == kept
 
 
@@ -770,7 +783,8 @@ async def test_a_learning_job_leaves_a_lesson_of_another_job_that_the_delete_kep
         return await create(self, entity, **more)
 
     monkeypatch.setattr(EntityManager, "create_direct", after_the_other)
-    await job()
+    with suppress(ConnectionError):
+        await job()
 
     left = await stored(app)
     assert writes == [f"episode_{task}"] * 2
@@ -778,38 +792,74 @@ async def test_a_learning_job_leaves_a_lesson_of_another_job_that_the_delete_kep
     assert writes[0] in left
 
 
-@pytest.mark.parametrize("kind", ["episode", "procedure"])
-async def test_each_learning_job_takes_back_its_own_lesson(
-    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, kind: str
+@pytest.mark.parametrize("other", ["no other job", "another job that replaces it"])
+async def test_a_learning_job_leaves_its_own_lesson_that_the_delete_kept(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, other: str
 ) -> None:
-    """The other job stores the lesson after the delete, while the first one ends."""
+    """The other job writes once the first one ends, or just before that one deletes."""
     app = people
     task = await add_task(app.member("ada"), new_word(), **readers(app, "project"))
-    job = await learning_job(app, monkeypatch, task, kind)
-    lesson = f"{kind}_{task}"
-    create = EntityManager.create_direct
+    job = await learning_job(app, monkeypatch, task)
+    create, delete_many = EntityManager.create_direct, EntityManager.delete_many
     others: list[asyncio.Task[Any]] = []
-    other_wrote, first_ended = asyncio.Event(), asyncio.Event()
+    waits, goes_on = asyncio.Event(), asyncio.Event()
 
-    async def one_after_the_other(self: EntityManager, entity: Any, **more: Any) -> str:
-        if not others:
+    async def in_turn(self: EntityManager, entity: Any, **more: Any) -> str:
+        if asyncio.current_task() in others:
+            waits.set()
+            await goes_on.wait()
+            return await create(self, entity, **more)
+        if other != "no other job":
             others.append(asyncio.create_task(job()))
-            await other_wrote.wait()
-            raise ConnectionError("no answer")
-        await delete(app, "grace", task)
-        written = await create(self, entity, **more)
-        other_wrote.set()
-        await first_ended.wait()
-        return written
+            await waits.wait()
+        lesson = await create(self, entity, **more)
+        await delete_only_the_task(app, task)
+        return lesson
 
-    monkeypatch.setattr(EntityManager, "create_direct", one_after_the_other)
+    async def after_the_other(self: EntityManager, ids: list[str], **more: Any) -> set[str]:
+        if more.get("at_revision") == (task, 0) and not goes_on.is_set():
+            goes_on.set()
+            await asyncio.gather(*others)
+        return await delete_many(self, ids, **more)
+
+    monkeypatch.setattr(EntityManager, "create_direct", in_turn)
+    monkeypatch.setattr(EntityManager, "delete_many", after_the_other)
     async with asyncio.timeout(60):
         await job()
-        assert lesson in await stored(app)
-        first_ended.set()
-        await others[0]
+        goes_on.set()
+        await asyncio.gather(*others)
 
-    assert (await stored(app)).keys().isdisjoint({task, lesson})
+    left = await stored(app)
+    assert task not in left
+    assert left[f"episode_{task}"]["revision"] == 1
+
+
+@pytest.mark.parametrize("kind", ["episode", "procedure"])
+async def test_two_learning_jobs_store_nothing_for_a_task_that_is_gone(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    app = people
+    task = await add_task(app.member("ada"), new_word(), **readers(app, "project"))
+    kept = (await stored(app)).keys() - {task}
+    job = await learning_job(app, monkeypatch, task, kind)
+    create = EntityManager.create_direct
+    writes: list[str] = []
+    gone = asyncio.Event()
+
+    async def together(self: EntityManager, entity: Any, **more: Any) -> str:
+        writes.append(entity.id)
+        if len(writes) == 2:
+            await delete(app, "grace", task)
+            gone.set()
+        await gone.wait()
+        return await create(self, entity, **more)
+
+    monkeypatch.setattr(EntityManager, "create_direct", together)
+    async with asyncio.timeout(60):
+        await asyncio.gather(job(), job())
+
+    assert writes == [f"{kind}_{task}"] * 2
+    assert (await stored(app)).keys() == kept
 
 
 @pytest.mark.parametrize("when", ["before the rows", "before the links"])

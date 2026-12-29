@@ -1525,18 +1525,22 @@ async def delete_entity(
             if entity_id not in deleted:
                 raise HTTPException(status_code=500, detail="Delete failed")
 
-            # A note can join its task until the task is gone, and a passage its note
-            # until the note is. Neither can from here on.
+            # A note can join its task until the task is gone, a passage its note until
+            # the note is, and a job can store a lesson until its task is gone. None of
+            # them can from here on.
             late = await _deletable_notes(runtime, existing, ctx=ctx)
+            late_lessons = await _deletable_lessons(runtime, existing, ctx=ctx)
             if orphans := [passage_id for note in notes for passage_id in _passages_of(note)]:
                 await runtime.entity_manager.delete_many(orphans)
-            if late:
-                # Once the task is saved again, under the same ID, they are the notes on
-                # that one. No row is at revision 0, so this deletes while there is none.
+            if late or late_lessons:
+                # Once the task is saved again, under the same ID, they belong to that
+                # one. No row is at revision 0, so this deletes while there is none.
                 with suppress(RevisionConflictError):
-                    await runtime.entity_manager.delete_many(
-                        [id_ for note in late for id_ in (note.id, *_passages_of(note))],
+                    deleted |= await runtime.entity_manager.delete_many(
+                        [entity_id, *(i for note in late for i in (note.id, *_passages_of(note)))],
                         at_revision=(entity_id, 0),
+                        made_from=entity_id,
+                        lessons=late_lessons,
                     )
 
             if existing.entity_type == EntityType.PROJECT:
@@ -1562,7 +1566,7 @@ async def delete_entity(
                 org_id=str(org.id),
             )
             # Last, because the deletion is complete without it.
-            left = [entity_id, *deleted.intersection(lessons)]
+            left = [entity_id, *deleted.intersection([*lessons, *late_lessons])]
             await redraw_shared_names(runtime.client, group_id, left)
 
     except LockAcquisitionError as e:

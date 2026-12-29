@@ -21,7 +21,7 @@ from sibyl_core.embeddings.provenance import (
     vector_identity_differs_predicate,
 )
 from sibyl_core.embeddings.providers import entity_embedding_text
-from sibyl_core.errors import OutdatedEvidenceError, WriteRefusedError
+from sibyl_core.errors import EntityNotFoundError, OutdatedEvidenceError, WriteRefusedError
 from sibyl_core.memory_pipeline.retrieval_keys import coerce_retrieval_keys
 from sibyl_core.memory_pipeline.structure import PROBE_RECEIPT_METADATA_KEYS
 from sibyl_core.models.entities import Entity, EntityType
@@ -230,6 +230,25 @@ LET $written = IF array::len(SELECT VALUE id FROM entity WHERE uuid = $uuid) = 0
     THEN (INSERT IGNORE INTO entity $rows) ELSE [] END;
 """
 
+# Stops a block that stores what was made from an entry once the row that was read is
+# gone. A delete of the entry writes the same row of `source_states`. So when the two
+# run at the same time, one of them runs again and sees what the other did. An entry
+# without such a row gets the one that the backfill would give it.
+_WHILE_SOURCE_IS_STORED = (
+    """
+LET $source = (SELECT uuid, group_id, revision FROM $made_from)[0];
+IF $source = NONE { RETURN [{ source_gone: true }]; };
+LET $source_state = type::record(string::concat('source_states:',
+    crypto::sha256(type::string([$source.group_id, 'graph_entity', $source.uuid]))));
+IF record::exists($source_state) = false {
+    CREATE $source_state SET organization_id = $source.group_id, source_id = $source.uuid,
+        source_kind = 'graph_entity', generation = 1, revision = $source.revision, deleted = false;
+};
+LET $source_states_to_fence = [{ id: $source_state }];
+"""
+    + SOURCE_STATE_WRITE_WITNESS
+)
+
 
 def _enforce_entity_content_limit(entities: Sequence[Entity]) -> None:
     """Refuse to store a body past the cap every other layer already declares.
@@ -313,19 +332,22 @@ async def _replace_entity(
     entity: Entity,
     *,
     group_id: str,
+    made_from: Entity | None = None,
 ) -> SurrealRecord:
     _enforce_entity_limits([entity])
     record = _entity_record(entity, group_id=group_id)
     await heal_entity_metadata_snapshots(client, [record], group_id=group_id)
     try:
-        result = await _execute_replace_entities_with_schema_retry(client, [record])
+        result = await _execute_replace_entities_with_schema_retry(client, [record], made_from)
     except Exception as exc:
         if not _is_transient_connection_error(exc):
             raise
         mark_graph_schema_dirty(client.group_id)
         await prepare_graph_schema(client)
-        result = await _execute_replace_entities_with_schema_retry(client, [record])
+        result = await _execute_replace_entities_with_schema_retry(client, [record], made_from)
     rows = normalize_records(result)
+    if made_from is not None and rows and "source_gone" in rows[0]:
+        raise EntityNotFoundError(made_from.entity_type.value, made_from.id)
     if rows:
         return rows[0]
     stored = await _select_one(
@@ -1019,6 +1041,7 @@ async def _execute_replace_entity_query(
 async def _execute_replace_entities_bulk_query(
     client: SurrealGraphClient,
     records: Sequence[SurrealRecord],
+    made_from: Entity | None = None,
 ) -> object:
     written: list[SurrealRecord] = []
     for rows in _one_row_per_uuid(records):
@@ -1028,6 +1051,9 @@ async def _execute_replace_entities_bulk_query(
             [str(row["uuid"]) for row in rows],
         )
         upsert = entity_upsert(stored, url=client._url)
+        if made_from is not None:
+            upsert = _WHILE_SOURCE_IS_STORED + upsert
+            lookups["made_from"] = made_from.observed_record
         result = await _insert_rows(client.execute_query, upsert, rows, **lookups)
         written.extend(normalize_records(result))
     return written
@@ -1058,14 +1084,15 @@ async def _insert_rows(
 async def _execute_replace_entities_with_schema_retry(
     client: SurrealGraphClient,
     records: Sequence[SurrealRecord],
+    made_from: Entity | None = None,
 ) -> object:
     try:
-        return await _execute_replace_entities_bulk_query(client, records)
+        return await _execute_replace_entities_bulk_query(client, records, made_from)
     except Exception as exc:
         if not _is_legacy_updated_at_string_schema_error(exc):
             raise
         legacy_records = _records_with_legacy_updated_at_strings(records)
-        return await _execute_replace_entities_bulk_query(client, legacy_records)
+        return await _execute_replace_entities_bulk_query(client, legacy_records, made_from)
 
 
 def _is_legacy_updated_at_string_schema_error(exc: BaseException) -> bool:
