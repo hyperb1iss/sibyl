@@ -52,6 +52,7 @@ from sibyl_core.services.graph_write_authority import (
     description_is_filled_in,
     row_author,
     stored_description,
+    text_change,
 )
 from sibyl_core.services.memory_contract import LeftBehind
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
@@ -211,6 +212,7 @@ def _with_new_text(
         edit["description"] = stored_description(row.entity_type.value, content)
     if memory.title.strip() and row.name.strip() in _replaced(memory, "title"):
         edit["name"] = memory.title
+    edit["metadata"] |= text_change(row, edit)
     return edit
 
 
@@ -383,6 +385,7 @@ async def settle_facts(
 async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
     """Make an entry's passages from its new text, and queue its facts and vector."""
     made = await make_passages(runtime, entity)
+    await queue_extraction(runtime.client.group_id, [entity])
     return await queue_facts(runtime, [entity]) and made
 
 
@@ -445,6 +448,24 @@ async def queue_projection(organization_id: str, entries: Sequence[Entity]) -> b
         )
         return False
     return True
+
+
+async def queue_extraction(organization_id: str, entries: Sequence[Entity]) -> None:
+    """Have a model look for names in the new text of these entries, if a server does that."""
+    read = [entry for entry in entries if entry.entity_type in PROJECTABLE_ENTITY_TYPES]
+    if not read:
+        return
+    try:
+        await get_queue_port().enqueue_memory_extraction(
+            sources_data=[entry.model_dump(mode="json", exclude={"embedding"}) for entry in read],
+            group_id=organization_id,
+        )
+    except Exception as exc:
+        log.warning(
+            "entry_names_not_queued",
+            entity_ids=[entry.id for entry in read],
+            error_type=type(exc).__name__,
+        )
 
 
 async def catch_up_with_memory(

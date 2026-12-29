@@ -40,6 +40,12 @@ class QueuePort(Protocol):
         self, *, sources_data: Sequence[Mapping[str, Any]], group_id: str
     ) -> str: ...
 
+    async def enqueue_memory_extraction(
+        self, *, sources_data: Sequence[Mapping[str, Any]], group_id: str
+    ) -> None:
+        """Have a model look for names in these entries, where that is switched on."""
+        ...
+
     async def enqueue_create_learning_episode(
         self,
         task_data: Mapping[str, Any],

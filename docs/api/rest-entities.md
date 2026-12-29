@@ -313,6 +313,11 @@ manages are left alone. A key named `metadata` inside it answers `422`. A new ti
 up to 200 characters, also as `metadata.title`. A longer one that is stored already can be sent back
 unchanged as `metadata.title`, but not as `name`.
 
+Sibyl draws names and facts from an episode, a session, or a document. When its `name`,
+`description` or `content` changes, those that quote the old words are deleted, and a job draws new
+ones. The same happens when you create the entity again with other words. `metadata.text_changed_at`
+in the entity is the time of the last such change.
+
 An entity that was made from a memory gets a new `name` or `content` through that memory. Sibyl
 first corrects the memory, as a [`revise`](./rest-memory.md#correct-a-memory) does, and then changes
 the entity. The old title and text stay in the memory's history. The other fields belong to the

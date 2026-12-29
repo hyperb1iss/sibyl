@@ -15,7 +15,10 @@ from pydantic import TypeAdapter, ValidationError
 from sibyl_core.auth.memory_policy import SERVER_OWNED_METADATA_KEYS
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.errors import EntityExistsError, SameEntryTwiceError, WriteRefusedError
-from sibyl_core.memory_pipeline.source_lifecycle import CORRECTION_HISTORY_KEY
+from sibyl_core.memory_pipeline.source_lifecycle import (
+    CORRECTION_HISTORY_KEY,
+    TEXT_CHANGED_AT_KEY,
+)
 from sibyl_core.memory_pipeline.spans import (
     AGENT_ATOMIC_METADATA_KEY,
     AGENT_SPANS_METADATA_KEY,
@@ -35,6 +38,7 @@ from sibyl_core.models.tasks import (
     TaskStatus,
 )
 from sibyl_core.projection.inheritance import LIFECYCLE_METADATA_KEYS
+from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES
 from sibyl_core.services.bookkeeping import EDITED_ENTITY_FIELDS, UNREQUESTED_ENTITY_FIELDS
 from sibyl_core.services.graph_client import SurrealGraphClient
 from sibyl_core.services.graph_common import execute_graph_transaction, normalize_graph_records
@@ -206,8 +210,9 @@ async def _retire_replaced_texts(
     after the entry has the new one, or is deleted. It stays for those who
     can't read the new one, and when another entry was made from it as well.
     The links that were drawn from the old text go in any case, because they
-    quote it. ``since`` is a moment before the commit: another save can have
-    replaced this one's text by now, and that mark is a later one.
+    quote it. So do those of an entry without a capture. ``since`` is a moment
+    before the commit: another save can have replaced this one's text by now,
+    and that mark is a later one.
     """
     replaced = {}
     changed = []
@@ -218,7 +223,11 @@ async def _retire_replaced_texts(
         if old and new and old != new:
             replaced[str(old)] = str(new)
             changed.append(own)
-    if not replaced:
+        elif before is not None and before.metadata.get(TEXT_CHANGED_AT_KEY) != entity.metadata.get(
+            TEXT_CHANGED_AT_KEY
+        ):
+            changed.append(own)
+    if not changed:
         return
     from sibyl_core.services.content_raw_persistence import mark_texts_replaced
     from sibyl_core.services.graph_relationships import RelationshipManager
@@ -237,7 +246,7 @@ async def _retire_replaced_texts(
         links = RelationshipManager(client, group_id=group_id)
         await links.delete_drawn_from(changed, captures=replaced.keys())
 
-    for step in (mark_the_texts, drop_their_links):
+    for step in (mark_the_texts, drop_their_links) if replaced else (drop_their_links,):
         try:
             await step()
         except Exception as exc:
@@ -373,6 +382,32 @@ def description_is_filled_in(stored: Entity) -> bool:
     return stored.description.strip() in filled_in
 
 
+def _texts_of(entity: Entity) -> dict[str, str]:
+    """The texts that a save brings. Without a description it says nothing about that one."""
+    texts = {"name": entity.name, "content": entity.content}
+    return {**texts, "description": entity.description} if entity.description else texts
+
+
+def text_change(stored: Entity, edit: Mapping[str, Any]) -> dict[str, str]:
+    """What an edit adds to the metadata of an entry when it changes one of its texts.
+
+    The names and facts that were drawn from the entry before quote the old
+    words, and nobody is shown them from then on. A shared copy closes them in
+    another way, see `proof_moves`.
+    """
+    if (
+        stored.entity_type not in PROJECTABLE_ENTITY_TYPES
+        or stored.derivation_required
+        or all(
+            edit.get(text, was).strip() == was.strip()
+            for text in ("name", "description", "content")
+            for was in [getattr(stored, text)]
+        )
+    ):
+        return {}
+    return {TEXT_CHANGED_AT_KEY: datetime.now(UTC).isoformat()}
+
+
 def _keeping_the_unnamed(entity: Entity, stored: Entity) -> Entity:
     """The entity with the texts that its writer left as they are stored.
 
@@ -423,6 +458,7 @@ async def _record_over(entity: Entity, stored: _Seen, read: ReadRow, *, group_id
     )
     edit = {key: value for key, value in _attributes(record).items() if key not in structure}
     edit |= {key: value for key, value in structure.items() if value != held.get(key)}
+    edit |= text_change(stored.entity, _texts_of(entity))
     # A legacy metadata snapshot is folded into the edit and never healed on
     # its own, so a write that is refused leaves the row as it was.
     snapshot = _parsed_metadata_snapshot(row.get("metadata"))
@@ -498,6 +534,7 @@ async def _opened_record(
         **dict.fromkeys({*row, *PROMOTED_COLUMNS} - _KEPT_FOR_OTHERS),
         **_attributes(record),
         **progress,
+        **text_change(stored, _texts_of(entity)),
     }
     record |= {key: progress[key] for key in PROMOTED_COLUMNS if key in progress}
     left_out = {

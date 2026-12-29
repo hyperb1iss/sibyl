@@ -21,6 +21,7 @@ from sibyl_core.memory_pipeline.lifecycle import PENDING_KEYS, graph_metadata_re
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
+    TEXT_CHANGED_AT_KEY,
     correction_blocked,
     made_from_replaced_text,
 )
@@ -766,14 +767,16 @@ async def _persist_projection_batch(
 
 
 def _text_version(row: Any) -> object:
-    return (getattr(row, "metadata", None) or {}).get(SOURCE_BINDINGS_KEY) or {}
+    metadata = getattr(row, "metadata", None) or {}
+    return metadata.get(SOURCE_BINDINGS_KEY) or {}, metadata.get(TEXT_CHANGED_AT_KEY)
 
 
 def _with_version_of(read: Entity, stored: Entity) -> dict[str, Any]:
-    metadata = dict(stored.metadata or {})
-    metadata.pop(SOURCE_BINDINGS_KEY, None)
-    if version := _text_version(read):
-        metadata[SOURCE_BINDINGS_KEY] = version
+    metadata, version = dict(stored.metadata or {}), read.metadata or {}
+    for key in (SOURCE_BINDINGS_KEY, TEXT_CHANGED_AT_KEY):
+        metadata.pop(key, None)
+        if version.get(key):
+            metadata[key] = version[key]
     return metadata
 
 
@@ -1497,11 +1500,14 @@ def _inherited_scope_metadata(source: Entity) -> dict[str, object]:
     would.
     """
     metadata = dict(source.metadata or {})
-    return {
+    inherited = {
         key: metadata[key]
         for key in (*_SCOPE_METADATA_KEYS, *LIFECYCLE_METADATA_KEYS)
         if key not in PENDING_KEYS and key in metadata and metadata[key] is not None
     }
+    # Always there, because a row that is written over another keeps what isn't named.
+    inherited[TEXT_CHANGED_AT_KEY] = metadata.get(TEXT_CHANGED_AT_KEY)
+    return inherited
 
 
 def _projection_allowed(source: Entity) -> bool:

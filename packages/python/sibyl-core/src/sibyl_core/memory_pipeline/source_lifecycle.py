@@ -11,6 +11,10 @@ SOURCE_VALIDATION_PENDING_KEY = "source_validation_pending"
 SOURCE_BINDINGS_KEY = "source_bindings"
 RAW_SOURCE_IDS_KEY = "raw_source_ids"
 CORRECTION_HISTORY_KEY = "correction_history"
+# When the title or the text of an entry was last edited. A name or a fact takes it over
+# from the entry that it is drawn from, so one with another time quotes an older text.
+TEXT_CHANGED_AT_KEY = "text_changed_at"
+_QUOTING_CATEGORIES = frozenset({"memory_projection", "memory_fact_projection"})
 # The binding a derived row gets for a source whose content epoch nobody
 # recorded. It is smaller than every real capture revision, so any revised
 # content blocks it: "we do not know which text this row read" has to read as
@@ -23,6 +27,7 @@ __all__ = [
     "RAW_SOURCE_IDS_KEY",
     "SOURCE_BINDINGS_KEY",
     "SOURCE_VALIDATION_PENDING_KEY",
+    "TEXT_CHANGED_AT_KEY",
     "UNKNOWN_SOURCE_REVISION",
     "SourceCorrection",
     "SourceMemoryView",
@@ -34,6 +39,7 @@ __all__ = [
     "made_from_replaced_text",
     "merge_source_correction",
     "public_memory_metadata",
+    "quotes_older_text",
     "source_revision_bindings",
 ]
 
@@ -343,12 +349,37 @@ def made_from_replaced_text(
     """Whether a row was made from a text that its entry doesn't have any more.
 
     A row takes over the captures that its entry names. An entry that is saved
-    again names another one from then on, so the two have none in common.
+    again names another one from then on, so the two have none in common. An
+    edit leaves the captures alone and says when it was. The passages of an
+    entry are cut again with every edit, so they don't take that over.
     """
-    own, now = ((each or {}).get(SOURCE_BINDINGS_KEY) for each in (metadata, entry))
+    if not metadata or entry is None:
+        return False
+    if metadata.get("category") in _QUOTING_CATEGORIES and (
+        metadata.get(TEXT_CHANGED_AT_KEY) != entry.get(TEXT_CHANGED_AT_KEY)
+    ):
+        return True
+    own, now = (each.get(SOURCE_BINDINGS_KEY) for each in (metadata, entry))
     if not (own and now and isinstance(own, Mapping) and isinstance(now, Mapping)):
         return False
     return own.keys().isdisjoint(now)
+
+
+def quotes_older_text(
+    metadata: Mapping[str, object] | None, entry: Mapping[str, object] | None
+) -> bool:
+    """Whether a name or a fact was drawn before its entry got the text that it has now.
+
+    That text can be a revision of the same memory as well. A row that a
+    correction only hides isn't outdated, because it can come back.
+    """
+    if made_from_replaced_text(metadata, entry):
+        return True
+    now = _parse_bindings(entry)
+    return any(
+        revision < now.get(source, revision)
+        for source, revision in _parse_bindings(metadata).items()
+    )
 
 
 def merge_source_correction(

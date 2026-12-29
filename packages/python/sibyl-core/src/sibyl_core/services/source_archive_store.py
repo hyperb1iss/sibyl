@@ -382,6 +382,7 @@ def _decide_unit(
     taken_back: bool,
     clean: bool,
     reopens: bool = False,
+    redrawn: bool = False,
     entry: _UnitDecision | None = None,
     entry_there: bool = False,
 ) -> _UnitDecision:
@@ -395,7 +396,9 @@ def _decide_unit(
     passage has its own history, but none is taken from an entry that is there.
     A fact or a name has such an ``entry`` only if that is held back. Nothing that was
     drawn from a shared copy is taken from an archive, so if the copy keeps its text,
-    all of that stays too.
+    all of that stays too. If this restore undoes an edit of the entry, a fact or a
+    name is ``redrawn``: the edit deleted it, and drew it again if the new text has it
+    too. So neither says that somebody wants it gone. One that was hidden stays hidden.
     """
     from copy import deepcopy
 
@@ -426,7 +429,7 @@ def _decide_unit(
         return _UnitDecision(delete=stored if goes else None, conflict=entry.conflict)
     if entry is not None and entry.drawn_here:
         return _UnitDecision(conflict=_PRESERVED)
-    if previous is not None and row is not None and not entry_decides:
+    if previous is not None and row is not None and not (entry_decides or redrawn):
         if previous["deleted"]:
             return _UnitDecision(conflict=_DELETED_SINCE)
         if previous_row is not None and _saved_again(row, incoming_state, previous_row, previous):
@@ -602,6 +605,11 @@ def _source_write_statements(
     """,
         {**written_parameters, **retired_parameters},
     )
+
+
+def _text_of(row: Mapping[str, Any]) -> tuple[object, ...]:
+    """What names, facts and passages are drawn from."""
+    return tuple(row.get(field) or "" for field in ("name", "description", "content"))
 
 
 def _entry_of(row: Mapping[str, Any]) -> str | None:
@@ -1211,6 +1219,8 @@ async def plan_source_restore(
         key=lambda key: (key in cut_from, key in drawn_from, key in incoming_rows, key),
     )
     decided: dict[tuple[str, str], _UnitDecision] = {}
+    # The entries that get another text back than the one that is here.
+    undone: set[tuple[str, str]] = set()
     for batch_keys in restore_batches(keys):
         record_keys = {
             key: record_key
@@ -1283,6 +1293,8 @@ async def plan_source_restore(
                 taken_back=key[1] in taken_back,
                 clean=clean,
                 reopens=key[1] in reopened,
+                redrawn=source in undone
+                and (previous_row is None or bool(_entry_of(previous_row))),
                 entry=decided[entry] if entry else None,
                 entry_there=entry in plan.present,
             )
@@ -1296,6 +1308,8 @@ async def plan_source_restore(
                     raise ValueError("archive physical record identity conflicts with destination")
                 batch.writes.append(decision.write)
                 plan.restored.append(key[1])
+                if previous_row and _text_of(previous_row) != _text_of(decision.write["record"]):
+                    undone.add(key)
             if decision.conflict is not None and key in incoming_states:
                 plan.conflicts.append(_conflict(key, decision.conflict))
             if decision.delete is not None:

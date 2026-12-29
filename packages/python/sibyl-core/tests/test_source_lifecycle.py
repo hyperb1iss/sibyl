@@ -23,12 +23,14 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     CORRECTION_HISTORY_KEY,
     RAW_SOURCE_IDS_KEY,
     SOURCE_BINDINGS_KEY,
+    TEXT_CHANGED_AT_KEY,
     UNKNOWN_SOURCE_REVISION,
     SourceCorrection,
     correction_blocked,
     correction_event,
     made_from_replaced_text,
     merge_source_correction,
+    quotes_older_text,
     source_revision_bindings,
 )
 from sibyl_core.models.reflection import (
@@ -772,3 +774,47 @@ def test_a_row_is_from_a_replaced_text_when_its_entry_names_none_of_its_captures
         made_from_replaced_text({SOURCE_BINDINGS_KEY: row}, {SOURCE_BINDINGS_KEY: entry})
         is replaced
     )
+
+
+@pytest.mark.parametrize(
+    ("row", "entry", "older"),
+    [
+        ({"one": 1}, {"one": 2}, True),
+        ({"one": 2}, {"one": 2}, False),
+        # A row that was drawn from a later text than the one that was read.
+        ({"one": 3}, {"one": 2}, False),
+        ({"one": 1, "two": 1}, {"two": 1}, False),
+        ({"one": 1}, {"two": 1}, True),
+        ({"one": 1}, None, False),
+    ],
+)
+def test_a_row_quotes_an_older_text_of_the_same_capture(
+    row: dict[str, int], entry: dict[str, int] | None, older: bool
+) -> None:
+    drawn = {"category": "memory_projection", SOURCE_BINDINGS_KEY: row}
+
+    assert quotes_older_text(drawn, {SOURCE_BINDINGS_KEY: entry} if entry else None) is older
+
+
+@pytest.mark.parametrize("category", ["memory_projection", "memory_fact_projection"])
+@pytest.mark.parametrize(
+    ("row", "entry", "replaced"),
+    [
+        (None, None, False),
+        ("2027-01-02", "2027-01-02", False),
+        (None, "2027-01-02", True),
+        ("2027-01-02", None, True),
+        ("2027-01-02", "2027-01-03", True),
+    ],
+)
+def test_a_row_quotes_the_text_that_its_entry_had_at_the_last_edit(
+    category: str, row: str | None, entry: str | None, replaced: bool
+) -> None:
+    drawn = {"category": category, TEXT_CHANGED_AT_KEY: row}
+    edited = {TEXT_CHANGED_AT_KEY: entry, SOURCE_BINDINGS_KEY: {"capture": 1}}
+
+    assert made_from_replaced_text(drawn, edited) is replaced
+    # Nothing is known without the entry, and nothing else quotes it.
+    assert made_from_replaced_text(drawn, None) is False
+    assert made_from_replaced_text(None, edited) is False
+    assert made_from_replaced_text({**drawn, "category": "passage_projection"}, edited) is False
