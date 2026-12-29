@@ -604,6 +604,101 @@ async def test_derivation_source_witness_registered_upgrade_retains_history(stor
         await client.close()
 
 
+async def _events(client, tables):
+    return {
+        (table, name): definition
+        for table in tables
+        for name, definition in (await client.execute_query(f"INFO FOR TABLE {table};"))[
+            "events"
+        ].items()
+    }
+
+
+async def test_upgrade_replaces_the_events_that_read_whole_tables(store):
+    """An older store ends with the events of a new one, and with its rows as they were."""
+    namespace = "event_lookups_upgrade_" + uuid4().hex
+    client = SurrealContentClient(
+        url=store.url,
+        username=os.environ.get("SIBYL_ARCHIVE_TEST_SURREAL_USERNAME", ""),
+        password=os.environ.get("SIBYL_ARCHIVE_TEST_SURREAL_PASSWORD", ""),
+        namespace=namespace,
+        database=store.name,
+    )
+    upgrade = SimpleNamespace(**{**vars(store), "client": client, "writer": client})
+    replaced = [
+        (store.table, "maintain_source_state"),
+        ("memory_derivations", "require_target_derivation"),
+    ]
+    if store.name == "graph":
+        replaced.append((store.table, "clear_operational_omission"))
+    this = 65 if store.name == "content" else 39
+    try:
+        await initialize(
+            client, store.name, store.url, [m for m in store.migrations if m.version < this]
+        )
+        org = str(uuid4())
+        identity = await source(upgrade, org)
+        await publish(upgrade, org, identity)
+        before = await cut(upgrade, org, identity)
+        for table, name in replaced:
+            await client.execute_query(
+                f"DEFINE EVENT OVERWRITE {name} ON {table} WHEN false THEN {{ RETURN NONE; }};"
+            )
+        applied = await apply_schema_migrations(
+            client.execute_query, store.migrations, name=store.name
+        )
+        assert applied[0].version == this
+        tables = (store.table, "memory_derivations")
+        assert await _events(client, tables) == await _events(store.client, tables)
+        assert await cut(upgrade, org, identity) == before
+    finally:
+        await client.execute_query(f"REMOVE NAMESPACE {namespace};")
+        await client.close()
+
+
+async def test_a_deleted_target_retires_its_own_association_alone(store):
+    org, other_org = str(uuid4()), str(uuid4())
+    gone, stays, elsewhere = (
+        await source(store, org),
+        await source(store, org),
+        await source(store, other_org),
+    )
+    for organization, identity in ((org, gone), (org, stays), (other_org, elsewhere)):
+        await publish(store, organization, identity)
+    if store.name == "graph":
+        await store.client.execute_query(
+            "UPDATE memory_derivations SET operational_omission = {reason: 'left out'}"
+            " WHERE target_id IN $ids;",
+            ids=[gone, stays, elsewhere],
+        )
+    before = {identity: await _association(store, identity) for identity in (stays, elsewhere)}
+
+    await store.client.execute_query(f"DELETE {store.table} WHERE uuid = $gone;", gone=gone)
+
+    retired = await _association(store, gone)
+    assert retired["active"] is False
+    assert retired.get("operational_omission") is None
+    state = (
+        await store.client.execute_query(
+            "SELECT * FROM source_states WHERE organization_id = $org AND source_id = $gone;",
+            org=org,
+            gone=gone,
+        )
+    )[0]
+    assert state["deleted"] is True
+    for identity, row in before.items():
+        assert row["active"] is True
+        assert await _association(store, identity) == row
+
+
+async def _association(store, identity):
+    return (
+        await store.client.execute_query(
+            "SELECT * FROM memory_derivations WHERE target_id = $identity;", identity=identity
+        )
+    )[0]
+
+
 async def test_derivation_source_witness_overlapping_unrelated_same_org(store):
     if is_embedded_surreal_url(store.url):
         pytest.skip("write conflict controls require independent native server transactions")

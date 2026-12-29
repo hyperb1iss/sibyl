@@ -55,6 +55,7 @@ from sibyl_core.backends.surreal.schema_raw_lexical import (
     raw_lexical_definitions,
 )
 from sibyl_core.backends.surreal.schema_source_integrity import (
+    installed_source_events,
     migrate_source_integrity,
     prepare_source_integrity_upgrade,
     source_derivation_event,
@@ -173,7 +174,7 @@ CONTENT_TABLES = (
     *RAW_LEXICAL_TABLES,
     RAW_LEXICAL_STATE_TABLE,
 )
-CONTENT_SCHEMA_CURRENT_VERSION = 64
+CONTENT_SCHEMA_CURRENT_VERSION = 65
 CONTENT_SCHEMA_NAME = "content"
 _SCHEMA_CHECK_BATCH_SIZE = 128
 _CONTENT_MEMORY_SCOPE_VALUES = tuple(scope.value for scope in MemoryScope)
@@ -1390,6 +1391,14 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
             name="content_correction_due",
             statements=CORRECTION_DUE_DEFINITIONS,
             action=mark_corrected_captures,
+        ),
+        SchemaMigration(
+            version=65,
+            name="content_event_lookups",
+            statements=tuple(
+                render_surreal_compatible_sql(event, url=url)
+                for event in installed_source_events(SourceKind.RAW_CAPTURE)
+            ),
         ),
     )
 

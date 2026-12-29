@@ -6,7 +6,9 @@ variable, a closure argument, a `LET` made inside either, or the `$before` and
 organization, once per pass. A filter on a stored record id walks it too. The
 shapes that read one row are a list the client sends (`in_clumps`), a pick
 from rows already read (`$rows[WHERE uuid=$entry.uuid][0]`), and a write to the
-record itself (`UPDATE $row.id`).
+record itself (`UPDATE $row.id`). An event has no client to send a list, so it
+lets a select pick the row: `UPDATE (SELECT VALUE id FROM t WHERE uuid=$uuid)`
+is served from an index on `uuid` alone, once `$uuid` is a `LET` of the event.
 
 `KNOWN` counts the statements left in that shape, with the reason. A new one
 fails here, and so does a count that outlived its statement.
@@ -36,8 +38,7 @@ _NATIVE = "native publication cuts, which no host runs"
 KNOWN = {
     "sibyl_core/backends/surreal/content_schema.py": (2, _SCHEMA),
     "sibyl_core/backends/surreal/schema_archive_phases.py": (11, _SCHEMA),
-    "sibyl_core/backends/surreal/schema_operational_omission.py": (1, _SCHEMA),
-    "sibyl_core/backends/surreal/schema_source_integrity.py": (5, _SCHEMA),
+    "sibyl_core/backends/surreal/schema_source_integrity.py": (3, _SCHEMA),
     "sibyl_core/backends/surreal/schema_validation_execution.py": (6, _SCHEMA),
     "sibyl_core/backends/surreal/schemas/content/36_dream_source_checkpoints.surql": (1, _SCHEMA),
     "sibyl_core/backends/surreal/schemas/content/37_reflection_supersessions.surql": (1, _SCHEMA),
@@ -59,6 +60,8 @@ _FRAGMENT = "\x01"
 _COMMENT = re.compile(r"--[^\n]*")
 _LOOP = re.compile(r"\bFOR\s+\$(\w+)\s+IN\b[^{]*", re.IGNORECASE)
 _CLOSURE = re.compile(r"\|\s*(\$\w+[^|]*)\|")
+_EVENT = re.compile(r"\bDEFINE\s+EVENT\b[^{;]*\bTHEN\s*\{+", re.IGNORECASE)
+_WRITE = re.compile(r"(?:UPDATE|DELETE|UPSERT)\b", re.IGNORECASE)
 _LET = re.compile(r"\bLET\s+\$(\w+)\s*=", re.IGNORECASE)
 _TABLE = re.compile(
     rf"(?<![$\w])(?:FROM(?:\s+ONLY)?|UPDATE(?:\s+ONLY)?|DELETE(?:\s+FROM)?|UPSERT)\s+"
@@ -137,6 +140,11 @@ def loop_lookups(sql: str) -> list[str]:
         scopes.append((opening.end(), end, set(re.findall(r"\$(\w+)", opening[1]))))
     for start, end, names in scopes:
         names.update(_LET.findall(sql, start, end))
+    # A write in an event also scans for what the event itself has bound.
+    events = []
+    for opening in _EVENT.finditer(sql):
+        end = _end(sql, opening.end(), stops="")
+        events.append((opening.end(), end, set(_LET.findall(sql, opening.end(), end))))
     found = []
     for read in _TABLE.finditer(sql):
         statement = sql[read.start() : _end(sql, read.end(), stops=";")]
@@ -144,7 +152,10 @@ def loop_lookups(sql: str) -> list[str]:
         if condition is None:
             continue
         bound = {
-            name for start, end, names in scopes if start <= read.start() < end for name in names
+            name
+            for start, end, names in [*scopes, *(events if _WRITE.match(read[0]) else [])]
+            if start <= read.start() < end
+            for name in names
         }
         if (
             bound.intersection(re.findall(r"\$(\w+)", condition[1]))
@@ -183,6 +194,11 @@ def test_no_new_statement_searches_a_table_per_pass() -> None:
         ('q = "$ids.map(|$i| { LET $u = $i.u; RETURN (SELECT * FROM t WHERE a=$u); })"', 1),
         ('q = "UPDATE stage SET n=1 WHERE id=$stage.id;"', 1),
         ('q = "DEFINE EVENT e ON a THEN { DELETE b WHERE a_id = $before.uuid; };"', 1),
+        ('q = "DEFINE EVENT e ON a THEN { LET $u = $before.uuid; DELETE b WHERE a_id=$u; };"', 1),
+        (
+            'q = f"DEFINE EVENT e ON {t} WHEN true THEN {{ LET $u = 1; UPDATE b SET n=1 WHERE a=$u; }};"',
+            1,
+        ),
         ('q = f"FOR $e IN $es {{ DELETE {table} WHERE uuid = $e.uuid; }};"', 1),
         ('q = "FOR $e IN $es { " + GUARD + "UPDATE entity SET n=1 WHERE uuid=$e.uuid; };"', 1),
         # The shapes that read one row.
@@ -196,6 +212,11 @@ def test_no_new_statement_searches_a_table_per_pass() -> None:
         ),
         (
             'q = "FOR $e IN $es { CREATE t CONTENT $e; }; UPDATE entity SET n=1 WHERE uuid=$uuid;"',
+            0,
+        ),
+        (
+            'q = "DEFINE EVENT e ON a THEN { LET $u = $before.uuid;'
+            ' UPDATE (SELECT VALUE id FROM b WHERE a_id = $u) SET n=1; };"',
             0,
         ),
         # Words that only look the part.
