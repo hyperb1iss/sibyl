@@ -509,5 +509,5 @@ def test_evidence_rules_match_the_nightly_workflow() -> None:
     # A daily run that starts meanwhile must not cancel the run a release waits for.
     cancels = workflow["concurrency"]["cancel-in-progress"]
     assert cancels == "${{ github.event_name != 'schedule' }}"
-    # The wait outlasts every nightly job's own timeout.
-    assert all(int(job["timeout-minutes"]) < DEFAULT_TIMEOUT_MINUTES for job in jobs.values())
+    # The wait allows for every nightly job's own timeout, and as long again for a machine.
+    assert all(2 * int(job["timeout-minutes"]) <= DEFAULT_TIMEOUT_MINUTES for job in jobs.values())

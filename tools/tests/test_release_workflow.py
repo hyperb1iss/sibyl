@@ -625,13 +625,14 @@ def test_nightly_evidence_job_resolves_on_the_dispatched_commit() -> None:
     assert job["outputs"]["run_id"] == "${{ steps.nightly.outputs.run_id }}"
     assert job["outputs"]["source"] == "${{ steps.nightly.outputs.source }}"
 
-    # The script outlasts the slowest nightly job and gives up before the job
-    # timeout, so a stuck nightly fails with a message instead of a kill.
+    # A part of the nightly can wait for a machine as long as it runs. The script
+    # allows for both and gives up before the job timeout, so a stuck nightly
+    # fails with a message instead of a kill.
     match = re.search(r"--timeout-minutes (\d+)", script)
     assert match is not None
     script_timeout = int(match.group(1))
     nightly_jobs = _load_workflow("nightly-regression.yml")["jobs"].values()
-    assert script_timeout > max(int(nightly["timeout-minutes"]) for nightly in nightly_jobs)
+    assert script_timeout >= 2 * max(int(nightly["timeout-minutes"]) for nightly in nightly_jobs)
     assert script_timeout < int(job["timeout-minutes"])
 
 
