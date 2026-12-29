@@ -72,8 +72,8 @@ LET $sibyl_archive_phase_introduced = array::combine($sibyl_archive_phase_outcom
     LET $source = IF $outcome.kind = 'graph_relationship' THEN NULL ELSE
         $context.states[WHERE source_kind = $outcome.kind AND source_id = $outcome.destination_id][0] END;
     IF $outcome.kind != 'graph_relationship' AND ($source = NONE OR $source.deleted
-        OR $source.revision != $row.revision OR !type::is::int($source.generation)
-        OR $source.generation < 1 OR !type::is::string($source.incarnation)
+        OR $source.revision != $row.revision OR !type::is_int($source.generation)
+        OR $source.generation < 1 OR !type::is_string($source.incarnation)
         OR string::len($source.incarnation) = 0) {
         THROW 'Archive introduced native source state is missing';
     };
@@ -88,11 +88,11 @@ LET $sibyl_archive_phase_introduced = array::combine($sibyl_archive_phase_outcom
     IF $outcome.kind = 'graph_relationship' AND ($endpoints[0] = NONE OR $endpoints[1] = NONE
         OR $endpoint_states[0] = NONE OR $endpoint_states[1] = NONE
         OR $endpoint_states[0].deleted OR $endpoint_states[1].deleted
-        OR !type::is::string($endpoint_states[0].incarnation) OR string::len($endpoint_states[0].incarnation) = 0
-        OR !type::is::int($endpoint_states[0].generation) OR $endpoint_states[0].generation < 1
+        OR !type::is_string($endpoint_states[0].incarnation) OR string::len($endpoint_states[0].incarnation) = 0
+        OR !type::is_int($endpoint_states[0].generation) OR $endpoint_states[0].generation < 1
         OR $endpoint_states[0].revision != $endpoints[0].revision
-        OR !type::is::string($endpoint_states[1].incarnation) OR string::len($endpoint_states[1].incarnation) = 0
-        OR !type::is::int($endpoint_states[1].generation) OR $endpoint_states[1].generation < 1
+        OR !type::is_string($endpoint_states[1].incarnation) OR string::len($endpoint_states[1].incarnation) = 0
+        OR !type::is_int($endpoint_states[1].generation) OR $endpoint_states[1].generation < 1
         OR $endpoint_states[1].revision != $endpoints[1].revision) {
         THROW 'Archive introduced edge endpoint is unavailable';
     };
@@ -170,14 +170,14 @@ LET $sibyl_archive_phase_retired = array::combine($sibyl_archive_phase_outcomes[
 """
 
 _OUTCOME_GUARD_AND_COUNTS = """
-IF !type::is::array($sibyl_archive_phase_outcomes) { THROW 'Archive writer outcomes are missing'; };
+IF !type::is_array($sibyl_archive_phase_outcomes) { THROW 'Archive writer outcomes are missing'; };
 FOR $outcome IN $sibyl_archive_phase_outcomes {
     IF $outcome.disposition NOT IN ['created', 'skipped', 'conflicted', 'quarantined', 'retired', 'preserved']
-        OR !type::is::string($outcome.kind) {
+        OR !type::is_string($outcome.kind) {
         THROW 'Archive writer outcome is invalid';
     };
     IF $outcome.disposition IN ['created', 'retired'] AND
-        (!type::is::string($outcome.destination_id) OR string::len($outcome.destination_id) = 0) {
+        (!type::is_string($outcome.destination_id) OR string::len($outcome.destination_id) = 0) {
         THROW 'Archive actual mutation identity is missing';
     };
     IF $outcome.disposition = 'quarantined' AND $outcome.destination_id != NONE {

@@ -212,6 +212,8 @@ invalid-argument-type = "ignore"
 no-matching-overload = "ignore"
 
 [tool.pytest.ini_options]
+faulthandler_timeout = 150
+faulthandler_exit_on_timeout = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = ["-ra", "--strict-markers", "-v"]

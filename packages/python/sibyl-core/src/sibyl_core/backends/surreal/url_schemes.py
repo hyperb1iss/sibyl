@@ -84,7 +84,8 @@ def surreal_engine_url(url: str) -> str:
     if not is_file_backed_surreal_url(url):
         return normalize_surreal_url(url)
     _scheme, location = split_surreal_url(url) or ("", "")
-    return f"surrealkv+versioned://{location}"
+    settings = "" if "?" in location else "?max_memtable_size=33554432&enable_vlog=false"
+    return f"surrealkv://{location}{settings}"
 
 
 def surreal_url_host_port(url: str) -> tuple[str, int | None] | None:

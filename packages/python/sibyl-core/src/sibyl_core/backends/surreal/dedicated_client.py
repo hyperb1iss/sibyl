@@ -47,10 +47,10 @@ from sibyl_core.backends.surreal.url_schemes import (
 )
 
 if TYPE_CHECKING:
-    from surrealdb._surrealdb_ext import AsyncEmbeddedDB
     from surrealdb.connections.async_ws import AsyncWsSurrealConnection
     from surrealdb.request_message.message import RequestMessage
     from surrealdb.types import Value
+    from surrealdb_embedded import AsyncEmbeddedDB
 
     from sibyl_core.backends.surreal.schema_version import SurrealExecute
 
@@ -97,10 +97,11 @@ def _embedded_engine_key(url: str) -> str:
     # Spellings of one directory (a symlinked /tmp, a trailing slash) must map
     # to one engine, or the registry would open the same files twice.
     parts = split_surreal_url(url)
-    if parts is None or not parts[1] or "?" in parts[1]:
+    if parts is None or not parts[1]:
         return url
     scheme, location = parts
-    return f"{scheme}://{os.path.realpath(os.path.expanduser(location))}"
+    folder, _, _options = location.partition("?")
+    return f"{scheme}://{os.path.realpath(os.path.expanduser(folder))}"
 
 
 def _surreal_ident(name: str) -> str:
@@ -155,7 +156,7 @@ class _FinishingEngine:
 
 def _error_in(answer: asyncio.Future[bytes]) -> Exception | None:
     """The error of a finished query, which the engine reports in its answer."""
-    from surrealdb.data.cbor import decode
+    from sibyl_core.backends.surreal.replies import decode
 
     if answer.cancelled():
         return None
@@ -172,9 +173,9 @@ def _error_in(answer: asyncio.Future[bytes]) -> Exception | None:
 def _new_sdk_client(url: str) -> SurrealClient:
     from surrealdb import AsyncEmbeddedSurrealConnection, AsyncSurreal
 
-    from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
+    from sibyl_core.backends.surreal.replies import install_reply_decoder
 
-    install_compact_cbor()
+    install_reply_decoder()
     client = AsyncSurreal(url)
     if isinstance(client, AsyncEmbeddedSurrealConnection):
         client._db = cast("AsyncEmbeddedDB", _FinishingEngine(client._db))
@@ -286,16 +287,16 @@ class _ReadOnlyBegin:
     looking at its params and never holds an index build back.
     """
 
-    __slots__ = ("WS_CBOR_DESCRIPTOR", "id")
+    __slots__ = ("id", "method")
 
     def __init__(self) -> None:
+        self.id = str(uuid4())
+
+    def encoded(self, *, v2: bool = False) -> bytes:
         from surrealdb.data.cbor import encode
 
-        self.id = str(uuid4())
-        # The SDK's send loop reads only these two attributes of a request.
-        self.WS_CBOR_DESCRIPTOR = encode(
-            {"id": self.id, "method": "begin", "params": [{"read_only": True}]}
-        )
+        request = {"id": self.id, "method": "begin", "params": [{"read_only": True}]}
+        return encode(request, v2=v2)
 
 
 async def _begin_read_only(client: AsyncWsSurrealConnection) -> UUID:

@@ -95,10 +95,10 @@ def _pending_upsert_entries(key: str) -> str:
     return """
         IF attributes.@key@ OR $input.attributes.@key@ {
             [["@key@", object::from_entries(array::concat(
-                IF type::is::object(attributes.@key@) {
+                IF type::is_object(attributes.@key@) {
                     object::entries(attributes.@key@)
                 } ELSE IF attributes.@key@ { [["unknown", true]] } ELSE { [] },
-                IF type::is::object($input.attributes.@key@) {
+                IF type::is_object($input.attributes.@key@) {
                     object::entries($input.attributes.@key@)
                 } ELSE IF $input.attributes.@key@ { [["unknown", true]] } ELSE { [] }
             ))]]

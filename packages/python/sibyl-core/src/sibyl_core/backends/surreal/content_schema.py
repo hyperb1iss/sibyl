@@ -13,7 +13,6 @@ from sibyl_core.backends.surreal.index_engine import (
     settle_database_indexes,
 )
 from sibyl_core.backends.surreal.schema import (
-    render_fulltext_compatible_sql,
     render_surreal_compatible_sql,
 )
 from sibyl_core.backends.surreal.schema_archive_imports import (
@@ -784,32 +783,32 @@ DEFINE FIELD OVERWRITE review_state ON raw_captures TYPE string DEFAULT 'pending
 CONTENT_MEMORY_QUALITY_METADATA_MIGRATION_DEFINITIONS = """
 UPDATE raw_captures SET metadata.importance = metadata.retention_importance
 WHERE metadata.importance = NONE
-    AND type::is::number(metadata.retention_importance);
+    AND type::is_number(metadata.retention_importance);
 UPDATE raw_captures SET metadata.importance = metadata.memory_importance
 WHERE metadata.importance = NONE
-    AND type::is::number(metadata.memory_importance);
+    AND type::is_number(metadata.memory_importance);
 UPDATE raw_captures SET metadata.confidence = metadata.promotion_confidence
 WHERE metadata.confidence = NONE
-    AND type::is::number(metadata.promotion_confidence);
+    AND type::is_number(metadata.promotion_confidence);
 UPDATE raw_captures SET metadata.confidence = metadata.reflection_confidence
 WHERE metadata.confidence = NONE
-    AND type::is::number(metadata.reflection_confidence);
+    AND type::is_number(metadata.reflection_confidence);
 UPDATE raw_captures SET metadata.confidence = metadata.projection_confidence
 WHERE metadata.confidence = NONE
-    AND type::is::number(metadata.projection_confidence);
+    AND type::is_number(metadata.projection_confidence);
 UPDATE raw_captures SET metadata.confidence = metadata.share_confidence
 WHERE metadata.confidence = NONE
-    AND type::is::number(metadata.share_confidence);
+    AND type::is_number(metadata.share_confidence);
 UPDATE raw_captures SET
     metadata.retention_importance = metadata.importance,
     metadata.memory_importance = metadata.importance
-WHERE type::is::number(metadata.importance);
+WHERE type::is_number(metadata.importance);
 UPDATE raw_captures SET
     metadata.promotion_confidence = metadata.confidence,
     metadata.reflection_confidence = metadata.confidence,
     metadata.projection_confidence = metadata.confidence,
     metadata.share_confidence = metadata.confidence
-WHERE type::is::number(metadata.confidence);
+WHERE type::is_number(metadata.confidence);
 """
 
 CONTENT_RAW_CAPTURE_REVISION_MIGRATION_DEFINITIONS = (
@@ -935,12 +934,12 @@ CONTENT_LEGACY_CONTENT_CHECKPOINT_BACKFILL = """
 LET $checkpoint_rows = (SELECT id, revision, metadata FROM raw_captures
              WHERE legacy_content_checkpoint = NONE
              AND array::len((metadata.correction_history ?? []).filter(|$entry|
-                 type::is::object($entry)
+                 type::is_object($entry)
                  AND string::lowercase(string::trim(type::string($entry.action ?? ''))) = 'revise'
                  AND $entry.prior_revision = NONE)) > 0);
 FOR $row IN $checkpoint_rows {
     LET $history = $row.metadata.correction_history ?? [];
-    LET $legacy = $history.filter(|$entry| type::is::object($entry)
+    LET $legacy = $history.filter(|$entry| type::is_object($entry)
         AND string::lowercase(string::trim(type::string($entry.action ?? ''))) = 'revise'
         AND $entry.prior_revision = NONE);
     LET $capture_id = $row.id;
@@ -956,21 +955,15 @@ FOR $row IN $checkpoint_rows {
 
 
 def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
-    compatible_schema = render_fulltext_compatible_sql(
-        CONTENT_SCHEMA_DEFINITIONS.removesuffix(ARCHIVE_PHASE_DEFINITIONS),
-        url=url,
-    )
-    phase_statements = tuple(
-        render_surreal_compatible_sql(statement, url=url) for statement in ARCHIVE_PHASE_STATEMENTS
-    )
+    schema = CONTENT_SCHEMA_DEFINITIONS.removesuffix(ARCHIVE_PHASE_DEFINITIONS)
     return (
         SchemaMigration(
             version=1,
             name="content_schema_bootstrap",
             statements=tuple(
-                split_statements(CONTENT_ANALYZER_DEFINITIONS) + split_statements(compatible_schema)
+                split_statements(CONTENT_ANALYZER_DEFINITIONS) + split_statements(schema)
             )
-            + phase_statements,
+            + ARCHIVE_PHASE_STATEMENTS,
         ),
         SchemaMigration(
             version=2,
@@ -1022,14 +1015,7 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
         SchemaMigration(
             version=11,
             name="highlight_snippets_and_code_analyzer",
-            statements=tuple(
-                split_statements(
-                    render_fulltext_compatible_sql(
-                        CONTENT_HIGHLIGHT_SNIPPET_MIGRATION_DEFINITIONS,
-                        url=url,
-                    )
-                )
-            ),
+            statements=tuple(split_statements(CONTENT_HIGHLIGHT_SNIPPET_MIGRATION_DEFINITIONS)),
         ),
         SchemaMigration(
             version=12,
@@ -1291,7 +1277,7 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
         SchemaMigration(
             version=51,
             name="content_archive_phase_receipts",
-            statements=phase_statements,
+            statements=ARCHIVE_PHASE_STATEMENTS,
         ),
         SchemaMigration(
             version=52,

@@ -81,7 +81,7 @@ async def native_typed_stores(tmp_path, monkeypatch):
     try:
         await root.connect()
         await root.signin({"username": username, "password": password})
-        before = await root.query("INFO FOR ROOT;")
+        before = (await root.query("INFO FOR ROOT;"))[0]
         assert not set(names) & set(before["namespaces"])
         record(phase="before", present=[])
         for name in names:
@@ -201,7 +201,7 @@ async def native_typed_stores(tmp_path, monkeypatch):
         try:
             for name in names:
                 await root.query("REMOVE NAMESPACE " + name + ";")
-            after = await root.query("INFO FOR ROOT;")
+            after = (await root.query("INFO FOR ROOT;"))[0]
             present = sorted(set(names) & set(after["namespaces"]))
             record(phase="cleanup", present=present)
             assert present == []

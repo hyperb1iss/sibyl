@@ -686,13 +686,13 @@ UPDATE api_keys SET project_scope_restricted = true WHERE (uuid IN
     OR [uuid, organization_id, user_id] IN
     (SELECT VALUE [details.api_key_id, organization_id, user_id] FROM audit_logs
      WHERE action = 'auth.api_key.create'
-     AND type::is::int(details.project_scope_count) AND details.project_scope_count > 0));
+     AND type::is_int(details.project_scope_count) AND details.project_scope_count > 0));
 UPDATE api_keys SET memory_scope_restricted = true WHERE (uuid IN
     (SELECT VALUE api_key_id FROM api_key_memory_space_scopes)
     OR [uuid, organization_id, user_id] IN
     (SELECT VALUE [details.api_key_id, organization_id, user_id] FROM audit_logs
      WHERE action = 'auth.api_key.create'
-     AND type::is::int(details.memory_space_scope_count) AND details.memory_space_scope_count > 0));
+     AND type::is_int(details.memory_space_scope_count) AND details.memory_space_scope_count > 0));
 """
 
 # One row carries an MCP OAuth authorization from /authorize through login,

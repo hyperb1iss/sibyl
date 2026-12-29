@@ -11,12 +11,12 @@ from typing import Any
 import pytest
 
 from sibyl_core.backends.surreal import SurrealContentClient
-from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
+from sibyl_core.backends.surreal.replies import install_reply_decoder
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.models.entities import Entity, EntityType
 
 # Raw SDK connections opened by tests speak the wire format Sibyl's own do.
-install_compact_cbor()
+install_reply_decoder()
 
 
 def reading(*entity_ids: str) -> Any:
