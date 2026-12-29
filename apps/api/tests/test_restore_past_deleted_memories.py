@@ -8,6 +8,7 @@ not keep the rest of the backup from coming back.
 import hashlib
 import json
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -16,7 +17,7 @@ from cryptography.fernet import Fernet
 from sibyl.persistence import content_archive
 from sibyl.persistence.surreal import content as content_store
 from sibyl_core.config import settings
-from sibyl_core.services import validation_receipts
+from sibyl_core.services import source_archive_store, validation_receipts
 from sibyl_core.services.content_client import normalize_records
 from sibyl_core.services.surreal_content import remember_raw_memory
 from sibyl_core.services.validation_execution import ValidationExecution
@@ -297,10 +298,23 @@ async def test_a_receipt_of_a_run_that_a_restore_overtook_stays_out_of_a_backup(
     assert (await content_archive.restore_content_archive_payload(archive)).success
 
 
+async def stopped_before_its_record(server, execution: str) -> dict:
+    """The server stopped with its answer in the receipt only. The record as it is then."""
+    here = (await records(server, "memory_validation_executions"))[execution]
+    answer = json.loads(here["result_json"])
+    answer["usage"] |= {"input_tokens": 30, "total_tokens": 37}
+    validation_receipts.retain(here["request_json"], here["recovery_key"], answer)
+    await server.execute_query(
+        "UPDATE memory_validation_executions "
+        "SET state = 'running', result_json = NONE, usage_json = NONE;"
+    )
+    return here
+
+
 @pytest.mark.parametrize("clean", [False, True])
 @pytest.mark.parametrize("key", ["another key", "the same key", "the record is gone"])
 async def test_a_receipt_goes_with_the_record_that_it_belongs_to(store, open_store, clean, key):
-    """The server stopped with its answer in the receipt only, and the backup has another run's."""
+    """The backup has the answer of another run."""
     org = str(uuid4())
     source = await memory(org, "owner", "Deploys need two approvals.")
     before = await content_archive.export_content_archive_payload(org)
@@ -316,14 +330,7 @@ async def test_a_receipt_goes_with_the_record_that_it_belongs_to(store, open_sto
             "UPDATE memory_validation_executions SET recovery_key = $key;",
             key=archived["recovery_key"],
         )
-    here = (await records(server, "memory_validation_executions"))[execution]
-    validation_receipts.retain(
-        here["request_json"], here["recovery_key"], json.loads(here["result_json"])
-    )
-    await server.execute_query(
-        "UPDATE memory_validation_executions "
-        "SET state = 'running', result_json = NONE, usage_json = NONE;"
-    )
+    here = await stopped_before_its_record(server, execution)
     if key == "the record is gone":
         await server.execute_query("DELETE memory_validation_executions;")
 
@@ -333,6 +340,38 @@ async def test_a_receipt_goes_with_the_record_that_it_belongs_to(store, open_sto
     after = (await records(server, "memory_validation_executions"))[execution]
     fields = ("state", "result_json", "recovery_key")
     assert [after[it] for it in fields] == [archived[it] for it in fields]
+    assert validation_receipts.capture(here["request_json"]) is None
+    later = await content_archive.export_content_archive_payload(org)
+    assert (await content_archive.restore_content_archive_payload(later)).success
+
+
+@pytest.mark.parametrize("stopped", ["before the records", "after the records"])
+async def test_a_restore_that_stops_keeps_the_answer_until_its_record_is_there(
+    store, open_store, monkeypatch, stopped
+):
+    org = str(uuid4())
+    source = await memory(org, "owner", "Deploys need two approvals.")
+    before = await content_archive.export_content_archive_payload(org)
+    execution = await validated(store, org, [source])
+    archive = await content_archive.export_content_archive_payload(org)
+    server = await open_store()
+    assert (await content_archive.restore_content_archive_payload(before)).success
+    assert await validated(server, org, [source]) == execution
+    here = await stopped_before_its_record(server, execution)
+    module, step = (
+        (source_archive_store, "apply_source_restore")
+        if stopped == "before the records"
+        else (content_archive, "_drop_receipts_of_other_runs")
+    )
+
+    with monkeypatch.context() as patched:
+        patched.setattr(module, step, AsyncMock(side_effect=OSError("the server stopped")))
+        result = await content_archive.restore_content_archive_payload(archive)
+
+    assert not result.success
+    assert validation_receipts.read(here["request_json"], here["recovery_key"])
+    result = await content_archive.restore_content_archive_payload(archive)
+    assert result.success, result.errors
     assert validation_receipts.capture(here["request_json"]) is None
     later = await content_archive.export_content_archive_payload(org)
     assert (await content_archive.restore_content_archive_payload(later)).success

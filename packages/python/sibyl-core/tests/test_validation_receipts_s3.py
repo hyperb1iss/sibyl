@@ -238,11 +238,9 @@ def test_restore_publishes_archive_bytes_without_replacing_history(bucket):
     validation_receipt_archive.publish([(request, key, other_run)], set())
     assert receipts.capture(request) == archived
 
-    # Unless the record that it belongs to is replaced.
+    # Unless it belongs to no record.
     validation_receipt_archive.publish([(request, key, other_run)], {request})
     assert receipts.capture(request) == other_run
-    validation_receipt_archive.publish([], {request})
-    assert receipts.capture(request) is None
 
     forged = Fernet(Fernet.generate_key()).encrypt(envelope)
     other = canonical({"org": "org", "principal": "fresh"})

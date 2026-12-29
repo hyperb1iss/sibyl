@@ -314,6 +314,10 @@ async def test_a_subject_with_its_own_changes_here_stays(store, open_store):
     async def attend(reason: str, why: str = "why", by: str = "owner") -> None:
         await add_reason(org, "project-1", "release", "first", reason, why, "done", "ops", by)
 
+    async def another_way_to_the_same_revision() -> None:
+        await track("hotfix", "first", "2")
+        await track("third", "hotfix", "3")
+
     await track("first")
     await attend("checks")
     shared = await content_archive.export_content_archive_payload(org)
@@ -327,6 +331,7 @@ async def test_a_subject_with_its_own_changes_here_stays(store, open_store):
     server = await open_store()
     changes = {
         "another revision": lambda: track("hotfix", "first", "2"),
+        "a revision before the same one": another_way_to_the_same_revision,
         "another source": lambda: track("first", None, "9"),
         "another reason": lambda: attend("security"),
         "a reason in other words": lambda: attend("budget", "too expensive", "somebody"),

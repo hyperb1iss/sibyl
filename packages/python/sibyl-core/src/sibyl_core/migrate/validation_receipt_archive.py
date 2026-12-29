@@ -3,7 +3,7 @@
 import base64
 import hashlib
 import json
-from collections.abc import Set
+from collections.abc import Iterable, Mapping, Set
 from typing import Any
 
 import structlog
@@ -115,6 +115,27 @@ def _is_from_another_run(row: dict[str, Any], ciphertext: bytes) -> bool:
     return False
 
 
+def drop_receipts_of_other_runs(
+    rows: Iterable[dict[str, Any]], receipts: Mapping[str, bytes | None]
+) -> None:
+    """Drop those of ``receipts`` that hold something else than these records.
+
+    Each run has a key of its own. Two servers that go on from one backup can also have
+    an answer each under one key.
+    """
+    for row in rows:
+        request, key, answer = row["request_json"], row.get("recovery_key"), row.get("result_json")
+        if (receipt := receipts[request]) is None:
+            continue
+        try:
+            value = canonical(validation_receipts.decode(request, key, receipt)) if key else None
+        except InvalidToken:
+            value = None
+        if value is None or answer not in (None, value):
+            log.info("validation_receipt_dropped", execution_id=row["uuid"])
+            validation_receipts.discard(row["request_json"])
+
+
 def capture(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Capture only receipts named by this authorized execution snapshot."""
     entries = []
@@ -182,20 +203,19 @@ def prepare(section: Any, rows: list[dict[str, Any]]) -> list[tuple[str, str, by
     return pending
 
 
-def publish(pending: list[tuple[str, str, bytes]], replaced: Set[str]) -> None:
+def publish(pending: list[tuple[str, str, bytes]], unowned: Set[str]) -> None:
     """Publish before the database transaction; interrupted imports remain replayable.
 
-    The records of the requests in ``replaced`` become the archive's, so a receipt that
-    is here from another run goes. Any other receipt that is here stays.
+    A receipt that is here stays, unless its request is in ``unowned``: without a record
+    there is no key to read it with.
     """
-    archived = {request: ciphertext for request, _key, ciphertext in pending}
-    here = validation_receipts.capture_many({*archived, *replaced})
-    for request in replaced:
-        if here[request] not in (None, archived.get(request)):
-            validation_receipts.discard(request)
+    here = validation_receipts.capture_many(request for request, _key, _ciphertext in pending)
     for request, key, ciphertext in pending:
-        if request in replaced or here[request] is None:
-            validation_receipts.restore(request, key, ciphertext)
+        if here[request] not in (None, ciphertext):
+            if request not in unowned:
+                continue
+            validation_receipts.discard(request)
+        validation_receipts.restore(request, key, ciphertext)
 
 
 def prepare_payload(payload: dict[str, Any]) -> list[tuple[str, str, bytes]]:

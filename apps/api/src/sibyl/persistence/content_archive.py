@@ -399,6 +399,7 @@ _RECORDS_OF_WORK = {
         ("revision", "prior_revisions", "sources", "reasons", "version", "updated_at"),
         _grown("$it.version") + " AND ($archived.revision = $here.revision"
         " OR $archived.prior_revisions CONTAINS $here.revision)"
+        " AND $archived.prior_revisions CONTAINSALL $here.prior_revisions"
         " AND $archived.sources CONTAINSALL $here.sources"
         " AND $archived.reasons.{reason_id, why, until, beneficiary, created_by}"
         " CONTAINSALL $here.reasons.{reason_id, why, until, beneficiary, created_by}"
@@ -1080,11 +1081,10 @@ def _records_to_write(
 def _receipts_to_publish(
     pending: list[tuple[str, str, bytes]], validations: Mapping[str, _Validation]
 ) -> tuple[list[tuple[str, str, bytes]], set[str]]:
-    """The archive's receipts to publish, and the requests whose own receipt goes.
+    """The archive's receipts to publish, and the requests that have no record here.
 
-    A receipt holds an answer until its record has it. Each run of a validation has a
-    key of its own, and a receipt that the record's key can't open spoils a backup. So
-    where the archive's record takes the place of the server's, neither receipt stays.
+    A receipt holds an answer until its record has it. Where the archive's record takes
+    the place of the server's, it has the answer already.
     """
     by_request = {it.archived["request_json"]: it for it in validations.values()}
     publish = []
@@ -1099,7 +1099,33 @@ def _receipts_to_publish(
         # What was purged since has no receipt.
         if same_run and not it.archived["purged"]:
             publish.append(receipt)
-    return publish, {request for request, it in by_request.items() if it.taken}
+    return publish, {request for request, it in by_request.items() if it.here is None}
+
+
+async def _drop_receipts_of_other_runs(client, validations: Mapping[str, _Validation]) -> None:
+    """Drop the server's receipts whose records became the archive's.
+
+    A receipt that doesn't fit its record spoils a backup. It goes after the records are
+    written, because until then it can hold the only answer that the server has.
+    """
+    from sibyl_core.backends.surreal.in_clumps import clumped
+    from sibyl_core.services import validation_receipts
+    from sibyl_core.services.source_archive_store import restore_batches
+
+    requests = {identity: it.archived["request_json"] for identity, it in validations.items()}
+    receipts = await asyncio.to_thread(validation_receipts.capture_many, requests.values())
+    held = [identity for identity, request in requests.items() if receipts[request] is not None]
+    for batch in restore_batches(held):
+        lookup, parameters = clumped(
+            "SELECT uuid, request_json, recovery_key, result_json "
+            "FROM memory_validation_executions WHERE uuid IN $executions",
+            "executions",
+            batch,
+        )
+        rows = await client.execute_query(f"RETURN {lookup};", **parameters)
+        await asyncio.to_thread(
+            validation_receipt_archive.drop_receipts_of_other_runs, rows, receipts
+        )
 
 
 async def _check_auxiliary_history(client, rows: list[_AuxiliaryRow], *, clean: bool) -> None:
@@ -2012,7 +2038,7 @@ async def _restore_content_sources_and_rows(
     await _check_auxiliary_history(client, auxiliary_restores, clean=clean)
     archived = len(auxiliary_restores)
     auxiliary_restores = _records_to_write(plan, auxiliary_restores, validations, counting)
-    receipts, replaced = _receipts_to_publish(pending_receipts, validations)
+    receipts, unowned = _receipts_to_publish(pending_receipts, validations)
     cleanup = await _plan_auxiliary_cleanup(client, organization_id, keep=keep) if clean else []
     # Each auxiliary row deletes and recreates, or creates beside, the rows
     # sharing its identity; any other row on one of its unique keys collides.
@@ -2042,7 +2068,7 @@ async def _restore_content_sources_and_rows(
             for row in auxiliary_restores
             if row.table != "api_idempotency_records" or row.identity not in reused
         ]
-    await asyncio.to_thread(validation_receipt_archive.publish, receipts, replaced)
+    await asyncio.to_thread(validation_receipt_archive.publish, receipts, unowned)
     # The auxiliary wipe goes first: deleting a raw capture also deletes the
     # relation edges that end at it, which would move a planned wipe page.
     # Then raw captures with their own clean deletes, then auxiliary rows in
@@ -2058,6 +2084,7 @@ async def _restore_content_sources_and_rows(
             await client.execute_query(
                 f"BEGIN TRANSACTION;\n{statements}\nCOMMIT TRANSACTION;", **parameters
             )
+        await _drop_receipts_of_other_runs(client, validations)
         await _reconcile_restored_threads(client, auxiliary_restores)
         # The archive can be older than the way corrections work now, or have been
         # made while one was under way.
