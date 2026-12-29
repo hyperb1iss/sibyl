@@ -1956,6 +1956,7 @@ async def test_reflect_mcp_memory_persist_enforces_api_key_memory_scope(monkeypa
 async def test_get_mcp_context_uses_legacy_api_key_auth() -> None:
     raw = "sk_live_test_token"
     auth = SimpleNamespace(
+        api_key_id=uuid4(),
         organization_id=uuid4(),
         user_id=uuid4(),
         scopes=["mcp"],
@@ -1982,6 +1983,7 @@ async def test_get_mcp_context_uses_legacy_api_key_auth() -> None:
         org_id=str(auth.organization_id),
         user_id=str(auth.user_id),
         scopes=["mcp"],
+        api_key_id=str(auth.api_key_id),
         api_key_project_ids=[str(auth.project_ids[0])],
         org_role="member",
         is_api_key=True,
