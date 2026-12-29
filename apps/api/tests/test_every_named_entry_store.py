@@ -418,7 +418,9 @@ def tool_calls(
         ("entity_ids", "expand_neighbors", {"entity_ids": [row]}),
         ("entity_id", "fetch_slice", {"entity_id": row}),
         ("cited_ids", "reflect", {**noted, "cited_ids": [row]}),
-        ("thread", "read_messages", {"thread": f"task:{row}"}),
+        # Another request posts to this thread in #reviews, and a new message shows up
+        # two seconds later. In a room without one, the answer doesn't depend on that.
+        ("thread", "read_messages", {"channel": "#ops", "thread": f"task:{row}"}),
         (
             "data",
             "manage",
