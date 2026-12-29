@@ -42,6 +42,7 @@ from sibyl_core.models.context import (
     ContextSection,
 )
 from sibyl_core.models.reflection import memory_lifecycle_from_metadata
+from sibyl_core.retrieval._search_candidates import is_only_a_link
 from sibyl_core.retrieval._search_lifecycle import _superseded_candidate_uuids
 from sibyl_core.retrieval.candidates import UNTITLED_RAW_MEMORY, RetrievalCandidate
 from sibyl_core.retrieval.search import build_context_retrieval_plan, context_search
@@ -369,17 +370,6 @@ def _quality_metadata_from_result(result: SearchResult) -> Any:
         project_id=_first_metadata_value(metadata, "project_id", "project"),
     )
     return ContextItemQualityMetadata(**values)
-
-
-def _is_synthetic_relationship_result(result: SearchResult) -> bool:
-    metadata = result.metadata or {}
-    source_id = str(metadata.get("source_id") or result.id)
-    return bool(
-        metadata.get("relationship")
-        and metadata.get("source_node_uuid")
-        and metadata.get("target_node_uuid")
-        and source_id.startswith("rel_")
-    )
 
 
 def _related_source_content(entity: Any, relationship: Any, *, seed_id: str) -> str | None:
@@ -1145,7 +1135,7 @@ def _emittable_results(
     """
     eligible: list[tuple[SearchResult, ContextFacet]] = []
     for result in results:
-        if _is_synthetic_relationship_result(result):
+        if is_only_a_link(result.id, result.metadata or {}):
             continue
         facet = _facet_for_result(result, facets)
         if facet is None:

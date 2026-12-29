@@ -58,9 +58,11 @@ READS = {
     "nodes",
     "map",
     "beside a memory",
+    "explore from a memory",
     "expand",
     "mcp search",
     "mcp explore",
+    "mcp explore from a memory",
 }
 
 
@@ -109,6 +111,7 @@ async def reads(ways: SimpleNamespace, who: str, shop: str, *near: str) -> dict[
     """Every answer that has the shop, with the words of the answer."""
     caller, words = ways.member(who), {"query": NAME, "limit": 50}
     kind = shop.rpartition("_")[0]
+    beside = [{"mode": "related", "entity_id": each, "limit": 50} for each in near]
     asked = [
         ("open", "GET", f"/entities/{shop}", {}),
         ("list", "GET", "/entities", {"params": {"page_size": 200}}),
@@ -122,6 +125,7 @@ async def reads(ways: SimpleNamespace, who: str, shop: str, *near: str) -> dict[
         ("nodes", "GET", "/graph/nodes", {}),
         ("map", "GET", "/graph/full", {}),
         *(("beside a memory", "GET", f"/entities/{each}", {}) for each in near),
+        *(("explore from a memory", "POST", "/search/explore", {"json": body}) for body in beside),
         *(("expand", "POST", "/search/expand", {"json": {"entity_ids": [each]}}) for each in near),
     ]
     answers = {}
@@ -130,13 +134,14 @@ async def reads(ways: SimpleNamespace, who: str, shop: str, *near: str) -> dict[
         assert answer.status_code in (200, 403, 404), (way, answer.text)
         if answer.status_code == 200 and shop in answer.text:
             answers[way] = answer.text
-    for tool, body in (
-        ("search", {**words, "all_projects": True}),
-        ("explore", {"mode": "list", "types": [kind], "limit": 200}),
+    for way, tool, body in (
+        ("search", "search", {**words, "all_projects": True}),
+        ("explore", "explore", {"mode": "list", "types": [kind], "limit": 200}),
+        *(("explore from a memory", "explore", body) for body in beside),
     ):
         _status, text = await caller.use(tool, body)
         if shop in text:
-            answers[f"mcp {tool}"] = text
+            answers[f"mcp {way}"] = text
     return answers
 
 
@@ -183,7 +188,39 @@ async def test_a_name_that_no_other_memory_mentions_goes(
 
     # A revise has the names of the new text drawn.
     assert asked == [[first]] * (change == "revise")
-    assert await reads(ways, "grace", shop) == {}
+    assert await reads(ways, "grace", shop, first) == {}
+
+
+@pytest.mark.parametrize("stored_by", ["this version", "an older version"])
+async def test_the_map_connects_a_memory_with_its_names(
+    ways: SimpleNamespace, save: Save, stored_by: str
+) -> None:
+    note = await save("ada", f"Gate {uuid4().hex}", BOUGHT.format(OLD), kind="episode")
+    names = set(await drawn_from(ways, note))
+    assert len(names) >= 2
+    if stored_by == "an older version":
+        await ways.graph.client.execute_query(
+            "UPDATE relates_to SET attributes.lifecycle_reconciliation_pending = $hold;",
+            hold={f"parent:{note}": True},
+        )
+
+    async def connected(who: str) -> list[set[str]]:
+        caller = ways.member(who)
+        whole = (await caller.ask("GET", "/graph/full")).json()["edges"]
+        listed = (await caller.ask("GET", "/graph/edges")).json()
+        around = await caller.ask("POST", "/graph/subgraph", json={"entity_id": note, "depth": 1})
+        near = around.json()["edges"] if around.status_code == 200 else []
+        return [
+            {edge["target"] for edge in edges if edge["source"] == note} & names
+            for edges in (whole, listed, near)
+        ]
+
+    assert await connected("grace") == [names] * 3
+    assert await connected("vic") == [set()] * 3
+
+    await correct(ways, await text_of(ways, note), "hide")
+
+    assert await connected("grace") == [set()] * 3
 
 
 @pytest.mark.parametrize("change", CHANGES)
@@ -448,3 +485,20 @@ async def test_a_change_queues_a_job_for_every_25_memories_that_it_needs(
     # One of the first two memories is enough for the name that both mention.
     assert set(memories[2:]) < set(asked)
     assert len(set(asked)) == len(asked)
+
+
+async def test_links_take_no_place_of_a_memory_in_a_pack(ways: SimpleNamespace, save: Save) -> None:
+    text = f"{BOUGHT.format(OLD)} That was order"
+    for number in range(16):
+        await save("ada", f"Gate note {number}", f"{text} {number}.", kind="episode")
+
+    async def packed() -> int:
+        body = {"goal": NAME, "intent": "build"}
+        answer = await ways.member("grace").ask("POST", "/context/pack", json=body)
+        names = [item["name"] for part in answer.json()["sections"] for item in part["items"]]
+        return sum("Gate note" in name for name in names)
+
+    beside_links = await packed()
+    await ways.graph.client.execute_query("DELETE relates_to;")
+
+    assert beside_links == await packed() > 0

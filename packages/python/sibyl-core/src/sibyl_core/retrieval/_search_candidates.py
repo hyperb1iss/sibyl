@@ -435,13 +435,29 @@ def _candidate_scope_allowed(candidate: RetrievalCandidate, plan: RetrievalPlan)
     )
 
 
+def is_only_a_link(identity: str, metadata: Mapping[str, Any]) -> bool:
+    """Whether this result is a link that Sibyl made, such as "mentions".
+
+    A link is answered as a claim, but one with an ID like this says nothing that
+    its two ends don't say. A context pack never shows it, so there it must not
+    take the place of a memory either.
+    """
+    return bool(
+        metadata.get("relationship")
+        and metadata.get("source_node_uuid")
+        and metadata.get("target_node_uuid")
+        and str(metadata.get("source_id") or identity).startswith("rel_")
+    )
+
+
 def _candidate_matches_types(
     candidate: RetrievalCandidate,
     requested_types: set[str],
     facet: ContextFacet | None,
 ) -> bool:
-    if candidate.type in requested_types:
+    is_link = candidate.type == "claim" and candidate.metadata.get("relationship")
+    if is_link and "relationship" in requested_types:
         return True
-    if candidate.type == "claim" and "relationship" in requested_types:
-        return bool(candidate.metadata.get("relationship"))
+    if candidate.type in requested_types:
+        return not is_only_a_link(candidate.id, candidate.metadata)
     return candidate.type == "raw_memory" and facet is ContextFacet.RECENT_MEMORY

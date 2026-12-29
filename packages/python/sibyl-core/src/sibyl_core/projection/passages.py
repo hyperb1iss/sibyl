@@ -34,7 +34,7 @@ from sibyl_core.projection.inheritance import (
     LIFECYCLE_METADATA_KEYS,
     parent_as_stored,
 )
-from sibyl_core.projection.pending import PENDING_KEYS, inherited_pending
+from sibyl_core.projection.pending import PENDING_KEYS, held_until_compared
 from sibyl_core.projection.reconcile import reconcile_with_parent
 from sibyl_core.projection.slicing import HARD_MAX, Slice, render_slice, slice_prose
 from sibyl_core.tools.helpers import _generate_id
@@ -283,6 +283,7 @@ def plan_entity_passages(
                 modified_by=source.created_by,
                 metadata={
                     **scope,
+                    **held_until_compared(source.id, source.metadata or {}),
                     "category": "passage_projection",
                     "tags": ["projected", PASSAGE_PROJECTION_KIND],
                     "organization_id": group_id,
@@ -887,14 +888,11 @@ def _inherited_scope_metadata(source: Entity) -> dict[str, object]:
     the retirement never named.
     """
     metadata = dict(source.metadata or {})
-    inherited = {
+    return {
         key: metadata[key]
         for key in (*_SCOPE_METADATA_KEYS, *LIFECYCLE_METADATA_KEYS)
         if key not in PENDING_KEYS and key in metadata and metadata[key] is not None
     }
-    inherited.update(inherited_pending(metadata, f"parent:{source.id}"))
-    inherited["lifecycle_reconciliation_pending"] = {f"parent:{source.id}": True}
-    return inherited
 
 
 __all__ = [

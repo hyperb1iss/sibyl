@@ -3,16 +3,26 @@
 from collections.abc import Mapping
 from typing import Any
 
-from sibyl_core.memory_pipeline.lifecycle import RECONCILE_PENDING_KEY
-from sibyl_core.memory_pipeline.source_lifecycle import SOURCE_VALIDATION_PENDING_KEY
+from sibyl_core.memory_pipeline.lifecycle import PENDING_KEYS, RECONCILE_PENDING_KEY
 
-PENDING_KEYS = (RECONCILE_PENDING_KEY, SOURCE_VALIDATION_PENDING_KEY)
 _LEGACY_OWNER = "unknown"
 
 
 def inherited_pending(metadata: Mapping[str, Any], authority: str) -> dict[str, Any]:
     """An inherited exclusion belongs to the immediate parent that supplied it."""
     return {key: {authority: True} for key in PENDING_KEYS if metadata.get(key)}
+
+
+def held_until_compared(source_id: str, metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """The hold of a new entry, until it was compared with the memory it came from.
+
+    Only for entries. A link is served by its two ends, and nothing would lift it there.
+    """
+    authority = f"parent:{source_id}"
+    return {
+        **inherited_pending(metadata, authority),
+        RECONCILE_PENDING_KEY: {authority: True},
+    }
 
 
 def pending_patch(

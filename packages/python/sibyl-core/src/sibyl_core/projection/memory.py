@@ -17,7 +17,7 @@ import structlog
 
 from sibyl_core.auth.memory_policy import memory_row_names_audience
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
-from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
+from sibyl_core.memory_pipeline.lifecycle import PENDING_KEYS, graph_metadata_retired
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.memory_pipeline.source_lifecycle import (
     SOURCE_BINDINGS_KEY,
@@ -30,7 +30,7 @@ from sibyl_core.projection.inheritance import (
     LIFECYCLE_METADATA_KEYS,
     parent_as_stored,
 )
-from sibyl_core.projection.pending import PENDING_KEYS, inherited_pending, pending_patch
+from sibyl_core.projection.pending import held_until_compared, pending_patch
 from sibyl_core.projection.reconcile import reconcile_with_parent
 from sibyl_core.retrieval.dedup import DedupConfig, EntityDeduplicator
 from sibyl_core.retrieval.fact_frames import FactFrame, extract_evidence_fact_frames
@@ -1199,6 +1199,7 @@ def _projected_entity(
         "confidence": candidate.confidence,
         "source_entity_type": source.entity_type.value,
         **_inherited_scope_metadata(source),
+        **held_until_compared(source.id, source.metadata or {}),
     }
     if protected_source:
         metadata["projection_evidence_source_id"] = source.id
@@ -1254,6 +1255,7 @@ def _projected_fact_entity(
         "fact_terms": list(fact.terms),
         "fact_span": fact.span,
         **_inherited_scope_metadata(source),
+        **held_until_compared(source.id, source.metadata or {}),
     }
     metadata["source_entity_id"] = source.id
     valid_at = (source.metadata or {}).get("valid_at") or (source.metadata or {}).get("valid_from")
@@ -1495,14 +1497,11 @@ def _inherited_scope_metadata(source: Entity) -> dict[str, object]:
     would.
     """
     metadata = dict(source.metadata or {})
-    inherited = {
+    return {
         key: metadata[key]
         for key in (*_SCOPE_METADATA_KEYS, *LIFECYCLE_METADATA_KEYS)
         if key not in PENDING_KEYS and key in metadata and metadata[key] is not None
     }
-    inherited.update(inherited_pending(metadata, f"parent:{source.id}"))
-    inherited["lifecycle_reconciliation_pending"] = {f"parent:{source.id}": True}
-    return inherited
 
 
 def _projection_allowed(source: Entity) -> bool:

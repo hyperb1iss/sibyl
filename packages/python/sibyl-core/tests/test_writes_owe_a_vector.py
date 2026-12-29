@@ -12,8 +12,13 @@ import pytest
 
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.projection.memory import project_memory_entities
+from sibyl_core.services.embedding_sweep import OwedVectors
 from sibyl_core.services.graph import EntityManager, RelationshipManager
-from sibyl_core.services.graph_embedding_sweep import sweep_graph_embeddings
+from sibyl_core.services.graph_embedding_sweep import (
+    repair_missing_graph_embeddings,
+    sweep_graph_embeddings,
+)
 from sibyl_core.tools import manage
 from tests.conftest import reading
 from tests.test_embedding_sweep import CountingProvider, _rows
@@ -26,6 +31,7 @@ def writers(runtime):
     group = runtime.client.group_id
     return SimpleNamespace(
         provider=provider,
+        group=group,
         entities=EntityManager(runtime.client, group_id=group, embedding_provider=provider),
         relationships=RelationshipManager(
             runtime.client, group_id=group, embedding_provider=provider
@@ -56,6 +62,55 @@ async def test_a_row_whose_job_is_lost_is_embedded_by_the_sweep(runtime, writers
 
     assert (swept.recovered, swept.pending) == (1, 0)
     assert (await _rows(runtime, "entity"))["row"]["vector"] is not None
+
+
+async def _draw(writers) -> list[str]:
+    """Names and links drawn from an entry, as the queued job and the backfill draw them."""
+    text = "Ada bought a lamp from Zephyr Hardware. Ada works at Lantern Labs."
+    readers = {"memory_scope": "project", "scope_key": "shed", "project_id": "shed"}
+    entry = Entity(
+        id="entry", entity_type=EntityType.EPISODE, name="A trip", content=text, metadata=readers
+    )
+    await writers.entities.create_direct(entry)
+    drawn = await project_memory_entities(
+        entity_manager=writers.entities,
+        relationship_manager=writers.relationships,
+        sources=[entry],
+        group_id=writers.group,
+    )
+    links = [link.id for link in drawn.created_projection_relationships]
+    assert len(links) >= 3
+    return links
+
+
+async def test_links_that_were_drawn_without_a_provider_get_their_vector_later(
+    runtime, writers, monkeypatch
+) -> None:
+    async def no_answer(*_: object, **_named: object) -> None:
+        raise ConnectionError("the provider is down")
+
+    with monkeypatch.context() as down:
+        down.setattr(writers.provider, "embed_texts", no_answer)
+        links = await _draw(writers)
+    before = await _rows(runtime, "relates_to")
+    assert [before[link]["vector"] for link in links] == [None] * len(links)
+
+    await repair_missing_graph_embeddings(runtime.client)
+    await writers.sweep()
+
+    after = await _rows(runtime, "relates_to")
+    assert all(after[link]["vector"] for link in links)
+    assert await repair_missing_graph_embeddings(runtime.client) == OwedVectors()
+
+
+async def test_drawn_links_follow_the_model(runtime, writers) -> None:
+    links = await _draw(writers)
+    newer = CountingProvider("newer")
+
+    await sweep_graph_embeddings(runtime, embedding_provider=newer)
+
+    after = await _rows(runtime, "relates_to")
+    assert [after[link]["stamp"] for link in links] == [newer.metadata.to_dict()] * len(links)
 
 
 async def test_a_vector_that_comes_with_an_authorized_save_is_made_again(runtime, writers) -> None:
