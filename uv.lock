@@ -3578,7 +3578,6 @@ wheels = [
 name = "sibyl-core"
 source = { editable = "packages/python/sibyl-core" }
 dependencies = [
-    { name = "anyio" },
     { name = "cryptography" },
     { name = "httpx" },
     { name = "packaging" },
@@ -3633,7 +3632,6 @@ dev = [
 requires-dist = [
     { name = "anthropic", marker = "extra == 'llm'", specifier = ">=1.0.0,<2" },
     { name = "anthropic", extras = ["bedrock"], marker = "extra == 'bedrock'", specifier = ">=1.0.0,<2" },
-    { name = "anyio", specifier = ">=4.14.2" },
     { name = "boto3", marker = "extra == 'bedrock'", specifier = ">=1.28.57,<2" },
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35.2,<2" },
     { name = "botocore", marker = "extra == 'bedrock'", specifier = ">=1.31.57,<2" },

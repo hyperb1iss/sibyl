@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 from uuid import UUID, uuid4
 
-import anyio
 import structlog
 
 from sibyl_core.backends.surreal.connection import (
@@ -51,7 +50,6 @@ if TYPE_CHECKING:
     from surrealdb.connections.async_ws import AsyncWsSurrealConnection
     from surrealdb.request_message.message import RequestMessage
     from surrealdb.types import Value
-    from surrealdb_embedded import AsyncEmbeddedDB
 
     from sibyl_core.backends.surreal.schema_version import SurrealExecute
 
@@ -72,9 +70,6 @@ _DEFAULT_POOL_SIZE = 4
 # for a keepalive or proxy to have silently closed it is probed first, so the
 # write itself is never the statement that discovers the dead socket.
 _WRITE_PREFLIGHT_IDLE_SECONDS = 5.0
-# How long an embedded query may still run after its caller was cancelled, so
-# that one which never ends can't keep the process from stopping.
-_CANCELLED_QUERY_SECONDS = 60.0
 
 
 def _connect_timeout_seconds(url: str) -> float | None:
@@ -114,73 +109,13 @@ class _ConnectableSurrealClient(SurrealClient, Protocol):
     async def connect(self) -> None: ...
 
 
-class _FinishingEngine:
-    """The SDK's handle on an embedded engine, with queries that run to their end.
-
-    The SDK drops a query with the task that waits for it. A write that is
-    dropped half done leaves the vector index in memory broken, and the engine
-    aborts the process at one of the next writes.
-
-    The wait is here, around the engine's own future, because the end of an
-    event loop cancels every task: one that wrapped the query would go too.
-    """
-
-    def __init__(self, engine: AsyncEmbeddedDB) -> None:
-        self._engine = engine
-        self.connect = engine.connect
-        self.close = engine.close
-
-    async def execute(self, request: bytes) -> bytes:
-        answer = asyncio.ensure_future(self._engine.execute(request))
-        try:
-            await asyncio.wait({answer})
-        except asyncio.CancelledError as exc:
-            cancellation = exc
-        else:
-            return answer.result()
-        limit = asyncio.get_running_loop().call_later(_CANCELLED_QUERY_SECONDS, answer.cancel)
-        # A cancelled anyio scope repeats itself on every turn of the loop. The
-        # shield keeps it out, so a later cancellation comes from somebody else.
-        # That one is raised: a scope would stop its own, and the caller goes on.
-        with anyio.CancelScope(shield=True):
-            while not answer.done():
-                try:
-                    await asyncio.wait({answer})
-                except asyncio.CancelledError as exc:
-                    cancellation = exc
-        limit.cancel()
-        if answer.cancelled():
-            log.warning("surreal_cancelled_query_given_up", after_seconds=_CANCELLED_QUERY_SECONDS)
-        # Nobody reads this answer any more, so an error in it goes along.
-        raise cancellation from _error_in(answer)
-
-
-def _error_in(answer: asyncio.Future[bytes]) -> Exception | None:
-    """The error of a finished query, which the engine reports in its answer."""
-    from sibyl_core.backends.surreal.sdk import decode
-
-    if answer.cancelled():
-        return None
-    try:
-        response = decode(answer.result())
-        # A sign-in or a USE has neither: only a query answers with a list.
-        if response.get("error") or isinstance(response.get("result"), list):
-            _checked_query_result(response)
-    except Exception as error:
-        return error
-    return None
-
-
 def _new_sdk_client(url: str) -> SurrealClient:
-    from surrealdb import AsyncEmbeddedSurrealConnection, AsyncSurreal
+    from surrealdb import AsyncSurreal
 
     from sibyl_core.backends.surreal.sdk import CONNECTION_OPTIONS, adapt_sdk
 
     adapt_sdk()
-    client = AsyncSurreal(url, **CONNECTION_OPTIONS)
-    if isinstance(client, AsyncEmbeddedSurrealConnection):
-        client._db = cast("AsyncEmbeddedDB", _FinishingEngine(client._db))
-    return cast(SurrealClient, client)
+    return cast(SurrealClient, AsyncSurreal(url, **CONNECTION_OPTIONS))
 
 
 class _SharedEmbeddedEngine:
