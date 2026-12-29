@@ -432,6 +432,7 @@ def _restore_graph_payload(backup_dict: dict[str, object], org_id: str, *, clean
         from sibyl.cli.db import (
             _coerce_graph_backup_data,
             _prepare_graph_runtime_async,
+            report_what_was_skipped,
             warn_if_nothing_came_back,
             warn_of_waiting_rows,
         )
@@ -462,6 +463,7 @@ def _restore_graph_payload(backup_dict: dict[str, object], org_id: str, *, clean
                 for issue in result.errors[:10]:
                     console.print(f"  [dim]{escape(issue)}[/dim]")
 
+            report_what_was_skipped(result)
             await warn_of_waiting_rows(org_id)
             return result.success
         except Exception as exc:
