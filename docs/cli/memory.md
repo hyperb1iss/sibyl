@@ -90,7 +90,8 @@ message or a config flag. Repeat it for more, up to 16.
 **Something true only for now.** `--expires 2h` retires the memory by itself, after at most 30 days.
 Use it for a live incident, never for lasting knowledge. End it early with
 `sibyl correct <id> --action stale --reason resolved`. It cannot be combined with `--key` or
-`--related-to`.
+`--related-to`. An agent can also give a normal entry an end, and saving its title again leaves that
+as it is. `--expires never` keeps such an entry for good.
 
 **Text for later.** `--raw` stores the words without adding them to the graph.
 `--diary --agent <name>` files them in one agent's private diary.

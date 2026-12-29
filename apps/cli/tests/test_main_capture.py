@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
+from sibyl_cli import memory_views
 from sibyl_cli.client import SibylClient, SibylClientError
 from sibyl_cli.command_support import parse_id_args
 from sibyl_cli.main import app
@@ -598,6 +599,7 @@ def test_remember_command_records_links(
             "related_to": ["plan_1", "idea_2"],
         },
         capture_surface="cli",
+        expires_in=None,
     )
     mock_client.create_entity.assert_awaited_once_with(
         name="Use context packs",
@@ -3091,6 +3093,40 @@ def test_remember_expires_stores_a_time_boxed_raw_capture(
     assert payload["scope_key"] == "team-uuid"
     mock_client.create_entity.assert_not_called()
     assert "Remembered team notice: Checkout outage" in _strip_ansi(result.stdout)
+
+
+@pytest.mark.parametrize("never", ["never", "Never"])
+@pytest.mark.parametrize("raw", [False, True])
+@patch("sibyl_cli.memory.resolve_project_from_cwd", return_value=None)
+@patch("sibyl_cli.memory.get_client")
+def test_remember_that_never_expires_is_a_normal_save(
+    mock_get_client: MagicMock,
+    _mock_resolve_project_from_cwd: MagicMock,
+    raw: bool,
+    never: str,
+) -> None:
+    mock_client = _mock_capture_client()
+    mock_get_client.return_value = _FakeClientContext(mock_client)
+
+    how = ["--raw"] if raw else ["--key", "FREEZE"]
+    result = CliRunner().invoke(app, ["remember", "Freeze", "Body", "--expires", never, *how])
+
+    assert result.exit_code == 0, result.stdout
+    assert mock_client.remember_raw_memory.await_args.kwargs["expires_in"] == never
+    assert mock_client.create_entity.await_count == (0 if raw else 1)
+    assert "time-boxed" not in _strip_ansi(result.stdout)
+
+
+@pytest.mark.parametrize("end", ["2026-10-30T14:00:00Z", None])
+def test_a_saved_entry_says_when_it_ends(capsys: pytest.CaptureFixture[str], end: str) -> None:
+    memory_views.print_memory_capture_result(
+        title="Freeze",
+        kind="decision",
+        data={"id": "decision_1", "metadata": {"expires_at": end}},
+        wait_searchable=False,
+    )
+
+    assert (f"Expires: {end}" in _strip_ansi(capsys.readouterr().out)) is (end is not None)
 
 
 @pytest.mark.parametrize(

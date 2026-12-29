@@ -52,7 +52,7 @@ interface RememberInput {
   atomic?: boolean; // Never cut this memory into passages (default false)
 
   // Lifetime and retries
-  expires?: string; // "30m", "2h", "1d". From 1 minute to 30 days
+  expires?: string; // "30m", "2h", "1d". From 1 minute to 30 days. "never" removes an end
   idempotency_key?: string; // Up to 255 characters
 }
 ```
@@ -124,7 +124,9 @@ nothing else that you wrote before. `left_out` in the result holds
   that it replaced with `supersedes:` then comes back, unless somebody marked the new memory out of
   date before its time. To prolong a freeze, replace it with a new one. The usual entry then stays
   away until the last of them is over. If you remember the same title again without `expires`, the
-  entry stays for good, even if it still shows the old date. So send `expires` again.
+  entry still ends when it was going to, and the answer names the date in `expires_at`. Send
+  `expires` to give it another end, or `never` to keep it for good. In its last minute the entry
+  counts as over: what you save then stays, unless you send `expires`.
 - **Idempotency key.** Send the same key when you retry after a timeout. If the first call went
   through, you get its response again and nothing is saved twice.
 

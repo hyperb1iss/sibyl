@@ -113,6 +113,8 @@ def print_memory_capture_result(
     console.print(f"  [dim]ID: {entity_id}[/dim]")
     if raw_memory_id := data.get("raw_memory_id"):
         console.print(f"  [dim]Raw: {raw_memory_id}[/dim]")
+    if deadline := (data.get("metadata") or {}).get("expires_at"):
+        console.print(f"  [dim]Expires: {deadline}[/dim]")
     if raw_policy_reason := data.get("raw_policy_reason"):
         console.print(f"  [dim]Policy: {escape(str(raw_policy_reason))}[/dim]")
     print_memory_scope(data)

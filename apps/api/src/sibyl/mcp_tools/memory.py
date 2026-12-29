@@ -54,7 +54,11 @@ from sibyl_core.memory_pipeline.source_lifecycle import (
     UNKNOWN_SOURCE_REVISION,
     source_revision_bindings,
 )
-from sibyl_core.services.memory_expiry import capture_expiry_metadata, resolve_capture_expiry
+from sibyl_core.services.memory_expiry import (
+    capture_is_over,
+    expiry_of_save,
+    stored_expiry_metadata,
+)
 from sibyl_core.services.surreal_content import RawMemory, get_raw_memory
 
 log = structlog.get_logger()
@@ -98,13 +102,17 @@ async def _claim_remember_idempotency(
 
 
 async def _raw_memory_of_unfinished_run(claim: ApiIdempotencyRecord | None) -> RawMemory | None:
-    """The raw memory an earlier run under this key saved before it broke off."""
+    """The raw memory an earlier run under this key saved before it broke off.
+
+    One that has run out since stays as it is, and the call saves its text again.
+    """
     raw_memory_id = claim.response_body.get("raw_memory_id") if claim else None
     if claim is None or not raw_memory_id:
         return None
-    return await get_raw_memory(
+    memory = await get_raw_memory(
         organization_id=str(claim.organization_id), memory_id=str(raw_memory_id)
     )
+    return None if memory is None or capture_is_over(memory.metadata) else memory
 
 
 def _bindings_to(raw_memory: RawMemory, text: str) -> dict[str, int]:
@@ -204,12 +212,11 @@ async def _remember_mcp_memory(
         raise ToolRefusedError("User context required to remember raw source material.")
     principal_id = ctx.user_id
     idempotency_key = _normalized_idempotency_key(idempotency_key)
-    expires_at = resolve_capture_expiry(expires_in=expires)
 
     _refuse_before_claim(content, metadata, spans=spans, atomic=bool(atomic), probes=probes)
 
     # The raw memory gets this scope too, or it would close the entry to its readers.
-    resolved_scope, write_decision = await mcp_policy.authorize_save(
+    resolved_scope, write_decision, edited = await mcp_policy.authorize_save(
         ctx,
         title=title,
         entity_type=kind,
@@ -220,6 +227,8 @@ async def _remember_mcp_memory(
         surface="mcp_remember",
         memory_scope=memory_scope,
     )
+    expires_at = await expiry_of_save(edited, organization_id=ctx.org_id, expires_in=expires)
+    end: dict[str, str] = {}
     resolved_links = await mcp_policy.resolve_capture_links(
         ctx=ctx,
         project=project,
@@ -331,6 +340,8 @@ async def _remember_mcp_memory(
                 **({} if expires_at is None else {"expires_at": expires_at}),
             )
         raw_revision = getattr(raw_memory, "revision", 1)
+        # An unfinished run may have saved the text, and with an end of its own.
+        end.update(stored_expiry_metadata(raw_memory))
         return {
             "id": raw_memory.id,
             "source_id": raw_memory.source_id,
@@ -358,7 +369,7 @@ async def _remember_mcp_memory(
             # boundary lose the only link back.
             capture_provenance={
                 **server_provenance_metadata(graph_metadata),
-                **capture_expiry_metadata(expires_at),
+                **end,
             },
             project=project,
             memory_scope=request.memory_scope,
@@ -405,9 +416,12 @@ async def _remember_mcp_memory(
     payload = capture_result.to_payload()
     if capture_result.raw_policy_reason is None:
         payload.pop("raw_policy_reason", None)
-    payload["policy_reason"] = write_decision.reason
-    payload["memory_scope"] = landed_scope
-    payload["scope_resolution"] = resolved_scope.reason if memory_scope is None else None
+    payload |= {
+        "policy_reason": write_decision.reason,
+        "memory_scope": landed_scope,
+        "scope_resolution": resolved_scope.reason if memory_scope is None else None,
+        **end,
+    }
     affected_records = (
         [f"raw_captures:{capture_result.raw_memory_id}"] if capture_result.raw_memory_id else []
     )
@@ -607,7 +621,7 @@ async def _add_mcp_entity(
             surface="mcp_add",
         )
     else:
-        resolved_scope, write_decision = await mcp_policy.authorize_save(
+        resolved_scope, write_decision, _ = await mcp_policy.authorize_save(
             ctx,
             title=title,
             entity_type=normalized_entity_type,
@@ -863,7 +877,8 @@ def register_memory_tools(mcp: MCPServer) -> None:
             Field(
                 description=(
                     "For what is true only for a while: 30m, 2h or 1d, at most 30 days. After "
-                    "that it no longer comes up."
+                    "that it no longer comes up. Saving the title again keeps its end, unless "
+                    "you give a new one, or `never`."
                 )
             ),
         ] = None,

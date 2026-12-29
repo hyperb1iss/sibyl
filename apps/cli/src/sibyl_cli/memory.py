@@ -124,7 +124,7 @@ def remember_memory(
         help=(
             "Retire this memory after a duration such as 30m, 2h or 1d (at most 30d). "
             "Stored verbatim like --raw. For live state like an active incident, "
-            "never durable knowledge."
+            "never durable knowledge. Use never to keep a temporary entry for good."
         ),
     ),
 ) -> None:
@@ -161,8 +161,9 @@ def remember_memory(
     related_ids = command_support.parse_csv_ids(related_to)
     # A time-boxed memory is state, not knowledge, so it is stored verbatim:
     # the raw capture is the row the expiry sweep retires.
-    raw = raw or bool(expires)
-    if expires and (parsed_keys or related_ids or wait_searchable):
+    time_boxed = bool(expires) and str(expires).strip().lower() != "never"
+    raw = raw or time_boxed
+    if time_boxed and (parsed_keys or related_ids or wait_searchable):
         # A time-boxed notice is stored verbatim with no graph row, so there is
         # nothing to key, link, or wait on; refusing beats dropping them silently.
         error(
@@ -232,7 +233,7 @@ def remember_memory(
 
                     if diary:
                         label = f"diary entry for {escape(str(agent))}"
-                    elif expires:
+                    elif time_boxed:
                         label = "team notice" if memory_scope == "team" else "time-boxed notice"
                     else:
                         label = "raw memory"
@@ -262,6 +263,7 @@ def remember_memory(
                     source_id=source_id,
                     retrieval_keys=parsed_keys,
                     capture_metadata=capture_metadata,
+                    expires_in=expires,
                 )
 
                 if json_output:

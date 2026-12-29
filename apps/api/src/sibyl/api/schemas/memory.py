@@ -42,7 +42,8 @@ class RawMemoryRememberRequest(BaseModel):
     expires_in: str | None = Field(
         default=None,
         max_length=32,
-        description="Retire the capture after this long, such as 30m, 2h or 1d (at most 30d)",
+        description="Retire the capture after this long, such as 30m, 2h or 1d (at most 30d). "
+        "Saving the title of a temporary entry again keeps its end, unless this is never",
     )
     expires_at: datetime | None = Field(
         default=None,

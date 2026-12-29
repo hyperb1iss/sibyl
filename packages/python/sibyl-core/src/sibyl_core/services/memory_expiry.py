@@ -24,7 +24,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -34,12 +34,17 @@ from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.reflection import MemoryLifecycleState, memory_lifecycle_from_metadata
 from sibyl_core.services import content_client
 from sibyl_core.services.content_models import RawMemory, raw_memory_from_record
+from sibyl_core.services.content_raw_persistence import get_raw_memory
+
+if TYPE_CHECKING:
+    from sibyl_core.models.entities import Entity
 
 log = structlog.get_logger()
 
 CAPTURE_EXPIRED_AT_METADATA_KEY = "expired_at"
 CAPTURE_EXPIRY_REFUSED_METADATA_KEY = "expiry_refused_reason"
 CAPTURE_EXPIRY_REASON = "expired"
+KEPT_FOR_GOOD = "never"
 MIN_CAPTURE_TTL = timedelta(minutes=1)
 MAX_CAPTURE_TTL = timedelta(days=30)
 EXPIRY_SWEEP_BATCH_SIZE = 200
@@ -86,6 +91,8 @@ def resolve_capture_expiry(
     if expires_in is not None and expires_at is not None:
         raise ValidationError("give either expires_in or expires_at, not both")
     current = now or datetime.now(UTC)
+    if expires_in is not None and expires_in.strip().lower() == KEPT_FOR_GOOD:
+        return None
     if expires_in is not None:
         target = current + parse_capture_ttl(expires_in)
     elif expires_at is not None:
@@ -113,6 +120,41 @@ def capture_expiry_metadata(expires_at: datetime | None) -> dict[str, str]:
     return {CAPTURE_EXPIRES_AT_METADATA_KEY: capture_expiry_stamp(expires_at)}
 
 
+def stored_expiry_metadata(memory: RawMemory) -> dict[str, str]:
+    """The end that this memory is stored with, for the entry that shows its text."""
+    stamp = memory.metadata.get(CAPTURE_EXPIRES_AT_METADATA_KEY)
+    return {CAPTURE_EXPIRES_AT_METADATA_KEY: str(stamp)} if stamp else {}
+
+
+async def expiry_of_save(
+    edited: Entity | None,
+    *,
+    organization_id: str,
+    expires_in: str | None = None,
+    expires_at: datetime | None = None,
+    now: datetime | None = None,
+) -> datetime | None:
+    """When the text of a save ends that edits this entry, or makes a new one.
+
+    A save leaves what it doesn't mention as it is stored. So without a word about
+    it, the new text ends when the one before would have. The memory behind the
+    entry says when that is, for the date on the entry can be one that it had once.
+    An end that no save could ask for any more says nothing about a new text.
+    """
+    if expires_in is not None or expires_at is not None:
+        return resolve_capture_expiry(expires_in=expires_in, expires_at=expires_at, now=now)
+    memory_id = edited.metadata.get("raw_memory_id") if edited else None
+    if not memory_id:
+        return None
+    memory = await get_raw_memory(organization_id=organization_id, memory_id=str(memory_id))
+    stamp = memory.metadata.get(CAPTURE_EXPIRES_AT_METADATA_KEY) if memory else None
+    try:
+        end = datetime.strptime(str(stamp), _STAMP_FORMAT).replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return end if end - (now or datetime.now(UTC)) >= MIN_CAPTURE_TTL else None
+
+
 def capture_ran_out(metadata: Mapping[str, Any]) -> bool:
     """Whether its expiry retired this capture, and nobody has restored it since.
 
@@ -128,6 +170,13 @@ def capture_ran_out(metadata: Mapping[str, Any]) -> bool:
         if (entry.get("action"), entry.get("reason")) == ("mark_stale", CAPTURE_EXPIRY_REASON):
             return True
     return False
+
+
+def capture_is_over(metadata: Mapping[str, Any], *, now: datetime | None = None) -> bool:
+    """Whether this capture ran out, or will as soon as the sweep gets to it."""
+    stamp = metadata.get(CAPTURE_EXPIRES_AT_METADATA_KEY)
+    due = bool(stamp) and str(stamp) <= capture_expiry_stamp(now or datetime.now(UTC))
+    return due or capture_ran_out(metadata)
 
 
 async def captures_run_out(organization_id: str, capture_ids: Iterable[str]) -> bool:
@@ -340,10 +389,13 @@ __all__ = [
     "ExpirySweepResult",
     "capture_expiry_metadata",
     "capture_expiry_stamp",
+    "capture_is_over",
     "capture_ran_out",
     "captures_run_out",
     "expire_capture",
     "expire_due_captures",
+    "expiry_of_save",
     "parse_capture_ttl",
     "resolve_capture_expiry",
+    "stored_expiry_metadata",
 ]

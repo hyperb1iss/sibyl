@@ -28,7 +28,8 @@ from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.services import memory_embedding, revised_entries
 from sibyl_core.services.memory_expiry import capture_expiry_stamp, expire_due_captures
 from sibyl_core.services.surreal_content import get_raw_memory, save_raw_memory
-from sibyl_core.tools import context as context_module
+from sibyl_core.tools import context as context_module, core as core_tools
+from sibyl_core.tools.responses import AddResponse
 from tests.test_every_named_entry_store import Caller, Jobs, stored
 from tests.test_every_read_agrees_store import add, link, read as read  # noqa: PLC0414
 from tests.test_routes_net import (
@@ -618,6 +619,183 @@ async def test_an_entry_comes_back_when_the_new_one_runs_out(
     if expected:
         for name in ("ada", "grace"):
             assert all(expected[0] in one for one in await found_by(ways, name, old, new))
+
+
+async def save_with_the_cli(caller: Caller, title: str, content: str, **fields: Any) -> dict:
+    """What `sibyl remember` sends: the text, and then the entry that names it."""
+    text = await caller.ask(
+        "POST",
+        "/memory/raw",
+        json={
+            "title": title,
+            "raw_content": content,
+            "metadata": {
+                "capture_mode": "remember",
+                "remember_kind": "decision",
+                "project_id": caller.app.shared,
+            },
+            "provenance": {"remember_kind": "decision", "related_to": []},
+            **fields,
+        },
+    )
+    assert text.status_code == 200, text.text
+    entry = await caller.ask(
+        "POST",
+        "/entities?scope_from_default=true",
+        json={
+            "name": title,
+            "content": content,
+            "entity_type": "decision",
+            "metadata": {
+                "capture_mode": "remember",
+                "remember_kind": "decision",
+                "project_id": caller.app.shared,
+                "memory_scope": text.json()["memory_scope"],
+                "scope_key": text.json()["scope_key"],
+                "raw_memory_id": text.json()["id"],
+            },
+        },
+    )
+    assert entry.status_code == 201, entry.text
+    return entry.json()
+
+
+async def freeze(
+    ways: SimpleNamespace, way: str, title: str, text: str, expires: str | None, **asked: Any
+) -> tuple[str, str, str | None]:
+    """Ada saves it. Returns the entry, the memory behind it, and the end that both have."""
+    ada = ways.member("ada")
+    if way == "mcp":
+        asked |= {"title": title, "content": text, "kind": "decision", "project": ways.shared}
+        status, answer = await ada.use("remember", asked | {"expires": expires})
+        assert status == 200, answer
+        found = re.search(r"decision_\w+", answer)
+        assert found is not None, answer
+        entry = found.group(0)
+    else:
+        if way == "cli, scope named":
+            asked |= {"memory_scope": "project", "scope_key": ways.shared}
+        if expires is not None:
+            asked["expires_in"] = expires
+        saved = await save_with_the_cli(ada, title, text, **asked)
+        entry, answer = saved["id"], str(saved)
+    memory, end = await end_of(ways, entry)
+    assert memory.raw_content == text
+    assert end is None or end in answer
+    return entry, memory.id, end
+
+
+async def end_of(ways: SimpleNamespace, entry: str) -> tuple[Any, str | None]:
+    row = await ways.graph.entity_manager.get(entry)
+    memory = await get_raw_memory(organization_id=ways.id, memory_id=row.metadata["raw_memory_id"])
+    assert memory is not None
+    end = memory.metadata.get("expires_at")
+    assert row.metadata.get("expires_at") == end
+    return memory, end
+
+
+@pytest.mark.parametrize("way", ["mcp", "cli", "cli, scope named"])
+@pytest.mark.parametrize("then", ["says nothing", "says never", "says 3h", "is late"])
+async def test_a_temporary_entry_ends_when_it_was_said_to(
+    ways: SimpleNamespace, way: str, then: str
+) -> None:
+    """Saving a title again leaves its end as it is, unless the save names another."""
+    title = f"Quasarwombat freeze {uuid4().hex}"
+    entry, old, end = await freeze(ways, way, title, "Nobody deploys until six.", "2h")
+    assert end is not None
+    if then == "is late":
+        await run_out(ways, old)
+
+    named = {"says never": "never", "says 3h": "3h"}.get(then)
+    text = "Nobody deploys until six, except Grace."
+    again, new, new_end = await freeze(ways, way, title, text, named)
+
+    # What has run out is not edited any more. The same words make a new entry.
+    assert (again == entry) is (then != "is late")
+    if then == "says nothing":
+        assert new_end == end
+    elif then == "says 3h":
+        assert new_end is not None
+        assert new_end > end
+    else:
+        assert new_end is None
+    if new_end:
+        await let_time_pass(ways, new)
+    await expire_due_captures()
+    assert await searched_by(ways, "grace", again) == {() if new_end else (again,)}
+
+
+@pytest.mark.parametrize("way", ["mcp", "cli"])
+async def test_a_date_that_only_the_entry_shows_ends_nothing(
+    ways: SimpleNamespace, way: str
+) -> None:
+    """Releases before this one kept it there when the title was saved again without an end."""
+    title = f"Quasarwombat freeze {uuid4().hex}"
+    entry, _, _ = await freeze(ways, way, title, "Nobody deploys on Fridays.", None)
+    soon = capture_expiry_stamp(datetime.now(UTC) + timedelta(hours=1))
+    await ways.graph.entity_manager.update(entry, {"metadata": {"expires_at": soon}})
+
+    again, _, end = await freeze(ways, way, title, "Nobody deploys on Fridays, ever.", None)
+
+    assert (again, end) == (entry, None)
+
+
+async def test_an_edit_that_brings_no_text_of_its_own_leaves_the_end(
+    ways: SimpleNamespace,
+) -> None:
+    title = f"Quasarwombat freeze {uuid4().hex}"
+    entry, _, end = await freeze(ways, "mcp", title, "Nobody deploys until six.", "2h")
+
+    asked = {"title": title, "content": "Until seven.", "entity_type": "decision"}
+    status, answer = await ways.member("ada").use("add", asked | {"project": ways.shared})
+
+    assert status == 200, answer
+    assert (await ways.graph.entity_manager.get(entry)).content == "Until seven."
+    assert (await end_of(ways, entry))[1] == end
+
+
+@pytest.mark.parametrize("meanwhile", ["nothing", "kept for good", "it ran out", "it is due"])
+async def test_a_retried_save_has_the_end_of_the_text_that_it_finishes(
+    ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    """The first run stored the text, and broke off before it wrote the entry."""
+    title = f"Quasarwombat freeze {uuid4().hex}"
+    entry, old, end = await freeze(ways, "mcp", title, "Nobody deploys until six.", "2h")
+    ada = ways.member("ada")
+    text = "Nobody deploys until six, except Grace."
+    asked = {"title": title, "content": text, "kind": "decision", "project": ways.shared}
+    with monkeypatch.context() as broken:
+        breaks_off = AsyncMock(
+            return_value=AddResponse(
+                success=False,
+                id=None,
+                message="broke off",
+                timestamp=datetime.now(UTC),
+                failure="unfinished",
+            )
+        )
+        broken.setattr(core_tools, "add", breaks_off)
+        _, answer = await ada.use("remember", asked | {"idempotency_key": "freeze"})
+    assert "broke off" in answer
+    unfinished = re.search(r"raw_memory_id\W+([0-9a-f-]{36})", answer)
+    assert unfinished is not None, answer
+    if meanwhile == "kept for good":
+        await freeze(ways, "mcp", title, "Nobody deploys, for now.", "never")
+    elif meanwhile == "it ran out":
+        await run_out(ways, old, unfinished.group(1))
+    elif meanwhile == "it is due":
+        await let_time_pass(ways, unfinished.group(1))
+
+    again, memory, left = await freeze(ways, "mcp", title, text, None, idempotency_key="freeze")
+
+    if meanwhile.startswith("it "):
+        # Nobody can read the first text any more, or won't soon. So the retry saves it again.
+        assert memory != unfinished.group(1)
+        assert left == (end if meanwhile == "it is due" else None)
+        await expire_due_captures()
+        assert await searched_by(ways, "grace", again) == {(again,)}
+    else:
+        assert (again, memory, left) == (entry, unfinished.group(1), end)
 
 
 async def run_out(app: SimpleNamespace, *captures: str) -> None:

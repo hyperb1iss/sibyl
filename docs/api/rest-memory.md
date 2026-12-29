@@ -92,7 +92,7 @@ POST /api/memory/raw
 | `memory_scope`    | string   | The project's default scope | See above. Without a project, `private`                                                |
 | `scope_key`       | string   | -                           | Needed for `project`, `team`, and `delegated`. Only valid together with `memory_scope` |
 | `tags`            | string[] | `[]`                        | For browsing. Tags do not affect ranking                                               |
-| `expires_in`      | string   | -                           | Stop using it after a time, such as `30m`, `2h`, `1d`, or `1w`                         |
+| `expires_in`      | string   | -                           | Stop using it after a time, such as `30m`, `2h`, `1d`, or `1w`. `never` removes an end |
 | `expires_at`      | datetime | -                           | The same, as a point in time with a UTC offset                                         |
 | `diary`           | boolean  | false                       | Save as an [agent diary](#agent-diary-memory) entry                                    |
 | `agent_id`        | string   | -                           | The agent whose diary it is                                                            |
@@ -108,6 +108,11 @@ is saved.
 Give `expires_in` or `expires_at`, not both. The time must be from 1 minute to 30 days away. When it
 passes, Sibyl marks the memory out of date with the reason `expired`. See
 [time-boxed notices](../guide/sharing-memory.md#time-boxed-team-notices).
+
+`sibyl remember` sends this request first, and then
+[saves the entry](./rest-entities.md#create-entity) that shows the text. If the title already has a
+temporary entry and you name no end, the new text gets the end of the one before. The answer has it
+in `metadata.expires_at`.
 
 **Response** (`200`):
 
