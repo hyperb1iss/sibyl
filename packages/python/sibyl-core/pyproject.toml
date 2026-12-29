@@ -68,7 +68,7 @@ s3 = [
     "botocore>=1.35.2,<2",
 ]
 graph = [
-    "surrealdb>=2.0.0,<3.0",
+    "surrealdb>=3.0.0,<4.0",
 ]
 llm = [
     "anthropic>=1.0.0,<2",
@@ -97,7 +97,7 @@ dev = [
     # test env must install them or the graph/eval/ai modules fail collection.
     # The heavy reranking extra (sentence-transformers) is left out on purpose
     # so CI stays fast; its tests mock the cross-encoder instead.
-    "surrealdb>=2.0.0,<3.0",
+    "surrealdb>=3.0.0,<4.0",
     "pydantic-ai-slim[anthropic,google,openai]>=2.84.0,<2.85",
     "ty>=1.4.0,<2",
     "cbor2>=6.1.5,<7",
