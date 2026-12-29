@@ -97,9 +97,9 @@ async def test_several_organizations_are_read_like_one_after_the_other(store) ->
 
         # A server's backup reads the same rows a page at a time.
         pages = PageReader(client.execute_query, page_size=2)
-        for table, kind_column, name in (
-            ("source_states", "source_kind", "source_states"),
-            ("memory_derivations", "target_kind", "derivations"),
+        for table, kind_column, id_column, name in (
+            ("source_states", "source_kind", "source_id", "source_states"),
+            ("memory_derivations", "target_kind", "target_id", "derivations"),
         ):
             paged = await pages.read_all(
                 table,
@@ -107,4 +107,6 @@ async def test_several_organizations_are_read_like_one_after_the_other(store) ->
                 where=f"organization_id IN $organizations AND {kind_column} = $kind",
                 params={"organizations": [FIRST, SECOND], "kind": "raw_capture"},
             )
-            assert len(paged) == len(both[name])
+            assert sorted((row["organization_id"], row[id_column]) for row in paged) == [
+                (row["organization_id"], row[id_column]) for row in both[name]
+            ]

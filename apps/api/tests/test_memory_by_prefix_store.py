@@ -12,9 +12,8 @@ from uuid import uuid4
 
 import pytest
 
-from sibyl.api.routes import memory as memory_routes
 from sibyl_core.services.surreal_content import RawMemory, remember_raw_memory
-from tests.test_cli_remember_store import sibyl
+from tests.test_cli_remember_store import nobodys_home as nobodys_home, sibyl  # noqa: PLC0414
 from tests.test_routes_net import (
     live_namespace as live_namespace,  # noqa: PLC0414
     org as org,  # noqa: PLC0414
@@ -37,7 +36,6 @@ async def imported(app: SimpleNamespace, source: str, organization: str | None =
 async def test_a_memory_is_found_by_its_whole_name_or_the_beginning(
     app: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app.app.include_router(memory_routes.router, prefix="/api")
     source = f"import:{uuid4().hex}"
     memory = await imported(app, source)
     elsewhere = await imported(app, source, organization=str(uuid4()))
