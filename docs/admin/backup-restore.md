@@ -775,7 +775,9 @@ Three things around it:
   current version too. If you want the backup's version, move the task back before you run the
   import. That is enough unless another entry that stays is made from the same revised memory. If
   the import brings a newer version of an entry than the server has, the entry also gets the readers
-  that it has in the backup.
+  that it has in the backup. The import learns from the graph which raw memories stay, so don't
+  combine `--clean` with `--skip-graph`: that deletes every raw memory that is newer than the
+  backup.
 - **A backup can be restored after the embedding model or the vector size changed.** Search by
   meaning finds those entries again when the background job has made new vectors for them.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.
