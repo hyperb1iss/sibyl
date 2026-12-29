@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -719,7 +720,8 @@ async def test_sharing_again_after_a_move_makes_a_copy_where_it_is_wanted(
     assert [await readers(desk, each) for each in copies] == [READERS] * 3
 
 
-# Metadata that names something else than what the copy was made from.
+# Metadata that names something else than what the copy was made from. A copy that was
+# edited on an older version can have it, and a request can't write the identity.
 OTHER_SOURCES = {
     "another kind": {"reflection_identity": {"purpose": "candidate", "kind": "bogus"}},
     "no title": {"reflection_identity": {"title": None}},
@@ -731,7 +733,7 @@ OTHER_SOURCES = {
 async def test_sharing_again_beside_a_copy_that_says_something_else_makes_a_new_one(
     desk: SimpleNamespace, copy: str, other: str
 ) -> None:
-    await edited(desk, copy, "grace", metadata=OTHER_SOURCES[other])
+    await desk.graph.entity_manager.update(copy, {"metadata": OTHER_SOURCES[other]})
 
     newer = await share(desk, desk.memory)
 
@@ -740,24 +742,37 @@ async def test_sharing_again_beside_a_copy_that_says_something_else_makes_a_new_
     assert await readers(desk, newer) == READERS
 
 
-async def _open(desk: SimpleNamespace, copy: str) -> tuple[int, str]:
-    answer = await ask(desk, "grace", "GET", f"/entities/{copy}")
+@pytest.mark.parametrize("other", ["another kind", "no title"])
+async def test_an_edit_leaves_what_a_copy_was_made_from(
+    desk: SimpleNamespace, copy: str, other: str
+) -> None:
+    before = (await desk.graph.entity_manager.get(copy)).metadata["reflection_identity"]
+
+    await edited(desk, copy, "grace", metadata=OTHER_SOURCES[other])
+
+    after = (await desk.graph.entity_manager.get(copy)).metadata["reflection_identity"]
+    assert after == before
+    assert await share(desk, desk.memory) == copy
+
+
+async def _open(desk: SimpleNamespace, copy: str, by: str = "grace") -> tuple[int, str]:
+    answer = await ask(desk, by, "GET", f"/entities/{copy}")
     return answer.status_code, answer.text
 
 
-async def _edit(desk: SimpleNamespace, copy: str) -> tuple[int, str]:
-    answer = await edit(desk, copy, "grace", category="shopping")
+async def _edit(desk: SimpleNamespace, copy: str, by: str = "grace") -> tuple[int, str]:
+    answer = await edit(desk, copy, by, category="shopping")
     return answer.status_code, answer.text
 
 
-async def _edit_as_a_task(desk: SimpleNamespace, copy: str) -> tuple[int, str]:
-    answer = await ask(desk, "grace", "PATCH", f"/tasks/{copy}", json={"priority": "high"})
+async def _edit_as_a_task(desk: SimpleNamespace, copy: str, by: str = "grace") -> tuple[int, str]:
+    answer = await ask(desk, by, "PATCH", f"/tasks/{copy}", json={"priority": "high"})
     return answer.status_code, NEW + answer.text
 
 
-async def _edit_over_mcp(desk: SimpleNamespace, copy: str) -> tuple[int, str]:
+async def _edit_over_mcp(desk: SimpleNamespace, copy: str, by: str = "grace") -> tuple[int, str]:
     asked = {"action": "update_task", "entity_id": copy, "data": {"priority": "high"}}
-    status, text = await desk.member("grace").use("manage", asked)
+    status, text = await desk.member(by).use("manage", asked)
     return (status if "Task updated" in text else 404), NEW + text
 
 
@@ -785,6 +800,28 @@ async def test_a_copy_is_there_for_whoever_asks_while_somebody_edits_it(
     assert edits == [copy]
     assert status == 200, text
     assert NEW in text
+
+
+@pytest.mark.parametrize("ask_for_it", [_open, _edit, _edit_as_a_task, _edit_over_mcp])
+async def test_a_copy_answers_like_any_entry_to_those_who_cannot_open_it(
+    desk: SimpleNamespace, ask_for_it: Callable[..., Awaitable[tuple[int, str]]]
+) -> None:
+    """Ada isn't in the project that the server takes the copy to."""
+    copy = await share(desk, await capture(desk, BOUGHT.format(OLD), kind="task"))
+    there = {**desk.in_project, "project_id": desk.secret, "scope_key": desk.secret}
+    await desk.graph.entity_manager.update(copy, {"metadata": there})
+    entry = await add(desk, EntityType.TASK, "An ordinary task", metadata=there)
+    assert await readers(desk, copy) == ("grace", "owen")
+
+    said = []
+    for each in (copy, entry, "missing"):
+        status, text = await ask_for_it(desk, each, "ada")
+        said.append((status, re.sub(r"req_\w+", "", text.replace(each, "that one"))))
+
+    assert said[0] == said[1]
+    assert said[0][0] == (404 if ask_for_it is _edit_over_mcp else 403)
+    if ask_for_it is _edit_over_mcp:
+        assert said[0] == said[2]
 
 
 async def test_a_copy_that_moves_during_a_search_is_not_shown_to_those_it_left(
