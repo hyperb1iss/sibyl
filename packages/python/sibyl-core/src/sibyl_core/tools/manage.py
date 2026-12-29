@@ -806,7 +806,9 @@ async def _handle_task_action(
             )
 
         if action == "add_note":
-            return await _add_note(entity_manager, relationship_manager, entity_id, data)
+            return await _add_note(
+                entity_manager, relationship_manager, entity_id, data, created_by=principal_id
+            )
 
     except InvalidTransitionError as e:
         return ManageResponse(
@@ -1012,6 +1014,8 @@ async def _add_note(
     relationship_manager: Any,
     task_id: str | None,
     data: dict[str, Any],
+    *,
+    created_by: str | None,
 ) -> ManageResponse:
     """Add a note to a task.
 
@@ -1023,6 +1027,7 @@ async def _add_note(
             - content: Note content (required)
             - author_type: "agent" (assistant-authored) or "user" (default: "user")
             - author_name: Author identifier (optional)
+        created_by: The account that the note is saved with
     """
     from sibyl_core.models.tasks import AuthorType
 
@@ -1063,6 +1068,7 @@ async def _add_note(
             author_type=author_type,
             author_name=author_name,
             created_at=datetime.now(UTC),
+            created_by=created_by,
         )
     except KeyError:
         return ManageResponse(

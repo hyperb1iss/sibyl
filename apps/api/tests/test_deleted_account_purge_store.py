@@ -136,10 +136,18 @@ async def add_task(caller: Caller, name: str, **metadata: Any) -> str:
 
 
 async def note_over_mcp(caller: Caller, task: str, text: str) -> None:
-    """A note that is stored without the account that wrote it."""
     said = {"action": "add_note", "entity_id": task, "data": {"content": text}}
     status, answer = await caller.use("manage", said)
     assert status == 200, answer
+
+
+async def old_note_over_mcp(caller: Caller, task: str, text: str) -> None:
+    """A note as MCP stored it until 1.9.1: without the account that wrote it."""
+    await note_over_mcp(caller, task, text)
+    await caller.app.graph.client.execute_query(
+        "UPDATE entity SET created_by = NONE WHERE entity_type = 'note' AND content = $text;",
+        text=text,
+    )
 
 
 async def write_privately(app: SimpleNamespace, who: str) -> dict[str, str]:
@@ -187,7 +195,7 @@ async def write_privately(app: SimpleNamespace, who: str) -> dict[str, str]:
     await correct(caller, capture, "mark_wrong", reason=f"Seen {words['a reason']}.")
     await add(app, EntityType.PATTERN, words["a pattern without a memory"], **only_theirs)
     task = await add_task(caller, words["a task"], memory_scope="private")
-    await note_over_mcp(caller, task, words["a note on a task"])
+    await old_note_over_mcp(caller, task, words["a note on a task"])
     await ask(caller, f"/tasks/{task}/complete", learnings=words["what a task taught"])
     done = await app.graph.entity_manager.get(task)
     await app.graph.entity_manager.create_direct(
@@ -486,18 +494,21 @@ async def test_what_the_owner_holds_for_nobody_else_waits_for_the_next_owner(
 async def test_what_another_person_wrote_stays(people: SimpleNamespace) -> None:
     """A task leaves its project, and the notes on it become private to Ada, who made it."""
     app = people
-    words = {case: new_word() for case in ("Ada's note", "Grace's note", "a note over MCP")}
+    cases = ("Ada's note", "Grace's note", "Grace's note over MCP", "an old note over MCP")
+    words = {case: new_word() for case in cases}
     task = await add_task(app.member("ada"), "Lamps")
     await ask(app.member("ada"), f"/tasks/{task}/notes", content=words["Ada's note"])
     await ask(app.member("grace"), f"/tasks/{task}/notes", content=words["Grace's note"])
-    await note_over_mcp(app.member("grace"), task, words["a note over MCP"])
+    await note_over_mcp(app.member("grace"), task, words["Grace's note over MCP"])
+    await old_note_over_mcp(app.member("grace"), task, words["an old note over MCP"])
     leaves = {"metadata": {"project_id": None}}
     moved = await app.member("owen").ask("PATCH", f"/entities/{task}", json=leaves)
     assert moved.status_code == 200, moved.text
     before = await rows_with(app, *words.values())
-    for word in words.values():
+    writers = (app.ada, app.grace, app.grace, None)
+    for word, writer in zip(words.values(), writers, strict=True):
         [note] = [json.loads(row) for table, row in before[word] if table == "graph.entity"]
-        assert note["attributes"]["principal_id"] == app.ada
+        assert (note["attributes"]["principal_id"], note.get("created_by")) == (app.ada, writer)
 
     await delete_account(app, "ada")
     await let_the_window_elapse(app, "ada")
@@ -531,7 +542,7 @@ async def test_what_does_not_say_who_wrote_it_stays_with_whoever_moved_it(
         await add(app, kind, words[case], created_by=None, metadata=placed)
         for case, kind in (("a decision", EntityType.DECISION), ("a task", EntityType.TASK))
     ]
-    await note_over_mcp(app.member("grace"), task, words["a note"])
+    await old_note_over_mcp(app.member("grace"), task, words["a note"])
     source = await add(app, EntityType.EPISODE, "A visit", created_by=app.grace, metadata=placed)
     from_it = {**placed, "source_entity_id": source}
     name = await add(app, EntityType.TOPIC, words["a name"], created_by=None, metadata=from_it)
@@ -626,7 +637,7 @@ async def test_a_note_whose_task_was_deleted_stays(people: SimpleNamespace) -> N
     app = people
     word = new_word()
     task = await add_task(app.member("ada"), "Lamps")
-    await note_over_mcp(app.member("grace"), task, word)
+    await old_note_over_mcp(app.member("grace"), task, word)
     await move(app, "owen", task, None)
     await move(app, "ada", task, app.shared)
     deleted = await app.member("owen").ask("DELETE", f"/entities/{task}")
@@ -647,7 +658,7 @@ async def test_a_note_stays_that_became_private_with_its_task(people: SimpleName
     captured = await ask(app.member("ada"), "/memory/raw", title="Lamps", raw_content="Lamps")
     word = new_word()
     task = await add_task(app.member("ada"), word)
-    await note_over_mcp(app.member("grace"), task, word)
+    await old_note_over_mcp(app.member("grace"), task, word)
     await app.graph.client.execute_query(
         "UPDATE entity SET attributes.raw_memory_id = $capture WHERE uuid = $task;",
         capture=captured["id"],
