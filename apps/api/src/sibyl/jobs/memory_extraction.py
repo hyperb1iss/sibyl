@@ -660,7 +660,7 @@ async def _with_the_imported_text(entity: Entity, *, group_id: str) -> Entity:
         return entity
     memory = await get_raw_memory(organization_id=group_id, memory_id=str(memory_id))
     if memory is None or not raw_memory_lifecycle_recallable(memory):
-        return entity.model_copy(update={"content": ""})
+        return entity.model_copy(update={"content": "", "description": ""})
     since = {key: memory.metadata[key] for key in _VALIDITY_KEYS if memory.metadata.get(key)}
     return entity.model_copy(
         update={"content": memory.raw_content, "metadata": {**since, **entity.metadata}}

@@ -313,6 +313,7 @@ async def test_a_queued_extraction_reads_an_imported_document_from_its_memory(
         id="imported",
         entity_type=EntityType.DOCUMENT,
         name="Vault guide",
+        description="Where the vault of Lisbon went",
         content=address,
         metadata={"project_id": "project_1", "document_id": "doc", "raw_memory_id": "raw"},
     )
@@ -345,9 +346,14 @@ async def test_a_queued_extraction_reads_an_imported_document_from_its_memory(
     assert asked == [{"organization_id": graph.org, "memory_id": "raw"}]
     assert source["principal_id"] == "user-1"
     assert "memory_scope" not in source["metadata"]
+    payloads = memory_extraction._source_payloads(
+        [source], created_source_ids=["imported"], max_source_chars=100
+    )
     if memory != "stored":
-        assert source["content"] == ""
+        # Its description isn't sent in place of the text either.
+        assert payloads == []
     else:
+        assert payloads[0].source["content"] == source["content"]
         assert source["content"] == "The vault moved to Porto in the spring."
         assert source["metadata"]["valid_from"] == "2026-03-20T00:00:00Z"
 
