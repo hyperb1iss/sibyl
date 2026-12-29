@@ -22,7 +22,7 @@ def _install_stalled_handshake(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     clients: list[Any] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
             self.closed = False
             clients.append(self)
@@ -206,7 +206,7 @@ async def test_redacted_connect_errors_keep_their_retry_classification(
     attempts = 0
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
 
         async def signin(self, credentials: dict[str, str]) -> None:

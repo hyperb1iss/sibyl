@@ -463,7 +463,8 @@ def told(answer: str, row: str) -> str:
         (r'"(cursor|next_since)": ?"[^"]+"', "<cursor>"),
         (r"\d{4}-\d\d-\d\d[T ][\d:.]+(Z|[+-]\d\d:\d\d)?", "<time>"),
         (r"\b\d+\.\d+\b", "<score>"),
-        (r"\bentity:\w+", "<record>"),
+        # An id that begins with a digit may stand in brackets.
+        (r"\bentity:⟨?\w+⟩?", "<record>"),
         (r"[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{8,}\b", "<id>"),
     ):
         answer = re.sub(pattern, stand_in, answer)

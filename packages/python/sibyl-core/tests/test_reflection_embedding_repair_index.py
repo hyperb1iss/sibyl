@@ -15,6 +15,7 @@ from sibyl_core.backends.surreal.schema_version import (
 )
 from sibyl_core.embeddings.providers import DeterministicEmbeddingProvider, EmbeddingMetadata
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.pytest_stores import index_reads
 from sibyl_core.services import memory_embedding
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 
@@ -111,8 +112,8 @@ async def test_reflection_repair_index_advances_past_current_pages(indexed_clien
     queue.enqueue_entity_embedding_backfill.assert_awaited_once()
     for _cursor, plan in scans:
         serialized = json.dumps(plan)
-        assert "idx_entity_reflection_candidate_uuid" in serialized
-        assert "Iterate Table" not in serialized and "Fallback" not in serialized
+        assert index_reads(plan) == ["idx_entity_reflection_candidate_uuid"]
+        assert "Fallback" not in serialized
         assert "candidate" in serialized and ("prefix" in serialized or "access" in serialized)
 
 

@@ -27,7 +27,7 @@ async def test_background_pool_saturation_preserves_interactive_capacity(monkeyp
     sockets = []
 
     class Socket:
-        def __init__(self, url):
+        def __init__(self, url, **_options):
             self.url = url
             self.closed = False
             sockets.append(self)
@@ -272,7 +272,7 @@ async def test_background_lease_stays_warm_between_passes(monkeypatch):
     sockets = []
 
     class Socket:
-        def __init__(self, url):
+        def __init__(self, url, **_options):
             self.url = url
             self.closed = False
             sockets.append(self)

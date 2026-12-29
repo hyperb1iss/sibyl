@@ -427,7 +427,8 @@ async def test_raw_compiler_native_mixed_actual_outcomes_and_nanosecond_metadata
     introduced = receipt.introduced[0]
     created = await snapshot(native.client, org, items[0].row.destination_id)
     assert introduced.destination_id == items[0].row.destination_id
-    assert introduced.physical_id == str(created["row"]["id"])
+    record = created["row"]["id"]
+    assert introduced.physical_id == f"{record.table_name}:{record.id}"
     assert introduced.row_sha256 == created["row_sha"]
     assert introduced.body_sha256 == created["body_sha"]
     assert introduced.audience_sha256 == created["audience_sha"]

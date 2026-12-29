@@ -752,7 +752,6 @@ async def test_surreal_accessible_projects_batch_query_runs_against_memory_backe
         "CREATE team_members CONTENT $record;",
         record={
             "uuid": str(uuid4()),
-            "organization_id": str(organization_id),
             "team_id": str(team_id),
             "user_id": str(user_id),
         },

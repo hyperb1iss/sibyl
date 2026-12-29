@@ -21,6 +21,7 @@ from sibyl_core.backends.surreal import dedicated_client as dedicated_client_mod
 from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.pytest_stores import ask
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient
 from sibyl_core.services.graph_runtime import prepare_graph_schema
 
@@ -56,7 +57,7 @@ async def test_clients_in_different_namespaces_read_back_what_they_wrote(tmp_pat
     try:
         # The order the daemon writes in: content bootstraps, auth signs a
         # user up, content persists telemetry, auth opens a session.
-        await content.execute_query("CREATE settings SET pad = $pad;", pad=_PAD)
+        await content.execute_query("DEFINE TABLE users; CREATE settings SET pad = $pad;", pad=_PAD)
         await auth.execute_query("CREATE users:nova SET name = 'Nova', bio = $pad;", pad=_PAD)
         await content.execute_query("CREATE telemetry SET pad = $pad;", pad=_PAD)
         await auth.execute_query("CREATE sessions:one SET token = $pad;", pad=_PAD)
@@ -136,10 +137,11 @@ async def test_a_store_that_was_opened_without_versions_is_read_whole(tmp_path) 
     store = tmp_path / "store"
     async with AsyncSurreal(f"surrealkv://{store}") as earlier:
         await earlier.use("sibyl_auth", "auth")
-        await earlier.query("CREATE users:nova SET name = 'old', bio = 'old';")
-        await earlier.query(
+        await ask(earlier, "CREATE users:nova SET name = 'old', bio = 'old';")
+        await ask(
+            earlier,
             "BEGIN; UPDATE users:nova SET name = 'new'; UPSERT log:one SET n += 1; "
-            "UPDATE users:nova SET bio = 'new'; COMMIT;"
+            "UPDATE users:nova SET bio = 'new'; COMMIT;",
         )
 
     async with _closed_after(_client(f"surrealkv://{store}", "sibyl_auth", "auth")) as client:
@@ -157,11 +159,12 @@ async def test_statement_results_exclude_the_namespace_scope(tmp_path) -> None:
         raw = await client.execute_query_raw("RETURN session::ns();")
         assert isinstance(raw, dict)
         assert [statement["result"] for statement in raw["result"]] == ["sibyl_auth"]
-        # A transaction's BEGIN and COMMIT add no envelopes, so its one write
-        # is still the first and only statement result the caller sees.
-        created = await client.execute_query("BEGIN; CREATE users:one SET name = 'Nova'; COMMIT;")
-        assert isinstance(created, list)
-        assert [record["name"] for record in created] == ["Nova"]
+        # A transaction answers with its one write. Newer engines answer to its
+        # BEGIN and COMMIT too, with nothing.
+        answers = await client.execute_query_batch(
+            "BEGIN; CREATE users:one SET name = 'Nova'; COMMIT;"
+        )
+        assert [record["name"] for answer in answers for record in answer or ()] == ["Nova"]
     finally:
         await client.close()
 
@@ -204,7 +207,7 @@ async def test_namespaces_stay_isolated_under_concurrent_mixed_traffic(tmp_path)
             assert len(batch) == 4
             assert batch[2] == [namespace, "graph"]
             assert batch[3] == [namespace, namespace]
-            committed = await client.execute_query(
+            committed = await client.execute_query_batch(
                 "BEGIN;"
                 " CREATE probe SET ns = $ns, tag = $tag, phase = 'tx1';"
                 " LET $pause = sleep(1ms);"
@@ -213,8 +216,7 @@ async def test_namespaces_stay_isolated_under_concurrent_mixed_traffic(tmp_path)
                 ns=namespace,
                 tag=tag,
             )
-            assert isinstance(committed, list)
-            assert [row["ns"] for row in committed] == [namespace]
+            assert [row["ns"] for answer in committed for row in answer or ()] == [namespace] * 2
             written += 4
         return written
 
@@ -233,7 +235,7 @@ async def test_namespaces_stay_isolated_under_concurrent_mixed_traffic(tmp_path)
     try:
         for namespace, expected in zip(clients, written, strict=True):
             await reader.use(namespace, "graph")
-            rows = await reader.query("SELECT ns, count() AS n FROM probe GROUP BY ns;")
+            rows = await ask(reader, "SELECT ns, count() AS n FROM probe GROUP BY ns;")
             assert rows == [{"ns": namespace, "n": expected}]
     finally:
         await reader.close()
@@ -307,7 +309,7 @@ async def test_embedded_engine_keeps_every_concurrent_increment(tmp_path, store)
     await engine.connect()
     await engine.use("probe", "probe")
     try:
-        await engine.query("CREATE counter:c SET n = 0;")
+        await ask(engine, "CREATE counter:c SET n = 0;")
         reported = 0
 
         async def increment() -> None:
@@ -325,7 +327,7 @@ async def test_embedded_engine_keeps_every_concurrent_increment(tmp_path, store)
         # the expected failure.
         for _ in range(20):
             await asyncio.gather(*(increment() for _ in range(4)))
-            stored = await engine.query("SELECT VALUE n FROM ONLY counter:c;")
+            stored = await ask(engine, "SELECT VALUE n FROM ONLY counter:c;")
             assert stored == reported, f"{reported - stored} increments reported OK were lost"
     finally:
         await engine.close()
@@ -393,7 +395,7 @@ def _install_counting_surreal(monkeypatch) -> list[Any]:
     engines: list[Any] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
             self.connects = 0
             self.closed = False

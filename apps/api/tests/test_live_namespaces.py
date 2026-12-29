@@ -16,11 +16,12 @@ class _Server:
     async def signin(self, credentials: dict[str, str]) -> None:
         assert credentials == {"username": "root", "password": "secret"}
 
-    async def query(self, statement: str) -> None:
+    async def query_raw(self, statement: str, _params: dict[str, object]) -> dict[str, object]:
         assert statement == "REMOVE NAMESPACE IF EXISTS org_test;"
         self.removals += 1
         if self.refusals:
-            raise RuntimeError(self.refusals.pop(0))
+            return {"result": [{"status": "ERR", "result": self.refusals.pop(0)}]}
+        return {"result": [{"status": "OK", "result": None}]}
 
     async def close(self) -> None:
         self.closed = True
