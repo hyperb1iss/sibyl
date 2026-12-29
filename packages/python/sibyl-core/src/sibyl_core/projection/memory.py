@@ -6,15 +6,16 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
 import structlog
 
 from sibyl_core.auth.memory_policy import memory_row_names_audience
-from sibyl_core.errors import EntityNotFoundError
+from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.memory_pipeline.source_lifecycle import (
@@ -603,6 +604,25 @@ async def _write_projection_entities(
 
 
 async def _persist_projection_batch(
+    *, entity_manager: Any, **batch: Any
+) -> MemoryProjectionBatchResult:
+    """Store what was drawn, and once more if a delete took a part of it meanwhile."""
+    first = await _persist_projection_once(entity_manager=entity_manager, **batch)
+    if not await _lost_rows(entity_manager, first.projected_entity_ids_by_source_id):
+        return first
+    result = await _persist_projection_once(entity_manager=entity_manager, **batch)
+    created = {
+        row.id: row
+        for row in (*first.created_projected_entities, *result.created_projected_entities)
+    }
+    return replace(
+        result,
+        projected_entities=len(created),
+        created_projected_entities=tuple(created.values()),
+    )
+
+
+async def _persist_projection_once(
     *,
     entity_manager: Any,
     relationship_manager: Any,
@@ -771,6 +791,29 @@ async def _take_back_outdated_links(
         ]
     if outdated:
         await relationship_manager.delete_bulk(outdated)
+
+
+async def _lost_rows(entity_manager: Any, drawn: Mapping[str, Sequence[str]]) -> bool:
+    """Whether a stored memory lacks rows that were drawn from it.
+
+    What was drawn from a memory that is deleted by now is deleted as well.
+    """
+    get_many = getattr(entity_manager, "get_many", None)
+    if not drawn or not callable(get_many):
+        return False
+    try:
+        rows = await get_many([*drawn, *chain(*drawn.values())], include_embeddings=False)
+        stored = {row.id for row in rows}
+        for source_id in drawn.keys() - stored:
+            # No row is at revision 0, so this deletes only while the memory is gone.
+            with suppress(RevisionConflictError):
+                await entity_manager.delete_many(
+                    [source_id], at_revision=(source_id, 0), made_from=source_id
+                )
+    except Exception as exc:
+        log.warning("memory_projection_rows_unchecked", error_type=type(exc).__name__)
+        return False
+    return any(source in stored and not stored.issuperset(rows) for source, rows in drawn.items())
 
 
 async def _create_projected_entities(

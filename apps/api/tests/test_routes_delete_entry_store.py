@@ -27,6 +27,7 @@ from sibyl_core.projection import memory as projection
 from sibyl_core.projection.passages import reproject_entity_passages
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_records import lesson_ids
+from sibyl_core.services.graph_relationships import RelationshipManager
 from sibyl_core.tools.admin import create_backup, restore_backup
 from tests.test_deleted_account_purge_store import (
     add_task,
@@ -472,6 +473,125 @@ async def test_nothing_goes_because_a_request_says_what_it_was_made_from(
     await delete(app, "grace", her_task)
 
     assert before - (await stored(app)).keys() == {hers, her_task, *parts}
+
+
+@pytest.mark.parametrize("when", ["before the rows", "before the links"])
+async def test_a_job_draws_nothing_from_an_entry_that_goes_meanwhile(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    app = people
+    word = new_word()
+    entry = await write(app, "grace", word)
+    kept = (await stored(app)).keys() - {entry, *await made_from(app, entry)}
+    write_rows = projection._write_projection_entities
+
+    async def deleting_first(*arguments: Any, **named: Any) -> Any:
+        monkeypatch.setattr(projection, "_write_projection_entities", write_rows)
+        if when == "before the rows":
+            await delete(app, "grace", entry)
+        written = await write_rows(*arguments, **named)
+        if when == "before the links":
+            await delete(app, "grace", entry)
+        return written
+
+    monkeypatch.setattr(projection, "_write_projection_entities", deleting_first)
+    await draw(app, entry, f"Shop {word}")
+
+    assert (await stored(app)).keys() == kept
+
+
+async def test_a_job_draws_a_name_again_that_goes_while_it_writes(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = people
+    word = new_word()
+    names = [f"Shop {word}", f"Hall {word}"]
+    first, second = [await write(app, "grace", new_word()) for _ in range(2)]
+    await draw(app, first, names[0])
+    shop = await called(app, names[0])
+    write_rows = projection._write_projection_entities
+
+    gone: list[str] = []
+
+    async def deleting_then(manager: Any, rows: list[Any], **named: Any) -> Any:
+        written = await write_rows(manager, rows, **named)
+        if not gone and names[0] in {row.name for row in rows}:
+            # The name was there when the job looked, and goes before its links.
+            await delete(app, "grace", first)
+            assert shop not in await stored(app)
+            gone.append(shop)
+        return written
+
+    monkeypatch.setattr(projection, "_write_projection_entities", deleting_then)
+    await draw(app, second, *names)
+
+    assert gone == [shop]
+    parts = await made_from(app, second)
+    assert {await called(app, name) for name in names} <= parts.keys()
+    links = await app.graph.client.execute_query(
+        "SELECT VALUE target_id FROM relates_to WHERE source_id = $entry AND name = 'MENTIONS';",
+        entry=second,
+    )
+    assert {shop, await called(app, names[1])} <= set(links)
+
+
+async def test_a_job_that_draws_twice_says_all_that_it_stored(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The caller queues vectors for the rows that it is told about."""
+    app = people
+    word = new_word()
+    shared = f"We met Harbor{word} Lighting there."
+    texts = [shared, f"{shared} Then Wilma{word} Quick came. And Peter{word} Slow left."]
+    placed = {"metadata": readers(app, "project")}
+    first, second = [
+        await add(app, EntityType.EPISODE, title, content=text, **placed)
+        for title, text in zip("AB", texts, strict=True)
+    ]
+    write_rows = projection._write_projection_entities
+    rounds: list[int] = []
+
+    async def deleting_then(*arguments: Any, **named: Any) -> Any:
+        written = await write_rows(*arguments, **named)
+        rounds.append(len(written.created_ids))
+        if len(rounds) == 1:
+            await delete(app, "grace", first)
+        return written
+
+    async def draw_from(entry: str) -> Any:
+        return await projection.project_memory_entity(
+            source=await app.graph.entity_manager.get(entry),
+            entity_manager=app.graph.entity_manager,
+            relationship_manager=app.graph.relationship_manager,
+            group_id=app.id,
+            generate_embeddings=False,
+        )
+
+    await draw_from(first)
+    monkeypatch.setattr(projection, "_write_projection_entities", deleting_then)
+    result = await draw_from(second)
+
+    assert len(rounds) == 2
+    assert min(rounds) > 0
+    told = [row.id for row in result.created_projected_entities]
+    assert sorted(told) == sorted(await made_from(app, second))
+    assert result.projected_entities == len(told)
+
+
+async def test_a_name_that_cannot_be_linked_stays_with_its_entry(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = people
+    word = new_word()
+    entry = await write(app, "grace", word)
+
+    async def fails(*_arguments: Any, **_named: Any) -> Any:
+        raise ConnectionError("the store is away")
+
+    monkeypatch.setattr(RelationshipManager, "create_direct_bulk", fails)
+    await draw(app, entry, f"Shop {word}")
+
+    assert await called(app, f"Shop {word}") in await made_from(app, entry)
 
 
 @pytest.mark.parametrize("then", ["deleted", "saved again"])
