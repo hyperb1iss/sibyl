@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
+from contextlib import suppress
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any
+from typing import Any, Protocol
 
 import structlog
 
@@ -27,6 +28,7 @@ from sibyl_core.memory_pipeline.lifecycle import (
 from sibyl_core.memory_pipeline.source_lifecycle import (
     CORRECTION_BLOCKERS_KEY,
     SOURCE_VALIDATION_PENDING_KEY,
+    declared_source_ids,
     public_memory_metadata,
 )
 from sibyl_core.models.context import (
@@ -714,10 +716,83 @@ _LINEAGE_TYPE_RANK = {
 }
 _LINEAGE_DEFAULT_RANK = 3
 _PROCEDURE_NAME_PREFIX = "procedure: "
+_RAW_MEMORY_PREFIX = "raw_memory:"
+_ORIGIN_KEYS = ("raw_memory_id", "source_entity_id", "parent_entity_id")
 
 
-def _lineage_key(item: ContextItem) -> str:
-    return _lineage_name_key(item.name, item.metadata)
+class _Row(Protocol):
+    """What a search result and a pack item have in common."""
+
+    @property
+    def id(self) -> str: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def content(self) -> str | None: ...
+    @property
+    def metadata(self) -> Mapping[str, Any]: ...
+
+
+class _SameFacts:
+    """Tells which rows of one pack hold the same fact.
+
+    The graph stores a fact in several shapes: a raw memory and the decision made
+    from it, a task and its procedure. Those share a name, but so do the memories
+    that two people saved under one title. So rows with one name are the same fact
+    if they also come from one origin, or say the same.
+
+    It remembers the rows that it was asked about. A pack item no longer lists its
+    sources, and is recognized by the ID that it had as a search result.
+    """
+
+    def __init__(self) -> None:
+        self._facts: dict[str, list[set[str]]] = {}
+
+    def key(self, row: _Row) -> str:
+        """One key for all rows of a fact, or empty for a row whose name says nothing."""
+        name = _lineage_name_key(row.name, row.metadata)
+        if not name:
+            return ""
+        facts = self._facts.setdefault(name, [])
+        if _is_drawn_name(row):
+            # Each project has a row of its own for a name that its notes mention. It
+            # joins the first fact of that name, or keeps the place for one, unmarked.
+            if not facts:
+                facts.append(set())
+            return f"0:{name}"
+        marks = _marks(row)
+        same = [index for index, fact in enumerate(facts) if not fact or not marks.isdisjoint(fact)]
+        if not same:
+            facts.append(marks)
+            return f"{len(facts) - 1}:{name}"
+        # A row can show that two facts are one. The first then knows all rows of both.
+        facts[same[0]].update(marks, *(facts[index] for index in same[1:]))
+        return f"{same[0]}:{name}"
+
+
+def _is_drawn_name(row: _Row) -> bool:
+    """A name that notes mention. The row says which ones, and nothing of its own."""
+    return row.metadata.get("category") == "memory_projection"
+
+
+def _marks(row: _Row) -> set[str]:
+    """What tells that a row holds the same fact as another of its name."""
+    span = row.metadata.get("fact_span")
+    said = "text:" + " ".join(str(span or row.content or "").lower().split())
+    # A fact that is drawn from two notes names each in its content, and is one fact.
+    return {row.id, said} if span else _origins(row) | {said}
+
+
+def _origins(row: _Row) -> set[str]:
+    """The row itself, and what it was made from."""
+    metadata = row.metadata
+    named = [row.id, *(metadata.get(key) for key in _ORIGIN_KEYS)]
+    # A list that nobody can read names no source.
+    with suppress(ValueError):
+        named += declared_source_ids(metadata)
+    if (row.name or "").strip().lower().startswith(_PROCEDURE_NAME_PREFIX):
+        named.append(metadata.get("task_id"))
+    return {str(origin).removeprefix(_RAW_MEMORY_PREFIX) for origin in named if origin}
 
 
 def _lineage_name_key(raw_name: str | None, metadata: Mapping[str, Any]) -> str:
@@ -746,6 +821,8 @@ def _lineage_rank(item: ContextItem) -> tuple[int, float]:
         status = str(item.metadata.get("status") or "").lower()
         if status in _IN_FLIGHT_WORK_STATUSES:
             return (-1, -item.score)
+    if _is_drawn_name(item):
+        return (_LINEAGE_DEFAULT_RANK + 1, -item.score)
     type_rank = _LINEAGE_TYPE_RANK.get(item_type, _LINEAGE_DEFAULT_RANK)
     return (type_rank, -item.score)
 
@@ -784,19 +861,13 @@ async def _drop_retired_items(
     return kept
 
 
-def _dedupe_lineage(sections: list[ContextSection]) -> list[ContextSection]:
-    """Collapse derivation-lineage duplicates across sections.
-
-    The graph stores the same fact in multiple shapes: a raw memory and the
-    decision reflected from it, a task and its auto-generated procedure
-    mirror. ID-based dedup can't see these; name-stem grouping keeps the
-    most distilled shape (decision over task over procedure over raw).
-    """
+def _dedupe_lineage(sections: list[ContextSection], facts: _SameFacts) -> list[ContextSection]:
+    """Keep one row of each fact: decision over task over procedure over raw."""
 
     winners: dict[str, ContextItem] = {}
     for section in sections:
         for item in section.items:
-            key = _lineage_key(item)
+            key = facts.key(item)
             if not key:
                 continue
             best = winners.get(key)
@@ -806,7 +877,7 @@ def _dedupe_lineage(sections: list[ContextSection]) -> list[ContextSection]:
     kept = {id(item) for item in winners.values()}
     deduped: list[ContextSection] = []
     for section in sections:
-        items = [item for item in section.items if not _lineage_key(item) or id(item) in kept]
+        items = [item for item in section.items if not facts.key(item) or id(item) in kept]
         if items:
             deduped.append(replace(section, items=items))
     return deduped
@@ -1373,14 +1444,16 @@ async def _compile_native_sections(
     naive_retrieval: bool = False,
     include_raw_memory: bool = True,
     read_memo: GraphReadMemo | None = None,
+    facts: _SameFacts,
 ) -> list[ContextSection]:
     search_limit = min(50, max(limit, per_facet_limit * len(facets)))
     facet = ContextFacet.RECENT_MEMORY if ContextFacet.RECENT_MEMORY in facets else None
-    # The pack folds same-lineage rows into one item after the search, so the
-    # search has to count items the same way or each fold is a slot lost: a
-    # capture and the episode projected from it share a name and would
-    # otherwise take two of the fused rows. Both arms get the same key, so a
-    # race between them compares retrieval rather than pack-slot accounting.
+    # The pack folds same-lineage rows into one item after the search, and a
+    # capture and the episode projected from it would otherwise take two of the
+    # fused rows. The search can't tell yet whether rows with one name are one
+    # fact, for it has no texts. So it counts them as one item and passes on all
+    # of them. Both arms get the same key, so a race between them compares
+    # retrieval rather than pack-slot accounting.
     distinct_key = _candidate_lineage_key
     if naive_retrieval:
         from sibyl_core.retrieval.naive import naive_search
@@ -1408,6 +1481,9 @@ async def _compile_native_sections(
             distinct_key=distinct_key,
             read_memo=read_memo,
         )
+    # A row can join two facts, so all of them are shown before the pack asks.
+    for result in response.results:
+        facts.key(result)
     return _sections_from_response(response, facets=facets, audit=audit)
 
 
@@ -1496,6 +1572,7 @@ async def compile_context(
     # One memo for the whole pack: the native lane, the admission check and
     # the related-item batch all ask whether the same rows are still current.
     read_memo = GraphReadMemo(organization_id)
+    facts = _SameFacts()
     sections: list[ContextSection] = []
     retrieval_failed = False
     try:
@@ -1509,6 +1586,7 @@ async def compile_context(
             naive_retrieval=naive_retrieval,
             include_raw_memory=include_documents,
             read_memo=read_memo,
+            facts=facts,
         )
     except Exception as exc:
         if naive_retrieval:
@@ -1568,7 +1646,7 @@ async def compile_context(
         sections = _merge_active_work(sections, active_items, facets)
 
     sections = _dedupe_lineage(
-        await _drop_retired_items(sections, organization_id, read_memo=read_memo)
+        await _drop_retired_items(sections, organization_id, read_memo=read_memo), facts
     )
     sections = _dedupe_sections(sections, limit, per_facet_limit=per_facet_limit)
     if not sections and retrieval_failed:

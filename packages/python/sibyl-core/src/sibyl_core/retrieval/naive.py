@@ -55,6 +55,7 @@ from sibyl_core.retrieval._search_sources import (
     _candidate_source_result,
     _empty_candidate_source,
     _episode_fulltext_candidates,
+    _hydrate_candidate_bodies,
     _node_fulltext_candidates,
     _vector_candidate_sources_detailed,
 )
@@ -292,6 +293,11 @@ async def naive_search(
 
     stage_started_at = time.perf_counter()
     fused = fuse_naive_candidates(filtered_lists, limit=limit, distinct_key=distinct_key)
+    # The lanes find a row by its text and return it without. Whoever reads the
+    # pack needs the text, under this arm as much as under the machine's.
+    fused = await _hydrate_candidate_bodies(
+        client=client, group_id=search_plan.organization_id, fused=fused
+    )
     stage_timings_ms["fusion"] = _elapsed_ms(stage_started_at)
 
     stage_started_at = time.perf_counter()

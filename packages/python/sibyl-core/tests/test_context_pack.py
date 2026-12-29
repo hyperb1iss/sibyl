@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -1896,6 +1897,7 @@ async def test_lineage_dedup_drops_procedure_mirrors_of_tasks(
                 "procedure",
                 "Procedure: Build native retrieval baseline",
                 score=1.4,
+                metadata={"task_id": "task-1"},
             ),
             _result("procedure-2", "procedure", "Independent runbook", score=0.7),
         ],
@@ -1962,6 +1964,143 @@ async def test_lineage_dedup_collapses_same_name_duplicates(
     matching = [item for item in pack.items if item.name == "Raw saves refresh embeddings"]
     assert len(matching) == 1
     assert matching[0].id == "raw_memory:one"
+
+
+DRAWN_NAME = {"category": "memory_projection"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rows", "shown"),
+    [
+        pytest.param(
+            [
+                ("decision_ada", "decision", "Ada ships the importer.", {}),
+                ("decision_grace", "decision", "Grace reviews the importer.", {}),
+            ],
+            {"decision_ada", "decision_grace"},
+            id="two people's memories",
+        ),
+        pytest.param(
+            [
+                ("decision_ada", "decision", "Ada ships the importer.", {}),
+                ("decision_copy", "decision", " ada ships\nthe importer.", {}),
+            ],
+            {"decision_ada"},
+            id="the same words",
+        ),
+        pytest.param(
+            [
+                ("raw_memory:one", "raw_memory", "We talked. Ada ships the importer.", {}),
+                ("decision_ada", "decision", "Ada ships it.", {"raw_memory_id": "one"}),
+            ],
+            {"decision_ada"},
+            id="an entry and its memory",
+        ),
+        pytest.param(
+            [
+                ("raw_memory:one", "raw_memory", "We talked. Ada ships the importer.", {}),
+                ("claim_ada", "claim", "Ada ships it.", {"raw_source_ids": ["one"]}),
+            ],
+            {"claim_ada"},
+            id="a claim and its source",
+        ),
+        pytest.param(
+            [
+                ("claim_ada", "claim", "Ada ships it.", {"source_entity_id": "episode_1"}),
+                ("episode_1", "episode", "We talked. Ada ships the importer.", {}),
+                ("passage_1", "passage", "We talked.", {"parent_entity_id": "episode_1"}),
+            ],
+            {"claim_ada"},
+            id="what was drawn from an entry",
+        ),
+        pytest.param(
+            [
+                ("raw_memory:one", "raw_memory", "Ada ships the importer.", {}),
+                ("episode_2", "episode", "Grace reviews the importer.", {"raw_memory_id": "two"}),
+                ("passage_2", "passage", "Grace reviews.", {"parent_entity_id": "episode_2"}),
+                ("decision_both", "decision", "Done.", {"raw_source_ids": ["one", "two"]}),
+            ],
+            {"decision_both"},
+            id="a decision made from both",
+        ),
+        pytest.param(
+            [
+                ("decision_ada", "decision", "Ada ships the importer.", {"task_id": "task_1"}),
+                ("task_1", "task", "Ship the importer.", {}),
+            ],
+            {"decision_ada", "task_1"},
+            id="a decision about a task",
+        ),
+        pytest.param(
+            [
+                ("decision_ada", "decision", "Ada ships the importer.", {"raw_source_ids": 7}),
+                ("decision_grace", "decision", "Grace reviews the importer.", {}),
+            ],
+            {"decision_ada", "decision_grace"},
+            id="a source list that nobody can read",
+        ),
+        pytest.param(
+            [
+                ("topic_1", "topic", "source: Monday\nmentions Importer", DRAWN_NAME),
+                ("topic_2", "topic", "source: Tuesday\nmentions Importer", DRAWN_NAME),
+            ],
+            {"topic_1"},
+            id="a name that two projects mention",
+        ),
+        *(
+            pytest.param(
+                [
+                    ("tool_1", "tool", "source: Monday\nmentions Importer", DRAWN_NAME),
+                    ("episode_ada", "episode", "Ada ships the importer.", {}),
+                    ("episode_grace", "episode", "Grace reviews the importer.", {}),
+                    ("tool_2", "tool", "source: Tuesday\nmentions Importer", DRAWN_NAME),
+                ][start:],
+                {"episode_ada", "episode_grace"},
+                id=case,
+            )
+            for start, case in enumerate(["a name before the memories", "a name after them"])
+        ),
+        pytest.param(
+            [
+                (
+                    "claim_1",
+                    "claim",
+                    "source: Monday\nAda ships it.",
+                    {"fact_span": "Ada ships it."},
+                ),
+                (
+                    "claim_2",
+                    "claim",
+                    "source: Friday\nAda ships it.",
+                    {"fact_span": "ada ships it."},
+                ),
+                ("claim_3", "claim", "source: Friday\nGrace did.", {"fact_span": "Grace did."}),
+            ],
+            {"claim_1", "claim_3"},
+            id="a fact that two notes state",
+        ),
+    ],
+)
+async def test_rows_with_one_name_are_one_item_only_if_they_hold_one_fact(
+    monkeypatch: pytest.MonkeyPatch,
+    rows: list[tuple[str, str, str, dict[str, Any]]],
+    shown: set[str],
+) -> None:
+    results = [
+        replace(
+            _result(row, kind, "Importer", score=1 - index / 10, metadata=metadata), content=text
+        )
+        for index, (row, kind, text, metadata) in enumerate(rows)
+    ]
+    responses = {ContextFacet.RECENT_MEMORY: results}
+    monkeypatch.setattr(context_module, "context_search", _facet_native_search(responses))
+
+    pack = await compile_context(
+        "the importer", intent="learn", organization_id="org-123", allowed_memory_scope_keys=None
+    )
+
+    assert {item.id for item in pack.items} == shown
 
 
 @pytest.mark.asyncio
