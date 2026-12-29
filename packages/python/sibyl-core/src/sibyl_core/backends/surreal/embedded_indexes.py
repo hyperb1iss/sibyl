@@ -159,6 +159,12 @@ def repair_is_due(folder: Path) -> bool:
     return _left_to_do(folder) is not None
 
 
+def rows_are_half_saved(folder: Path) -> bool:
+    """Whether some rows can still lack the second half of an edit. This only reads files."""
+    noted = _left_to_do(folder)
+    return noted is not None and not noted["raised"]
+
+
 def _left_to_do(folder: Path) -> dict[str, Any] | None:
     """How far the repair of a database is, or None if there is nothing to repair."""
     openings = _openings_without_versions(folder)
@@ -233,7 +239,7 @@ async def _finish_rows(
     for namespace, database in databases:
         try:
             async with _connected(url, namespace, database) as client:
-                await _bring_rows_and_ledgers_together(client.execute_query, say)
+                await bring_rows_and_ledgers_together(client.execute_query, say)
         except Exception as exc:
             finished = False
             # The message can quote a row.
@@ -248,9 +254,7 @@ async def _finish_rows(
     return finished
 
 
-async def _bring_rows_and_ledgers_together(
-    read: SurrealExecute, say: Callable[[str], None]
-) -> None:
+async def bring_rows_and_ledgers_together(read: SurrealExecute, say: Callable[[str], None]) -> None:
     """Give a row and its ledger the revision of the last edit, or no backup is made.
 
     A transaction that writes one of the two twice was read back as of its first
@@ -260,7 +264,8 @@ async def _bring_rows_and_ledgers_together(
     for kind, (table, organization) in _SOURCE_TABLES.items():
         rows = normalize_records(
             await read(
-                f"SELECT id AS record, uuid, {organization} AS organization, revision FROM {table};"
+                f"SELECT id AS record, uuid, {organization} AS organization,"
+                f" revision ?? 0 AS revision FROM {table};"
             )
         )
         states = normalize_records(
@@ -279,7 +284,7 @@ async def _bring_rows_and_ledgers_together(
             state = ledger.get((row["organization"], row["uuid"]))
             if state is None:
                 continue
-            number: Any = row["revision"] or 0
+            number: Any = row["revision"]
             if number < state["revision"]:
                 half_edited.append({"record": row["record"], "revision": state["revision"]})
             elif number > state["revision"]:

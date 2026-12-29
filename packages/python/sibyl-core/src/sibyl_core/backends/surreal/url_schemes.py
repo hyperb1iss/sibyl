@@ -34,6 +34,12 @@ EMBEDDED_SCHEMES = EMBEDDED_MEMORY_SCHEMES | EMBEDDED_FILE_SCHEMES
 REMOTE_SCHEMES = frozenset({"ws", "wss", "http", "https"})
 SUPPORTED_SCHEMES = EMBEDDED_SCHEMES | REMOTE_SCHEMES
 
+# How the engine of SDK 3.0 has to open its files, from the first time on. Otherwise each
+# of its buffers for new rows has up to 4 GB, depending on the memory of the computer, and
+# three can be in use at once. And it keeps large values in a log of their own, which only
+# grows. It ignores an option that it doesn't know, without an error.
+ENGINE_OPTIONS = "max_memtable_size=33554432&enable_vlog=false"
+
 
 # An RFC 3986 scheme token at the very start. Splitting on the first "://"
 # instead would read "admin:secret@host/rpc?next=http://x" as having the
