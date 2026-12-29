@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Mapping, Set
 from contextlib import contextmanager
 from datetime import date, datetime
 from enum import StrEnum
@@ -396,21 +396,42 @@ def _report_restore_integrity(
         )
 
 
-def _what_stays(graph: dict[str, object], org_id: str) -> WhatStays:
-    """Which entries --clean leaves as they are, asked before anything is written."""
+def _what_stays(
+    graph: dict[str, object] | None, org_id: str, content_org_id: str | None
+) -> tuple[WhatStays | None, set[str]]:
+    """What --clean leaves as it is, asked before anything is written.
+
+    That is an answer for the entries of a graph that is restored, and the raw
+    memories behind every entry that stays. Those of an organization whose content
+    is restored without its graph all stay. Without one, it's every organization.
+    """
 
     @run_async
-    async def _ask() -> WhatStays:
+    async def _ask() -> tuple[WhatStays | None, set[str]]:
         from sibyl.cli.db import _coerce_graph_backup_data, _prepare_graph_runtime_async
         from sibyl_core.services.content_client import close_shared_surreal_content_client
         from sibyl_core.services.graph_client import close_graph_clients
-        from sibyl_core.tools.admin import what_stays
+        from sibyl_core.tools.admin import (
+            behind_every_entry,
+            organizations_with_raw_memories,
+            what_stays,
+        )
 
+        stays = None
+        captures: set[str] = set()
         try:
-            await _prepare_graph_runtime_async(org_id, clean=False)
-            return await what_stays(
-                _coerce_graph_backup_data(graph, org_id), organization_id=org_id
-            )
+            if graph is not None:
+                await _prepare_graph_runtime_async(org_id, clean=False)
+                stays = await what_stays(
+                    _coerce_graph_backup_data(graph, org_id), organization_id=org_id
+                )
+                captures |= stays.captures
+            found = [content_org_id] if content_org_id else await organizations_with_raw_memories()
+            for organization in found:
+                if graph is None or organization != org_id:
+                    await _prepare_graph_runtime_async(organization, clean=False)
+                    captures |= await behind_every_entry(organization)
+            return stays, captures
         finally:
             # Each step has an event loop of its own, and a connection stays with its loop.
             await close_graph_clients()
@@ -424,7 +445,7 @@ def _restore_content_payload(
     *,
     clean: bool,
     global_scope: bool = False,
-    stays: WhatStays | None = None,
+    left_alone: Set[str] = frozenset(),
 ) -> bool:
     @run_async
     async def _restore() -> bool:
@@ -433,7 +454,7 @@ def _restore_content_payload(
                 payload,
                 clean=clean,
                 global_scope=global_scope,
-                left_alone=stays.captures if stays else frozenset(),
+                left_alone=left_alone,
             )
             _report_restore_integrity(
                 integrity_conflicts=result.integrity_conflicts, quarantined=result.quarantined
@@ -839,10 +860,15 @@ def import_archive(
     _bootstrap_surreal_runtimes()
 
     restore_content = restore_content and CONTENT_FILENAME in archive.files
-    stays = None
-    if clean and restore_content and restore_graph:
+    content = content_payload_from_archive(archive) if restore_content else None
+    stays: WhatStays | None = None
+    left_alone: set[str] = set()
+    if clean and content is not None:
+        graph = json.loads(archive.files[GRAPH_FILENAME]) if restore_graph else None
         try:
-            stays = _what_stays(json.loads(archive.files[GRAPH_FILENAME]), effective_org_id)
+            stays, left_alone = _what_stays(
+                graph, effective_org_id, content_org_id=content.get("organization_id")
+            )
         except Exception as exc:
             error(f"Import failed before anything was written: {exc}")
             raise typer.Exit(code=1) from exc
@@ -856,9 +882,8 @@ def import_archive(
 
     if restore_content:
         info("Restoring content payload into Surreal content storage...")
-        payload = content_payload_from_archive(archive)
-        if payload is None or not _restore_content_payload(
-            payload, clean=clean, global_scope=global_content_scope, stays=stays
+        if content is None or not _restore_content_payload(
+            content, clean=clean, global_scope=global_content_scope, left_alone=left_alone
         ):
             error("Content import failed")
             raise typer.Exit(code=1)

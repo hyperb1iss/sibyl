@@ -626,6 +626,25 @@ def captures_named_by(record: dict[str, Any]) -> set[str]:
         return set()
 
 
+async def captures_of_entries(execute_query: SurrealExecute, organization_id: str) -> set[str]:
+    """The captures named by every entry of an organization, a bounded page at a time."""
+    named: set[str] = set()
+    after = ""
+    bound = {"organization": organization_id, "restore_page_size": ARCHIVE_RESTORE_BATCH_SIZE}
+    while True:
+        rows = await execute_query(
+            "SELECT * OMIT content, description, summary, embedding, name_embedding FROM entity "
+            f"WITH NOINDEX WHERE group_id = $organization{after} "
+            "ORDER BY id LIMIT $restore_page_size;",
+            **bound,
+        )
+        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        named.update(*(captures_named_by(row) for row in rows if _entry_of(row) is None))
+        if len(rows) < ARCHIVE_RESTORE_BATCH_SIZE:
+            return named
+        after, bound["restore_cursor"] = " AND id > $restore_cursor", rows[-1]["id"]
+
+
 def _conflict(key: tuple[str, str], reason: str) -> dict[str, str]:
     return {"organization_id": key[0], "source_id": key[1], "reason": reason}
 
@@ -1352,6 +1371,7 @@ async def plan_source_restore(
                 organizations=organizations,
             )
     if clean:
+        stay: Set[str] = frozenset()
         if kind is SourceKind.RAW_CAPTURE:
             kept |= await _still_closing(execute_query)
             # Without the withheld text nobody would know why the earlier ones stay
@@ -1361,13 +1381,12 @@ async def plan_source_restore(
                 execute_query, replaced_texts, organizations=organizations, also=left_alone
             )
             stay = since.texts | since.before | since.after | left_alone
-            kept |= {(organization, text) for organization in organizations for text in stay}
         plan.cleanup += await plan_cleanup(
             execute_query,
             table,
             organization_field=org_field,
             scope="true" if global_scope else f"{org_field} IN $organizations",
-            keep=kept.__contains__,
+            keep=lambda identity: identity in kept or identity[1] in stay,
             **({} if global_scope else {"organizations": organizations}),
         )
     for page in plan.cleanup:

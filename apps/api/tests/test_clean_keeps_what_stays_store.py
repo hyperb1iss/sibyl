@@ -101,12 +101,15 @@ def backup(command: Command, ways: SimpleNamespace, tmp_path: Path) -> SimpleNam
     """What a person does: make a backup, and restore it later with --clean."""
     kind = ("--source-type", "surreal-archive", "--target-mode", "surreal")
 
-    async def take(name: str = "backup") -> None:
+    async def take(name: str = "backup", *, content_of_all: bool = False) -> None:
         path = str(tmp_path / f"{name}.tar.gz")
-        await command("export", "--org-id", ways.id, "--skip-auth", "--output", path)
+        which = ("--skip-graph",) if content_of_all else ("--org-id", ways.id)
+        await command("export", *which, "--skip-auth", "--output", path)
 
-    async def restore(name: str = "backup", *, clean: bool = True, fails: bool = False) -> str:
-        flags = ("--yes", "--clean") if clean else ("--yes",)
+    async def restore(
+        name: str = "backup", *more: str, clean: bool = True, fails: bool = False
+    ) -> str:
+        flags = ("--yes", "--clean", *more) if clean else ("--yes", *more)
         path = str(tmp_path / f"{name}.tar.gz")
         return await command("import", path, *kind, *flags, fails=fails)
 
@@ -545,6 +548,38 @@ async def test_an_entry_that_stays_keeps_what_was_made_from_it(
 
         assert await parts_of(ways, entry) == before
         assert await parts_of(ways, other) == beside
+
+
+@pytest.mark.parametrize("whose", ["one organization", "all organizations"])
+@pytest.mark.parametrize("since", ["saved again", "revised", "new"])
+async def test_without_the_graph_the_memory_of_every_entry_stays(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, since: str, whose: str
+) -> None:
+    every = whose == "all organizations"
+    title = f"Gate {uuid4().hex}"
+    entry = None if since == "new" else await save("grace", title, OLD_TEXT)
+    # What no entry is made from.
+    plain = await say(ways, "A plain capture.")
+    await backup.take(content_of_all=every)
+    if since == "revised":
+        first = await text_of(ways, str(entry))
+        await correct(ways, first, "revise", by="grace", revised_content=NEW_TEXT)
+    else:
+        entry = await save("grace", title, NEW_TEXT)
+    later = await say(ways, "A later capture.")
+    before = await found(ways, title, NEW)
+    assert before.keys() == {"ada", "grace"}
+
+    for _run in range(2):
+        told = await backup.restore(
+            "backup", "--skip-graph", *(("--global-content-scope",) if every else ())
+        )
+
+        assert "Archive import complete" in told
+        assert await found(ways, title, NEW) == before
+        assert await found(ways, ASKED_FOR_THE_OLD, OLD) == {}
+        assert await text_now(ways, later) is None
+        assert await text_now(ways, plain) is not None
 
 
 async def test_the_memory_of_an_entry_that_did_not_change_goes_back_to_the_backup(

@@ -777,6 +777,10 @@ Three things around it:
   enough unless another entry that stays is made from the same revised memory. If the import brings
   a newer version of an entry than the server has, the entry also gets the readers that it has in
   the backup.
+- **Without the graph, every entry on the server stays.** An import with `--clean` and `--skip-graph`
+  therefore leaves the raw memories alone that the entries were made from. With
+  `--global-content-scope` that goes for the entries of every other organization, whose graphs are
+  not in the archive.
 - **A shared copy stays open to the same people.** When somebody edited the copy since, it goes back
   to the backup's text, and its passages, facts, and links are made again within a minute. If it was
   shared in another way since, for example with other projects, the copy closes until somebody shares

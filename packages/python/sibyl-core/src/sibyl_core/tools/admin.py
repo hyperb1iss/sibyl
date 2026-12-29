@@ -775,6 +775,30 @@ async def what_stays(backup_data: BackupData, *, organization_id: str) -> WhatSt
         left_alone |= outdated
 
 
+async def organizations_with_raw_memories() -> list[str]:
+    from sibyl_core.backends.surreal.records import normalize_records
+    from sibyl_core.services.content_client import surreal_content_client
+
+    async with surreal_content_client() as content:
+        rows = await content.execute_query(
+            "SELECT organization_id FROM raw_captures GROUP BY organization_id;"
+        )
+    return [str(row["organization_id"]) for row in normalize_records(rows)]
+
+
+async def behind_every_entry(organization_id: str) -> set[str]:
+    """The raw memories that the entries of a graph are made from which isn't restored.
+
+    All of its entries stay as they are, and so does what they are made from.
+    """
+    from sibyl_core.services.memory_source_validation import captures_behind
+    from sibyl_core.services.source_archive_store import captures_of_entries
+
+    driver = (await get_graph_runtime(organization_id)).client
+    named = await captures_of_entries(driver.execute_query, organization_id)
+    return set(await captures_behind(organization_id, named))
+
+
 async def _settle_texts(
     graph: Any, organization_id: str, entries: list[str], *, since: datetime, clean: bool
 ) -> list[str]:
