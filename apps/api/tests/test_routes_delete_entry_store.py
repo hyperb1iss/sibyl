@@ -1,0 +1,576 @@
+"""Deleting an entry takes along what was made from it alone.
+
+Names, facts and passages were taken from an entry's text, and a finished task has
+lessons. The rows go in one transaction, and leave what else is made from something
+that stays. Runs on the embedded engine and, with SIBYL_LIVE_SURREAL_TESTS=1, on a
+live server.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import suppress
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from sibyl.api.event_types import WSEvent
+from sibyl.api.routes import entity_mutations
+from sibyl.core_runtime_ports import ApiQueuePort
+from sibyl.jobs import entities as entity_jobs, queue
+from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
+from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
+from sibyl_core.projection import memory as projection
+from sibyl_core.projection.passages import reproject_entity_passages
+from sibyl_core.services.graph_entities import EntityManager
+from sibyl_core.services.graph_records import lesson_ids
+from sibyl_core.tools.admin import create_backup, restore_backup
+from tests.test_deleted_account_purge_store import (
+    add_task,
+    app as app,  # noqa: PLC0414
+    ask,
+    live_namespace as live_namespace,  # noqa: PLC0414
+    new_word,
+    note_over_mcp,
+    org as org,  # noqa: PLC0414
+    people as people,  # noqa: PLC0414
+    read as read,  # noqa: PLC0414
+    ways as ways,  # noqa: PLC0414
+    world as world,  # noqa: PLC0414
+)
+from tests.test_every_named_entry_store import Jobs
+from tests.test_every_read_agrees_store import LearningQueue, add
+
+SENTENCE = "I bought a brass lamp from Harbor Lighting for the hallway last Friday. "
+LONG = "\n\n".join([SENTENCE * 8] * 6)
+STEPS = "1. Buy the lamp.\n2. Hang the lamp.\n"
+EITHER_AUDIENCE = pytest.mark.parametrize("scope", ["private", "project"])
+
+
+def readers(app: SimpleNamespace, scope: str) -> dict[str, str]:
+    """Metadata for an entry that only its writer reads, or the whole project."""
+    if scope == "private":
+        return {"memory_scope": "private", "project_id": app.shared}
+    return {"memory_scope": "project", "scope_key": app.shared, "project_id": app.shared}
+
+
+async def stored(app: SimpleNamespace) -> dict[str, dict[str, Any]]:
+    rows = await app.graph.client.execute_query("SELECT * OMIT name_embedding FROM entity;")
+    return {row["uuid"]: row for row in normalize_records(rows)}
+
+
+async def made_from(app: SimpleNamespace, *entries: str) -> dict[str, str]:
+    """The names, facts and passages of these entries, and what each of them is."""
+    return {
+        uuid: row["attributes"]["category"]
+        for uuid, row in (await stored(app)).items()
+        if row["attributes"].get("source_entity_id") in entries
+    }
+
+
+async def called(app: SimpleNamespace, name: str) -> str:
+    [uuid] = [uuid for uuid, row in (await stored(app)).items() if row["name"] == name]
+    return uuid
+
+
+async def draw(app: SimpleNamespace, entry: str, *names: str) -> None:
+    """Take names, facts and passages from an entry, as the jobs do after a save."""
+    source = await app.graph.entity_manager.get(entry)
+    found = [
+        ExtractedMemoryEntity(name=name, summary="A shop.", evidence=source.content[:80])
+        for name in names
+    ]
+    common = {
+        "entity_manager": app.graph.entity_manager,
+        "relationship_manager": app.graph.relationship_manager,
+        "group_id": app.id,
+        "generate_embeddings": False,
+    }
+    await projection.project_memory_entity(source=source, **common)
+    await reproject_entity_passages(source=source, **common)
+    await projection.project_extracted_memory_entities(
+        sources=[source], extractions_by_source_id={entry: found}, **common
+    )
+
+
+async def write(app: SimpleNamespace, who: str, title: str, scope: str = "project") -> str:
+    said = {"name": title, "content": f"{title}. {LONG}", "entity_type": "episode"}
+    placed = {"metadata": readers(app, scope)}
+    return (await ask(app.member(who), "/entities?sync=true", **said, **placed))["id"]
+
+
+async def finish(
+    app: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, who: str, word: str, scope: str
+) -> str:
+    """A task with a note on it and with what it taught, a private one over REST."""
+    task = await add_task(app.member(who), word, **readers(app, scope))
+    await note_over_mcp(app.member(who), task, word)
+    with monkeypatch.context() as patched:
+        patched.setattr(queue, "get_queue", LearningQueue)
+        done = {"learnings": f"{STEPS}{word}. {LONG}"}
+        if scope == "private":
+            await ask(app.member(who), f"/tasks/{task}/complete", **done)
+        else:
+            said = {"action": "complete_task", "entity_id": task, "data": done}
+            status, answer = await app.member(who).use("manage", said)
+            assert status == 200, answer
+    await draw(app, f"episode_{task}", f"Shop {word}")
+    return task
+
+
+async def delete(app: SimpleNamespace, who: str, entry: str) -> None:
+    answer = await app.member(who).ask("DELETE", f"/entities/{entry}")
+    assert answer.status_code == 204, answer.text
+
+
+async def set_role(app: SimpleNamespace, who: str, project: str, role: str) -> None:
+    [found] = normalize_records(
+        await app.auth.execute_query(
+            "SELECT uuid FROM projects WHERE graph_project_id = $project;", project=project
+        )
+    )
+    member = {"project_id": found["uuid"], "user_id": getattr(app, who)}
+    await app.auth.execute_query(
+        "DELETE project_members WHERE project_id = $project_id AND user_id = $user_id;", **member
+    )
+    record = {"uuid": str(uuid4()), "organization_id": app.id, "role": role, **member}
+    await app.auth.execute_query("CREATE project_members CONTENT $record;", record=record)
+
+
+async def assert_deleted(app: SimpleNamespace, *entries: str) -> None:
+    """Neither a row nor a link is there, and a restore can tell that they were deleted."""
+    assert (await stored(app)).keys().isdisjoint(entries)
+    links = normalize_records(
+        await app.graph.client.execute_query("SELECT source_id, target_id FROM relates_to;")
+    )
+    assert {end for link in links for end in link.values()}.isdisjoint(entries)
+    states = normalize_records(
+        await app.graph.client.execute_query(
+            "SELECT source_id, deleted FROM source_states WHERE source_kind = 'graph_entity';"
+        )
+    )
+    known = {state["source_id"]: state["deleted"] for state in states}
+    assert {entry: known.get(entry) for entry in entries} == dict.fromkeys(entries, True)
+
+
+@EITHER_AUDIENCE
+async def test_an_entry_goes_with_what_was_taken_from_it(
+    people: SimpleNamespace, scope: str
+) -> None:
+    app = people
+    word = new_word()
+    other = await write(app, "grace", f"Hall {word}", scope)
+    await draw(app, other, f"Kept {word}")
+    kept = (await stored(app)).keys()
+    entry = await write(app, "grace", word, scope)
+    await draw(app, entry, f"Shop {word}")
+    parts = await made_from(app, entry)
+    # A server draws facts and plain names only from what several people can read.
+    facts = {"memory_fact_projection"} if scope == "project" else set()
+    assert set(parts.values()) == {"memory_projection", "passage_projection", *facts}
+
+    await delete(app, "grace", entry)
+
+    await assert_deleted(app, entry, *parts)
+    assert (await stored(app)).keys() == kept
+
+
+async def test_a_name_stays_until_the_last_entry_that_mentions_it_goes(
+    people: SimpleNamespace,
+) -> None:
+    app = people
+    name = f"Shop {new_word()}"
+    first, second, third = [await write(app, "grace", f"{title} {name}") for title in "ABC"]
+    for entry in (first, second, third):
+        await draw(app, entry, name)
+    shop = await called(app, name)
+
+    await delete(app, "grace", third)
+    assert (await stored(app))[shop]["attributes"]["source_entity_id"] == first
+    await delete(app, "grace", first)
+    assert shop in await stored(app)
+    # The job that the delete asked for.
+    await draw(app, second, name)
+    assert (await stored(app))[shop]["attributes"]["source_entity_id"] == second
+
+    await delete(app, "grace", second)
+    await assert_deleted(app, first, second, third, shop)
+
+
+async def test_a_name_goes_with_the_last_entry_when_no_job_has_drawn_it_again(
+    people: SimpleNamespace,
+) -> None:
+    app = people
+    name = f"Shop {new_word()}"
+    first, second = [await write(app, "grace", f"{title} {name}") for title in "AB"]
+    for entry in (first, second):
+        await draw(app, entry, name)
+    shop = await called(app, name)
+
+    await delete(app, "grace", first)
+    assert (await stored(app))[shop]["attributes"]["source_entity_id"] == first
+    await delete(app, "grace", second)
+
+    await assert_deleted(app, first, second, shop)
+
+
+@pytest.mark.parametrize(("count", "rounds"), [(2, 4), (8, 1)], ids=["two", "eight"])
+async def test_entries_that_go_at_the_same_time_take_the_names_they_share(
+    people: SimpleNamespace, count: int, rounds: int
+) -> None:
+    app = people
+    for _ in range(rounds):
+        kept = (await stored(app)).keys()
+        name = f"Shop {new_word()}"
+        entries = [await write(app, "grace", f"{title} {name}") for title in "ABCDEFGH"[:count]]
+        for entry in entries:
+            await draw(app, entry, name)
+        made = (await stored(app)).keys() - kept
+        assert await called(app, name) in made
+
+        await asyncio.gather(*(delete(app, "grace", entry) for entry in entries))
+
+        await assert_deleted(app, *made)
+        assert (await stored(app)).keys() == kept
+
+
+@pytest.mark.parametrize("what", ["entry", "project"])
+async def test_a_delete_is_complete_when_the_look_after_it_fails(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    app = people
+    entry = app.shared if what == "project" else await write(app, "grace", new_word())
+    delete_at_once = EntityManager._delete_at_once
+    said: list[Any] = []
+
+    async def failing(self: EntityManager, *asked: Any) -> dict[str, Any]:
+        if said:
+            said.append("no answer")
+            raise ConnectionError("no answer")
+        said.append("deleted")
+        return await delete_at_once(self, *asked)
+
+    async def telling(event: WSEvent, data: dict[str, Any], **_: Any) -> None:
+        said.append((event, data["id"]))
+
+    async def redrawing(_client: Any, _organization_id: str, left: list[str]) -> bool:
+        said.append(left)
+        return True
+
+    monkeypatch.setattr(EntityManager, "_delete_at_once", failing)
+    monkeypatch.setattr(entity_mutations, "broadcast_event", telling)
+    monkeypatch.setattr(entity_mutations, "redraw_shared_names", redrawing)
+
+    await delete(app, "owen", entry)
+
+    assert said == ["deleted", "no answer", (WSEvent.ENTITY_DELETED, entry), [entry]]
+    await assert_deleted(app, entry)
+    projects = "SELECT uuid FROM projects WHERE graph_project_id = $project;"
+    left = normalize_records(await app.auth.execute_query(projects, project=app.shared))
+    assert len(left) == (0 if what == "project" else 1)
+
+
+async def test_a_fact_stays_that_a_second_entry_says_too(people: SimpleNamespace) -> None:
+    app = people
+    first, second = [await write(app, "grace", new_word()) for _ in range(2)]
+    await draw(app, first)
+    [fact, *others] = [
+        uuid
+        for uuid, category in (await made_from(app, first)).items()
+        if category == "memory_fact_projection"
+    ]
+    link = Relationship(
+        id=f"rel_{uuid4().hex}",
+        source_id=second,
+        target_id=fact,
+        relationship_type=RelationshipType.MENTIONS,
+        metadata={"auto_projected": True},
+    )
+    await app.graph.relationship_manager.create_direct_bulk([link], generate_embeddings=False)
+
+    await delete(app, "grace", first)
+
+    assert fact in await stored(app)
+    await assert_deleted(app, first, *others)
+
+
+async def test_an_edited_name_goes_with_its_entry(people: SimpleNamespace) -> None:
+    """Nobody can open it without the entry."""
+    app = people
+    name = f"Shop {new_word()}"
+    entry = await write(app, "grace", f"A {name}")
+    await draw(app, entry, name)
+    shop = await called(app, name)
+    change = {"description": "It has lamps."}
+    edited = await app.member("ada").ask("PATCH", f"/entities/{shop}?sync=true", json=change)
+    assert edited.status_code == 200, edited.text
+
+    await delete(app, "grace", entry)
+
+    await assert_deleted(app, entry, shop)
+
+
+@EITHER_AUDIENCE
+async def test_a_task_goes_with_what_it_taught(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    app = people
+    kept_task = await finish(app, monkeypatch, "grace", new_word(), scope)
+    kept = (await stored(app)).keys()
+    assert set(lesson_ids(kept_task)) <= kept
+    word = new_word()
+    task = await finish(app, monkeypatch, "grace", word, scope)
+    made = (await stored(app)).keys() - kept
+    assert {task, *lesson_ids(task)} <= made
+    assert set((await made_from(app, f"episode_{task}")).values()) >= {
+        "memory_projection",
+        "passage_projection",
+    }
+
+    await delete(app, "grace", task)
+
+    await assert_deleted(app, *made)
+    assert (await stored(app)).keys() == kept
+    found = {"query": word, "limit": 50, "all_projects": True}
+    _status, answer = await app.member("grace").use("search", found)
+    assert not [uuid for uuid in made if uuid in answer]
+
+
+@pytest.mark.parametrize("why", ["edited", "tagged", "linked by an entry", "linked by the server"])
+async def test_a_lesson_stays_that_somebody_uses(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    app = people
+    task = await finish(app, monkeypatch, "grace", new_word(), "project")
+    lesson, procedure = lesson_ids(task)
+    ada = app.member("ada")
+    if why == "linked by an entry":
+        said = {"name": f"Lamps {task}", "content": "Lamps", "entity_type": "decision"}
+        placed = {"metadata": readers(app, "project"), "related_to": [lesson]}
+        await ask(ada, "/entities?sync=true", **said, **placed)
+    elif why == "linked by the server":
+        like_it = await add(app, EntityType.DECISION, "Lamps", metadata=readers(app, "project"))
+        link = Relationship(
+            id=f"rel_{like_it}",
+            source_id=like_it,
+            target_id=lesson,
+            relationship_type=RelationshipType.RELATED_TO,
+            metadata={"auto_linked": True},
+        )
+        await app.graph.relationship_manager.create_direct_bulk([link], generate_embeddings=False)
+    else:
+        change = {"content": "Hang it higher."} if why == "edited" else {"tags": ["lamps"]}
+        edited = await ada.ask("PATCH", f"/entities/{lesson}?sync=true", json=change)
+        assert edited.status_code == 200, edited.text
+    parts = await made_from(app, lesson)
+
+    await delete(app, "grace", task)
+
+    if why == "linked by the server":
+        await assert_deleted(app, task, *lesson_ids(task), *parts)
+        return
+    await assert_deleted(app, task, procedure)
+    assert {lesson, *parts} <= (await stored(app)).keys()
+
+
+async def test_a_lesson_stays_that_the_other_lesson_links_to(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = people
+    task = await finish(app, monkeypatch, "grace", new_word(), "project")
+    lesson, procedure = lesson_ids(task)
+    parts = await made_from(app, lesson, procedure)
+    # Ada's link counts as an edit of the lesson that it starts from.
+    link = {"related_to": [procedure], "expected_revision": (await stored(app))[lesson]["revision"]}
+    await ask(app.member("ada"), f"/entities/{lesson}/links", **link)
+
+    await delete(app, "grace", task)
+
+    await assert_deleted(app, task)
+    assert {lesson, procedure, *parts} <= (await stored(app)).keys()
+
+
+async def test_a_name_is_drawn_again_when_the_lesson_it_came_from_goes(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = people
+    word = new_word()
+    task = await finish(app, monkeypatch, "grace", word, "project")
+    other = await write(app, "grace", f"Hall {word}")
+    await draw(app, other, f"Shop {word}")
+    jobs = Jobs()
+    monkeypatch.setattr("sibyl_core.runtime_ports._queue_port", ApiQueuePort())
+    monkeypatch.setattr(queue, "get_queue", lambda: jobs)
+
+    await delete(app, "grace", task)
+
+    assert await called(app, f"Shop {word}") in await stored(app)
+    [asked] = [job for job in jobs.given if job.startswith("enqueue_memory_projection")]
+    assert other in asked
+
+
+async def test_a_lesson_stays_that_the_caller_may_not_delete(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task moved to a project where Grace is a maintainer, and the lesson didn't."""
+    app = people
+    task = await finish(app, monkeypatch, "ada", new_word(), "project")
+    kept = {*lesson_ids(task), *await made_from(app, f"episode_{task}")}
+    moved = {"metadata": {"project_id": app.secret}}
+    answer = await app.member("owen").ask("PATCH", f"/entities/{task}?sync=true", json=moved)
+    assert answer.status_code == 200, answer.text
+    await set_role(app, "grace", app.shared, "project_contributor")
+    await set_role(app, "grace", app.secret, "project_maintainer")
+
+    await delete(app, "grace", task)
+
+    assert task not in await stored(app)
+    assert kept <= (await stored(app)).keys()
+
+
+async def test_nothing_goes_because_a_request_says_what_it_was_made_from(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grace writes the ids of her entry and her task into rows of Ada's, then deletes both."""
+    app = people
+    await set_role(app, "grace", app.shared, "project_maintainer")
+    adas = await write(app, "ada", new_word())
+    shop = f"Shop {new_word()}"
+    await draw(app, adas, shop)
+    task = await finish(app, monkeypatch, "ada", new_word(), "project")
+    bystanders = {adas, task, *lesson_ids(task), *await made_from(app, adas, f"episode_{task}")}
+    hers = await write(app, "grace", new_word())
+    her_task = await add_task(app.member("grace"), new_word())
+    name = await called(app, shop)
+    for row in (adas, name, task, *lesson_ids(task)):
+        for mine in (hers, her_task):
+            planted = {
+                "id": f"episode_{her_task}",
+                "uuid": f"episode_{her_task}",
+                "task_id": mine,
+                "source_entity_id": mine,
+                "parent_entity_id": mine,
+                "projection_kind": "mention",
+                "category": "memory_projection",
+                "modified_by": None,
+            }
+            for said in ({"metadata": planted}, planted):
+                await app.member("grace").ask("PATCH", f"/entities/{row}?sync=true", json=said)
+    said = {"name": "Lamps", "content": "Lamps", "entity_type": "episode"}
+    for planted in ({"id": f"episode_{her_task}"}, {"uuid": f"episode_{her_task}"}):
+        body = {**said, **planted, "metadata": {**readers(app, "project"), **planted}}
+        await app.member("ada").ask("POST", "/entities?sync=true", json=body)
+    assert (await stored(app)).keys().isdisjoint(lesson_ids(her_task))
+    parts = await made_from(app, hers)
+    before = (await stored(app)).keys()
+    assert bystanders <= before - parts.keys()
+
+    await delete(app, "grace", hers)
+    await delete(app, "grace", her_task)
+
+    assert before - (await stored(app)).keys() == {hers, her_task, *parts}
+
+
+@pytest.mark.parametrize("then", ["deleted", "saved again"])
+async def test_a_job_learns_nothing_from_a_task_that_goes_meanwhile(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, then: str
+) -> None:
+    app = people
+    task = await add_task(app.member("grace"), new_word())
+    kept = (await stored(app)).keys() - {task}
+    create, delete_many = EntityManager.create_direct, EntityManager.delete_many
+    written: list[str] = []
+
+    async def deleting_first(self: EntityManager, entity: Any, **more: Any) -> str:
+        if entity.id in lesson_ids(task):
+            written.append(entity.id)
+            if len(written) == 1:
+                await delete(app, "grace", task)
+        return await create(self, entity, **more)
+
+    async def saving_first(self: EntityManager, ids: list[str], **more: Any) -> set[str]:
+        if then == "saved again" and written and more.get("at_revision") == (task, 0):
+            again = Entity(id=task, name="Lamps", entity_type=EntityType.TASK)
+            await create(self, again, generate_embedding=False)
+        return await delete_many(self, ids, **more)
+
+    monkeypatch.setattr(EntityManager, "create_direct", deleting_first)
+    monkeypatch.setattr(EntityManager, "delete_many", saving_first)
+    monkeypatch.setattr(queue, "get_queue", LearningQueue)
+
+    done = {"learnings": STEPS}
+    answer = await app.member("grace").ask("POST", f"/tasks/{task}/complete", json=done)
+
+    assert answer.status_code == 200, answer.text
+    assert written
+    left = (await stored(app)).keys() - kept
+    if then == "deleted":
+        assert left == set()
+    else:
+        assert task in left
+        assert left & {*lesson_ids(task)}
+
+
+async def test_a_learning_job_that_is_tried_again_finds_its_task_gone(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = people
+    task = await add_task(app.member("grace"), new_word())
+    kept = (await stored(app)).keys() - {task}
+    create = EntityManager.create_direct
+    tries: list[str] = []
+
+    async def failing_after(self: EntityManager, entity: Any, **more: Any) -> str:
+        if entity.id not in lesson_ids(task) or entity.id in tries:
+            return await create(self, entity, **more)
+        tries.append(entity.id)
+        if len(tries) == 1:
+            await delete(app, "grace", task)
+        await create(self, entity, **more)
+        assert entity.id in await stored(app)
+        raise ConnectionError("the server restarts here")
+
+    class TriesAgain:
+        def __getattr__(self, name: str) -> Any:
+            async def enqueue(*arguments: Any, **named: Any) -> str:
+                if "learning" in name:
+                    job = getattr(entity_jobs, name.removeprefix("enqueue_"))
+                    with suppress(ConnectionError):
+                        await job({}, *arguments, **named)
+                    await job({}, *arguments, **named)
+                return "a job"
+
+            return enqueue
+
+    monkeypatch.setattr(EntityManager, "create_direct", failing_after)
+    monkeypatch.setattr(queue, "get_queue", TriesAgain)
+
+    await ask(app.member("grace"), f"/tasks/{task}/complete", learnings=STEPS)
+
+    assert tries
+    assert (await stored(app)).keys() == kept
+
+
+async def test_a_restore_brings_none_of_it_back(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = people
+    monkeypatch.setattr(queue, "get_queue", Jobs)
+    kept = (await stored(app)).keys()
+    word = new_word()
+    task = await finish(app, monkeypatch, "grace", word, "project")
+    entry = await write(app, "grace", word)
+    await draw(app, entry, f"Corner {word}")
+    made = (await stored(app)).keys() - kept
+    backup = await create_backup(organization_id=app.id)
+    assert backup.success, backup.message
+    await delete(app, "grace", task)
+    await delete(app, "grace", entry)
+
+    result = await restore_backup(backup.backup_data, organization_id=app.id, skip_existing=True)
+
+    assert result.success, result.message
+    await assert_deleted(app, *made)

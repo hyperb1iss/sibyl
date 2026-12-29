@@ -37,6 +37,7 @@ from sibyl_core.projection import (
 )
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.graph_embeddings import withheld_entity_ids
+from sibyl_core.services.graph_records import lesson_ids
 from sibyl_core.services.graph_write_authority import (
     ReadRow,
     description_is_filled_in,
@@ -1113,18 +1114,29 @@ async def _derive_from_task(
     at the same time. The last thing each of them does is read the task again,
     so whichever writes last writes what the stored task says. None means that
     there is nothing to derive from: the task is gone, or it was deleted and
-    saved again, and the new one has no learnings yet.
+    saved again, and the new one has no learnings yet. What was derived from a
+    task that is gone is deleted too, also what an earlier try of the job stored.
     """
     task = await _existing_row(entity_manager, task_id)
-    if not isinstance(task, Task) or not task.learnings:
-        log.info("task_learning_nothing_stored", task_id=task_id, task_gone=task is None)
-        return None
-    while True:
+    while isinstance(task, Task) and task.learnings:
         derived = await derive(task)
         now = await _existing_row(entity_manager, task_id)
-        if not isinstance(now, Task) or not now.learnings or now.stored_state == task.stored_state:
+        if now is not None and (
+            not isinstance(now, Task) or not now.learnings or now.stored_state == task.stored_state
+        ):
             return derived
         task = now
+    log.info("task_learning_nothing_stored", task_id=task_id, task_gone=task is None)
+    if task is None:
+        # No row is at revision 0, so this deletes only while the task is gone.
+        with suppress(RevisionConflictError):
+            await entity_manager.delete_many(
+                [task_id],
+                at_revision=(task_id, 0),
+                made_from=task_id,
+                lessons=lesson_ids(task_id),
+            )
+    return None
 
 
 async def create_learning_episode(

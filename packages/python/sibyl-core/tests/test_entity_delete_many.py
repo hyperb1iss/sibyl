@@ -175,9 +175,14 @@ async def test_delete_many_keeps_the_rows_of_another_organization(
     assert len(await client.execute_query("SELECT uuid FROM relates_to;")) == 1
 
 
+@pytest.mark.parametrize(
+    "more",
+    [{}, {"made_from": "note-0"}, {"made_from": "note-0", "lessons": ["lesson-0", "lesson-1"]}],
+    ids=["rows", "with what was made from one", "with lessons"],
+)
 @pytest.mark.parametrize("count", [1, 40], ids=["one", "past one clump"])
 async def test_a_delete_finds_every_row_by_index(
-    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch, count: int
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch, count: int, more: dict[str, Any]
 ) -> None:
     """Reading all edges for each id made one delete take seconds on a real graph.
 
@@ -193,17 +198,21 @@ async def test_a_delete_finds_every_row_by_index(
     monkeypatch.setattr(graph_entities, "_execute_graph_transaction", recording)
 
     await EntityManager(client, group_id=GROUP).delete_many(
-        [f"note-{i}" for i in range(count)], at_revision=("note-0", 1)
+        [f"note-{i}" for i in range(count)], at_revision=("note-0", 1), **more
     )
 
-    ((query, params),) = sent
-    searches = re.findall(r"\((SELECT [^()]+)\)|(DELETE FROM [^;]+);", query)
+    # What was made from an entry is looked at once more after the commit.
+    assert len(sent) == (2 if more else 1)
     tables = set()
-    for search in (select or delete for select, delete in searches):
-        plan = json.dumps(await client.execute_query(f"{search} EXPLAIN;", **params))
-        assert re.search("Iterate Index|IndexScan", plan), search
-        assert not re.search("Iterate Table|TableScan", plan), search
-        tables.update(re.findall(r"FROM (\w+)", search))
+    for query, params in sent:
+        searches = re.findall(r"\((SELECT [^()]+ FROM \w+ [^()]+)\)|(DELETE FROM [^;]+);", query)
+        lookups = query.count(" FROM entity WHERE") + query.count(" FROM relates_to WHERE")
+        assert len(searches) == lookups
+        for search in (select or delete for select, delete in searches):
+            plan = json.dumps(await client.execute_query(f"{search} EXPLAIN;", **params))
+            assert re.search("Iterate Index|IndexScan", plan), search
+            assert not re.search("Iterate Table|TableScan", plan), search
+            tables.update(re.findall(r"FROM (\w+)", search))
     assert tables == {"relates_to", "entity"}
 
 
@@ -240,7 +249,7 @@ async def test_a_delete_does_not_fetch_the_edges_it_removes(
     removed = await (entities.delete_many(["hub"]) if many else entities.delete("hub"))
 
     assert removed == ({"hub"} if many else True)
-    assert fetched == [{"deleted": ["hub"]}]
+    assert fetched == [{"deleted": ["hub"], "kept": None}]
     assert await client.execute_query("SELECT uuid FROM relates_to;") == []
 
 
@@ -299,6 +308,203 @@ async def test_a_delete_of_rows_as_read_takes_all_or_nothing(
     as_read["other"] = now
     assert await entities.delete_many([*as_read], as_read=[*as_read.values()]) == {"note", "other"}
     assert await stored(client, "relates_to") == set()
+
+
+def row(uuid: str, source: str | None = None, **fields: Any) -> dict[str, Any]:
+    drawn = {"source_entity_id": source, "projection_kind": "mention"} if source else {}
+    common = {"entity_type": "topic", "name": uuid, "group_id": GROUP}
+    return {"uuid": uuid, **common, "attributes": drawn, **fields}
+
+
+async def put(
+    client: SurrealGraphClient,
+    rows: list[dict[str, Any]],
+    links: list[tuple[str, str, str, dict[str, Any]]],
+) -> None:
+    await client.execute_query("INSERT INTO entity $rows;", rows=rows)
+    await client.execute_query(
+        """
+        FOR $link IN $links {
+            LET $source = (SELECT VALUE id FROM entity WHERE uuid = $link[0])[0];
+            LET $target = (SELECT VALUE id FROM entity WHERE uuid = $link[2])[0];
+            RELATE $source->relates_to->$target CONTENT {
+                uuid: string::join('>', $link[0], $link[1], $link[2]), name: $link[1], fact: '',
+                source_id: $link[0], target_id: $link[2], group_id: $group, attributes: $link[3]
+            };
+        };
+        """,
+        links=[list(link) for link in links],
+        group=GROUP,
+    )
+
+
+async def test_what_was_made_from_an_entry_goes_along(
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The memory is a task here as well, to have everything in one transaction."""
+    entities = EntityManager(client, group_id=GROUP)
+    mentioned, linked = {"auto_projected": True}, {}
+    goes = [
+        row("memory"),
+        row("a note"),
+        row("another lesson"),
+        row("lesson"),
+        row("a name", "memory"),
+        row("an edited name", "memory", modified_by="ada"),
+        row("a name of the lesson", "lesson"),
+        row("a passage of the lesson", "lesson"),
+        row("a name of a deleted memory", "gone"),
+        row("a name with a link by hand", "memory"),
+    ]
+    stays = [
+        row("other"),
+        row("an edited lesson", modified_by="ada"),
+        row("a lesson in use"),
+        row("a lesson that the one in use links to"),
+        row("a lesson that the edited one links to"),
+        row("a name that another memory mentions", "memory"),
+        row("a name of another memory", "other"),
+        row("a name of an edited lesson", "an edited lesson"),
+        row("a name that a lesson in use mentions", "memory"),
+        row("a name of a deleted memory with a link by hand", "gone"),
+        row("a row that only says so", attributes={"source_entity_id": "memory"}),
+        row("a name in another organization", "memory", group_id="elsewhere"),
+    ]
+    await client.execute_query("CREATE entity CONTENT $row;", row=row("gone"))
+    await entities.delete("gone")
+    links = [
+        ("memory", "MENTIONS", "a name", mentioned),
+        ("memory", "MENTIONS", "a name of another memory", mentioned),
+        ("memory", "MENTIONS", "a name of a deleted memory", mentioned),
+        ("memory", "MENTIONS", "a name that another memory mentions", mentioned),
+        ("other", "MENTIONS", "a name that another memory mentions", mentioned),
+        ("other", "MENTIONS", "a name with a link by hand", linked),
+        ("memory", "RELATED_TO", "a name of a deleted memory with a link by hand", linked),
+        *(("other", f"RELATED_TO {i}", "a name", mentioned) for i in range(8)),
+        ("lesson", "MENTIONS", "a name", mentioned),
+        ("a lesson in use", "MENTIONS", "a name that a lesson in use mentions", mentioned),
+        ("other", "DERIVED_FROM", "a lesson in use", linked),
+        ("other", "RELATED_TO", "lesson", {"auto_linked": True}),
+        ("a passage of the lesson", "PART_OF", "lesson", mentioned),
+        ("memory", "USES_PROCEDURE", "lesson", linked),
+        ("lesson", "RELATED_TO", "other", linked),
+        ("lesson", "RELATED_TO", "another lesson", linked),
+        ("another lesson", "RELATED_TO", "lesson", linked),
+        ("a note", "RELATED_TO", "lesson", linked),
+        ("a lesson in use", "RELATED_TO", "a lesson that the one in use links to", linked),
+        ("an edited lesson", "RELATED_TO", "a lesson that the edited one links to", linked),
+    ]
+    await put(client, [*goes, *stays], links)
+    assert len(await stored(client, "relates_to")) == len(links)
+
+    lessons = [
+        *("lesson", "another lesson", "an edited lesson", "a lesson in use"),
+        *("a lesson that the one in use links to", "a lesson that the edited one links to"),
+        "a lesson that is not stored",
+    ]
+    execute = graph_entities._execute_graph_transaction
+    receipts: list[list[str]] = []
+
+    async def recording(client: Any, query: str, **params: Any) -> Any:
+        answer = await execute(client, query, **params)
+        receipts.append(answer[0]["deleted"])
+        return answer
+
+    monkeypatch.setattr(graph_entities, "_execute_graph_transaction", recording)
+
+    deleted = await entities.delete_many(["memory", "a note"], made_from="memory", lessons=lessons)
+
+    assert receipts == [receipts[0], []]
+    names = {row["uuid"] for row in goes}
+    assert deleted == names
+    assert await stored(client, "entity") == {row["uuid"] for row in stays}
+    assert await stored(client, "relates_to") == {
+        f"{source}>{kind}>{target}"
+        for source, kind, target, _ in links
+        if names.isdisjoint((source, target))
+    }
+
+
+@pytest.mark.parametrize("ours", ["first", "second"])
+async def test_a_name_goes_when_its_entries_are_deleted_at_the_same_time(
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch, ours: str
+) -> None:
+    """The other delete is stored right after ours, which still saw the other entry."""
+    [theirs] = {"first", "second"} - {ours}
+    names = ["a name", "another name", "a name that a third entry mentions"]
+    links = [
+        (entry, "MENTIONS", name, {"auto_projected": True})
+        for entry in ("first", "second")
+        for name in names
+    ]
+    links.append(("third", "MENTIONS", names[2], {"auto_projected": True}))
+    rows = [row("first"), row("second"), row("third"), *(row(name, "first") for name in names)]
+    await put(client, rows, links)
+    execute = graph_entities._execute_graph_transaction
+    kept: list[set[str]] = []
+
+    async def deleting_after_the_first(client: Any, query: str, **params: Any) -> Any:
+        if len(kept) == 1:
+            await client.execute_query("DELETE entity WHERE uuid = $uuid;", uuid=theirs)
+        answer = await execute(client, query, **params)
+        kept.append(await stored(client, "entity"))
+        return answer
+
+    monkeypatch.setattr(graph_entities, "_execute_graph_transaction", deleting_after_the_first)
+
+    deleted = await EntityManager(client, group_id=GROUP).delete_many([ours], made_from=ours)
+
+    assert kept == [{theirs, "third", *names}, {"third", names[2]}]
+    assert deleted == {ours, *names[:2]}
+    assert await stored(client, "relates_to") == {f"third>MENTIONS>{names[2]}"}
+
+
+@pytest.mark.parametrize("saved_again", [False, True])
+async def test_a_name_that_is_drawn_meanwhile_goes_with_its_entry(
+    client: SurrealGraphClient, monkeypatch: pytest.MonkeyPatch, saved_again: bool
+) -> None:
+    """A job stores it while the delete commits, and links to a name that went with the entry.
+
+    An entry that is saved again keeps its own.
+    """
+    await put(client, [row("memory")], [])
+    await client.execute_query(
+        "DEFINE TABLE OVERWRITE relates_to SCHEMAFULL TYPE RELATION IN entity OUT entity;"
+    )
+    links = {"a late name", "a name that went"}
+    execute = graph_entities._execute_graph_transaction
+
+    async def drawing_after_it(client: Any, query: str, **params: Any) -> Any:
+        answer = await execute(client, query, **params)
+        monkeypatch.setattr(graph_entities, "_execute_graph_transaction", execute)
+        await put(client, [row("a late name", "memory")], [])
+        if saved_again:
+            await put(client, [row("memory")], [])
+        for name in ("a late name", "a name that went"):
+            await client.execute_query(
+                """
+                INSERT RELATION INTO relates_to {
+                    in: (SELECT VALUE id FROM entity WHERE uuid = 'memory')[0] ?? entity:gone,
+                    out: (SELECT VALUE id FROM entity WHERE uuid = $name)[0] ?? entity:went,
+                    uuid: $name, name: 'MENTIONS', fact: '', source_id: 'memory',
+                    target_id: $name, group_id: $group, attributes: { auto_projected: true }
+                };
+                """,
+                name=name,
+                group=GROUP,
+            )
+        assert await stored(client, "relates_to") == links
+        return answer
+
+    monkeypatch.setattr(graph_entities, "_execute_graph_transaction", drawing_after_it)
+
+    deleted = await EntityManager(client, group_id=GROUP).delete_many(
+        ["memory"], made_from="memory"
+    )
+
+    assert deleted == ({"memory"} if saved_again else {"memory", "a late name"})
+    assert await stored(client, "entity") == ({"memory", "a late name"} if saved_again else set())
+    assert await stored(client, "relates_to") == (links if saved_again else set())
 
 
 def private_to(person: str) -> dict[str, str]:
