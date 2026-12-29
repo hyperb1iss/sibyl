@@ -20,7 +20,7 @@ ARG PROTO_INSTALLER_SHA256=71e0a91c9dab49b714c701d9ea62d4ac5016783b29d8d553463e1
 
 RUN installer="$(mktemp)" \
     && curl -fsSL \
-        "https://github.com/moonrepo/proto/releases/download/v${PROTO_VERSION}/proto_cli-installer.sh" \
+        "https://github.com/titon/proto/releases/download/v${PROTO_VERSION}/proto_cli-installer.sh" \
         -o "$installer" \
     && printf '%s  %s\n' "$PROTO_INSTALLER_SHA256" "$installer" \
         | sha256sum -c - \
