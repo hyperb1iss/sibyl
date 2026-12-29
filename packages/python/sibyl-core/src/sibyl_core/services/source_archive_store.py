@@ -77,6 +77,25 @@ def apply_datetime_texts(dates: list[DatetimePath], texts: object) -> None:
         parent[key] = ArchiveDatetime.parse(text)
 
 
+def _ledger_lookup(
+    table: str, kind_column: str, source_column: str, organizations: Sequence[str] | None
+) -> str:
+    """One kind's rows of a ledger table, by organization and then by source.
+
+    Every organization is a lookup of its own, bound as `$organization_<n>`. The
+    embedded engine finds nothing for a list on a unique index unless the query
+    names all the columns of that index.
+    """
+    rows = f"SELECT * OMIT id FROM {table} WHERE {kind_column} = $kind"
+    if organizations is None:
+        return f"({rows} ORDER BY organization_id, {source_column})"
+    lookups = ", ".join(
+        f"({rows} AND organization_id = $organization_{index} ORDER BY {source_column})"
+        for index in range(len(organizations))
+    )
+    return f"array::flatten([{lookups}])"
+
+
 async def read_source_archive_snapshot(
     execute_query: SurrealExecute,
     *,
@@ -87,7 +106,13 @@ async def read_source_archive_snapshot(
     """Read live sources, absent-source history, and target associations together."""
     table, org_field = source_table(kind)
     row_scope = f"{org_field} IN $organizations" if organizations is not None else "true"
-    ledger_scope = "organization_id IN $organizations" if organizations is not None else "true"
+    if organizations is not None:
+        organizations = sorted(set(organizations))
+    scope = {
+        "organizations": organizations,
+        "kind": kind.value,
+        **{f"organization_{index}": one for index, one in enumerate(organizations or ())},
+    }
     if include_graph_auxiliary and (kind is not SourceKind.GRAPH_ENTITY or organizations is None):
         raise ValueError("graph companion inventory requires explicit organization scope")
     companion_sql = _graph_auxiliary_snapshot_sql() if include_graph_auxiliary else ""
@@ -95,18 +120,15 @@ async def read_source_archive_snapshot(
     # A restore marks what was ever corrected itself, so an archive has no marks.
     snapshot_sql = f"""LET $rows = SELECT *, type::string(id) AS archive_record_key
         OMIT id, {CORRECTION_DUE_AT} FROM {table} WHERE {row_scope} ORDER BY {org_field}, uuid;
-        LET $states = SELECT * OMIT id FROM source_states
-            WHERE {ledger_scope} AND source_kind=$kind ORDER BY organization_id, source_id;
-        LET $derivations = SELECT * OMIT id FROM memory_derivations
-            WHERE {ledger_scope} AND target_kind=$kind ORDER BY organization_id, target_id;
+        LET $states = {_ledger_lookup("source_states", "source_kind", "source_id", organizations)};
+        LET $derivations = {_ledger_lookup("memory_derivations", "target_kind", "target_id", organizations)};
         {companion_sql}
         LET $snapshot = {{ source_rows: $rows, source_states: $states,
             derivations: $derivations {companion_field} }};"""
     result = normalize_records(
         await execute_query(
             f"RETURN {{ {snapshot_sql} RETURN {{snapshot: $snapshot, fingerprint: crypto::sha256(type::string($snapshot))}}; }};",
-            organizations=organizations,
-            kind=kind.value,
+            **scope,
         )
     )
     if len(result) != 1:
@@ -136,8 +158,7 @@ async def read_source_archive_snapshot(
                 RETURN SELECT array::map($paths, |$path| type::string(type::field($path))) AS datetimes
                     FROM ONLY $snapshot;
             }};""",
-                organizations=organizations,
-                kind=kind.value,
+                **scope,
                 fingerprint=fingerprint,
                 paths=[path for _, _, path in dates],
             )
