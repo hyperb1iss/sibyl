@@ -513,6 +513,7 @@ async def test_remember_mcp_memory_scopes_project_metadata(monkeypatch) -> None:
         principal_id=ctx.user_id,
     )
     remember_raw.assert_awaited_once_with(
+        memory_id=ANY,
         organization_id=ctx.org_id,
         principal_id=ctx.user_id,
         source_id="mcp:remember:decision",
