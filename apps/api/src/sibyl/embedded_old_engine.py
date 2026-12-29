@@ -30,6 +30,9 @@ import cbor2
 
 # A row can have a megabyte of text.
 _ROWS_AT_ONCE = 50
+# Rows that are written at once are one change in the feed. Its reader asks for a number of
+# changes and gets them with every row in full, vectors too.
+_UNREAD_ROWS_AT_ONCE = 10
 _CHANGES_AT_ONCE = 100
 
 type Ask = Callable[..., Any]
@@ -195,9 +198,9 @@ def write(ask: Ask, out: Any) -> None:
                     "twice": len(twice),
                 }
                 cbor2.dump(head, out)
-                for group in (first, last):
-                    for start in range(0, len(group), _ROWS_AT_ONCE):
-                        cbor2.dump(_rows(ask, use, group[start : start + _ROWS_AT_ONCE]), out)
+                for group, at_once in ((first, _ROWS_AT_ONCE), (last, _UNREAD_ROWS_AT_ONCE)):
+                    for start in range(0, len(group), at_once):
+                        cbor2.dump(_rows(ask, use, group[start : start + at_once]), out)
                 total += len(ids)
     cbor2.dump({"end": total}, out)
 

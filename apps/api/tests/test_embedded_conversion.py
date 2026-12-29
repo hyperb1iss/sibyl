@@ -401,6 +401,21 @@ def test_the_change_feed_goes_on_where_its_reader_was(
         assert sorted(feed(at)) == ["edited", "later", "new"]
 
 
+def test_one_change_in_the_feed_tells_about_few_rows(folder: Path, old: Callable[..., Any]) -> None:
+    use = "USE NS n DB d;"
+    old(
+        f"{use} DEFINE TABLE raw SCHEMALESS CHANGEFEED 7d;",
+        f"{use} FOR $number IN 1..=25 {{ CREATE type::thing('raw', $number) }};",
+    )
+
+    convert(folder)
+
+    with converted(folder) as ask:
+        changes = ask(f"{use} SHOW CHANGES FOR TABLE raw SINCE 0 LIMIT 100;")
+    rows = [sum("update" in change for change in some["changes"]) for some in changes]
+    assert [count for count in rows if count] == [10, 10, 5]
+
+
 def test_the_first_start_does_not_build_the_indexes_again(
     folder: Path, old: Callable[..., Any]
 ) -> None:
