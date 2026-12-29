@@ -882,8 +882,8 @@ async def _forget_undone_edits(runtime: Any, integrity: dict[str, Any] | None) -
     except Exception as exc:
         log.warning("graph_restore_undone_edits_stay", error_type=type(exc).__name__)
         return [
-            "links from later texts of restored entries are still there; "
-            f"running the same restore again removes them: {told(exc)}"
+            "links and names from later texts of restored entries are still to be "
+            f"cleaned up; running the same restore again does that: {told(exc)}"
         ]
     return []
 

@@ -431,8 +431,10 @@ async def forget_undone_edits(runtime: GraphRuntime, restored: Sequence[str]) ->
         )
         return not drawn.errors
 
-    if entries:
-        await redraw_shared_names(runtime.client, organization_id, sorted(entries), draw=draw)
+    if entries and not await redraw_shared_names(
+        runtime.client, organization_id, sorted(entries), draw=draw
+    ):
+        raise RuntimeError("the names that other entries mention as well were not drawn again")
 
 
 async def redraw_edited_entry(runtime: GraphRuntime, entry: Entity) -> None:

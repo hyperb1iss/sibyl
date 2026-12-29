@@ -11,10 +11,12 @@ import re
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
+from sibyl.api.routes import entity_mutations
 from sibyl.jobs import memory_extraction, queue
 from sibyl.jobs.entities import project_memory_batch
 from sibyl_core.memory_pipeline.source_lifecycle import TEXT_CHANGED_AT_KEY
@@ -23,7 +25,7 @@ from sibyl_core.models.memory_extraction import (
     MemoryBatchEntityExtractionResult,
     SourceMemoryExtraction,
 )
-from sibyl_core.services import source_archive_store
+from sibyl_core.services import memory_lineage, source_archive_store
 from sibyl_core.services.memory_lineage import redraw_shared_names
 from tests.test_clean_keeps_what_stays_store import (
     backup as backup,  # noqa: PLC0414
@@ -422,8 +424,9 @@ async def test_a_new_description_is_a_new_text(ways: SimpleNamespace, write: Wri
 
 
 @over_mcp
+@pytest.mark.parametrize("failed_once", [False, True])
 async def test_a_new_title_stands_on_the_passages_of_the_text(
-    ways: SimpleNamespace, write: Write
+    ways: SimpleNamespace, write: Write, monkeypatch: pytest.MonkeyPatch, failed_once: bool
 ) -> None:
     aside = "\n\n".join(f"Paragraph {n}. " + "We deploy on Fridays. " * 40 for n in range(12))
     title = uuid4().hex
@@ -433,6 +436,14 @@ async def test_a_new_title_stands_on_the_passages_of_the_text(
         word=OLD,
     )
     assert passages
+    if failed_once:
+        with monkeypatch.context() as patched:
+            gone = AsyncMock(side_effect=ConnectionError("the server went away"))
+            patched.setattr(entity_mutations, "reproject_entity_passages", gone)
+            refused = await ways.member("ada").ask(
+                "PATCH", f"/entities/{entry}", json={"name": f"Barn {title}"}
+            )
+        assert refused.status_code == 500
 
     await edit(ways, entry, name=f"Barn {title}")
 
@@ -586,8 +597,14 @@ async def test_a_restore_that_stopped_is_finished_by_the_next(
 
 @over_mcp
 @pytest.mark.parametrize("change", ["edit", "save again"])
+@pytest.mark.parametrize("stopped", [False, True])
 async def test_a_newer_entry_keeps_a_name_when_the_edit_that_had_it_is_undone(
-    ways: SimpleNamespace, write: Write, backup: SimpleNamespace, change: str
+    ways: SimpleNamespace,
+    write: Write,
+    backup: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    stopped: bool,
 ) -> None:
     title = f"Gate {uuid4().hex}"
     entry = await write("ada", title, WITHOUT_IT)
@@ -600,6 +617,11 @@ async def test_a_newer_entry_keeps_a_name_when_the_edit_that_had_it_is_undone(
     newer = await write("grace", f"Shop {title}", BOUGHT.format(NEW))
     shop = await named_in(ways, newer)
     assert OLD in (await opens(ways, "grace", shop) or "")
+    if stopped:
+        with monkeypatch.context() as patched:
+            gone = AsyncMock(side_effect=ConnectionError("the server went away"))
+            patched.setattr(memory_lineage, "project_memory_entities", gone)
+            await backup.overwrite(fails=True)
 
     await backup.overwrite()
 
