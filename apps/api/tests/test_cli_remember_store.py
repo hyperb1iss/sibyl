@@ -20,6 +20,7 @@ from click.testing import Result
 from sibyl_cli import (
     client as cli_client,
     entity as cli_entity,
+    main as cli_main,
     memory as cli_memory,
     pending_writes,
 )
@@ -105,7 +106,7 @@ async def sibyl(
         return client._client
 
     monkeypatch.setattr(client, "_get_client", connected)
-    for commands in (cli_memory, cli_entity):
+    for commands in (cli_memory, cli_entity, cli_main):
         monkeypatch.setattr(commands, "get_client", lambda: client)
     return await asyncio.to_thread(CliRunner().invoke, cli, list(command), input=piped)
 

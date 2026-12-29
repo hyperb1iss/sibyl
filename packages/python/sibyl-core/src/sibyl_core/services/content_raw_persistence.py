@@ -1073,13 +1073,16 @@ async def resolve_raw_memory_prefix(
         # The prefix ranges are index-served (uuid and source_id both lead an
         # index) only when no organization equality sits beside them; the 3.x
         # planner otherwise takes the org index and scans the whole
-        # organization. The inner select unions the two ranges and the outer
-        # statement applies the organization, order and limit.
+        # organization. The inner select unions the lookups and the outer
+        # statement applies the organization, order and limit. A whole source ID
+        # has a lookup of its own: the embedded engine leaves the lower bound out
+        # of a range on a column that isn't the last of its index.
         rows = await content_client.select_many(
             client,
             "SELECT * FROM ("
             "SELECT * FROM raw_captures "
             "WHERE (uuid >= $prefix AND uuid < $prefix_upper) "
+            "OR source_id = $prefix "
             "OR (source_id >= $prefix AND source_id < $prefix_upper)"
             ") WHERE organization_id = $organization_id "
             "ORDER BY captured_at DESC LIMIT $limit;",
