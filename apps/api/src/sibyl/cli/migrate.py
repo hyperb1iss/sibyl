@@ -922,10 +922,12 @@ async def _graph_to_migrate(group_id: str, *, dry_run: bool) -> SurrealGraphClie
     on an older one has stored.
     """
     from sibyl_core.backends.surreal.schema_invariants import fetch_table_definitions
-    from sibyl_core.services.graph import get_surreal_graph_runtime
+    from sibyl_core.services.graph import get_surreal_graph_client, prepare_graph_schema
 
-    client = (await get_surreal_graph_runtime(group_id, ensure_schema=not dry_run)).client
-    if dry_run and "entity" not in await fetch_table_definitions(client.execute_query):
+    client = await get_surreal_graph_client(group_id)
+    if not dry_run:
+        await prepare_graph_schema(client)
+    elif "entity" not in await fetch_table_definitions(client.execute_query):
         info(f"  {group_id}: nothing stored yet")
         return None
     return client

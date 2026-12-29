@@ -16,6 +16,7 @@ from sibyl_core.services.graph_client import (
     SurrealGraphClient,
     background_graph_client,
     get_surreal_graph_client,
+    graph_exists,
     prepare_graph_schema,
     validate_native_embedding_dimensions,
 )
@@ -59,10 +60,15 @@ async def get_surreal_graph_runtime(
     embedding_provider: EmbeddingProvider | None = None,
     ensure_schema: bool = True,
 ) -> GraphRuntime:
-    """Bind native graph collaborators for one organization."""
+    """Bind native graph collaborators for one organization.
+
+    Without ``ensure_schema`` a graph is used as it is, so that no search waits
+    for an upgrade. An organization that has no graph yet gets an empty one,
+    which has nothing to upgrade.
+    """
 
     client = await get_surreal_graph_client(group_id)
-    if ensure_schema:
+    if ensure_schema or not await graph_exists(client):
         await prepare_graph_schema(client)
     validate_native_embedding_dimensions(embedding_provider)
     return GraphRuntime(
