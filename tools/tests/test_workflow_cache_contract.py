@@ -203,3 +203,16 @@ def test_toolchain_hash_discovery_tolerates_formatting_and_order() -> None:
     assert not _hashes_toolchain_selectors(
         "${{ hashFiles('.prototools') }}-${{ hashFiles('.python-version') }}"
     )
+
+
+def test_a_stalled_checkout_is_tried_again() -> None:
+    # Git waits forever on a connection that went silent, until the job runs out
+    # of time. The checkout action tries again only once Git has given up.
+    without = []
+    for path in _workflow_paths(WORKFLOWS_DIR):
+        text = path.read_text(encoding="utf-8")
+        env = yaml.safe_load(text).get("env") or {}
+        gives_up = env.get("GIT_HTTP_LOW_SPEED_LIMIT") and env.get("GIT_HTTP_LOW_SPEED_TIME")
+        if "actions/checkout@" in text and not gives_up:
+            without.append(path.name)
+    assert not without

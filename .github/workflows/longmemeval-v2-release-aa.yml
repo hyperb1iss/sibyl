@@ -26,6 +26,11 @@ defaults:
   run:
     shell: bash
 
+env:
+  # Git gives up on a stalled download after 30 seconds, and the checkout tries again.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+
 jobs:
   identify-workflow-run:
     name: Identify release orchestration

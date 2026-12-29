@@ -457,7 +457,8 @@ def test_release_e2e_gate_mirrors_the_ci_fixture() -> None:
     ci_steps = _steps_by_name(ci_job)
     release_steps = _steps_by_name(release_job)
 
-    assert release_job["env"] == {**ci["env"], **ci_job["env"]}
+    release_env = {**_load_workflow("release.yml")["env"], **release_job["env"]}
+    assert release_env == {**ci["env"], **ci_job["env"]}
     # ci.yml runs steps as bash with pipefail; the copy must fail the same way.
     assert release_job["defaults"] == ci["defaults"]
     for name in E2E_FIXTURE_STEPS:
