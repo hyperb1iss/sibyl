@@ -349,6 +349,22 @@ def test_lock_check_finds_a_stale_lockfile_in_any_folder(tmp_path: Path, stale: 
     assert (result.returncode == 0) is (stale is None), result.stderr
 
 
+def test_one_dependabot_entry_updates_every_lockfile() -> None:
+    """With an entry each, a pull request leaves the other lockfiles out of date."""
+    config = yaml.safe_load((REPO_ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+    entries = [entry for entry in config["updates"] if entry["package-ecosystem"] == "uv"]
+    files = subprocess.run(
+        ["git", "ls-files", "*uv.lock"],  # noqa: S607
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+
+    folders = {f"/{Path(file).parent}".removesuffix(".") for file in files}
+    assert [set(entry["directories"]) for entry in entries] == [folders]
+
+
 def test_ci_runs_darwin_authority_on_the_supported_host() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     job = workflow["jobs"]["darwin-eval-authority"]
