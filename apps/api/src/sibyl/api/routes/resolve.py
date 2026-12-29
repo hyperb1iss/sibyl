@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Sequence
+
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from sibyl.api.routes import memory_auth
+from sibyl.api.routes import memory_auth, memory_serialization as serialization
 from sibyl.api.routes.entity_policy import entity_read_project_id, reader_scope
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
@@ -14,11 +16,14 @@ from sibyl.auth.dependencies import (
     get_current_organization,
     require_org_role,
 )
-from sibyl.persistence.graph_runtime import execute_surreal_graph_query, get_entity_graph_runtime
+from sibyl.persistence.graph_runtime import execute_surreal_graph_query
 from sibyl_core.auth import AuthOrganization, OrganizationRole
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.graph_read_availability import rows_for_reader
-from sibyl_core.services.graph_records import entities_from_rows
+from sibyl_core.services.graph_records import (
+    ENTITY_ROW_FIELDS_WITHOUT_VECTORS,
+    entities_from_rows,
+)
 from sibyl_core.services.surreal_content import RawMemory, resolve_raw_memory_prefix
 
 log = structlog.get_logger()
@@ -76,21 +81,25 @@ def _candidate_from_raw_memory(memory: RawMemory) -> ResolveCandidate:
     )
 
 
-async def _filter_visible_raw_memories(
-    memories: list[RawMemory],
-    *,
-    ctx: AuthContext,
-) -> list[RawMemory]:
-    visible: list[RawMemory] = []
-    for memory in memories:
-        decision = await memory_auth.inspect_content_policy(ctx=ctx, memory=memory)
-        if decision.allowed:
-            visible.append(memory)
-    return visible
+async def _first_readable[T: (Entity, RawMemory)](
+    read: Callable[[int, int], Awaitable[Sequence[T]]],
+    readable: Callable[[Sequence[T]], Awaitable[Sequence[T]]],
+    limit: int,
+) -> list[T]:
+    """The first matches that the caller may read, however many others lie between them.
 
-
-def _matches_candidate_prefix(entity_id: str, prefixes: list[str]) -> bool:
-    return any(entity_id.startswith(prefix) for prefix in prefixes)
+    The first look is as small as the answer. Each further one reads ten times
+    as many matches, so that a name that thousands share takes only a few.
+    """
+    # A row that is saved between two looks moves the others on by one place.
+    found: dict[str, T] = {}
+    start, count = 0, limit
+    while True:
+        matches = await read(start, count)
+        found |= {match.id: match for match in await readable(matches)}
+        if len(found) >= limit or len(matches) < count:
+            return list(found.values())[:limit]
+        start, count = start + count, count * 10
 
 
 async def _resolve_via_surreal(
@@ -98,10 +107,11 @@ async def _resolve_via_surreal(
     *,
     prefixes: list[str],
     entity_type: str | None,
+    start: int,
     limit: int,
-) -> list[Entity] | None:
+) -> list[Entity]:
     clauses = []
-    params: dict[str, object] = {"limit": limit}
+    params: dict[str, object] = {"limit": limit, "start": start}
     for index, prefix in enumerate(prefixes):
         params[f"prefix_{index}"] = prefix
         params[f"prefix_upper_{index}"] = f"{prefix}\uffff"
@@ -111,41 +121,15 @@ async def _resolve_via_surreal(
     entity_type_clause = "AND entity_type = $entity_type" if entity_type else ""
     prefix_clause = " OR ".join(clauses)
     query = (
-        "SELECT uuid, name, entity_type, attributes, "  # noqa: S608
-        "memory_scope, project_id, created_by "
-        "FROM entity "
+        # The whole row, because a shared copy is shown only if it is as it was shared.
+        f"SELECT {ENTITY_ROW_FIELDS_WITHOUT_VECTORS} FROM entity "  # noqa: S608
         "WHERE group_id = $group_id "
         f"AND ({prefix_clause}) "
         f"{entity_type_clause} "
         "ORDER BY uuid ASC "
-        "LIMIT $limit;"
+        "LIMIT $limit START $start;"
     )
-    rows = await execute_surreal_graph_query(group_id, query, **params)
-    if rows is None:
-        return None
-    return entities_from_rows(rows)
-
-
-async def _resolve_via_entity_manager(
-    group_id: str,
-    *,
-    prefixes: list[str],
-    entity_type: str | None,
-    limit: int,
-) -> list[Entity]:
-    runtime = await get_entity_graph_runtime(group_id)
-    manager = runtime.entity_manager
-    entities: list[Entity]
-    if entity_type:
-        entities = await manager.list_by_type(
-            EntityType(entity_type),
-            limit=limit * 20,
-            include_archived=True,
-        )
-    else:
-        entities = await manager.list_all(limit=limit * 20, include_archived=True)
-
-    return [entity for entity in entities if _matches_candidate_prefix(entity.id, prefixes)]
+    return entities_from_rows(await execute_surreal_graph_query(group_id, query, **params))
 
 
 async def _resolve_raw_memory_candidates(
@@ -155,13 +139,32 @@ async def _resolve_raw_memory_candidates(
     ctx: AuthContext,
     limit: int,
 ) -> list[ResolveCandidate]:
-    memories = await resolve_raw_memory_prefix(
-        organization_id=group_id,
-        prefix=prefix,
-        limit=limit,
-    )
-    visible_memories = await _filter_visible_raw_memories(memories, ctx=ctx)
-    return [_candidate_from_raw_memory(memory) for memory in visible_memories]
+    decided: dict[tuple[object, ...], bool] = {}
+
+    async def may_read(memory: RawMemory) -> bool:
+        # All that the policy looks at, so memories that share it are decided together.
+        audience = (
+            memory.memory_scope,
+            memory.scope_key,
+            memory.principal_id,
+            memory.agent_id,
+            serialization.memory_project_id(memory),
+        )
+        if audience not in decided:
+            decision = await memory_auth.inspect_content_policy(ctx=ctx, memory=memory)
+            decided[audience] = decision.allowed
+        return decided[audience]
+
+    async def read(start: int, count: int) -> list[RawMemory]:
+        return await resolve_raw_memory_prefix(
+            organization_id=group_id, prefix=prefix, limit=count, start=start
+        )
+
+    async def readable(memories: Sequence[RawMemory]) -> list[RawMemory]:
+        return [memory for memory in memories if await may_read(memory)]
+
+    found = await _first_readable(read, readable, limit)
+    return [_candidate_from_raw_memory(memory) for memory in found]
 
 
 @router.get("/{prefix}", response_model=ResolveResponse)
@@ -199,16 +202,19 @@ async def resolve_id_prefix(
     group_id = str(org.id)
 
     try:
-        entities = await _resolve_via_surreal(
-            group_id, prefixes=prefixes, entity_type=type_value, limit=limit
-        )
-        if entities is None:
-            entities = await _resolve_via_entity_manager(
-                group_id, prefixes=prefixes, entity_type=type_value, limit=limit
+        reader = await reader_scope(ctx)
+
+        async def read(start: int, count: int) -> list[Entity]:
+            return await _resolve_via_surreal(
+                group_id, prefixes=prefixes, entity_type=type_value, start=start, limit=count
             )
-        # A candidate carries the entity's name.
-        readable = await rows_for_reader(group_id, entities, await reader_scope(ctx))
-        visible = [_candidate_from_entity(entity) for entity in readable[:limit]]
+
+        async def readable(entities: Sequence[Entity]) -> list[Entity]:
+            # A candidate carries the entity's name.
+            return await rows_for_reader(group_id, entities, reader)
+
+        found = await _first_readable(read, readable, limit)
+        visible = [_candidate_from_entity(entity) for entity in found]
         return ResolveResponse(prefix=normalized, matches=visible, count=len(visible))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid entity type: {type_value}") from exc

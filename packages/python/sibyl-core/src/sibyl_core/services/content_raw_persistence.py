@@ -1065,7 +1065,13 @@ async def resolve_raw_memory_prefix(
     organization_id: str,
     prefix: str,
     limit: int = 20,
+    start: int = 0,
 ) -> list[RawMemory]:
+    """The memories whose ID or source ID begins like this, newest first, without their words.
+
+    Whether the caller may read them is not asked here. Somebody who may read
+    only some of them goes on at ``start`` until there are enough.
+    """
     normalized = prefix.strip()
     if not normalized or limit <= 0:
         return []
@@ -1080,16 +1086,18 @@ async def resolve_raw_memory_prefix(
         rows = await content_client.select_many(
             client,
             "SELECT * FROM ("
-            "SELECT * FROM raw_captures "
+            "SELECT * OMIT raw_content, embedding, metadata.content_revisions, "
+            "metadata.correction_history FROM raw_captures "
             "WHERE (uuid >= $prefix AND uuid < $prefix_upper) "
             "OR source_id = $prefix "
             "OR (source_id >= $prefix AND source_id < $prefix_upper)"
             ") WHERE organization_id = $organization_id "
-            "ORDER BY captured_at DESC LIMIT $limit;",
+            "ORDER BY captured_at DESC, uuid DESC LIMIT $limit START $start;",
             organization_id=organization_id,
             prefix=normalized,
             prefix_upper=f"{normalized}\uffff",
             limit=limit,
+            start=start,
         )
         return await raw_memories_from_rows(organization_id, rows)
 

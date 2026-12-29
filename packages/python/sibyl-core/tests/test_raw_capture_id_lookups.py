@@ -211,7 +211,9 @@ async def test_prefix_resolve_unions_the_ranges_before_the_org_filter(
     assert "organization_id" not in inner.group(1)
     assert "uuid >= $prefix AND uuid < $prefix_upper" in inner.group(1)
     assert "source_id >= $prefix AND source_id < $prefix_upper" in inner.group(1)
-    assert query.rstrip().endswith("ORDER BY captured_at DESC LIMIT $limit;")
+    assert query.rstrip().endswith(
+        "ORDER BY captured_at DESC, uuid DESC LIMIT $limit START $start;"
+    )
     assert params["organization_id"] == ORG
     assert params["prefix_upper"] == "raw_￿"
 

@@ -221,10 +221,11 @@ async def test_resolve_raw_memory_prefix_filters_policy_denied_matches(
         organization_id: str,
         prefix: str,
         limit: int,
+        start: int,
     ) -> list[RawMemory]:
         assert organization_id == str(org.id)
         assert prefix == "memory"
-        assert limit == 20
+        assert (start, limit) == (0, 20)
         return memories
 
     async def fake_policy(*, ctx: AuthContext, memory: RawMemory) -> SimpleNamespace:
@@ -280,10 +281,11 @@ async def test_resolve_raw_memory_prefix_filters_api_key_memory_scope_matches(
         organization_id: str,
         prefix: str,
         limit: int,
+        start: int,
     ) -> list[RawMemory]:
         assert organization_id == str(org.id)
         assert prefix == "memory"
-        assert limit == 20
+        assert (start, limit) == (0, 20)
         return memories
 
     async def both_projects(ctx: AuthContext) -> set[str]:
