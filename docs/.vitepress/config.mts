@@ -248,6 +248,7 @@ export default defineConfig({
             { text: "expand and slice", link: "/api/mcp-traverse" },
             { text: "add", link: "/api/mcp-add" },
             { text: "manage", link: "/api/mcp-manage" },
+            { text: "messages", link: "/api/mcp-messages" },
             { text: "synthesis", link: "/api/mcp-synthesis" },
             { text: "logs", link: "/api/mcp-logs" },
           ],

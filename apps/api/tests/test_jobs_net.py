@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from sibyl.jobs import net as jobs_net, worker as worker_module
-from sibyl.jobs.net import distill_idle_net_threads
+from sibyl.jobs.net import NetAuthorSkippedError, author_authority, distill_idle_net_threads
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
 from sibyl_core.services.net import (
     MAX_REFLECTION_ATTEMPTS,
@@ -311,6 +311,27 @@ async def test_a_revoked_key_skips_its_lines(
     assert [call.principal_id for call in reflections] == [org.grace]
     state = await thread_row(org, "#reviews", "")
     assert state.reflection_skipped == (f"{org.ada}: credential_revoked",)
+
+
+@pytest.mark.parametrize(
+    ("scopes", "writes"),
+    [
+        (("mcp",), True),
+        (("mcp", "api:write"), True),
+        (("api:write",), True),
+        (("mcp", "api:read"), False),
+        (("api:read",), False),
+    ],
+)
+async def test_a_key_that_may_write_anywhere_keeps_its_decisions(
+    org: SimpleNamespace, scopes: tuple[str, ...], writes: bool
+) -> None:
+    key_id, _ = await api_key(org, org.ada, projects=None, scopes=scopes)
+    if writes:
+        assert (await author_authority(org.id, org.ada, key_id)).user_id == org.ada
+    else:
+        with pytest.raises(NetAuthorSkippedError, match="credential_cannot_write"):
+            await author_authority(org.id, org.ada, key_id)
 
 
 async def test_a_thread_that_failed_out_distills_after_a_new_message(

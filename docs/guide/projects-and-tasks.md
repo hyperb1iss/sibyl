@@ -204,6 +204,7 @@ Agents without the command line use the MCP tools for the same work:
 | Create a project, an epic or a task     | [`add`](../api/mcp-add.md) with `entity_type` set to `project`, `epic` or `task` |
 | List work, or see what a task waits for | [`explore`](../api/mcp-explore.md) with `mode="list"` or `mode="dependencies"`   |
 | Start, block, review, complete, archive | [`manage`](../api/mcp-manage.md) with `start_task`, `complete_task` and so on    |
+| Hand a task to a teammate's agent       | [`manage`](../api/mcp-messages.md#handing-over-a-task) with `assign_task`        |
 
 MCP cannot put a task in an epic or change its tags. Use the command line, the web app or the
 [REST API](../api/rest-tasks.md) for those. Tasks made with `add` also get tags that Sibyl works out

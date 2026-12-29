@@ -30,10 +30,11 @@ from mcp.server.mcpserver.resources import TextResource
 
 from sibyl.mcp_tools.context import McpContext
 from sibyl.server import create_mcp_server
+from tests.harness.auth import stub_auth_context
 
 # Tools that mutate state. Registering a tool without listing it here fails the
 # inventory test, which is what forces a new tool to be classified and gated.
-WRITE_TOOLS = frozenset({"add", "remember", "reflect", "manage", "synthesis_draft"})
+WRITE_TOOLS = frozenset({"add", "remember", "reflect", "manage", "send_message", "synthesis_draft"})
 
 READ_TOOLS = frozenset(
     {
@@ -44,6 +45,8 @@ READ_TOOLS = frozenset(
         "fetch_slice",
         "synthesis_plan",
         "synthesis_verify",
+        "read_messages",
+        "list_inboxes",
         "logs",
     }
 )
@@ -67,6 +70,7 @@ STORE_BOUNDARIES: tuple[tuple[str, str], ...] = (
     ("sibyl_core.services.memory", "apply_memory_correction"),
     ("sibyl.mcp_tools.management", "log_memory_audit_event"),
     ("sibyl.services.work_item_workflow", "transition_work_item"),
+    ("sibyl.api.routes.net", "deliver_net_message"),
 )
 
 # Reads the gated code performs on its way to the store boundaries above.
@@ -74,6 +78,8 @@ STORE_BOUNDARIES: tuple[tuple[str, str], ...] = (
 READ_SCAFFOLDING: tuple[tuple[str, str, Any], ...] = (
     ("sibyl.mcp_tools.context", "get_accessible_projects", {"project-a"}),
     ("sibyl.mcp_tools.context", "resolve_project_graph_grants", ({"project-a"}, {"project-a"})),
+    ("sibyl.api.routes.net", "refuse_pinned_elsewhere", None),
+    ("sibyl.api.routes.net", "caller_author", {}),
 )
 
 TOOL_ARGUMENTS: dict[str, dict[str, Any]] = {
@@ -91,6 +97,9 @@ TOOL_ARGUMENTS: dict[str, dict[str, Any]] = {
     "remember": {"title": "probe", "content": "probe", "project": "project-a"},
     "reflect": {"content": "probe", "project": "project-a"},
     "manage": {"action": "crawl", "data": {"url": "https://example.com"}},
+    "read_messages": {},
+    "send_message": {"to": "#probe", "body": "probe"},
+    "list_inboxes": {},
     "logs": {},
 }
 
@@ -98,12 +107,14 @@ SCOPE_REFUSAL = "missing the scope required for this MCP"
 
 
 def _context(scopes: list[str]) -> McpContext:
+    organization, user = uuid4(), uuid4()
     return McpContext(
-        org_id=str(uuid4()),
-        user_id=str(uuid4()),
+        org_id=str(organization),
+        user_id=str(user),
         scopes=scopes,
         org_role="member",
         is_api_key=True,
+        authority=stub_auth_context(user_id=user, organization_id=organization),
     )
 
 

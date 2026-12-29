@@ -31,6 +31,7 @@ from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.models.entities import EntityType, RelationshipType
 from sibyl_core.tools import usage_citation
 from sibyl_core.tools.manage import ALL_ACTIONS, ANALYSIS_ACTIONS, EPIC_ACTIONS, TASK_ACTIONS
+from tests.harness.mcp_client import ask_tool
 from tests.test_every_read_agrees_store import (
     NAMED_OR_WRITTEN,
     NO_ENTRIES,
@@ -87,7 +88,10 @@ SAYS_NOTHING = {
         "MCP manage detect_cycles entity_id",
         "MCP manage prioritize entity_id",
     },
-    "compares the word that a message was posted with": {"GET /net/feed thread"},
+    "compares the word that a message was posted with": {
+        "GET /net/feed thread",
+        "MCP read_messages thread",
+    },
 }
 
 # Fields that name something else than an entry, whichever request has them.
@@ -414,6 +418,7 @@ def tool_calls(
         ("entity_ids", "expand_neighbors", {"entity_ids": [row]}),
         ("entity_id", "fetch_slice", {"entity_id": row}),
         ("cited_ids", "reflect", {**noted, "cited_ids": [row]}),
+        ("thread", "read_messages", {"thread": f"task:{row}"}),
         (
             "data",
             "manage",
@@ -446,6 +451,16 @@ def tool_calls(
             ("metadata.depends_on", "add", {**task, "metadata": {"depends_on": [row]}}),
             ("task_ids", "remember", {**text, "task_ids": [row]}),
             ("task_ids", "reflect", {**noted, "task_ids": [row]}),
+            (
+                "thread",
+                "send_message",
+                {
+                    "to": "#reviews",
+                    "thread": f"task:{row}",
+                    "body": "Hello.",
+                    "project": own.other_project,
+                },
+            ),
         ]
     if kind is EntityType.EPIC:
         calls += [("metadata.epic_id", "add", {**task, "metadata": {"epic_id": row}})]
@@ -557,6 +572,9 @@ class Caller:
 
     async def use(self, tool: str, arguments: dict[str, Any]) -> tuple[int, str]:
         try:
+            if tool in {"read_messages", "send_message"}:
+                # They ask which program calls, so there has to be one.
+                return 200, json.dumps((await ask_tool(tool, arguments)).structured_content)
             return 200, str(await self.tools.call_tool(tool, arguments))
         except Exception as refused:
             return 404, str(refused)

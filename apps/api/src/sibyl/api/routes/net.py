@@ -38,7 +38,7 @@ runs again on retry, so that decision can be remembered twice.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -65,6 +65,7 @@ from sibyl.api.routes.task_notices import (
     without_closed_notices,
 )
 from sibyl.api.schemas.net import (
+    NetAgentLabels,
     NetAuthor,
     NetChannel,
     NetChannelsResponse,
@@ -787,20 +788,52 @@ async def read_feed(
     A notice about a task the reader can't open keeps its place in the page,
     with a line in its body that says so.
     """
+    return await read_channels(
+        str(org.id),
+        ctx,
+        channels=channel,
+        thread=thread,
+        since=since,
+        limit=limit,
+        wait=wait,
+        labels=NetAgentLabels(
+            agent=_reader_label(agent, field="agent", max_chars=MAX_AGENT_CHARS),
+            session=_reader_label(session, field="session", max_chars=MAX_SESSION_CHARS),
+        ),
+        listening=not read_by_web_session(http_request),
+        has_left=http_request.is_disconnected,
+    )
+
+
+async def read_channels(
+    organization_id: str,
+    ctx: AuthContext,
+    *,
+    channels: Iterable[str] | None,
+    thread: str | None,
+    since: str | None,
+    limit: int,
+    wait: int,
+    labels: NetAgentLabels,
+    listening: bool = True,
+    has_left: Callable[[], Awaitable[bool]] | None = None,
+) -> NetFeedResponse:
+    """Read the feed as ``GET /feed`` does, for a caller on any surface.
+
+    ``listening`` lists the reader in presence, and ``has_left`` ends a wait
+    that nobody is on the other end of any more.
+    """
     cursor = _feed_cursor(since)
-    channels = list(
+    named = list(
         dict.fromkeys(
-            [await resolve_inbox(str(org.id), ctx, value) for value in _feed_channels(channel)]
+            [await resolve_inbox(organization_id, ctx, value) for value in _feed_channels(channels)]
         )
     )
     thread_filter = _feed_thread(thread)
-    reader_agent = _reader_label(agent, field="agent", max_chars=MAX_AGENT_CHARS)
-    reader_session = _reader_label(session, field="session", max_chars=MAX_SESSION_CHARS)
     reader_id = _caller_id(ctx)
-    organization_id = str(org.id)
     question: FeedQuestion = (
         organization_id,
-        frozenset(channels) if channels else None,
+        frozenset(named) if named else None,
         thread_filter,
     )
     loop = asyncio.get_running_loop()
@@ -814,7 +847,7 @@ async def read_feed(
         page = await read_net_feed(
             organization_id=organization_id,
             since=cursor,
-            channels=channels,
+            channels=named,
             thread=thread_filter,
             limit=limit,
         )
@@ -823,13 +856,13 @@ async def read_feed(
         )
 
     async def noted() -> None:
-        if not read_by_web_session(http_request):
+        if listening:
             await note_watching(
                 organization_id=organization_id,
                 user_id=reader_id,
-                channels=channels,
-                agent=reader_agent,
-                session=reader_session,
+                channels=named,
+                agent=labels.agent,
+                session=labels.session,
                 wait=wait,
             )
 
@@ -840,7 +873,7 @@ async def read_feed(
         while not page.messages and limit > 0:
             now = loop.time()
             remaining = deadline - now
-            if remaining <= 0 or await http_request.is_disconnected():
+            if remaining <= 0 or (has_left is not None and await has_left()):
                 break
             await waiter.wait(waiter.recheck_in(now), remaining)
             page, authors = await read()
@@ -1031,6 +1064,7 @@ __all__ = [
     "net_message",
     "note_watching",
     "read_by_web_session",
+    "read_channels",
     "refuse_pinned_elsewhere",
     "reaches_someone",
     "refuse_unknown_inbox",

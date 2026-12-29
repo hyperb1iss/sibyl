@@ -52,6 +52,7 @@ from sibyl.api.routes.net import author_directory, thread_task
 from sibyl.api.routes.task_notices import project_can_open, thread_task_id
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import _api_key_allows_rest, _api_key_claims
+from sibyl.auth.mcp_auth import effective_api_key_scopes, mcp_scopes_allow
 from sibyl.config import settings
 from sibyl.persistence.auth_runtime import (
     InvalidAuthClaimsError,
@@ -286,7 +287,7 @@ async def author_authority(
     A post made with an API key is reflected under that key as it stands
     now, resolved the way request auth resolves a key: its current project
     and memory-space grants narrow the context, and a key that was revoked,
-    expired or lost write scope skips the author. A post made with a session
+    expired or may write neither over REST nor over MCP skips the author. A post made with a session
     is reflected with the user's own grants. Either way the author must still
     hold a write role in the organization.
     """
@@ -302,7 +303,10 @@ async def author_authority(
             raise NetAuthorSkippedError("credential_unknown") from exc
         if key is None:
             raise NetAuthorSkippedError("credential_revoked")
-        if not _api_key_allows_rest(scopes=list(key.scopes), method="POST"):
+        if not (
+            _api_key_allows_rest(scopes=list(key.scopes), method="POST")
+            or mcp_scopes_allow(effective_api_key_scopes(key.scopes), write=True)
+        ):
             raise NetAuthorSkippedError("credential_cannot_write")
         claims = _api_key_claims(key, scopes=list(key.scopes))
     try:

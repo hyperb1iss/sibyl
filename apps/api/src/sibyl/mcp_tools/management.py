@@ -12,6 +12,7 @@ from pydantic import Field
 
 import sibyl.mcp_tools.context as mcp_context
 import sibyl.mcp_tools.idempotency as mcp_idempotency
+import sibyl.mcp_tools.messages as mcp_messages
 import sibyl.mcp_tools.policy as mcp_policy
 from sibyl.api.idempotency import (
     complete_idempotency_record,
@@ -53,6 +54,7 @@ MCP_ENTITY_PROJECT_POLICY_ACTIONS = {
     "add_note",
     "archive_epic",
     "archive_task",
+    "assign_task",
     "block_task",
     "complete_epic",
     "complete_task",
@@ -61,6 +63,7 @@ MCP_ENTITY_PROJECT_POLICY_ACTIONS = {
     "start_task",
     "submit_review",
     "suggest",
+    "unassign_task",
     "unblock_task",
     "update_epic",
     "update_task",
@@ -603,6 +606,17 @@ def _with_arguments_beside_it(data: dict[str, Any] | None, **beside: Any) -> dic
     return merged
 
 
+async def _unheard_assignees(
+    ctx: mcp_context.McpContext, task_id: str, data: dict[str, Any]
+) -> dict[str, list[str]]:
+    assigned = [
+        *assigned_channels(data.get("assignees")),
+        *assigned_channels([data.get("assignee")]),
+    ]
+    warnings = await assignment_warnings(ctx.org_id, task_id, assigned)
+    return {"warnings": warnings} if warnings else {}
+
+
 @mcp_idempotency.serialize_request("mcp/manage", action_scoped=True)
 async def _manage_mcp_action(
     *,
@@ -703,7 +717,8 @@ async def _manage_mcp_action(
         else:
             idempotency_claim = record
 
-    request = SimpleNamespace()
+    # `manage` keeps the receipt of its own key, so a route that gets this finds none.
+    request = SimpleNamespace(headers={})
     if idempotency_claim is not None:
         store_request_claim(request, idempotency_claim)
     full_data = request_data
@@ -734,6 +749,10 @@ async def _manage_mcp_action(
             accessible_projects=accessible_projects,
             policy_decision=policy_decision,
         )
+    elif normalized_action in {"assign_task", "unassign_task"}:
+        payload = await mcp_messages.hand_over(
+            ctx, normalized_action, entity_id, request_data, request
+        )
     else:
         result = await manage(
             action=action,
@@ -755,12 +774,7 @@ async def _manage_mcp_action(
             payload["policy_reason"] = policy_decision.reason
 
     if payload["success"] and entity_id and normalized_action in {"start_task", "update_task"}:
-        assigned = [
-            *assigned_channels(request_data.get("assignees")),
-            *assigned_channels([request_data.get("assignee")]),
-        ]
-        if warnings := await assignment_warnings(ctx.org_id, entity_id, assigned):
-            payload["warnings"] = warnings
+        payload |= await _unheard_assignees(ctx, entity_id, request_data)
 
     # Only what was done is replayed. A refusal saved nothing, and the reason for
     # it, such as another writer's lock, may be gone when the caller asks again.
@@ -818,7 +832,7 @@ def register_management_tools(mcp: MCPServer) -> None:
             Field(
                 description=(
                     "The revision that you read. If the task or memory has a newer one, the "
-                    "change is refused. Notes and epics ignore it."
+                    "change is refused. Notes, epics and assignments ignore it."
                 )
             ),
         ] = None,
@@ -831,6 +845,8 @@ def register_management_tools(mcp: MCPServer) -> None:
         - submit_review: `pr_url`, `commit_shas`
         - complete_task: `learnings`, `cited_ids` (memories that helped). The learnings become
           memories for everybody who can read the task, and correct_memory can't change those.
+        - assign_task: `to` (an inbox from `list_inboxes`, such as "@ada"), `note` (what whoever
+          takes it should know). Their agents get a message with it. unassign_task: `assignee`
         - add_note: `content`, `author_type` ("agent" for a note of yours)
         - update_task: the fields to change, such as `title`, `description`, `status`, `priority`,
           `assignees` or `due_date`

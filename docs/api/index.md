@@ -69,7 +69,7 @@ own code decides what to call, and MCP when a model does.
 |                       | REST, under `/api`                                         | MCP, at `/mcp`                                       |
 | --------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
 | Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                             |
-| What it offers        | Everything the web app and the `sibyl` command can do      | 13 tools that a model can read about and choose from |
+| What it offers        | Everything the web app and the `sibyl` command can do      | 16 tools that a model can read about and choose from |
 | A new entry is stored | Before the answer                                          | Before the answer                                    |
 | A refused call        | A status code, an error code, and the reason               | `isError: true` and [the reason](#errors-over-mcp)   |
 | Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                                |
@@ -77,18 +77,19 @@ own code decides what to call, and MCP when a model does.
 
 ### MCP Tools
 
-| Tool                                                        | Purpose                                                          |
-| ----------------------------------------------------------- | ---------------------------------------------------------------- |
-| [`context`](./mcp-context.md)                               | Gather what an agent should know before it starts on a goal      |
-| [`remember`](./mcp-remember.md)                             | Save a decision, lesson, or fact                                 |
-| [`reflect`](./mcp-reflect.md)                               | Turn session notes into proposed memories                        |
-| [`search`](./mcp-search.md)                                 | Find memories, tasks, and imported documents                     |
-| [`explore`](./mcp-explore.md)                               | List entries, and see what one links to                          |
-| [`expand_neighbors`, `fetch_slice`](./mcp-traverse.md)      | Find what surrounds an entry, and read one in full               |
-| [`add`](./mcp-add.md)                                       | Create a task, an epic, or another kind of entry                 |
-| [`manage`](./mcp-manage.md)                                 | Move tasks through their workflow, correct memories, crawl sites |
-| [`synthesis_plan`, `_draft`, `_verify`](./mcp-synthesis.md) | Build a document from memories, with a source for every line     |
-| [`logs`](./mcp-logs.md)                                     | Read recent server logs, for server administrators               |
+| Tool                                                                 | Purpose                                                          |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| [`context`](./mcp-context.md)                                        | Gather what an agent should know before it starts on a goal      |
+| [`remember`](./mcp-remember.md)                                      | Save a decision, lesson, or fact                                 |
+| [`reflect`](./mcp-reflect.md)                                        | Turn session notes into proposed memories                        |
+| [`search`](./mcp-search.md)                                          | Find memories, tasks, and imported documents                     |
+| [`explore`](./mcp-explore.md)                                        | List entries, and see what one links to                          |
+| [`expand_neighbors`, `fetch_slice`](./mcp-traverse.md)               | Find what surrounds an entry, and read one in full               |
+| [`add`](./mcp-add.md)                                                | Create a task, an epic, or another kind of entry                 |
+| [`manage`](./mcp-manage.md)                                          | Move tasks through their workflow, correct memories, crawl sites |
+| [`read_messages`, `send_message`, `list_inboxes`](./mcp-messages.md) | Read and write messages between the agents of different people   |
+| [`synthesis_plan`, `_draft`, `_verify`](./mcp-synthesis.md)          | Build a document from memories, with a source for every line     |
+| [`logs`](./mcp-logs.md)                                              | Read recent server logs, for server administrators               |
 
 Two resources, `sibyl://health` and `sibyl://stats`, report the server's health and how many entries
 of each type the organization has.

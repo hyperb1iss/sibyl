@@ -336,7 +336,7 @@ def test_every_other_name_is_in_the_code() -> None:
         *manage.ALL_ACTIONS,
         *_corrections(),
         *(choice.value for choice in (*AuthorType, *MemoryScope)),
-        *_keys_in_code(mcp_tools, "management.py", "memory.py"),
+        *_keys_in_code(mcp_tools, "management.py", "memory.py", "messages.py"),
         *_keys_in_code(core_tools, "manage.py"),
         *(
             field.name
