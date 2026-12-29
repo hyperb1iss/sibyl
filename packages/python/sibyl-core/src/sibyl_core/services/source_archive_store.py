@@ -305,6 +305,11 @@ class _UnitDecision:
     retire_association: bool = False
     conflict: str | None = None
 
+    @property
+    def held_back(self) -> bool:
+        """Whether the archive has the unit otherwise, and the destination keeps its own."""
+        return self.conflict not in (None, _NOT_ADOPTED)
+
 
 def _saved_again(
     row: dict[str, Any], state: dict[str, Any], stored: dict[str, Any], held: dict[str, Any]
@@ -357,6 +362,7 @@ def _decide_unit(
     it, and then it has the archive's passages and no others, or held back, and
     then its passages stay as they are. Without an entry none stays. In a merge a
     passage has its own history, but none is taken from an entry that is there.
+    A fact or a name has such an ``entry`` only if that is held back.
     """
     from copy import deepcopy
 
@@ -381,7 +387,7 @@ def _decide_unit(
         (same_state or forward) and (row is None or previous_row is not None or entry_decides)
     )
     stored = previous_row["archive_record_key"] if previous_row is not None else None
-    if entry is not None and entry.conflict not in (None, _NOT_ADOPTED):
+    if entry is not None and entry.held_back:
         goes = not (skip_existing or entry_there)
         return _UnitDecision(delete=stored if goes else None, conflict=entry.conflict)
     if previous is not None and row is not None and not entry_decides:
@@ -906,6 +912,9 @@ class SourceRestorePlan:
     # The captures named by entries that stay although the archive has them otherwise. What
     # was drawn from an entry names the same ones, so it's up to the entry whether they stay.
     still_named: set[str] = field(default_factory=set)
+    # The entries that a clean or overwriting restore leaves as they are, with what was
+    # drawn from them.
+    staying: set[tuple[str, str]] = field(default_factory=set)
     # Every row this restore writes, for the uniqueness preflight, and the
     # record keys of the destination rows it deletes before writing.
     unique_writes: list[UniqueWrite] = field(default_factory=list)
@@ -994,19 +1003,30 @@ async def withheld_since(
     return WithheldTexts(withheld, _reached(withheld | also, earlier), _reached(withheld, later))
 
 
-async def _stored_passages(
-    execute_query: SurrealExecute, entries: Sequence[tuple[str, str]]
+_PASSAGES = (
+    "SELECT group_id, uuid, attributes.parent_entity_id AS entry FROM entity "
+    "WITH INDEX idx_entity_projection_parent "
+    "WHERE attributes.parent_entity_id IN $entries AND entity_type = 'passage'"
+)
+_FACTS_AND_NAMES = (
+    "SELECT group_id, uuid, attributes.source_entity_id AS entry FROM entity "
+    "WITH INDEX idx_entity_projection_source "
+    "WHERE attributes.source_entity_id IN $entries AND entity_type != 'passage' "
+    "AND attributes.projection_kind != NONE"
+)
+_LINKS = (
+    "SELECT group_id, uuid, target_id AS entry FROM relates_to "
+    "WITH INDEX idx_relates_source WHERE source_id IN $entries"
+)
+
+
+async def _stored_for(
+    execute_query: SurrealExecute, what: str, entries: Iterable[tuple[str, str]]
 ) -> dict[tuple[str, str], tuple[str, str]]:
-    """The passages that are stored for these entries, each with its entry."""
+    """What is stored for these entries, each part with its entry and each link with its end."""
     found: dict[tuple[str, str], tuple[str, str]] = {}
-    for batch in restore_batches(entries):
-        lookup, parameters = clumped(
-            "SELECT group_id, uuid, attributes.parent_entity_id AS entry FROM entity "
-            "WITH INDEX idx_entity_projection_parent "
-            "WHERE attributes.parent_entity_id IN $entries AND entity_type = 'passage'",
-            "entries",
-            [entry for _, entry in batch],
-        )
+    for batch in restore_batches(sorted(entries)):
+        lookup, parameters = clumped(what, "entries", [entry for _, entry in batch])
         for row in normalize_records(await execute_query(f"RETURN {lookup};", **parameters)):
             found[str(row["group_id"]), str(row["uuid"])] = (
                 str(row["group_id"]),
@@ -1100,23 +1120,27 @@ async def plan_source_restore(
     # passages come after their entries, those of the archive and any others that
     # are stored here, whether the archive lists them as deleted or not at all.
     # A clean restore deletes every row that isn't listed, so it has no unit.
-    cut_from = {
+    drawn_from = {
         key: entry
         for key, row in incoming_rows.items()
-        if row.get("entity_type") == "passage"
-        and (entry := (key[0], str((row.get("attributes") or {}).get("parent_entity_id"))))
-        in incoming_rows
+        if (entry := (key[0], str(_entry_of(row)))) in incoming_rows
+    }
+    cut_from = {
+        key: entry
+        for key, entry in drawn_from.items()
+        if incoming_rows[key].get("entity_type") == "passage"
     }
     if kind is SourceKind.GRAPH_ENTITY:
-        entries = [key for key in incoming_states if key not in cut_from]
-        for key, entry in (await _stored_passages(execute_query, entries)).items():
+        entries = [key for key in incoming_states if key not in drawn_from]
+        for key, entry in (await _stored_for(execute_query, _PASSAGES, entries)).items():
             has_unit = key in incoming_states or not clean
             if has_unit and key not in incoming_rows and entry in incoming_states:
                 cut_from[key] = entry
     # A passage can name another passage, or itself. That one is a row like any other.
     cut_from = {key: entry for key, entry in cut_from.items() if entry not in cut_from}
     keys = sorted(
-        {*incoming_states, *cut_from}, key=lambda key: (key in cut_from, key in incoming_rows, key)
+        {*incoming_states, *cut_from},
+        key=lambda key: (key in cut_from or key in drawn_from, key in incoming_rows, key),
     )
     decided: dict[tuple[str, str], _UnitDecision] = {}
     for batch_keys in restore_batches(keys):
@@ -1171,7 +1195,8 @@ async def plan_source_restore(
         batch = _UnitBatch(units=units, digest=digest)
         for key, state_key in zip(batch_keys, state_keys, strict=True):
             previous_row = held_rows.get(key)
-            entry = cut_from.get(key)
+            source = drawn_from.get(key)
+            entry = cut_from.get(key) or (source if source in plan.staying else None)
             decision = _decide_unit(
                 kind=kind,
                 record_key=record_keys.get(key),
@@ -1215,6 +1240,8 @@ async def plan_source_restore(
                 batch.association_writes.append(decision.association)
             if decision.write is not None or (previous_row is not None and decision.delete is None):
                 plan.present.add(key)
+                if decision.held_back and not skip_existing:
+                    plan.staying.add(key)
                 if (
                     kind is SourceKind.GRAPH_ENTITY
                     and previous_row is not None
@@ -1253,18 +1280,26 @@ async def plan_source_restore(
         if batch.changes_anything():
             plan.batches.append(batch)
 
+    if clean and kind is SourceKind.GRAPH_ENTITY:
+        # What was drawn since from an entry that stays isn't in the archive.
+        for what in (_PASSAGES, _FACTS_AND_NAMES):
+            stored = await _stored_for(execute_query, what, plan.staying)
+            plan.staying |= stored.keys() - incoming_states.keys()
+    kept: set[tuple[object, object]] = {*incoming_states, *plan.staying}
     if clean_graph_auxiliary:
+        there = plan.present | plan.staying
+        links = await _stored_for(execute_query, _LINKS, plan.staying)
+        kept_links = {link for link, end in links.items() if end in there}
         for companion in ("relates_to", "mentions", "episode"):
             plan.cleanup += await plan_cleanup(
                 execute_query,
                 companion,
                 organization_field="group_id",
                 scope="group_id IN $organizations",
-                keep=lambda _identity: False,
+                keep=(kept_links if companion == "relates_to" else set()).__contains__,
                 organizations=organizations,
             )
     if clean:
-        kept = set(incoming_states)
         if kind is SourceKind.RAW_CAPTURE:
             kept |= await _still_closing(execute_query)
             # Without the withheld text nobody would know why the earlier ones stay

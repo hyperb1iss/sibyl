@@ -893,6 +893,7 @@ async def restore_backup(
             apply_companions,
             plan_companions,
             prepare_companion_restore,
+            without_links_of,
         )
         from sibyl_core.migrate.graph_companions import relationship_from_archive
         from sibyl_core.services.source_archive_store import (
@@ -947,6 +948,9 @@ async def restore_backup(
             clean=clean,
             clean_graph_auxiliary=clean,
         )
+        companions = without_links_of(
+            companions, {identity for _, identity in plan.staying}, clean=clean
+        )
         # A save from here on stops the restore of its entry, or comes after it.
         planned_at = datetime.now(UTC)
         companion_writes = await plan_companions(
@@ -983,7 +987,7 @@ async def restore_backup(
         episodes_restored = companion_counts.episodes_restored
         episodes_skipped = companion_counts.episodes_skipped
         relationships_restored = companion_counts.relationships_restored
-        relationships_skipped = companion_counts.relationships_skipped
+        relationships_skipped = len(relationships) - relationships_restored
         mentions_restored = companion_counts.mentions_restored
         mentions_skipped = companion_counts.mentions_skipped
     except Exception as e:

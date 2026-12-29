@@ -185,6 +185,24 @@ async def test_restore_filters_tables_on_client_parameters_only(runtime, destina
     assert again.success, again.errors
     assert (again.relationships_restored, again.mentions_restored) == (RELATIONSHIPS, 3)
 
+    expected = await inventory(runtime.client)
+    restored = await inventory(target.client)
+    expected["mentions"] = [{"uuid": f"mention-{index}"} for index in range(3)]
+    assert restored == expected
+    associations = await target.client.execute_query(
+        "SELECT VALUE target_id FROM memory_derivations ORDER BY target_id;"
+    )
+    assert associations == ["entity-00", "entity-01"]
+
+    # Then around an entry that stays, whose links and facts stay with it.
+    moved = "UPDATE entity SET project_id = 'elsewhere' WHERE uuid = 'entity-05';"
+    await target.client.execute_query(moved)
+    around = await restore_backup(
+        archive, organization_id=organization, skip_existing=False, clean=True
+    )
+    assert around.success, around.errors
+    assert [row["source_id"] for row in around.integrity_conflicts] == ["entity-05"]
+
     filters = table_filters(sent)
     assert {table for table, _, _ in filters} >= {
         "entity",
@@ -200,15 +218,6 @@ async def test_restore_filters_tables_on_client_parameters_only(runtime, destina
         )
         for name in _IN_LIST.findall(clause):
             assert len(params[name]) <= IN_CLUMP, (table, clause)
-
-    expected = await inventory(runtime.client)
-    restored = await inventory(target.client)
-    expected["mentions"] = [{"uuid": f"mention-{index}"} for index in range(3)]
-    assert restored == expected
-    associations = await target.client.execute_query(
-        "SELECT VALUE target_id FROM memory_derivations ORDER BY target_id;"
-    )
-    assert associations == ["entity-00", "entity-01"]
 
     if not live:
         return

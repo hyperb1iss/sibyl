@@ -1,4 +1,4 @@
-"""An entry that a restore with --clean leaves alone keeps the memories it is made from.
+"""An entry that a restore leaves alone keeps what it is made from, and what was made from it.
 
 It stays as it is when it was moved or hidden since the backup. Its raw memory
 can be newer than the backup, and without it nobody could read the entry. Runs
@@ -9,6 +9,7 @@ on a live server.
 from __future__ import annotations
 
 import asyncio
+import tarfile
 from collections.abc import Awaitable, Callable
 from functools import wraps
 from pathlib import Path
@@ -20,7 +21,7 @@ from uuid import uuid4
 import pytest
 from typer.testing import CliRunner
 
-from sibyl.cli import migrate
+from sibyl.cli import db, migrate
 from sibyl.persistence import content_archive
 from sibyl_core.memory_pipeline.source_lifecycle import CORRECTION_BLOCKERS_KEY
 from sibyl_core.models.entities import EntityType
@@ -61,7 +62,7 @@ type Command = Callable[..., Awaitable[str]]
 
 @pytest.fixture
 async def command(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Command:
-    """Run `sibyld migrate` on the stores of the test, and get what it says."""
+    """Run `sibyld migrate` or `sibyld db` on the stores of the test, and get what it says."""
     here = asyncio.get_running_loop()
 
     def run_async(work: Callable[..., Any]) -> Callable[..., Any]:
@@ -72,7 +73,8 @@ async def command(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Com
 
         return wait
 
-    monkeypatch.setattr(migrate, "run_async", run_async)
+    for module in (migrate, db):
+        monkeypatch.setattr(module, "run_async", run_async)
     monkeypatch.setattr(migrate, "_bootstrap_surreal_runtimes", lambda: None)
     closed = [AsyncMock(), AsyncMock()]
     monkeypatch.setattr(graph_client, "close_graph_clients", closed[0])
@@ -80,8 +82,8 @@ async def command(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Com
     monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: ways.content)
     monkeypatch.setattr(ways.content, "close", AsyncMock())
 
-    async def run(*arguments: str, fails: bool = False) -> str:
-        done = await asyncio.to_thread(CliRunner().invoke, migrate.app, [*arguments])
+    async def run(*arguments: str, group: Any = migrate, fails: bool = False) -> str:
+        done = await asyncio.to_thread(CliRunner().invoke, group.app, [*arguments])
         assert (done.exit_code != 0) is fails, (done.output, done.exception)
         # In a real process each step has a loop of its own, and opens its own connections.
         assert [each.await_count for each in closed] == (
@@ -108,7 +110,15 @@ def backup(command: Command, ways: SimpleNamespace, tmp_path: Path) -> SimpleNam
         path = str(tmp_path / f"{name}.tar.gz")
         return await command("import", path, *kind, *flags, fails=fails)
 
-    return SimpleNamespace(take=take, restore=restore)
+    async def overwrite(name: str = "backup") -> None:
+        """Restore only the graph, over the entries that are there."""
+        with tarfile.open(tmp_path / f"{name}.tar.gz") as archive:
+            [graph] = [each for each in archive.getmembers() if each.name.endswith("graph.json")]
+            archive.extract(graph, tmp_path, filter="data")
+        path = str(tmp_path / graph.name)
+        await command("restore", path, "--org-id", ways.id, "--yes", "--overwrite", group=db)
+
+    return SimpleNamespace(take=take, restore=restore, overwrite=overwrite)
 
 
 async def found(ways: SimpleNamespace, question: str, word: str) -> dict[str, set[str]]:
@@ -495,6 +505,46 @@ async def test_what_was_made_from_a_memory_that_was_hidden_since_stays_closed(
         assert await opened(ways, made) == []
     for word in (OLD, NEW):
         assert await found(ways, title, word) == {}
+
+
+async def parts_of(ways: SimpleNamespace, entry: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The passages, facts and names that were drawn from an entry, and the links of them all."""
+    rows = await ways.graph.client.execute_query(
+        "SELECT uuid, name, content, attributes.correction_blockers AS closed FROM entity "
+        "WHERE attributes.parent_entity_id = $entry OR attributes.source_entity_id = $entry;",
+        entry=entry,
+    )
+    parts = {row.pop("uuid"): row for row in rows}
+    links = await ways.graph.client.execute_query(
+        "SELECT uuid, name, source_id, target_id FROM relates_to WHERE source_id IN $these;",
+        these=[entry, *parts],
+    )
+    return parts, {row.pop("uuid"): row for row in links}
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+async def test_an_entry_that_stays_keeps_what_was_made_from_it(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, way: str
+) -> None:
+    title = f"Shop {uuid4().hex}"
+    other = await save("grace", f"Before {title}", BOUGHT.format(OLD), kind="episode")
+    entry = await save("grace", title, f"{BOUGHT.format(OLD)}\n\n{long(OLD, 3)}", kind="episode")
+    beside, then = await parts_of(ways, other), await parts_of(ways, entry)
+    await backup.take()
+    body = {"content": f"{BOUGHT.format(NEW)}\n\n{long(NEW, 9)}"}
+    answer = await ways.member("grace").ask("PATCH", f"/entities/{entry}", json=body)
+    assert answer.status_code == 200, answer.text
+    await patched(ways, entry, project_id=ways.secret)
+    before = await parts_of(ways, entry)
+    # Both have passages, facts and links that the other one doesn't have.
+    assert all(old.keys() - new.keys() for old, new in zip(before, then, strict=True))
+    assert then[1].keys() - before[1].keys()
+
+    for _run in range(2):
+        await (backup.restore if way == "clean" else backup.overwrite)()
+
+        assert await parts_of(ways, entry) == before
+        assert await parts_of(ways, other) == beside
 
 
 async def test_the_memory_of_an_entry_that_did_not_change_goes_back_to_the_backup(
