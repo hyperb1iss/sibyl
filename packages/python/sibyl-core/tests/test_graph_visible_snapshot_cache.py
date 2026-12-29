@@ -247,6 +247,7 @@ async def test_write_during_the_proof_does_not_cache_the_stale_view(fake_graph: 
 async def test_graph_client_write_statements_bump_the_generation() -> None:
     client = SurrealGraphClient(group_id=f"gen-{uuid4().hex}", url="memory://")
     try:
+        await client.execute_query("DEFINE TABLE probe;")
         before = invalidation.graph_generation(client.group_id)
         await client.execute_query("RETURN 1;")
         await client.execute_query("SELECT * FROM probe LIMIT 1;")

@@ -14,6 +14,7 @@ from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.pytest_stores import content_client_with_tables, graph_stores_with_tables
 
 # Raw SDK connections opened by tests speak the wire format Sibyl's own do.
 install_compact_cbor()
@@ -58,6 +59,8 @@ def forget_shared_content_client(monkeypatch: pytest.MonkeyPatch) -> None:
     from sibyl_core.services import content_client
 
     monkeypatch.setattr(content_client._shared_content_client_state, "client", None)
+    content_client_with_tables(monkeypatch, content_client)
+    graph_stores_with_tables(monkeypatch)
 
 
 @dataclass(frozen=True)

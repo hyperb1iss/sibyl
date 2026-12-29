@@ -253,7 +253,7 @@ async def test_operator_primary_and_cleanup_failures_remain_visible(monkeypatch,
             raise RuntimeError("primary-codec")
         return inert_native()
 
-    monkeypatch.setattr(product, "AsyncSurreal", lambda _: Connection())
+    monkeypatch.setattr(product, "AsyncSurreal", lambda _url, **_options: Connection())
     monkeypatch.setattr(product, "capture_archive_native_tree", codec)
 
     async def authorize():
@@ -313,7 +313,7 @@ async def test_operator_unknown_engine_version_closes_without_begin(monkeypatch,
         async def close(self):
             calls.append("close")
 
-    monkeypatch.setattr(product, "AsyncSurreal", lambda _: Connection())
+    monkeypatch.setattr(product, "AsyncSurreal", lambda _url, **_options: Connection())
 
     async def authorize():
         return grant

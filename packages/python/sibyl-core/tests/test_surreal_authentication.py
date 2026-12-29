@@ -16,7 +16,7 @@ def fake_surreal(monkeypatch) -> list[tuple[str, object]]:
     calls: list[tuple[str, object]] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             calls.append(("init", url))
 
         async def authenticate(self, token: str) -> None:
@@ -127,7 +127,7 @@ async def test_surreal_dedicated_client_pools_connections_for_concurrent_queries
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
             self.signin_count = 0
             self.use_count = 0
@@ -214,7 +214,7 @@ async def test_surreal_dedicated_clients_retry_closed_read_socket(
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
             self.closed = False
             clients.append(self)
@@ -257,7 +257,7 @@ async def test_surreal_content_client_retries_closed_raw_let_read(monkeypatch) -
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.closed = False
             clients.append(self)
 
@@ -296,7 +296,7 @@ async def test_surreal_dedicated_client_drops_query_id_keyerror_on_write(monkeyp
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.closed = False
             clients.append(self)
 
@@ -341,7 +341,7 @@ async def test_surreal_content_client_retries_closed_socket_during_connect(monke
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             clients.append(self)
 
         async def signin(self, credentials: dict[str, str]) -> None:
@@ -381,7 +381,7 @@ async def test_surreal_content_client_retries_opening_handshake_timeout(monkeypa
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             clients.append(self)
 
         async def signin(self, credentials: dict[str, str]) -> None:
@@ -425,7 +425,7 @@ async def test_surreal_content_client_allows_two_closed_raw_read_retries(monkeyp
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             clients.append(self)
 
         async def signin(self, credentials: dict[str, str]) -> None:
@@ -469,7 +469,7 @@ async def test_surreal_content_client_preflights_stale_write_socket(monkeypatch)
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.queries: list[str] = []
             self.closed = False
             clients.append(self)
@@ -524,7 +524,7 @@ async def test_surreal_content_client_does_not_retry_closed_write(monkeypatch) -
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.queries: list[str] = []
             self.closed = False
             clients.append(self)
@@ -569,7 +569,7 @@ async def test_surreal_content_client_emits_query_telemetry(monkeypatch) -> None
     telemetry: list[dict[str, Any]] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
 
         async def signin(self, credentials: dict[str, str]) -> None:
