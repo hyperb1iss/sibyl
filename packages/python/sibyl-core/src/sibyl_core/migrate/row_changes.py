@@ -23,6 +23,7 @@ from sibyl_core.backends.surreal.records import raise_on_error
 from sibyl_core.services.graph_common import normalize_graph_records
 from sibyl_core.services.graph_entity_store import heal_entity_metadata_snapshots
 from sibyl_core.services.graph_records import observed_row, still_as_read
+from sibyl_core.services.proof_moves import MOVE_PROOF, proof_of_change
 
 if TYPE_CHECKING:
     from sibyl_core.models.entities import Entity
@@ -51,7 +52,7 @@ async def write_unchanged_rows(
 
     A group is written whole or not at all, and everything lands in one
     transaction, so a failure leaves nothing half done. A row belongs to one
-    change.
+    change. A shared copy stays open to the people who have it, see `proof_moves`.
 
     Only the values are written, because reading a row and storing it again is
     not the same row: a missing description comes back filled from the summary,
@@ -98,6 +99,12 @@ async def write_unchanged_rows(
                     {columns}
                     revision = (revision ?? 0) + 1
                 RETURN NONE;
+                IF $change.proof {{
+                    LET $uuid = $row.uuid;
+                    LET $proof = $change.proof;
+                    LET $updated = true;
+                    {MOVE_PROOF}
+                }};
             }};
         }};
         SELECT uuid FROM $rows WHERE $changes[uuid].group NOT IN $left;
@@ -110,6 +117,9 @@ async def write_unchanged_rows(
                 "row": observed_row(change.row),
                 "metadata": change.metadata,
                 "columns": change.columns,
+                "proof": proof_of_change(
+                    change.row, {**change.columns, "metadata": change.metadata}
+                ),
             }
             for index, group in enumerate(groups)
             for change in group

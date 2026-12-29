@@ -74,7 +74,7 @@ from sibyl.auth.middleware import AuthMiddleware
 from sibyl.config import settings
 from sibyl.runtime_provenance import get_runtime_provenance
 from sibyl.runtime_services import RuntimeServices
-from sibyl_core.errors import WriteRefusedError
+from sibyl_core.errors import SharedByAnotherError, WriteRefusedError
 from sibyl_core.version_contract import MIN_CLIENT_HEADER, SERVER_VERSION_HEADER
 
 log = structlog.get_logger()
@@ -226,9 +226,11 @@ def create_api_app() -> FastAPI:  # noqa: PLR0915
 
     @app.exception_handler(WriteRefusedError)
     async def write_refused_handler(request: Request, exc: WriteRefusedError) -> JSONResponse:
-        return await http_exception_handler(
-            request, HTTPException(status_code=400, detail=str(exc))
-        )
+        refusal = HTTPException(status_code=400, detail=str(exc))
+        if isinstance(exc, SharedByAnotherError):
+            detail = {"message": str(exc), "remediation": exc.remediation}
+            refusal = HTTPException(status_code=403, detail=detail)
+        return await http_exception_handler(request, refusal)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(

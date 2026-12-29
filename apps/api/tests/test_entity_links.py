@@ -197,7 +197,8 @@ def test_link_request_requires_actual_positive_revision(revision):
 async def test_get_entity_returns_actual_graph_revision(link_route, monkeypatch):
     fixture = link_route
     service = SimpleNamespace(get_entity=AsyncMock(return_value=fixture.source.entity))
-    monkeypatch.setattr(entity_policy, "require_entity_read_access", AsyncMock(return_value=set()))
+    allowed = AsyncMock(return_value=(fixture.source.entity, set()))
+    monkeypatch.setattr(entity_policy, "require_entity_read_access", allowed)
     response = await entity_reads.get_entity(
         fixture.source.entity.id,
         org=fixture.org,

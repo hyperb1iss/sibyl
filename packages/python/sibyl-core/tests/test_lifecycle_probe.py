@@ -45,7 +45,7 @@ def _current(stamp: dict[str, Any], age: float = 10.0, **fields: Any) -> dict[st
 
 
 async def test_graph_probe_is_one_indexed_round_trip_on_the_organization_namespace() -> None:
-    client = FakeClient("org-a", [[_current(STAMP)], [], []])
+    client = FakeClient("org-a", [[_current(STAMP)], [], [], [True], []])
 
     work = await probe_graph_work(
         client, graph_stamp=STAMP, queues_embeddings=True, verify_interval=3600.0
@@ -54,7 +54,7 @@ async def test_graph_probe_is_one_indexed_round_trip_on_the_organization_namespa
     assert work.idle
     assert len(client.calls) == 1, "an idle organization costs the tick one query"
     query, params = client.calls[0]
-    assert query.count(";") == 3
+    assert query.count(";") == 5
     assert "WITH INDEX idx_entity_lifecycle_repair_key" in query
     assert "WITH INDEX idx_entity_reflection_candidate_uuid" in query
     assert "LIMIT $limit" in query and "LIMIT 1;" in query
@@ -67,13 +67,24 @@ async def test_graph_probe_is_one_indexed_round_trip_on_the_organization_namespa
 @pytest.mark.parametrize(
     ("results", "reason"),
     [
-        ([[_current(STAMP)], [{"uuid": "row"}], []], "a pending lifecycle row"),
-        ([[_current(STAMP)], [], [{"uuid": "candidate"}]], "a candidate owed a vector"),
-        ([[_current(OTHER)], [], []], "a sweep finished for another model"),
-        ([[_current(STAMP, age=7200.0)], [], []], "a sweep older than the verify interval"),
-        ([[], [], []], "no sweep state at all"),
+        ([[_current(STAMP)], [{"uuid": "row"}], [], [True], []], "a pending lifecycle row"),
+        ([[_current(STAMP)], [], [{"uuid": "candidate"}], [True], []], "a candidate owed a vector"),
+        ([[_current(OTHER)], [], [], [True], []], "a sweep finished for another model"),
         (
-            [[_current(STAMP, legacy_provisional=True)], [], []],
+            [[_current(STAMP, age=7200.0)], [], [], [True], []],
+            "a sweep older than the verify interval",
+        ),
+        ([[], [], [], [True], []], "no sweep state at all"),
+        (
+            [[_current(STAMP)], [], [], [None], []],
+            "copies that an edit closed and nobody looked for",
+        ),
+        (
+            [[_current(STAMP)], [], [], [True], [{"uuid": "copy"}]],
+            "a copy to draw again after an edit",
+        ),
+        (
+            [[_current(STAMP, legacy_provisional=True)], [], [], [True], []],
             "a provisional adoption is weighed again every pass",
         ),
     ],
@@ -97,7 +108,7 @@ async def test_graph_probe_reports_the_verdict_a_current_plane_holds() -> None:
         legacy_warning="adopted_without_evidence",
         legacy_notice=None,
     )
-    client = FakeClient("org-w", [[state], [], []])
+    client = FakeClient("org-w", [[state], [], [], [True], []])
 
     work = await probe_graph_work(
         client, graph_stamp=STAMP, queues_embeddings=True, verify_interval=3600.0
@@ -110,7 +121,7 @@ async def test_graph_probe_reports_the_verdict_a_current_plane_holds() -> None:
 
 
 async def test_graph_probe_without_a_provider_asks_only_for_lifecycle_rows() -> None:
-    client = FakeClient("org-c", [[]])
+    client = FakeClient("org-c", [[], [True], []])
 
     work = await probe_graph_work(
         client, graph_stamp=None, queues_embeddings=False, verify_interval=3600.0
@@ -118,10 +129,10 @@ async def test_graph_probe_without_a_provider_asks_only_for_lifecycle_rows() -> 
 
     assert work.idle and work.sweep is None
     query, params = client.calls[0]
-    assert query.count(";") == 1
+    assert query.count(";") == 3
     assert "state_key" not in params
 
-    client = FakeClient("org-c", [[{"uuid": "row"}]])
+    client = FakeClient("org-c", [[{"uuid": "row"}], [True], []])
     assert not (
         await probe_graph_work(
             client, graph_stamp=None, queues_embeddings=False, verify_interval=3600.0
@@ -253,7 +264,7 @@ async def test_probes_refuse_a_response_with_the_wrong_statement_count() -> None
 
 async def test_a_candidate_owed_a_vector_is_work_even_with_no_graph_sweep_provider() -> None:
     """The promoted-embedding repair resolves its own provider; the probe asks about it apart."""
-    client = FakeClient("org-p", [[], [{"uuid": "candidate"}]])
+    client = FakeClient("org-p", [[], [{"uuid": "candidate"}], [True], []])
 
     work = await probe_graph_work(
         client, graph_stamp=None, queues_embeddings=True, verify_interval=3600.0
@@ -262,11 +273,11 @@ async def test_a_candidate_owed_a_vector_is_work_even_with_no_graph_sweep_provid
     assert not work.idle
     assert work.sweep is None and work.embeddings_pending
     query, params = client.calls[0]
-    assert query.count(";") == 2
+    assert query.count(";") == 4
     assert "idx_entity_reflection_candidate_uuid" in query
     assert "state_key" not in params
 
-    quiet = FakeClient("org-q", [[], []])
+    quiet = FakeClient("org-q", [[], [], [True], []])
     assert (
         await probe_graph_work(quiet, graph_stamp=None, queues_embeddings=True, verify_interval=1.0)
     ).idle

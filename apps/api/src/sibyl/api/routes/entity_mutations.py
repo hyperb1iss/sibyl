@@ -91,7 +91,11 @@ from sibyl_core.projection import (
     restamp_entity_passages,
     should_project_passages,
 )
-from sibyl_core.services.bookkeeping import UNREQUESTED_ENTITY_FIELDS, requested_metadata
+from sibyl_core.services.bookkeeping import (
+    FACTS_DUE,
+    UNREQUESTED_ENTITY_FIELDS,
+    requested_metadata,
+)
 from sibyl_core.services.graph_entity_store import entity_as_updated
 from sibyl_core.services.graph_runtime import GraphRuntime
 from sibyl_core.services.graph_visibility import GraphRowReader, graph_row_only_reader
@@ -108,6 +112,7 @@ from sibyl_core.services.revised_entries import (
     catch_up_with_memory,
     has_no_text,
     is_behind,
+    redraw_copy,
     share_their_words,
 )
 from sibyl_core.services.surreal_content import get_raw_memory
@@ -1150,9 +1155,18 @@ async def _update_entity(
             )
             if not updated:
                 raise HTTPException(status_code=500, detail="Update failed")
-            await enqueue_owed_embedding(updated, group_id)
-
-            if update.content is not None or update.spans is not None or update.atomic is not None:
+            redraw = updated.derivation_required and (
+                FACTS_DUE in updated.metadata or not graph_metadata_recallable(updated.metadata)
+            )
+            if redraw:
+                # A shared copy has other words or readers, so all that was drawn
+                # from it is closed. The minute job draws what isn't drawn here.
+                await redraw_copy(runtime, updated)
+            else:
+                await enqueue_owed_embedding(updated, group_id)
+            if not redraw and (
+                update.content is not None or update.spans is not None or update.atomic is not None
+            ):
                 # A rewritten body invalidates every span cut from the old one,
                 # and a re-declared plan changes where the seams belong. Either
                 # way the stored spans keep serving the previous revision until
@@ -1183,7 +1197,7 @@ async def _update_entity(
                             f"{'; '.join(passage_result.errors)}"
                         ),
                     )
-            elif entity_scope_stamps(existing) != entity_scope_stamps(updated):
+            elif not redraw and entity_scope_stamps(existing) != entity_scope_stamps(updated):
                 # The body did not change, so the cut is still valid, but the
                 # audience did: spans inherit their reader checks from these
                 # stamps, and a stale copy keeps serving a tightened memory's

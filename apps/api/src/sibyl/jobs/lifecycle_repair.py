@@ -33,6 +33,7 @@ from sibyl_core.services.document_embedding_sweep import (
     content_sweep_schema_ready,
     sweep_document_chunk_embeddings,
 )
+from sibyl_core.services.edited_copies import reopen_edited_copies
 from sibyl_core.services.embedding_evidence import (
     read_evidence_wait,
     read_published_organizations,
@@ -242,7 +243,9 @@ async def _repair_graph(
     async with background_graph_runtime(organization_id) as runtime:
         reported: list[object] = [
             *await asyncio.gather(
-                finish_corrections(organization_id, runtime), return_exceptions=True
+                finish_corrections(organization_id, runtime),
+                reopen_edited_copies(runtime),
+                return_exceptions=True,
             )
         ]
         graph_settled = chunks_settled = False

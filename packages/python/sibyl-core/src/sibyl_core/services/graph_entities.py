@@ -51,6 +51,7 @@ from sibyl_core.services.graph_records import (
     still_as_read,
 )
 from sibyl_core.services.graph_task_notes import NOTES_GO_ALONG
+from sibyl_core.services.proof_moves import MOVE_PROOF, proof_move
 
 if TYPE_CHECKING:
     from sibyl_core.models.experience import OperationalExperienceProjection
@@ -583,6 +584,8 @@ class EntityManager(_EntityWorkItemManager):
         With ``expected_revision``, only at that revision. With ``expected_row``,
         an entity as it was read, only onto that very row, unchanged since.
 
+        A shared copy stays open to the people who have it, see `proof_moves`.
+
         Raises:
             RevisionConflictError: If the stored row is another one, or changed.
         """
@@ -620,6 +623,13 @@ class EntityManager(_EntityWorkItemManager):
         if expected_row is not None:
             guard += f" AND {still_as_read('$expected_row')}"
             expected = expected_row.revision
+        proof = None
+        if expected_row is None or expected_row.derivation_required:
+            proof = await proof_move(
+                self._client, entity_id, patch, group_id=self._group_id, mirrors=mirror_content
+            )
+        if proof is not None:
+            guard += f" AND {still_as_read('$proof.row')}"
         rows = await _execute_graph_transaction(
             self._client,
             """
@@ -662,18 +672,21 @@ class EntityManager(_EntityWorkItemManager):
                     OR attributes.summary != $before.embedding_summary
                 RETURN NONE;
                 __NOTES_GO_ALONG__
+                __MOVE_PROOF__
                 SELECT * FROM entity WHERE group_id = $group_id AND uuid = $uuid
                     AND array::len($updated) > 0 LIMIT 1;
                 COMMIT TRANSACTION;
             """.replace("__REVISION_GUARD__", guard)
             .replace("__SUMMARY__", ENTITY_SUMMARY)
-            .replace("__NOTES_GO_ALONG__", NOTES_GO_ALONG if moves else ""),
+            .replace("__NOTES_GO_ALONG__", NOTES_GO_ALONG if moves else "")
+            .replace("__MOVE_PROOF__", MOVE_PROOF if proof is not None else ""),
             group_id=self._group_id,
             uuid=entity_id,
             patch=patch,
             expected_revision=expected_revision,
             expected_row=observed_row(expected_row) if expected_row is not None else None,
             readers=readers,
+            proof=proof,
             mirror_content=mirror_content,
             content_mirror_types=list(_CONTENT_MIRRORS_DESCRIPTION_TYPES),
             metadata_replacements={
@@ -688,6 +701,11 @@ class EntityManager(_EntityWorkItemManager):
             except KeyError:
                 return None
             raise RevisionConflictError(entity_id, expected, current.revision)
+        if not rows and proof is not None:
+            # Somebody else changed it since its proof was read.
+            return await self.update(
+                entity_id, updates, replace_metadata_keys=replace_metadata_keys
+            )
         if not rows:
             return None
         return _entity_from_row(rows[0])

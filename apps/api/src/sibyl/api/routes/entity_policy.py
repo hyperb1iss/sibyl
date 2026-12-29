@@ -314,23 +314,32 @@ async def verify_epic(
         raise HTTPException(status_code=400, detail=refusal)
 
 
-async def _require_scope_visible(
-    ctx: AuthContext, entity: Any, *, project_id: str | None, missing: HTTPException
-) -> set[str]:
-    """The projects open to a caller who could open the entry, its own one among them."""
+async def _require_scope_visible[T](
+    ctx: AuthContext, entity: T, *, project_id: str | None, missing: HTTPException
+) -> tuple[T, set[str]]:
+    """The entry, and the projects open to a caller who could open it, its own one among them.
+
+    A shared copy that somebody edited since it was read comes back as it is now.
+    """
+    organization_id = str(ctx.organization_id)
     accessible_projects = await accessible_project_ids_for_read(ctx)
     if project_id is not None:
         accessible_projects.add(project_id)
     reader = reader_of(ctx, accessible_projects)
-    if not await rows_for_reader(str(ctx.organization_id), [entity], reader):
-        raise missing
-    return accessible_projects
+    if await rows_for_reader(organization_id, [entity], reader):
+        return entity, accessible_projects
+    if getattr(entity, "derivation_required", False) is True:
+        manager = (await get_entity_graph_runtime(organization_id)).entity_manager
+        now = await named_entries(organization_id, [entity.id], reader, entity_manager=manager)
+        if now:
+            return now[entity.id], accessible_projects
+    raise missing
 
 
 async def require_entity_read_access(
     ctx: AuthContext, entity: Any, *, missing: HTTPException | None = None
-) -> set[str]:
-    """Let only those through who may open a stored entry, and return their projects.
+) -> tuple[Any, set[str]]:
+    """Let only those through who may open a stored entry, and return it with their projects.
 
     A project that is closed to the caller refuses with 403. Whatever else
     keeps them from the entry answers ``missing``, as an ID that names nothing.
@@ -373,12 +382,13 @@ async def require_entity_access[T](
     """
     if entity is None:
         raise missing
-    project_id = entity_read_project_id(entity) or project_id
-    await _require_scope_visible(ctx, entity, project_id=project_id, missing=missing)
+    entity, _ = await _require_scope_visible(
+        ctx, entity, project_id=entity_read_project_id(entity) or project_id, missing=missing
+    )
     await verify_entity_project_access(
         None,
         ctx,
-        project_id,
+        entity_read_project_id(entity) or project_id,
         required_role=required_role,
         # An entry whose project has no record can be opened, but not changed.
         require_existing_project=required_role is not ProjectRole.VIEWER,

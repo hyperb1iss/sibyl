@@ -7,6 +7,7 @@ the old one, so the entry gets the new text here and stays where it is found.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from typing import Any
 
@@ -42,6 +43,7 @@ from sibyl_core.services.content_models import MemoryScope, RawMemory
 from sibyl_core.services.content_raw_persistence import get_raw_memory
 from sibyl_core.services.graph_capture_availability import _capture_ids, _projection_row
 from sibyl_core.services.graph_common import select_one
+from sibyl_core.services.graph_derivations import graph_derivation_current
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_entity_store import MAX_ENTITY_CONTENT_CHARS
 from sibyl_core.services.graph_relationships import RelationshipManager
@@ -322,6 +324,62 @@ async def lacks_passages(
     return not isinstance(found, list) or len(found) < len(links)
 
 
+async def redraw_copy(runtime: GraphRuntime, copy: Entity) -> bool:
+    """Draw the passages, names and facts of an edited copy again, and tell whether that's done.
+
+    The edit marked the copy (FACTS_DUE), and the mark goes last, so the minute job
+    does again whatever fails or stops here. Before that, whoever draws writes into it
+    when the next try is due: after a minute, then two, and at most 17 hours. So a copy
+    that never works out costs little, and two servers don't draw one at once. One
+    that nobody is shown for now waits like that too, because it can come back.
+
+    What was drawn before is closed, and it is the copy's own, so nobody misses it. A
+    new one written over an old one would keep fields that it doesn't mention.
+    """
+    if (due := copy.metadata.get(FACTS_DUE)) is None:
+        return True
+    tries = due.get("tries") if isinstance(due, dict) else None
+    tries = min(tries + 1, 10) if type(tries) is int and tries >= 0 else 0
+    mine = {"tries": tries, "after": time.time() + 60 * 2**tries}
+    try:
+        if not await settle_facts(runtime, copy, mine):
+            return True
+        copy = copy.model_copy(update={"metadata": {**copy.metadata, FACTS_DUE: mine}})
+        shown = graph_metadata_recallable(copy.metadata) and await graph_derivation_current(copy)
+        if not shown:
+            return False
+        drawn = await runtime.client.execute_query(
+            "SELECT VALUE uuid FROM entity WITH INDEX idx_entity_projection_source "
+            "WHERE group_id = $group_id AND attributes.source_entity_id = $copy "
+            "AND derivation_required = true;",
+            group_id=runtime.client.group_id,
+            copy=copy.id,
+        )
+        if isinstance(drawn, list):
+            await runtime.entity_manager.delete_many([str(each) for each in drawn])
+        return await make_passages(runtime, copy) and await queue_facts(runtime, [copy])
+    except Exception as exc:
+        log.warning("edited_copy_not_drawn", entity_id=copy.id, error_type=type(exc).__name__)
+        return False
+
+
+async def settle_facts(
+    runtime: GraphRuntime, entry: Entity, mark: dict[str, Any] | None = None
+) -> bool:
+    """Take the mark that an entry was read with away, or put another, if it still has it."""
+    settled = await runtime.client.execute_query(
+        "UPDATE (SELECT VALUE id FROM entity WHERE uuid = $uuid) "
+        f"SET attributes.{FACTS_DUE} = $mark ?? NONE WHERE group_id = $group_id "
+        f"AND attributes.{FACTS_DUE} = $due RETURN VALUE uuid;",
+        uuid=entry.id,
+        group_id=runtime.client.group_id,
+        due=entry.metadata.get(FACTS_DUE),
+        mark=mark,
+        _query_label="entity.bookkeeping",
+    )
+    return bool(settled)
+
+
 async def rebuild_revised_entry(runtime: GraphRuntime, entity: Entity) -> bool:
     """Make an entry's passages from its new text, and queue its facts and vector."""
     made = await make_passages(runtime, entity)
@@ -361,15 +419,7 @@ async def queue_facts(runtime: GraphRuntime, entries: Sequence[Entity]) -> bool:
     queued = await queue_projection(organization_id, entries)
     for entry in entries:
         if await enqueue_owed_embedding(entry, organization_id) and queued:
-            await runtime.client.execute_query(
-                "UPDATE (SELECT VALUE id FROM entity WHERE uuid = $uuid) "
-                f"SET attributes.{FACTS_DUE} = NONE WHERE group_id = $group_id "
-                f"AND attributes.{FACTS_DUE} = $due RETURN NONE;",
-                uuid=entry.id,
-                group_id=organization_id,
-                due=entry.metadata.get(FACTS_DUE),
-                _query_label="entity.bookkeeping",
-            )
+            await settle_facts(runtime, entry)
         else:
             queued = False
     return queued

@@ -28,6 +28,8 @@ _VERDICT_BATCH_SIZE = 32
 # What a source raises that was loaded and is withdrawn or malformed. Any other
 # error means that it wasn't loaded.
 _BAD_RECORD = (AttributeError, LookupError, TypeError, ValueError)
+# The metadata that says who reads a protected entry.
+TARGET_READER_KEYS = ("memory_scope", "scope_key", "principal_id", "project_id")
 _VERDICT_SNAPSHOT_QUERY = """RETURN {
     RETURN {
         associations: (SELECT * FROM memory_derivations WHERE organization_id=$org
@@ -44,12 +46,14 @@ def graph_target_digest(entity) -> str:
         {
             "version": 1,
             "evidence": graph_evidence(entity),
-            "audience": {
-                key: entity.metadata.get(key)
-                for key in ("memory_scope", "scope_key", "principal_id", "project_id")
-            },
+            "audience": {key: entity.metadata.get(key) for key in TARGET_READER_KEYS},
         }
     )
+
+
+def same_target_readers(one: Entity, other: Entity) -> bool:
+    """Whether two protected entries are for the same people."""
+    return all(one.metadata.get(key) == other.metadata.get(key) for key in TARGET_READER_KEYS)
 
 
 async def graph_association_current(
@@ -171,13 +175,20 @@ async def unavailable_graph_derivation_ids(
     ids: Sequence[str],
     *,
     expected_entities: Mapping[str, Entity] | None = None,
+    held: Mapping[str, Mapping[str, object] | None] | None = None,
     client: SurrealGraphClient | None = None,
     read: GraphReadValidation | None = None,
 ) -> set[str]:
+    """The rows among these that nobody gets now.
+
+    ``held`` is the metadata by which a caller decided who may read a row. A
+    protected one that has other readers by now is left out, too.
+    """
     verdicts = await _graph_derivation_verdicts(
         organization_id,
         ids,
         expected_entities=expected_entities,
+        held=held,
         client=client,
         read=read,
     )
@@ -217,6 +228,7 @@ async def _graph_derivation_verdicts(
     client: SurrealGraphClient | None = None,
     read: GraphReadValidation | None = None,
     expected_publications: Mapping[str, Any] | None = None,
+    held: Mapping[str, Mapping[str, object] | None] | None = None,
     strict: bool = False,
 ) -> dict[str, bool | None]:
     if not ids:
@@ -294,6 +306,7 @@ async def _graph_derivation_verdicts(
         duplicate_associations,
         expected_entities,
         expected_publications,
+        held or {},
         read is not None,
     )
     if error is not None:
@@ -364,6 +377,7 @@ def _settled_verdicts(
     duplicate_associations: set[str],
     expected_entities: Mapping[str, Entity] | None,
     expected_publications: Mapping[str, Any] | None,
+    held: Mapping[str, Mapping[str, object] | None],
     recorded: bool,
 ) -> tuple[
     dict[str, bool | None],
@@ -426,12 +440,24 @@ def _settled_verdicts(
                 if recorded:
                     unbound.append((target_id, entity_evidence_values([entity])[0]))
                 continue
+            if not _readers_as_held(held.get(target_id), entity):
+                settled[target_id] = False
+                continue
             bound.append(
                 (target_id, association_proof_inputs(entity, association) if recorded else None)
             )
     except Exception as error:
         return settled, unbound, bound, error
     return settled, unbound, bound, None
+
+
+def _readers_as_held(held: Mapping[str, object] | None, entity: Entity) -> bool:
+    """Whether a row still has the readers that its held metadata names, if it names any."""
+    return all(
+        entity.metadata.get(key) == value
+        for key, value in (held or {}).items()
+        if key in TARGET_READER_KEYS and value is not None
+    )
 
 
 def _same_publication_row(row, entity: Entity) -> bool:

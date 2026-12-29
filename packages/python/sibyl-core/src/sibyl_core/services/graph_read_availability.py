@@ -212,6 +212,7 @@ async def named_entries(
     reader: GraphRowReader | None,
     *,
     entity_manager: Any,
+    last_look: bool = False,
 ) -> dict[str, Any]:
     """The entries that a request names by ID, as far as its caller could open them.
 
@@ -219,6 +220,9 @@ async def named_entries(
     first, because an ID can be guessed. An entry that the caller couldn't open
     is left out just like an ID that names nothing, so that no answer tells the
     two apart. A store that can't be asked raises, since that is neither.
+
+    A shared copy that is refused is read once more. Its proof names the words that it
+    has, so it doesn't fit a row that somebody edited since it was read.
     """
     found: dict[str, Any] = {}
     for entity_id in dict.fromkeys(entity_ids):
@@ -227,9 +231,15 @@ async def named_entries(
                 found[entity_id] = entity
     opened = await rows_for_reader(organization_id, found.values(), reader)
     opened_ids = {str(row.id) for row in opened}
-    return {
+    named = {
         entity_id: entity for entity_id, entity in found.items() if str(entity.id) in opened_ids
     }
+    refused = found.keys() - named.keys()
+    if not last_look and any(found[each].derivation_required is True for each in refused):
+        named |= await named_entries(
+            organization_id, refused, reader, entity_manager=entity_manager, last_look=True
+        )
+    return named
 
 
 async def standing_replacements(

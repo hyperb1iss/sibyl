@@ -306,6 +306,21 @@ These entries stay hidden:
 - **Every entry of a memory whose new text is longer than 50,000 characters.** An entry can't have a
   longer one. Revise the memory to a shorter text.
 
+### A Shared Copy Is Gone After an Edit
+
+After an upgrade, a shared copy that was edited on 1.10.0 or earlier can be hidden. The server opens
+it in the first minutes. The log then has `edited_copies_open_again` with the number of copies.
+
+A copy stays hidden if the memory that it was made from was corrected since, if somebody moved the
+copy to another project, or if it comes from a backup that was made while it was hidden. The server
+looks for these copies only once. So a copy also stays hidden if its author wasn't in the
+organization at that moment, or if it was edited afterwards on a server of an earlier version.
+Sharing the memory again makes a new copy, with the memory's own words:
+
+```bash
+sibyl admin memory share <id> --scope project --scope-key <project-id> --apply
+```
+
 ### Out of Memory
 
 Kubernetes shows `OOMKilled` in `kubectl describe pod`. Raise `backend.resources.limits.memory` or

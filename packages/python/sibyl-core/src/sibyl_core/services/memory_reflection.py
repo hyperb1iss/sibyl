@@ -455,7 +455,7 @@ async def persist_reflection_candidate(
         stored, created = await runtime.entity_manager.create_direct_if_absent(
             entity, derivation=derivation
         )
-    verify_reflection_identity(entity, stored)
+    verify_reflection_identity(entity, stored, created=created)
     if legacy_reservation:
         for memory in source_memories:
             await reconcile_with_capture(

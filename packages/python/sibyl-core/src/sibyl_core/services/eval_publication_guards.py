@@ -267,6 +267,7 @@ async def unavailable_publication_ids(
                 organization_id,
                 list(rows),
                 expected_entities=graph_entities,
+                held=rows,
                 client=graph_client,
                 read=read,
             )
