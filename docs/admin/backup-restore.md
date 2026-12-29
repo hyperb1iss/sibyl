@@ -752,8 +752,25 @@ Three things around it:
   [an export](#restore-an-export) or [a snapshot](#restore-a-volume-snapshot). On the server the
   backup came from, the links are still there and nothing is lost.
 - **Deleted memory stays deleted.** An old backup cannot make memory readable that was deleted or
-  hidden on the server since. Links to a deleted entry stay out as well. The command reports the
-  records it held back, so its counts can be lower than the archive's.
+  hidden on the server since, not even when an entry with the same title was saved after that.
+  Without `--clean`, that new entry stays. With `--clean`, it goes like everything that is newer
+  than the backup. Links to a deleted entry stay out as well. The command reports the records it
+  held back, so its counts can be lower than the archive's. When a newer version of an entry was
+  deleted or hidden, `--clean` leaves that version on the server, still out of sight, so that the
+  next restore knows of it too.
+- **With `--clean`, edited entries go back to the backup's version.** That includes a status, a
+  priority, tags, and other fields beside the text. How often an entry was recalled since is no
+  reason to replace it. An entry keeps the version it shows on the server if the one from the
+  backup, or one between the two, was deleted or hidden by itself. The command reports that as
+  `existing source preserved`.
+- **Who can read an entry stays as it is on the server.** When an entry was moved to another
+  project, person, or scope since the backup, or hidden, the import leaves the whole entry as it is
+  and reports it. A task that was moved to another project therefore stays there with its current
+  values. If you want the backup's version, move the task back before you run the import. If the
+  import brings a newer version of an entry than the server has, the entry also gets the readers
+  that it has in the backup.
+- **A backup can be restored after the embedding model or the vector size changed.** Search by
+  meaning finds those entries again when the background job has made new vectors for them.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.
 
 Accounts, content, and graph are restored in that order. Content and graph are each checked in full

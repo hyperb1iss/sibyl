@@ -25,8 +25,9 @@ from sibyl_core.backends.surreal.schema_invariants import (
     drop_undeclared_fields as _drop_undeclared_fields,
     fetch_declared_fields,
     fetch_restore_fields,
+    fetch_vector_field_dimension,
 )
-from sibyl_core.embeddings.provenance import mark_unverified_vector
+from sibyl_core.embeddings.provenance import leave_out_misfit_vector, mark_unverified_vector
 from sibyl_core.memory_pipeline.observations import SourceKind
 from sibyl_core.migrate import validation_receipt_archive
 from sibyl_core.migrate.archive_lineage import LineageSection
@@ -520,13 +521,17 @@ def _deserialize_value(value: object) -> object:
 
 
 def _restore_value_types(
-    spec: ContentArchiveTableSpec, row: Mapping[str, object], record: dict[str, object]
+    spec: ContentArchiveTableSpec,
+    row: Mapping[str, object],
+    record: dict[str, object],
+    vector_size: int | None,
 ) -> None:
     """Give the values JSON cannot type their store types back."""
     if spec.name == "document_chunks":
         record["embedding"] = _deserialize_vector(record.get("embedding"))
         # Archives from before chunk stamps carry vectors of unknown origin.
         mark_unverified_vector(record, has_vector=bool(record.get("embedding")))
+        leave_out_misfit_vector(record, "embedding", vector_size)
     elif spec.name in _NET_ARCHIVE_TABLES:
         # A missing thread is the threadless one, as the schema defaults it;
         # the thread's record key is computed from it.
@@ -1603,6 +1608,11 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
                 continue
         declared, datetimes = await fetch_restore_fields(client.execute_query, spec.name)
         thread_keys = await _net_thread_keys(client, rows) if spec.name == "net_threads" else None
+        vector_size = (
+            await fetch_vector_field_dimension(client.execute_query, spec.name, "embedding")
+            if spec.name == "document_chunks"
+            else None
+        )
         tables_restored += 1
         for position, row in enumerate(rows):
             if not isinstance(row, dict):
@@ -1627,7 +1637,7 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
                 record.setdefault("admission_bindings", [])
             elif legacy and spec.name == "api_idempotency_records":
                 record.setdefault("response_body", {})
-            _restore_value_types(spec, normalized_row, record)
+            _restore_value_types(spec, normalized_row, record, vector_size)
             record[spec.target_identity_field] = identity
             record, dropped = _drop_undeclared_fields(record, declared)
             if dropped:
@@ -1725,6 +1735,7 @@ async def _restore_content_sources_and_rows(
         organizations=scope,
         clean=clean,
         skip_existing=False,
+        keep_edited=not clean,
         global_scope=global_scope,
     )
     if organization_id is not None:
@@ -1794,6 +1805,7 @@ async def restore_content_archive_payload(
         raise ValueError("global content scope cannot be applied to an organization-scoped archive")
 
     from sibyl_core.migrate.archive_lineage import seal_archive_lineage
+    from sibyl_core.services.source_archive_store import told
 
     _, sealed, _ = seal_archive_lineage(None, payload)
     assert sealed is not None
@@ -1846,7 +1858,7 @@ async def restore_content_archive_payload(
             )
         except Exception as exc:
             return ContentArchiveRestoreResult(
-                success=False, tables_restored=0, rows_restored=0, errors=[str(exc)]
+                success=False, tables_restored=0, rows_restored=0, errors=[told(exc)]
             )
         rows_restored += len(restored_ids)
         tables_restored += 1

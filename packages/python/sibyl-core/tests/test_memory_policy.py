@@ -835,6 +835,11 @@ _SCOPE_READERS_THAT_DO_NOT_AUTHORIZE = {
         "write stamp: a save that names no scope keeps the one on the row it edits"
     ),
     "tools/admin.py::_normalized_backup_metadata": "write stamp for a restored row",
+    "tools/admin.py::_settle_texts.recall_current_texts": (
+        "restore bookkeeping: whether the text of a restored entry counts as current again. "
+        "Of an entry that names a scope, replaced_by compares the audience with the text's; "
+        "opens no row"
+    ),
     "tools/reflect.py::_persist_reflection_source_review": "passes an authorized scope to a write",
     "tools/search.py::_graph_candidate_metadata": "reports the scope on a candidate contract",
     "tools/search.py::search": "passes the scope through as a response filter",

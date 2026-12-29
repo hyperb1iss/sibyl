@@ -170,6 +170,7 @@ async def correct(
     body = {"action": action, "reason": "A drill.", **more}
     answer = await ways.member(by).ask("POST", f"/memory/inspect/{memory}/corrections", json=body)
     assert answer.status_code == 200, answer.text
+    assert answer.json()["applied"] is True, answer.text
 
 
 async def purge(memory: str) -> None:
@@ -378,7 +379,7 @@ async def test_a_correction_of_the_new_text_does_not_bring_back_the_first(
     second = await text_of(ways, entry)
     other = await text_of(ways, await save("ada", f"Key {title}", "The key hangs on a hook."))
     named_too = {
-        "supersede": {"superseded_by_source_id": other},
+        "supersede": {"replacement_source_id": other},
         "mark_duplicate": {"duplicate_of_source_id": other},
     }
 

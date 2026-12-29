@@ -628,6 +628,7 @@ async def correct(world: SimpleNamespace, memory: MemoryCaptureResult, action: s
             json={"action": action, "reason": "Saved with the wrong scope"},
         )
     assert answer.status_code == 200, answer.text
+    assert answer.json()["applied"] is True, answer.text
 
 
 @each_case(every(action=["delete", "mark_wrong", "mark_stale", "hide", "mark_sensitive", "redact"]))

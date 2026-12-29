@@ -264,3 +264,178 @@ async def test_older_archive_cannot_change_current_raw_owner(revocation_store):
     restored = await get_raw_memory(memory_id=source.id, organization_id=org)
     assert restored.principal_id == "other-owner"
     assert any(row["reason"] == "retained_source_authority" for row in result.integrity_conflicts)
+
+
+async def stored_row(client, source_id):
+    rows = await client.execute_query(
+        "SELECT * OMIT id FROM raw_captures WHERE uuid=$id;", id=source_id
+    )
+    return rows[0]
+
+
+EDITED = "tags = ['after'], review_state = 'promoted', metadata.topic = 'after'"
+REVISED = "raw_content = 'amethyst revised since'"
+# The entry of the capture got another text.
+MARK = {"text_replaced_at": "2026-12-27T00:00:00+00:00", "text_replaced_by": "later"}
+REPLACED = ", ".join(f"metadata.{key} = '{value}'" for key, value in MARK.items())
+
+
+async def change(client, source_id, fields):
+    await client.execute_query(
+        f"UPDATE raw_captures SET {fields}, revision += 1 WHERE uuid=$id;",  # noqa: S608
+        id=source_id,
+    )
+
+
+def mark_of(row):
+    return {key: value for key, value in row["metadata"].items() if key in MARK}
+
+
+async def test_clean_restore_brings_back_what_changed_beside_the_words(revocation_store):
+    client, org = revocation_store
+    source = await capture(org)
+    other = await capture(org, "other")
+    archive = await content_archive.export_content_archive_payload(org)
+    before = await stored_row(client, source.id)
+    await change(client, source.id, EDITED)
+    changed = await stored_row(client, source.id)
+    untouched = await source_fingerprint(client, other.id)
+
+    result = await content_archive.restore_content_archive_payload(archive, clean=True)
+
+    assert result.success, result.errors
+    assert not result.integrity_conflicts
+    restored = await stored_row(client, source.id)
+    assert restored == {**before, "revision": changed["revision"] + 1}
+    assert await source_fingerprint(client, other.id) == untouched
+    first = await source_fingerprint(client, source.id)
+
+    result = await content_archive.restore_content_archive_payload(archive, clean=True)
+
+    assert result.success, result.errors
+    assert await source_fingerprint(client, source.id) == first
+
+
+@pytest.mark.parametrize("clean", [False, True])
+async def test_restore_leaves_the_mark_of_a_replaced_text(revocation_store, clean):
+    client, org = revocation_store
+    source = await capture(org)
+    archive = await content_archive.export_content_archive_payload(org)
+    await change(client, source.id, REPLACED)
+    before = await source_fingerprint(client, source.id)
+
+    result = await content_archive.restore_content_archive_payload(archive, clean=clean)
+
+    assert result.success, result.errors
+    assert not result.integrity_conflicts
+    assert await source_fingerprint(client, source.id) == before
+
+
+@pytest.mark.parametrize(
+    ("why", "clean"),
+    [
+        ("edited", True),
+        ("newer text", False),
+        ("newer text", True),
+        ("another history", False),
+        ("another history", True),
+    ],
+)
+async def test_a_capture_that_is_written_keeps_the_mark_of_a_replaced_text(
+    revocation_store, open_store, why, clean
+):
+    client, org = revocation_store
+    source = await capture(org)
+    archive = await content_archive.export_content_archive_payload(org)
+    if why == "newer text":
+        older = archive
+        await change(client, source.id, REVISED)
+        archive = await content_archive.export_content_archive_payload(org)
+    expected = await stored_row(client, source.id)
+    if why != "edited":
+        client = await open_store()
+    if why == "newer text":
+        result = await content_archive.restore_content_archive_payload(older)
+        assert result.success, result.errors
+    elif why == "another history":
+        await client.execute_query("CREATE raw_captures CONTENT $row;", row=expected)
+    await change(client, source.id, REPLACED if why == "newer text" else f"{EDITED}, {REPLACED}")
+
+    result = await content_archive.restore_content_archive_payload(archive, clean=clean)
+
+    assert result.success, result.errors
+    restored = await stored_row(client, source.id)
+    assert mark_of(restored) == MARK
+    for key in ("raw_content", "tags", "review_state"):
+        assert restored[key] == expected[key]
+
+
+@pytest.mark.parametrize("clean", [False, True])
+async def test_clean_restore_brings_a_mark_that_only_the_archive_has(revocation_store, clean):
+    client, org = revocation_store
+    source = await capture(org)
+    await change(client, source.id, REPLACED)
+    archive = await content_archive.export_content_archive_payload(org)
+    await change(client, source.id, ", ".join(f"metadata.{key} = NONE" for key in MARK))
+    assert mark_of(await stored_row(client, source.id)) == {}
+
+    result = await content_archive.restore_content_archive_payload(archive, clean=clean)
+
+    assert result.success, result.errors
+    assert mark_of(await stored_row(client, source.id)) == (MARK if clean else {})
+
+
+async def test_merge_leaves_a_changed_capture_as_it_is(revocation_store):
+    client, org = revocation_store
+    source = await capture(org)
+    archive = await content_archive.export_content_archive_payload(org)
+    await change(client, source.id, EDITED)
+    before = await source_fingerprint(client, source.id)
+
+    result = await content_archive.restore_content_archive_payload(archive)
+
+    assert result.success, result.errors
+    assert await source_fingerprint(client, source.id) == before
+
+
+async def test_merge_leaves_a_newer_text_and_says_so(revocation_store):
+    client, org = revocation_store
+    source = await capture(org)
+    archive = await content_archive.export_content_archive_payload(org)
+    await change(client, source.id, REVISED)
+    before = await source_fingerprint(client, source.id)
+
+    result = await content_archive.restore_content_archive_payload(archive)
+
+    assert result.success, result.errors
+    assert await source_fingerprint(client, source.id) == before
+    assert result.integrity_conflicts == [
+        {
+            "organization_id": org,
+            "source_id": source.id,
+            "reason": "existing_source_preserved",
+        }
+    ]
+
+    result = await content_archive.restore_content_archive_payload(archive, clean=True)
+
+    assert result.success, result.errors
+    restored = await stored_row(client, source.id)
+    assert restored["raw_content"] == source.raw_content
+
+
+async def test_merge_takes_a_newer_text_from_the_archive(revocation_store, open_store):
+    client, org = revocation_store
+    source = await capture(org)
+    older = await content_archive.export_content_archive_payload(org)
+    await change(client, source.id, REVISED)
+    newer = await content_archive.export_content_archive_payload(org)
+    other = await open_store()
+    result = await content_archive.restore_content_archive_payload(older)
+    assert result.success, result.errors
+
+    result = await content_archive.restore_content_archive_payload(newer)
+
+    assert result.success, result.errors
+    assert not result.integrity_conflicts
+    assert (await stored_row(other, source.id))["raw_content"] == "amethyst revised since"

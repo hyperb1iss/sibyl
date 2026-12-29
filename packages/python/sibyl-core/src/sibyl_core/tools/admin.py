@@ -51,6 +51,7 @@ from sibyl_core.models.tasks import Epic, ErrorPattern, Milestone, Note, Project
 
 if TYPE_CHECKING:
     from sibyl_core.migrate.archive_stream import GraphArchiveCapture
+    from sibyl_core.services.source_archive_store import WithheldTexts
 
 log = structlog.get_logger()
 
@@ -532,34 +533,147 @@ async def _reopen_graph_embedding_plane(driver: Any, organization_id: str) -> No
         )
 
 
-async def _mark_later_corrections(organization_id: str) -> str | None:
-    """Have the memories' corrections finished again, because restored rows can be older.
+async def _with_their_texts(graph: Any, entries: list[str]) -> list[dict[str, Any]]:
+    """What the graph says now of these entries, if they have the text of a raw memory."""
+    from sibyl_core.backends.surreal.in_clumps import clumped
+    from sibyl_core.backends.surreal.records import normalize_records
 
-    A content store below version 64 needs no mark: a new one has no memories,
-    and an older one gets its marks when it is upgraded. Returns what a failure
-    leaves undone.
+    lookup, ids = clumped(
+        "SELECT uuid, attributes.raw_memory_id AS text, attributes.memory_scope AS memory_scope, "
+        "attributes.scope_key AS scope_key, attributes.principal_id AS principal_id "
+        "FROM entity WHERE uuid IN $entries",
+        "entries",
+        entries,
+    )
+    rows = normalize_records(await graph.execute_query(f"RETURN {lookup};", **ids))
+    return [row for row in rows if row.get("text")]
+
+
+async def _raw_memories(
+    organization_id: str, texts: set[str], *, clean: bool
+) -> tuple[dict[str, dict[str, Any]], "WithheldTexts"]:
+    """Whose these texts are, and what `withheld_since` says about them.
+
+    A later text that is gone was deleted, or was only newer than the backup if
+    this is a restore with --clean. A content store without a schema has none.
+    """
+    from sibyl_core.backends.surreal.in_clumps import clumped
+    from sibyl_core.backends.surreal.records import normalize_records
+    from sibyl_core.services.content_client import (
+        content_schema_version_at_least,
+        surreal_content_client,
+    )
+    from sibyl_core.services.source_archive_store import WithheldTexts, withheld_since
+
+    async with surreal_content_client() as content:
+        if not await content_schema_version_at_least(content, 1):
+            return {}, WithheldTexts()
+        lookup, ids = clumped(
+            "SELECT uuid, principal_id, memory_scope, scope_key FROM raw_captures "
+            "WHERE uuid IN $texts",
+            "texts",
+            sorted(texts),
+        )
+        rows = normalize_records(await content.execute_query(f"RETURN {lookup};", **ids))
+        withheld = await withheld_since(
+            content.execute_query, texts, organizations=[organization_id], gone=not clean
+        )
+    return {str(row["uuid"]): row for row in rows}, withheld
+
+
+async def _taken_back_since(
+    graph: Any, organization_id: str, made_from: dict[str, str], *, clean: bool
+) -> tuple[set[str], set[str]]:
+    """Those of these entries that count as hidden, and those that stay as they are.
+
+    Hidden is one whose present text is withheld. The entry itself may not say so
+    yet, when the correction was interrupted, and with an earlier text it would
+    never be found again. So is one that isn't there, when a later one of its text
+    from the backup is withheld. When the graph is new, only the texts know of
+    that. An entry that shows another text by now stays, if the one from the
+    backup is withheld or led to a withheld one.
+    """
+    from sibyl_core.services.source_archive_store import restore_batches
+
+    hidden: set[str] = set()
+    left_alone: set[str] = set()
+    for batch in restore_batches(list(made_from)):
+        has = {entry["uuid"]: str(entry["text"]) for entry in await _with_their_texts(graph, batch)}
+        texts = {made_from[entry] for entry in batch} | set(has.values())
+        _, withheld = await _raw_memories(organization_id, texts, clean=clean)
+        for entry in batch:
+            was, now = made_from[entry], has.get(entry)
+            if now in withheld.texts or (now is None and was in withheld.before):
+                hidden.add(entry)
+            elif now not in (None, was) and was in withheld.texts | withheld.before:
+                left_alone.add(entry)
+    return hidden, left_alone
+
+
+async def _settle_texts(
+    graph: Any, organization_id: str, entries: list[str], *, since: datetime, clean: bool
+) -> list[str]:
+    """Bring corrections and texts in line with the entries as they are after a restore.
+
+    Corrections come first: a restored row can be older than the last one, so the
+    server takes each to its rows again. Then an entry that has an earlier text
+    again is found by it. If the process ends in between, the corrections are due
+    and the text is still kept back. The other way round it could be found while
+    nobody knows of a correction that its entry lacks. The same restore run again
+    does the rest, because the graph is asked and not what this run wrote. Each is
+    tried whatever became of the other. Returns what a failure leaves undone.
     """
     from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
     from sibyl_core.services.content_client import (
         content_schema_version_at_least,
         surreal_content_client,
     )
+    from sibyl_core.services.content_raw_persistence import mark_texts_replaced, replaced_by
+    from sibyl_core.services.source_archive_store import restore_batches, told
 
-    try:
+    async def have_corrections_finished() -> None:
         async with surreal_content_client() as content:
+            # A new store has no memories, and an older one gets its marks in the upgrade.
             if await content_schema_version_at_least(content, 64):
                 await mark_corrected_captures(content.execute_query, [organization_id])
-    except Exception as exc:
-        log.warning(
+
+    async def recall_current_texts() -> None:
+        for batch in restore_batches(entries):
+            there = await _with_their_texts(graph, batch)
+            texts, withheld = await _raw_memories(
+                organization_id, {str(entry["text"]) for entry in there}, clean=clean
+            )
+            current = [
+                text
+                for entry in there
+                if (text := str(entry["text"])) in texts.keys() - withheld.texts - withheld.before
+                # An entry that fewer people read than the text says nothing about it to the others.
+                and (not entry.get("memory_scope") or replaced_by(texts[text], entry)[0])
+            ]
+            # A later mark is from a save during the restore.
+            await mark_texts_replaced(organization_id, {}, current=current, before=since)
+
+    undone = []
+    for settle, event, left in (
+        (
+            have_corrections_finished,
             "graph_restore_corrections_not_marked",
-            organization_id=organization_id,
-            error_type=type(exc).__name__,
-        )
-        return (
             "corrections that are newer than the backup were not applied to the restored rows; "
-            f"running the same restore again does that: {exc}"
-        )
-    return None
+            "running the same restore again does that",
+        ),
+        (
+            recall_current_texts,
+            "graph_restore_texts_not_recalled",
+            "earlier texts that entries have again still count as replaced, so a search can miss "
+            "those entries; running the same restore again changes that",
+        ),
+    ):
+        try:
+            await settle()
+        except Exception as exc:
+            log.warning(event, organization_id=organization_id, error_type=type(exc).__name__)
+            undone.append(f"{left}: {told(exc)}")
+    return undone
 
 
 async def restore_backup(
@@ -665,6 +779,14 @@ async def restore_backup(
         )
         runtime = await get_graph_runtime(organization_id)
         driver = runtime.client
+        made_from = {
+            row["record"]["uuid"]: str(text)
+            for row in (integrity or {}).get("source_rows", [])
+            if (text := (row["record"].get("attributes") or {}).get("raw_memory_id"))
+        }
+        taken_back, left_alone = await _taken_back_since(
+            driver, organization_id, made_from, clean=clean
+        )
         # Every write is decided, and every refusal raised, before the first
         # one is sent. The writes then go out in bounded transactions.
         plan = await plan_source_restore(
@@ -673,9 +795,13 @@ async def restore_backup(
             kind=SourceKind.GRAPH_ENTITY,
             organizations=[organization_id],
             skip_existing=skip_existing,
+            taken_back=taken_back,
+            left_alone=left_alone,
             clean=clean,
             clean_graph_auxiliary=clean,
         )
+        # A save from here on stops the restore of its entry, or comes after it.
+        planned_at = datetime.now(UTC)
         companion_writes = await plan_companions(
             driver,
             companions,
@@ -714,64 +840,48 @@ async def restore_backup(
         relationships_skipped = companion_counts.relationships_skipped
         mentions_restored = companion_counts.mentions_restored
         mentions_skipped = companion_counts.mentions_skipped
-        if undone := await _mark_later_corrections(organization_id):
-            errors.append(f"the graph was restored, but {undone}")
-
-        duration = time.time() - start_time
-        log.info(
-            "Restore completed",
-            entities_restored=entities_restored,
-            entities_skipped=entities_skipped,
-            relationships_restored=relationships_restored,
-            relationships_skipped=relationships_skipped,
-            episodes_restored=episodes_restored,
-            episodes_skipped=episodes_skipped,
-            mentions_restored=mentions_restored,
-            mentions_skipped=mentions_skipped,
-            errors=len(errors),
-            duration=duration,
-        )
-
-        return RestoreResult(
-            success=len(errors) == 0,
-            entities_restored=entities_restored,
-            relationships_restored=relationships_restored,
-            entities_skipped=entities_skipped,
-            relationships_skipped=relationships_skipped,
-            errors=errors[:50],  # Limit error list
-            duration_seconds=duration,
-            episodes_restored=episodes_restored,
-            episodes_skipped=episodes_skipped,
-            mentions_restored=mentions_restored,
-            mentions_skipped=mentions_skipped,
-            integrity_conflicts=integrity_conflicts,
-            quarantined=quarantined,
-        )
-
     except Exception as e:
         log.exception("Restore failed", error=str(e))
-        message = str(e)
-        if writing:
-            from sibyl_core.services.source_archive_store import interrupted_restore
+        from sibyl_core.services.source_archive_store import interrupted_restore, told
 
-            message = interrupted_restore(e)
-            if undone := await _mark_later_corrections(organization_id):
-                errors.append(undone)
-        return RestoreResult(
-            success=False,
-            entities_restored=entities_restored,
-            relationships_restored=relationships_restored,
-            entities_skipped=entities_skipped,
-            relationships_skipped=relationships_skipped,
-            errors=[message, *errors[:49]],
-            duration_seconds=time.time() - start_time,
-            episodes_restored=episodes_restored,
-            episodes_skipped=episodes_skipped,
-            mentions_restored=mentions_restored,
-            mentions_skipped=mentions_skipped,
-            integrity_conflicts=integrity_conflicts,
-            quarantined=quarantined,
+        errors.append(interrupted_restore(e) if writing else f"nothing was written: {told(e)}")
+
+    if writing:
+        but = "" if errors else "the graph was restored, but "
+        undone = await _settle_texts(
+            driver, organization_id, list(made_from), since=planned_at, clean=clean
         )
+        errors += [but + left for left in undone]
+
+    duration = time.time() - start_time
+    log.info(
+        "Restore ended",
+        entities_restored=entities_restored,
+        entities_skipped=entities_skipped,
+        relationships_restored=relationships_restored,
+        relationships_skipped=relationships_skipped,
+        episodes_restored=episodes_restored,
+        episodes_skipped=episodes_skipped,
+        mentions_restored=mentions_restored,
+        mentions_skipped=mentions_skipped,
+        errors=len(errors),
+        duration=duration,
+    )
+    return RestoreResult(
+        success=not errors,
+        entities_restored=entities_restored,
+        relationships_restored=relationships_restored,
+        entities_skipped=entities_skipped,
+        relationships_skipped=relationships_skipped,
+        errors=errors[:50],  # Limit error list
+        duration_seconds=duration,
+        episodes_restored=episodes_restored,
+        episodes_skipped=episodes_skipped,
+        mentions_restored=mentions_restored,
+        mentions_skipped=mentions_skipped,
+        integrity_conflicts=integrity_conflicts,
+        quarantined=quarantined,
+    )
 
 
 @dataclass

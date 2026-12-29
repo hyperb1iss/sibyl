@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from sibyl_core.backends.surreal.in_clumps import clumped
-from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.backends.surreal.records import coerce_datetime, normalize_records
 from sibyl_core.backends.surreal.schema_derivations import DERIVATION_TARGET_ID_INDEX
+from sibyl_core.backends.surreal.schema_invariants import fetch_vector_field_dimension
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
-from sibyl_core.embeddings.provenance import mark_unverified_vector
+from sibyl_core.backends.surreal.schema_work_item_columns import missing_work_item_columns
+from sibyl_core.embeddings.provenance import leave_out_misfit_vector, mark_unverified_vector
 from sibyl_core.memory_pipeline.observations import SourceKind
 from sibyl_core.migrate.source_integrity import (
     ArchiveDatetime,
     build_integrity_archive,
     native_archive_parameters,
 )
+from sibyl_core.services import bookkeeping
 from sibyl_core.services.bookkeeping import CORRECTION_DUE_AT
 
 
@@ -203,12 +206,64 @@ def _mark_unverified_entity_vector(record: dict[str, Any]) -> None:
     mark_unverified_vector(attributes, has_vector=bool(record.get("name_embedding")))
 
 
+_MARK_OF_REPLACED_TEXT = frozenset({bookkeeping.TEXT_REPLACED_AT, bookkeeping.TEXT_REPLACED_BY})
+# What alone is no reason to write a row again: that it was recalled, or got
+# another vector for the same text. A project's task counts are a reason, because
+# the tasks come back as well, and so is a mark that only the archive has.
+_LEFT_OUT = {
+    SourceKind.GRAPH_ENTITY: bookkeeping.ENTITY_BOOKKEEPING - bookkeeping.ACTIVITY_FIELDS,
+    SourceKind.RAW_CAPTURE: bookkeeping.CAPTURE_BOOKKEEPING - _MARK_OF_REPLACED_TEXT,
+}
+
+
+def _with_stored_mark(row: dict[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
+    """An archived capture with the mark of a replaced text that the stored one has.
+
+    Whether the text is an earlier one is up to its entry, which a graph restore
+    asks (tools.admin.restore_backup). The capture alone takes no mark away.
+    """
+    metadata = stored.get("metadata") or {}
+    if not metadata.get(bookkeeping.TEXT_REPLACED_AT):
+        return row
+    mark = {key: metadata[key] for key in _MARK_OF_REPLACED_TEXT if key in metadata}
+    kept = bookkeeping.without_bookkeeping(row.get("metadata"), _MARK_OF_REPLACED_TEXT)
+    return {**row, "metadata": {**kept, **mark}}
+
+
+def _comparable(value: Any) -> Any:
+    """A value as the server keeps it: without empty fields, and with true unlike 1."""
+    if isinstance(value, Mapping):
+        return {key: _comparable(item) for key, item in value.items() if item is not None}
+    if isinstance(value, list):
+        return [_comparable(item) for item in value]
+    return (value,) if isinstance(value, bool) else value
+
+
+def _edited_values(row: Mapping[str, Any], kind: SourceKind) -> Any:
+    """What a row says, to compare an archived one with the one that is stored.
+
+    ``ArchiveDatetime`` and the SDK both cut a time to microseconds, so equal
+    times stay equal, and no edit moves one by less.
+    """
+    bag = "attributes" if kind is SourceKind.GRAPH_ENTITY else "metadata"
+    set_by_restore = {"archive_record_key", "derivation_required", "revision"}
+    fields = bookkeeping.without_bookkeeping(row, _LEFT_OUT[kind] | set_by_restore)
+    fields[bag] = bookkeeping.without_bookkeeping(row.get(bag), _LEFT_OUT[kind])
+    return _comparable(fields)
+
+
 # A restore carries at most this many source units, companions, or deleted rows
 # in one request and one transaction, whatever the size of the organization.
 ARCHIVE_RESTORE_BATCH_SIZE = 200
 
+_CAPTURE_WITHOUT_WORDS = (
+    "SELECT * OMIT raw_content, embedding, metadata.content_revisions, metadata.correction_history"
+)
+
 _DESTINATION_CHANGED = "archive destination changed before restore"
 _DELETED_SINCE = "retained_tombstone"
+_HIDDEN_SINCE = "retained_source_revocation"
+_NOT_ADOPTED = "incoming_lineage_not_adopted"
 
 
 def restore_batches[T](items: Sequence[T]) -> list[list[T]]:
@@ -229,6 +284,31 @@ class _UnitDecision:
     conflict: str | None = None
 
 
+def _saved_again(
+    row: dict[str, Any], state: dict[str, Any], stored: dict[str, Any], held: dict[str, Any]
+) -> bool:
+    """Whether the stored row was deleted since the archive was made, and then saved again.
+
+    An ID can come from a title, so the new row has the old one's. It goes on with
+    the same history, which outlives a deletion, but its record is new. A row from
+    another server has another history. A server of another version can write the
+    same record in other quotes.
+
+    A record can also be from an older backup that was restored here first. Then
+    the row is no younger than the archive's, because no edit changes that time.
+    """
+    record, stored_record = (
+        re.sub("[`⟨⟩]", "", each["archive_record_key"]) for each in (row, stored)
+    )
+    created, stored_created = (coerce_datetime(each.get("created_at")) for each in (row, stored))
+    return (
+        held["incarnation"] == state["incarnation"]
+        and held["generation"] > state["generation"]
+        and stored_record != record
+        and (created is None or stored_created is None or stored_created > created)
+    )
+
+
 def _decide_unit(
     *,
     kind: SourceKind,
@@ -240,43 +320,84 @@ def _decide_unit(
     previous_row: dict[str, Any] | None,
     prior_association: dict[str, Any] | None,
     skip_existing: bool,
+    keep_edited: bool,
+    taken_back: bool,
+    clean: bool,
+    entry: _UnitDecision | None = None,
+    entry_there: bool = False,
 ) -> _UnitDecision:
-    """Decide one unit against its destination state, never lowering trust history."""
+    """Decide one unit against its destination state, never lowering trust history.
+
+    A passage ends where its ``entry`` does. An edit deletes passages and cuts new
+    ones under the same IDs, so their own history says nothing about the entry's
+    text. A clean or overwriting restore leaves an entry either as the archive has
+    it, and then it has the archive's passages and no others, or held back, and
+    then its passages stay as they are. Without an entry none stays. In a merge a
+    passage has its own history, but none is taken from an entry that is there.
+    """
     from copy import deepcopy
 
+    if kind is SourceKind.RAW_CAPTURE and row is not None and previous_row is not None:
+        row = _with_stored_mark(row, previous_row)
     fresh = previous is None and previous_row is None and prior_association is None
+    same_incarnation = (
+        previous is not None and previous["incarnation"] == incoming_state["incarnation"]
+    )
     same_state = previous is not None and all(
         previous.get(name) == incoming_state.get(name)
         for name in ("incarnation", "generation", "deleted")
     )
+    # That a passage was deleted says nothing either.
+    entry_decides = entry is not None and not skip_existing
     forward = previous is not None and (
-        previous["incarnation"] == incoming_state["incarnation"]
+        same_incarnation
         and previous["generation"] < incoming_state["generation"]
-        and not previous["deleted"]
+        and (entry_decides or not previous["deleted"])
     )
-    trusted = fresh or ((same_state or forward) and (row is None or previous_row is not None))
-    if previous is not None and previous["deleted"] and row is not None:
-        return _UnitDecision(conflict=_DELETED_SINCE)
-    if row is not None and previous_row is not None and not trusted:
+    trusted = fresh or (
+        (same_state or forward) and (row is None or previous_row is not None or entry_decides)
+    )
+    stored = previous_row["archive_record_key"] if previous_row is not None else None
+    if entry is not None and entry.conflict not in (None, _NOT_ADOPTED):
+        goes = not (skip_existing or entry_there)
+        return _UnitDecision(delete=stored if goes else None, conflict=entry.conflict)
+    if previous is not None and row is not None and not entry_decides:
+        if previous["deleted"]:
+            return _UnitDecision(conflict=_DELETED_SINCE)
+        if previous_row is not None and _saved_again(row, incoming_state, previous_row, previous):
+            # The new row is newer than the archive, like one that the archive doesn't have.
+            return _UnitDecision(delete=stored if clean else None, conflict=_DELETED_SINCE)
+    if taken_back and row is not None and previous_row is None:
+        return _UnitDecision(conflict=_HIDDEN_SINCE)
+    preserved = skip_existing or (keep_edited and same_incarnation and not forward)
+    # The generation stands still when a status, a tag or a project changes, so
+    # an equal one doesn't say that the row still has the archive's values.
+    stays = preserved or (
+        not forward and _edited_values(row or {}, kind) == _edited_values(previous_row or {}, kind)
+    )
+    keeps_history = stays if same_state else trusted
+    if row is not None and previous_row is not None and not (entry_decides or keeps_history):
         recallable, audience = _source_visibility(previous_row, kind)
+        recallable = recallable and not taken_back
         _, incoming_audience = _source_visibility(row, kind)
         if not recallable or audience != incoming_audience:
             return _UnitDecision(
-                conflict="retained_source_revocation"
-                if not recallable
-                else "retained_source_authority"
+                conflict=_HIDDEN_SINCE if not recallable else "retained_source_authority"
             )
     decision = _UnitDecision()
     if row is None:
-        if fresh or forward:
-            if previous_row is not None:
-                decision.delete = previous_row["archive_record_key"]
+        goes = forward if entry is None else not (skip_existing and entry_there)
+        decision.delete = stored if goes else None
+        if fresh or (forward and goes):
             decision.ledger = incoming_state
         elif not same_state:
-            return _UnitDecision(conflict="retained_high_water")
-    elif previous_row is not None and (skip_existing or same_state):
-        if not same_state:
-            return _UnitDecision(conflict="existing_source_preserved")
+            decision.conflict = "retained_high_water"
+            return decision
+    elif previous_row is not None and stays:
+        # Two servers can go on from one backup, and an edit on each counts the same.
+        if not same_state or any(row.get(it) != previous_row.get(it) for it in ("name", "content")):
+            why = "existing_source_preserved" if preserved else _NOT_ADOPTED
+            return _UnitDecision(conflict=why)
     else:
         record = deepcopy(row)
         record.pop("archive_record_key", None)
@@ -296,7 +417,7 @@ def _decide_unit(
             decision.ledger = {**incoming_state, "revision": record["revision"]}
         else:
             decision.retire_association = prior_association is not None
-            decision.conflict = "incoming_lineage_not_adopted"
+            decision.conflict = _NOT_ADOPTED
     if association is not None and trusted:
         if prior_association is not None and prior_association["active"] is False:
             return decision
@@ -502,6 +623,11 @@ async def apply_cleanup(
         )
 
 
+def told(error: BaseException) -> str:
+    """What an error says, or its name if it says nothing, as a timeout does."""
+    return str(error).strip() or type(error).__name__
+
+
 def interrupted_restore(error: BaseException) -> str:
     """Describe a restore that failed after its first committed write.
 
@@ -521,11 +647,11 @@ def interrupted_restore(error: BaseException) -> str:
     ):
         return (
             "restore stopped partway; the whole units already written are kept, and "
-            f"running the same import again finishes it: {error}"
+            f"running the same import again finishes it: {told(error)}"
         )
     return (
         "restore refused partway; the whole units already written are kept, and the "
-        f"import is refused the same way until the reported conflict is resolved: {error}"
+        f"import is refused the same way until the reported conflict is resolved: {told(error)}"
     )
 
 
@@ -738,8 +864,121 @@ class SourceRestorePlan:
 
     @property
     def deleted_since(self) -> set[str]:
-        """The archive rows that stay out because the destination deleted them."""
-        return {row["source_id"] for row in self.conflicts if row["reason"] == _DELETED_SINCE}
+        """The archive rows that were deleted here, or stay out and have no row here."""
+        absent = {source for _, source in self.absent}
+        return {
+            row["source_id"]
+            for row in self.conflicts
+            if row["reason"] == _DELETED_SINCE or row["source_id"] in absent
+        }
+
+
+def _later_text(capture: Mapping[str, Any]) -> str | None:
+    """The text that took the place of this one, if the mark of a replaced text names it."""
+    return (capture.get("metadata") or {}).get(bookkeeping.TEXT_REPLACED_BY)
+
+
+@dataclass(frozen=True)
+class WithheldTexts:
+    """Texts that are withheld now, for whatever reason, with their way from text to text."""
+
+    texts: Set[str] = frozenset()
+    before: Set[str] = frozenset()
+    after: Set[str] = frozenset()
+
+
+def _reached(start: Set[str], steps: Mapping[str, Sequence[str]]) -> set[str]:
+    """Everything that these steps lead to, each visited once."""
+    found: set[str] = set()
+    ahead = list(start)
+    while ahead:
+        further = set(steps.get(ahead.pop(), ())) - found
+        found |= further
+        ahead += further
+    return found
+
+
+async def withheld_since(
+    execute_query: SurrealExecute,
+    texts: Iterable[str],
+    *,
+    organizations: Sequence[str],
+    gone: bool = False,
+) -> WithheldTexts:
+    """Which of these texts and of their later ones are withheld, and what led to them.
+
+    The marks of replaced texts lead from one to the next, and each is read once.
+    With ``gone``, a later text that is no longer there counts as withheld. A
+    first one never does: nothing is known about it here.
+    """
+    first = set(texts)
+    seen: set[str] = set()
+    withheld: set[str] = set()
+    later: dict[str, list[str]] = {}
+    earlier: dict[str, list[str]] = {}
+    ahead = first
+    while ahead:
+        ids, parameters = clumped(
+            "SELECT VALUE id FROM raw_captures WHERE uuid IN $texts", "texts", sorted(ahead)
+        )
+        rows = normalize_records(
+            await execute_query(
+                f"{_CAPTURE_WITHOUT_WORDS} FROM {ids} WHERE organization_id IN $organizations;",
+                organizations=organizations,
+                **parameters,
+            )
+        )
+        seen |= ahead
+        if gone:
+            withheld |= ahead - first - {str(row["uuid"]) for row in rows}
+        ahead = set()
+        for row in rows:
+            text, following = str(row["uuid"]), _later_text(row)
+            if not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]:
+                withheld.add(text)
+            if following:
+                later[text] = [following]
+                earlier.setdefault(following, []).append(text)
+                ahead |= {following} - seen
+    return WithheldTexts(withheld, _reached(withheld, earlier), _reached(withheld, later))
+
+
+async def _stored_passages(
+    execute_query: SurrealExecute, entries: Sequence[tuple[str, str]]
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """The passages that are stored for these entries, each with its entry."""
+    found: dict[tuple[str, str], tuple[str, str]] = {}
+    for batch in restore_batches(entries):
+        lookup, parameters = clumped(
+            "SELECT group_id, uuid, attributes.parent_entity_id AS entry FROM entity "
+            "WITH INDEX idx_entity_projection_parent "
+            "WHERE attributes.parent_entity_id IN $entries AND entity_type = 'passage'",
+            "entries",
+            [entry for _, entry in batch],
+        )
+        for row in normalize_records(await execute_query(f"RETURN {lookup};", **parameters)):
+            found[str(row["group_id"]), str(row["uuid"])] = (
+                str(row["group_id"]),
+                str(row["entry"]),
+            )
+    return found
+
+
+async def _still_closing(execute_query: SurrealExecute) -> set[tuple[object, object]]:
+    """Captures that a correction withholds, while it still has to reach their entries.
+
+    Like the purge, a clean delete waits for that. Without the capture nobody
+    would know that its entry is taken back.
+    """
+    waiting = await execute_query(
+        f"{_CAPTURE_WITHOUT_WORDS} FROM raw_captures "
+        f"WHERE {CORRECTION_DUE_AT} > d'1970-01-01T00:00:00Z';"
+    )
+    return {
+        (row["organization_id"], row["uuid"])
+        for row in normalize_records(waiting)
+        if not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]
+    }
 
 
 async def plan_source_restore(
@@ -750,6 +989,9 @@ async def plan_source_restore(
     organizations: list[str],
     clean: bool = False,
     skip_existing: bool = True,
+    keep_edited: bool = False,
+    taken_back: Set[str] = frozenset(),
+    left_alone: Set[str] = frozenset(),
     global_scope: bool = False,
     clean_graph_auxiliary: bool = False,
 ) -> SourceRestorePlan:
@@ -757,6 +999,9 @@ async def plan_source_restore(
 
     Nothing is written. An archive the destination refuses, such as one whose
     row lands on a physical key another source holds, fails here.
+    ``keep_edited`` leaves a row alone unless the archive has a newer text of
+    it, or another incarnation. The rows in ``taken_back`` count as hidden, and
+    those in ``left_alone`` stay as they are.
     """
     from sibyl_core.migrate.source_integrity import validate_integrity_archive
 
@@ -767,7 +1012,14 @@ async def plan_source_restore(
     rows, states, associations = validate_integrity_archive(
         payload, kind=kind, organizations=organizations
     )
+    if kind is SourceKind.GRAPH_ENTITY:
+        # The upgrade that added these columns filled the server's rows the same way.
+        for row in rows:
+            snapshot = (row.get("attributes") or {}).get("metadata")
+            row.update(missing_work_item_columns({**row, "snapshot": snapshot}))
     table, org_field = source_table(kind)
+    vector_field = "name_embedding" if kind is SourceKind.GRAPH_ENTITY else "embedding"
+    vector_size = await fetch_vector_field_dimension(execute_query, table, vector_field)
     incoming_rows = {(row[org_field], row["uuid"]): row for row in rows}
     incoming_states = {(state["organization_id"], state["source_id"]): state for state in states}
     incoming_associations = {
@@ -778,6 +1030,7 @@ async def plan_source_restore(
     )
     # Identities whose destination row this restore deletes before it writes.
     retired: set[tuple[str, str]] = set()
+    replaced_texts: set[str] = set()
 
     def vacated(holder: tuple[object, object]) -> bool:
         """Whether this restore deletes the source holding a physical key first."""
@@ -786,8 +1039,29 @@ async def plan_source_restore(
         )
 
     # Units without an incoming row only retire destination rows. Planning and
-    # writing them first frees any physical key a later unit's row reuses.
-    keys = sorted(incoming_states, key=lambda key: (key in incoming_rows, key))
+    # writing them first frees any physical key a later unit's row reuses. The
+    # passages come after their entries, those of the archive and any others that
+    # are stored here, whether the archive lists them as deleted or not at all.
+    # A clean restore deletes every row that isn't listed, so it has no unit.
+    cut_from = {
+        key: entry
+        for key, row in incoming_rows.items()
+        if row.get("entity_type") == "passage"
+        and (entry := (key[0], str((row.get("attributes") or {}).get("parent_entity_id"))))
+        in incoming_rows
+    }
+    if kind is SourceKind.GRAPH_ENTITY:
+        entries = [key for key in incoming_states if key not in cut_from]
+        for key, entry in (await _stored_passages(execute_query, entries)).items():
+            has_unit = key in incoming_states or not clean
+            if has_unit and key not in incoming_rows and entry in incoming_states:
+                cut_from[key] = entry
+    # A passage can name another passage, or itself. That one is a row like any other.
+    cut_from = {key: entry for key, entry in cut_from.items() if entry not in cut_from}
+    keys = sorted(
+        {*incoming_states, *cut_from}, key=lambda key: (key in cut_from, key in incoming_rows, key)
+    )
+    decided: dict[tuple[str, str], _UnitDecision] = {}
     for batch_keys in restore_batches(keys):
         record_keys = {
             key: record_key
@@ -835,21 +1109,32 @@ async def plan_source_restore(
         held_rows = _by_identity(found["rows"], org_field, "uuid")
         held_states = _by_identity(found["states"], "organization_id", "source_id")
         held_associations = _by_identity(found["associations"], "organization_id", "target_id")
+        if kind is SourceKind.RAW_CAPTURE:
+            replaced_texts |= {str(key[1]) for key, row in held_rows.items() if _later_text(row)}
         batch = _UnitBatch(units=units, digest=digest)
         for key, state_key in zip(batch_keys, state_keys, strict=True):
             previous_row = held_rows.get(key)
+            entry = cut_from.get(key)
             decision = _decide_unit(
                 kind=kind,
                 record_key=record_keys.get(key),
-                incoming_state=incoming_states[key],
+                # What the archive doesn't know has no history but the one here.
+                incoming_state=incoming_states.get(key) or held_states.get(key) or {},
                 row=incoming_rows.get(key),
                 association=incoming_associations.get(key),
                 previous=held_states.get(key),
                 previous_row=previous_row,
                 prior_association=held_associations.get(key),
-                skip_existing=skip_existing,
+                skip_existing=skip_existing or key[1] in left_alone,
+                keep_edited=keep_edited,
+                taken_back=key[1] in taken_back,
+                clean=clean,
+                entry=decided[entry] if entry else None,
+                entry_there=entry in plan.present,
             )
+            decided[key] = decision
             if decision.write is not None:
+                leave_out_misfit_vector(decision.write["record"], vector_field, vector_size)
                 occupant = occupant_at.get(decision.write["key"]) if previous_row is None else None
                 if occupant is not None and not vacated(
                     (occupant.get("organization"), occupant.get("uuid"))
@@ -857,7 +1142,7 @@ async def plan_source_restore(
                     raise ValueError("archive physical record identity conflicts with destination")
                 batch.writes.append(decision.write)
                 plan.restored.append(key[1])
-            if decision.conflict is not None:
+            if decision.conflict is not None and key in incoming_states:
                 plan.conflicts.append(_conflict(key, decision.conflict))
             if decision.delete is not None:
                 batch.deletes.append(decision.delete)
@@ -909,12 +1194,20 @@ async def plan_source_restore(
                 organizations=organizations,
             )
     if clean:
+        kept = set(incoming_states)
+        if kind is SourceKind.RAW_CAPTURE:
+            kept |= await _still_closing(execute_query)
+            # Without the withheld text nobody would know why the earlier ones stay
+            # out, and an entry that has a later one stays as it is.
+            since = await withheld_since(execute_query, replaced_texts, organizations=organizations)
+            stay = since.texts | since.before | since.after
+            kept |= {(organization, text) for organization in organizations for text in stay}
         plan.cleanup += await plan_cleanup(
             execute_query,
             table,
             organization_field=org_field,
             scope="true" if global_scope else f"{org_field} IN $organizations",
-            keep=incoming_states.__contains__,
+            keep=kept.__contains__,
             **({} if global_scope else {"organizations": organizations}),
         )
     for page in plan.cleanup:
