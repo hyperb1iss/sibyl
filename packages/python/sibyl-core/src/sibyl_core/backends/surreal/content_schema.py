@@ -12,6 +12,7 @@ from sibyl_core.backends.surreal.index_engine import (
     index_readiness_step,
     settle_database_indexes,
 )
+from sibyl_core.backends.surreal.new_database import lease_on_new_database, set_up_new_database
 from sibyl_core.backends.surreal.schema_archive_imports import (
     ARCHIVE_IMPORT_DEFINITIONS,
     ARCHIVE_IMPORT_TABLES,
@@ -1429,20 +1430,26 @@ async def bootstrap_content_schema(client: SurrealContentClient, *, reset: bool 
             if reset
             else await settle_database_indexes(client, name=CONTENT_SCHEMA_NAME, info=info)
         )
-    await prepare_source_integrity_upgrade(client.execute_query)
-    if reset:
-        await retire_source_states(client.execute_query, kind=SourceKind.RAW_CAPTURE)
-        for table in (*CONTENT_TABLES, SCHEMA_VERSION_TABLE):
-            await client.execute_query(f"REMOVE TABLE IF EXISTS {table};")
+    migrations = _content_schema_migrations()
+    async with lease_on_new_database(
+        client, name=CONTENT_SCHEMA_NAME, index_engine=index_engine, reset=reset
+    ) as ownership:
+        await prepare_source_integrity_upgrade(client.execute_query)
+        if reset:
+            await retire_source_states(client.execute_query, kind=SourceKind.RAW_CAPTURE)
+            for table in (*CONTENT_TABLES, SCHEMA_VERSION_TABLE):
+                await client.execute_query(f"REMOVE TABLE IF EXISTS {table};")
+        if ownership is not None:
+            await set_up_new_database(ownership, migrations, name=CONTENT_SCHEMA_NAME)
+            return
 
     await _assert_content_migrations_safe(client)
     await apply_schema_migrations(
         client.execute_query,
-        _content_schema_migrations(),
+        migrations,
         name=CONTENT_SCHEMA_NAME,
         scope="content_schema_migration",
         batch_execute=execute_definition_batch,
-        index_engine=index_engine,
     )
 
 

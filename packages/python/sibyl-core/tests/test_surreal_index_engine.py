@@ -142,14 +142,17 @@ async def test_an_interrupted_fresh_bootstrap_is_not_mistaken_for_an_old_one(
     original = client.execute_query
     rebuilds: list[str] = []
 
-    async def cut_after_version_five(statement: str, **params: object) -> object:
+    async def cut_at_the_last_version(statement: str, **params: object) -> object:
         if statement.lstrip().startswith("REBUILD INDEX"):
             rebuilds.append(statement)
-        if "UPSERT schema_version:graph" in statement and params.get("version") == 6:
+        if (
+            "UPSERT schema_version:graph" in statement
+            and params.get("version") == GRAPH_SCHEMA_CURRENT_VERSION
+        ):
             raise RuntimeError("killed mid-bootstrap")
         return await original(statement, **params)
 
-    monkeypatch.setattr(client, "execute_query", cut_after_version_five)
+    monkeypatch.setattr(client, "execute_query", cut_at_the_last_version)
     try:
         with pytest.raises(RuntimeError, match="killed mid-bootstrap"):
             await schema.bootstrap_schema(client)
@@ -345,9 +348,7 @@ async def _seed_plane(client: DedicatedSurrealClient, *, marked: bool) -> None:
         "DEFINE INDEX raw_uuid ON raw FIELDS uuid UNIQUE; "
         "CREATE raw:a SET at = time::now(), uuid = 'a';"
     )
-    await apply_schema_migrations(
-        client.execute_query, [], name="content", index_engine=INDEX_ENGINE if marked else None
-    )
+    await apply_schema_migrations(client.execute_query, [], name="content")
     await client.execute_query(
         "UPSERT schema_version:content SET name = 'content', version = 58, migrations = [], "
         "index_engine = $engine;",

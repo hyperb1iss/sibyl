@@ -1,11 +1,13 @@
 """Schema ownership rejects stale mutations without changing query result shape."""
 
 import asyncio
+from time import monotonic
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
+from sibyl_core.backends.surreal import schema_ownership
 from sibyl_core.backends.surreal.schema_ownership import (
     SchemaOwnership,
     SchemaOwnershipLost,
@@ -119,13 +121,17 @@ async def test_index_wait_stops_after_ownership_loss(client, monkeypatch):
     assert polls == 1
 
 
-async def test_configured_lease_duration_applies_to_claim_and_renewal(client):
+async def test_configured_lease_duration_applies_to_claim_and_renewal(client, monkeypatch):
     owner = await try_acquire_schema_ownership(client.execute_query, lease_seconds=120)
     assert owner is not None
     long_deadline = "SELECT VALUE deadline > time::now() + 100s FROM schema_lease:graph;"
     assert await owner.read(long_deadline) == [True]
     await client.execute_query("UPDATE schema_lease:graph SET deadline = time::now() + 1s;")
     await owner.mutate("CREATE lease_duration_probe:one;")
+    # A renewal is a commit of its own, so a mutation renews when a third of the time is over.
+    assert await owner.read(long_deadline) == [False]
+    monkeypatch.setattr(schema_ownership, "monotonic", lambda: monotonic() + 41)
+    await owner.mutate("CREATE lease_duration_probe:two;")
     assert await owner.read(long_deadline) == [True]
     await client.execute_query("UPDATE schema_lease:graph SET deadline = time::now() + 1s;")
     await owner.heartbeat()

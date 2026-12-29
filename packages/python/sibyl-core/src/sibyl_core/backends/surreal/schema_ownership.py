@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from time import monotonic
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -64,6 +65,7 @@ class SchemaOwnership:
     lease_execute: SurrealExecute | None = None
     renew_after_operation: bool = False
     _lost: bool = field(default=False, init=False)
+    _renewed_at: float = field(default_factory=monotonic, init=False)
 
     def __post_init__(self) -> None:
         _lease_duration(self.lease_seconds)
@@ -80,7 +82,7 @@ class SchemaOwnership:
             return await self.execute(statement, **params)
         if any(name.startswith(_PARAMETER_PREFIX) for name in params):
             raise ValueError("schema read parameters overlap ownership parameters")
-        await self.heartbeat()
+        await self._renew_when_due()
         try:
             return await self.execute(
                 f"{statement.rstrip().rstrip(';')}\n;\n{self._completion_renewal()}",
@@ -105,7 +107,7 @@ class SchemaOwnership:
             raise ValueError("schema mutation body must not contain transaction boundaries")
         if any(name.startswith(_PARAMETER_PREFIX) for name in params):
             raise ValueError("schema mutation parameters overlap ownership parameters")
-        await self.heartbeat()
+        await self._renew_when_due()
         # Even an otherwise idempotent body must write the fence, so a
         # successor's ownership change conflicts with its transaction.
         completion = self._completion_renewal() if self.renew_after_operation else ""
@@ -136,6 +138,12 @@ class SchemaOwnership:
             self._lost = True
             raise SchemaOwnershipLost("schema migration ownership lost") from exc
 
+    async def _renew_when_due(self) -> None:
+        # Every renewal is a commit that waits for the disk, and a setup has a hundred
+        # operations. Whether the lease is still held, each mutation checks for itself.
+        if monotonic() - self._renewed_at > self.lease_seconds / 3:
+            await self.heartbeat()
+
     async def heartbeat(self) -> None:
         """Extend ownership during index readiness polling, or stop on lease loss."""
         self._require_owned()
@@ -153,6 +161,7 @@ class SchemaOwnership:
         if not result:
             self._lost = True
             raise SchemaOwnershipLost("schema migration ownership lost")
+        self._renewed_at = monotonic()
 
     async def release(self) -> None:
         """Expire only this owner's lease, preserving its diagnostic record."""
@@ -185,8 +194,7 @@ async def try_acquire_schema_ownership(
     """
     duration = _lease_duration(lease_seconds)
     if initialize:
-        for statement in _LEASE_DEFINITIONS:
-            await execute(statement)
+        await execute(f"BEGIN TRANSACTION; {' '.join(_LEASE_DEFINITIONS)} COMMIT TRANSACTION;")
     owner = uuid4().hex
     claimed = await execute(
         "BEGIN TRANSACTION; "

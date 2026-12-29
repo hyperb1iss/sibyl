@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, cast
 
@@ -18,6 +18,7 @@ from sibyl_core.backends.surreal.index_engine import (
     index_readiness_step,
     settle_database_indexes,
 )
+from sibyl_core.backends.surreal.new_database import set_up_new_database
 from sibyl_core.backends.surreal.schema_archive_phases import (
     ARCHIVE_PHASE_STATEMENTS,
     ARCHIVE_PHASE_TABLES,
@@ -1417,14 +1418,24 @@ async def _bootstrap_owned_schema(
             )
         )
     await prepare_source_integrity_upgrade(ownership.read, ownership=ownership)
-    current_version = 0
     if reset:
         await retire_source_states(ownership.mutate, kind=SourceKind.GRAPH_ENTITY)
         for table in (*GRAPH_EDGES, *GRAPH_TABLES):
             await ownership.mutate(f"REMOVE TABLE IF EXISTS {table};")
         await ownership.mutate(f"REMOVE TABLE IF EXISTS {SCHEMA_VERSION_TABLE};")
         await ownership.mutate(f"REMOVE TABLE IF EXISTS {EMBEDDING_STATES_TABLE};")
-    else:
+    migrations = _graph_schema_migrations(
+        url=driver._url, ownership=ownership, group_id=driver.group_id
+    )
+    if index_engine is not None:
+        tables = "\n".join((ANALYZER_DEFINITIONS, NODE_DEFINITIONS, EDGE_DEFINITIONS))
+        first = replace(migrations[0], statements=tuple(split_statements(tables)))
+        await set_up_new_database(ownership, (first, *migrations[1:]), name=GRAPH_SCHEMA_NAME)
+        await _reconcile_embedding_dimension(driver, ownership)
+        return
+
+    current_version = 0
+    if not reset:
         await ensure_schema_version_table(ownership.mutate, group_id=driver.group_id)
         current_version = await get_schema_version(ownership.read)
         if current_version >= GRAPH_SCHEMA_CURRENT_VERSION:
@@ -1436,13 +1447,7 @@ async def _bootstrap_owned_schema(
                 driver, current_version=current_version, ownership=ownership
             )
             await apply_schema_migrations(
-                ownership.read,
-                _graph_schema_migrations(
-                    url=driver._url, ownership=ownership, group_id=driver.group_id
-                ),
-                group_id=driver.group_id,
-                ownership=ownership,
-                index_engine=index_engine,
+                ownership.read, migrations, group_id=driver.group_id, ownership=ownership
             )
             await _reconcile_embedding_dimension(driver, ownership)
             return
@@ -1479,11 +1484,7 @@ async def _bootstrap_owned_schema(
             ownership=ownership,
         )
     await apply_schema_migrations(
-        ownership.read,
-        _graph_schema_migrations(url=driver._url, ownership=ownership, group_id=driver.group_id),
-        group_id=driver.group_id,
-        ownership=ownership,
-        index_engine=index_engine,
+        ownership.read, migrations, group_id=driver.group_id, ownership=ownership
     )
     await _reconcile_embedding_dimension(driver, ownership)
 

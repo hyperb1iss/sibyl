@@ -11,6 +11,7 @@ from sibyl_core.backends.surreal.index_engine import (
     index_readiness_step,
     settle_database_indexes,
 )
+from sibyl_core.backends.surreal.new_database import lease_on_new_database, set_up_new_database
 from sibyl_core.backends.surreal.schema_helpers import is_missing_table_error, split_statements
 from sibyl_core.backends.surreal.schema_invariants import (
     SchemaInvariantPlan,
@@ -925,9 +926,15 @@ async def bootstrap_auth_schema(client: SurrealAuthClient, *, reset: bool = Fals
             if reset
             else await settle_database_indexes(client, name=AUTH_SCHEMA_NAME, info=info)
         )
-    if reset:
-        for table in (*AUTH_TABLES, SCHEMA_VERSION_TABLE):
-            await client.execute_query(f"REMOVE TABLE IF EXISTS {table};")
+    async with lease_on_new_database(
+        client, name=AUTH_SCHEMA_NAME, index_engine=index_engine, reset=reset
+    ) as ownership:
+        if reset:
+            for table in (*AUTH_TABLES, SCHEMA_VERSION_TABLE):
+                await client.execute_query(f"REMOVE TABLE IF EXISTS {table};")
+        if ownership is not None:
+            await set_up_new_database(ownership, AUTH_SCHEMA_MIGRATIONS, name=AUTH_SCHEMA_NAME)
+            return
 
     await _assert_auth_migrations_safe(client)
 
@@ -943,7 +950,6 @@ async def bootstrap_auth_schema(client: SurrealAuthClient, *, reset: bool = Fals
         AUTH_SCHEMA_MIGRATIONS,
         name=AUTH_SCHEMA_NAME,
         scope="auth_schema_migration",
-        index_engine=index_engine,
     )
 
 
