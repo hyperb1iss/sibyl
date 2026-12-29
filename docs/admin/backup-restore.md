@@ -766,6 +766,8 @@ failed one leaves whole sources behind, never a row without its history. Then:
    already there and finishes the rest.
 3. After a refusal, such as a validation record whose source was revoked on the server, correct the
    reported conflict first. The same import fails the same way until you do.
+4. If the message says `expected a RELATION`, the server is 1.9.1 or older. Upgrade it, and then run
+   the same import again. The archive is complete, and later versions restore it with its links.
 
 ### sibylnet Channels
 

@@ -202,6 +202,28 @@ FOR $edge_record IN $edges {
 """
 
 
+# For each kind of link the two fields that name its ends, and the tables that
+# those ends are looked up in. An entity gets its anchor with the link.
+_LINK_ENDS: dict[str, tuple[str, str]] = {
+    "derived_from": ("raw_memory_id", "source_import_id"),
+    "chunk_of": ("chunk_id", "document_id"),
+    "supersedes": ("raw_memory_id", "superseded_raw_memory_id"),
+    "extracted_into": ("entity_id", "chunk_id"),
+}
+_LINK_ENDPOINTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "derived_from": {"raw_captures": ("raw_memory_id",), "source_imports": ("source_import_id",)},
+    "chunk_of": {"document_chunks": ("chunk_id",), "crawled_documents": ("document_id",)},
+    "supersedes": {"raw_captures": ("raw_memory_id", "superseded_raw_memory_id")},
+    "extracted_into": {"document_chunks": ("chunk_id",)},
+}
+_LINK_QUERIES = {
+    "derived_from": _DERIVED_FROM_LINEAGE_RELATE_QUERY,
+    "chunk_of": _CHUNK_OF_LINEAGE_RELATE_QUERY,
+    "supersedes": _SUPERSEDES_LINEAGE_RELATE_QUERY,
+    "extracted_into": _EXTRACTED_INTO_LINEAGE_RELATE_QUERY,
+}
+
+
 def lineage_edge_id(prefix: str, organization_id: str, *parts: str) -> str:
     digest = hashlib.sha256(":".join((organization_id, *parts)).encode()).hexdigest()
     return f"{prefix}_{digest}"
@@ -396,12 +418,9 @@ async def _materialize_derived_from_lineage(
         if batch:
             await _write_lineage_edges(
                 client,
-                _DERIVED_FROM_LINEAGE_RELATE_QUERY,
+                _LINK_QUERIES["derived_from"],
                 edges=batch,
-                endpoints={
-                    "raw_captures": ("raw_memory_id",),
-                    "source_imports": ("source_import_id",),
-                },
+                endpoints=_LINK_ENDPOINTS["derived_from"],
                 organization_id=organization_id,
             )
             remaining -= len(batch)
@@ -464,12 +483,9 @@ async def _materialize_chunk_of_lineage(
         if batch:
             await _write_lineage_edges(
                 client,
-                _CHUNK_OF_LINEAGE_RELATE_QUERY,
+                _LINK_QUERIES["chunk_of"],
                 edges=batch,
-                endpoints={
-                    "document_chunks": ("chunk_id",),
-                    "crawled_documents": ("document_id",),
-                },
+                endpoints=_LINK_ENDPOINTS["chunk_of"],
                 organization_id=organization_id,
             )
             remaining -= len(batch)
@@ -548,9 +564,9 @@ async def _materialize_supersedes_lineage(
         if batch:
             await _write_lineage_edges(
                 client,
-                _SUPERSEDES_LINEAGE_RELATE_QUERY,
+                _LINK_QUERIES["supersedes"],
                 edges=batch,
-                endpoints={"raw_captures": ("raw_memory_id", "superseded_raw_memory_id")},
+                endpoints=_LINK_ENDPOINTS["supersedes"],
                 organization_id=organization_id,
             )
             remaining -= len(batch)
@@ -613,13 +629,56 @@ async def _materialize_extracted_into_lineage(
         if batch:
             await _write_lineage_edges(
                 client,
-                _EXTRACTED_INTO_LINEAGE_RELATE_QUERY,
+                _LINK_QUERIES["extracted_into"],
                 edges=batch,
-                endpoints={"document_chunks": ("chunk_id",)},
+                endpoints=_LINK_ENDPOINTS["extracted_into"],
                 organization_id=organization_id,
             )
             remaining -= len(batch)
     return await _lineage_total_count(client, "extracted_into", organization_id=organization_id)
+
+
+async def restore_content_links(
+    client: SurrealContentClient, table: str, rows: Sequence[SurrealRecord]
+) -> None:
+    """Write the links of an archive between the rows as this store has them.
+
+    A link is stored with the record ids of its two ends, which differ from
+    store to store, so both are looked up by the ids that stay the same. A link
+    is left out if one of its ends isn't here.
+    """
+    by_organization: dict[str, list[SurrealRecord]] = {}
+    for row in rows:
+        organization_id = models.coerce_str(row.get("organization_id"))
+        start, end = (models.coerce_str(row.get(name)) for name in _LINK_ENDS[table])
+        if not (organization_id and start and end):
+            continue
+        edge_uuid = lineage_edge_id(table, organization_id, start, end)
+        by_organization.setdefault(organization_id, []).append(
+            {
+                "uuid": edge_uuid,
+                "edge_ref": lineage_record_ref(table, edge_uuid),
+                "organization_id": organization_id,
+                **dict(zip(_LINK_ENDS[table], (start, end), strict=True)),
+                "document_id": models.coerce_str(row.get("document_id")),
+                "source_id": models.coerce_optional_str(row.get("source_id")),
+                "created_at": row.get("created_at") or models.utcnow(),
+                "entity_ref": lineage_record_ref("entity", start),
+            }
+        )
+    if table == "extracted_into" and by_organization:
+        # An import by an earlier release copied anchors under other record ids.
+        # No link leads to them, and an entity id has one anchor in the store, so
+        # they would keep the right ones out, also those of another organization.
+        await client.execute_query("DELETE entity WHERE record::id(id) != uuid;")
+    for organization_id, edges in by_organization.items():
+        await _write_lineage_edges(
+            client,
+            _LINK_QUERIES[table],
+            edges=edges,
+            endpoints=_LINK_ENDPOINTS[table],
+            organization_id=organization_id,
+        )
 
 
 async def materialize_content_lineage(

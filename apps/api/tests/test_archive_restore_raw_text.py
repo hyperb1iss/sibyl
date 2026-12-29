@@ -388,9 +388,12 @@ async def test_every_archived_content_table_converts_only_its_datetime_fields() 
         await bootstrap_content_schema(client)
         for spec in content_archive._CONTENT_ARCHIVE_TABLE_SPECS:
             # Raw captures carry their own typed datetime paths; retained and
-            # history tables keep archived values and convert in SQL.
+            # history tables keep archived values and convert in SQL. Links are
+            # written by the ids of their ends.
             if spec.name == "raw_captures" or spec.name in (
-                content_archive._RETAINED_OPERATION_TABLES | content_archive._DREAM_ARCHIVE_TABLES
+                content_archive._RETAINED_OPERATION_TABLES
+                | content_archive._DREAM_ARCHIVE_TABLES
+                | content_archive._LINK_ARCHIVE_TABLES
             ):
                 continue
             row, _, datetimes = await _every_field_reads_like_a_timestamp(client, spec.name)

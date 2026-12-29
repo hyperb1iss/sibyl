@@ -358,6 +358,9 @@ _RAW_VALUE_TABLES = _RETAINED_OPERATION_TABLES | _NET_ARCHIVE_TABLES
 _CONTENT_RELATION_ARCHIVE_TABLES = frozenset(
     {"derived_from", "chunk_of", "supersedes", "extracted_into"}
 )
+# These rows hold record ids of the store that the archive was made from, so they
+# aren't copied: _restore_links writes the links, and their anchors, again.
+_LINK_ARCHIVE_TABLES = _CONTENT_RELATION_ARCHIVE_TABLES | {"entity"}
 
 
 @dataclass(frozen=True)
@@ -1581,7 +1584,7 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
     errors: list[str] = []
     dropped_fields: dict[str, set[str]] = {}
     for spec in _CONTENT_ARCHIVE_TABLE_SPECS:
-        if spec.name == "raw_captures":
+        if spec.name == "raw_captures" or spec.name in _LINK_ARCHIVE_TABLES:
             continue
         rows = tables.get(spec.name)
         if rows is None:
@@ -1668,10 +1671,27 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
     return tables_restored, rows_restored, errors, dropped_fields, restores
 
 
+async def _restore_links(client: SurrealContentClient, tables: Mapping[str, object]) -> None:
+    """Write the archived links between the rows, which have to be restored first."""
+    from sibyl_core.services.content_lineage import restore_content_links
+
+    for name in sorted(_CONTENT_RELATION_ARCHIVE_TABLES):
+        rows = tables.get(name)
+        links = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        if not links:
+            continue
+        _, datetimes = await fetch_restore_fields(client.execute_query, name)
+        spec = _CONTENT_ARCHIVE_TABLES_BY_NAME[name]
+        await restore_content_links(
+            client, name, [_archived_record(spec, link, datetimes) for link in links]
+        )
+
+
 async def _restore_content_sources_and_rows(
     client,
     integrity,
     auxiliary_restores: list[_AuxiliaryRow],
+    tables: Mapping[str, object],
     pending_receipts,
     *,
     scope,
@@ -1746,6 +1766,7 @@ async def _restore_content_sources_and_rows(
         # The archive can be older than the way corrections work now, or have been
         # made while one was under way.
         await mark_corrected_captures(client.execute_query, scope)
+        await _restore_links(client, tables)
     except Exception as exc:
         raise RuntimeError(interrupted_restore(exc)) from exc
     return plan.restored, plan.conflicts
@@ -1815,6 +1836,7 @@ async def restore_content_archive_payload(
                 client,
                 integrity,
                 auxiliary_restores,
+                tables,
                 pending_receipts,
                 scope=scope,
                 organization_id=organization_id,
