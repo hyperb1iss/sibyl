@@ -40,4 +40,5 @@ def as_tool(
         asked = {"fields": asked, **kept}
     elif action == "add_note":
         asked = {RENAMED.get(k, k): v for k, v in asked.items()}
-    return "change_task", {"action": TASK_TOOL[action], **named, **asked}
+    # Nothing else that is sent along says which task it is.
+    return "change_task", {"action": TASK_TOOL[action], **asked, **named}

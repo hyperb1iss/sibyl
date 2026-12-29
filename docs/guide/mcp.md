@@ -193,7 +193,7 @@ An agent that can run commands should use the [`sibyl` skill](./skills.md#the-sk
 | [`change_task`](../api/mcp-change-task.md)                    | Moves a task or an epic along, edits it, or hands it over        | Not needed; names it by ID       |
 | [`analyze_tasks`](../api/mcp-change-task.md#analysis-actions) | Estimates, prioritizes, and finds tasks that wait for each other | Not needed; names an entry by ID |
 | [`correct_memory`](../api/mcp-correct-memory.md)              | Revises, replaces, hides or restores a memory                    | Not needed; names it by ID       |
-| [`cite`](../api/mcp-correct-memory.md#cite)                   | Says which memories helped, or misled                            | Optional                         |
+| [`cite`](../api/mcp-correct-memory.md#cite)                   | Says which memories helped, or misled                            | Not needed; names them by ID     |
 | [`crawl_docs`](../api/mcp-crawl-docs.md)                      | Reads a documentation site                                       | Not needed                       |
 | [`explore`](../api/mcp-explore.md)                            | Lists entries, or follows the links between them                 | Optional                         |
 | [`expand_neighbors`](../api/mcp-traverse.md)                  | Fetches what is linked to entries you already have               | Optional                         |
@@ -223,7 +223,7 @@ whether it reaches the internet. Some clients use that to decide when to ask you
 | `add`, `remember`, `reflect`                                                                                                                                      | Save, and can hide an older entry that the new one replaces |
 | `cite`                                                                                                                                                            | Count what helped. The same rating again changes nothing    |
 | `change_task`, `correct_memory`                                                                                                                                   | Can change or hide what is there                            |
-| `crawl_docs`                                                                                                                                                      | Visits websites, and replaces the pages it read before      |
+| `crawl_docs`                                                                                                                                                      | Visits websites, and saves the pages that are new           |
 
 `context` and `search` also count how often an entry is shown, which has a small effect on ranking.
 The server doesn't enforce anything by these descriptions. What an agent may do depends on its

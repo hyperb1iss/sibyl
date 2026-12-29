@@ -336,6 +336,7 @@ def register_change_tools(mcp: MCPServer) -> None:
         for name in ("memory_id", "reason", *([needs] if needs else [])):
             _needs(action, name, {**extra, "memory_id": memory_id, "reason": reason})
         data = {
+            # Spelled as before the split, so that a retry of an older call finds its answer.
             "action": action,
             "reason": reason,
             **({stored_name: extra[needs]} if needs and stored_name else {}),

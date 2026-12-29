@@ -89,6 +89,8 @@ The change is stored when the call returns. The `title` takes up to 200 characte
 not in the list is an error, and nothing is changed. To move a task to another epic, use
 [`PATCH /api/tasks/{task_id}`](./rest-tasks.md#update-task).
 
+A note shows the name of the account that wrote it, and whether an agent did.
+
 ### Epics {#epic-workflow-actions}
 
 | `action`   | New status    | Takes                                                                                                                 |

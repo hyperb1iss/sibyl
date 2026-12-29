@@ -630,8 +630,14 @@ class Requests:
         yield needed | turned_booleans(operation)
         others = [field[:2] for field in operation.fields if field.name in OTHER_MEMORIES]
         yield request | dict.fromkeys(others)
+        # A tool takes another memory only for a correction that lets that one count.
+        naming = {
+            field[:2]: "superseded"
+            for field in operation.fields
+            if field.name == "action" and "superseded" in field.schema.get("enum", ())
+        }
         for other in others:
-            yield request | dict.fromkeys(others) | {other: closed[other[0]]}
+            yield request | naming | dict.fromkeys(others) | {other: closed[other[0]]}
         for choice, is_scope in self.choices(operation):
             if is_scope:
                 yield request | choice

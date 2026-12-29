@@ -175,6 +175,18 @@ async def test_an_epic_has_changes_of_its_own(world: SimpleNamespace, use: Use, 
     assert row.metadata["archive_reason"] == dropped["reason"]
 
 
+async def test_a_note_says_whose_agent_wrote_it(world: SimpleNamespace, use: Use) -> None:
+    """The name comes from the account. No tool takes one."""
+    for author in ("agent", "user"):
+        asked = {"action": "add_note", "task_id": "task_1", "note": "Two are left."}
+        answer = await use("ada", "change_task", **asked, author_type=author)
+        said = answer["data"]
+        assert (said["author_name"], said["author_type"]) == ("Ada", author)
+    answer = await use("ada", "change_task", **asked, author_name="Grace")
+    assert answer["data"]["author_name"] == "Ada"
+    assert answer["ignored_arguments"] == ["author_name"]
+
+
 async def test_what_a_correction_needs_is_asked_for(world: SimpleNamespace, use: Use) -> None:
     named = {"memory_id": world.raw["mine"], "reason": "It moved."}
     for asked, said in (

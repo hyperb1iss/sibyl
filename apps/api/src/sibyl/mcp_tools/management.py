@@ -253,6 +253,16 @@ def _mcp_transition_message(action: str, *, learnings: str | None, reason: str |
     return "Epic archived" + (f": {reason}" if reason else "")
 
 
+def _account_of(ctx: mcp_context.McpContext) -> dict[str, Any]:
+    """Whose change it is, as the engine reads it. A note shows the name beside its text."""
+    user = ctx.authority.user if ctx.authority else None
+    return {
+        "organization_id": ctx.org_id,
+        **({"user_id": ctx.user_id} if ctx.user_id else {}),
+        "author_name": mcp_messages.public_name(getattr(user, "name", None)) or "",
+    }
+
+
 async def _manage_workflow_transition(
     *,
     ctx: mcp_context.McpContext,
@@ -681,10 +691,9 @@ async def _manage_mcp_action(
             store_request_claim(request, record)
         idempotency_claim = record
 
+    # After the payload that a retry is compared with, which has only what was sent.
     full_data = request_data
-    full_data["organization_id"] = ctx.org_id
-    if ctx.user_id:
-        full_data["user_id"] = ctx.user_id
+    full_data |= _account_of(ctx)
 
     # Task/epic transitions route through the shared workflow service so the MCP
     # path gains locking, broadcasting, and project-activity by construction.

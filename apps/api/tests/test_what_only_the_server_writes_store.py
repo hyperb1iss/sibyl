@@ -221,6 +221,8 @@ async def test_no_way_to_write_changes_what_shows_whose_an_entry_is(
     if field is None:
         refused = {way for way, answer in answers.items() if answer[0] not in {200, 201}}
         assert refused == {f"link the {kind}" for kind in there} | {"add_note", "update_task"}
+        assert "`fields` takes" in answers["update_task"][1]
+        assert "`change_task` has no parameter" in answers["add_note"][1]
     await app.graph.client.execute_query(
         "UPDATE entity SET created_by = NONE, attributes.created_by = NONE;"
     )
