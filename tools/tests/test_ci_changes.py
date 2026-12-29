@@ -453,10 +453,12 @@ def test_live_parts_together_run_every_live_test() -> None:
     for entry in job["strategy"]["matrix"]["include"]:
         shards.setdefault((entry["task"], entry["select"]), []).append(entry["shard"])
     split = "raw_repair_writes_stay_flat"
+    # The test suites run what has the embedded engine in its ID.
+    live_only = "not [embedded and not -embedded"
     assert set(shards) == {
         ("api:test-live", split),
-        ("api:test-live", f"not {split} and not [embedded and not -embedded"),
-        ("core:test-live", ""),
+        ("api:test-live", f"not {split} and {live_only}"),
+        ("core:test-live", live_only),
     }
     for slices in shards.values():
         assert slices == [f"{index}/{len(slices)}" for index in range(1, len(slices) + 1)]

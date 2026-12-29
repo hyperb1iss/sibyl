@@ -672,7 +672,7 @@ jobs:
         # beside the others, which split by hash as the core suite above does.
         # When a part outgrows the budget, add a shard rather than raising
         # timeout-minutes. Tests with an engine in their ID run on the embedded
-        # one in the API suite, so only the other half runs here. The brackets
+        # one in the suites above, so only the other half runs here. The brackets
         # and the dash keep tests that have the word in their name.
         include:
           - part: scale
@@ -753,15 +753,15 @@ jobs:
             shard: 18/18
           - part: core 1/3
             task: core:test-live
-            select: ""
+            select: not [embedded and not -embedded
             shard: 1/3
           - part: core 2/3
             task: core:test-live
-            select: ""
+            select: not [embedded and not -embedded
             shard: 2/3
           - part: core 3/3
             task: core:test-live
-            select: ""
+            select: not [embedded and not -embedded
             shard: 3/3
     env:
       SIBYL_ENVIRONMENT: production
