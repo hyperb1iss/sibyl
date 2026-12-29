@@ -203,8 +203,16 @@ HIDDEN_ROUTES = {"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc", "/
 # skill whose text is the same for everybody, and the pages that sign somebody in.
 RESOURCES = {"sibyl://health", "sibyl://stats", "skill://sibyl-tools/SKILL.md"}
 SIGN_IN = {"/_oauth/login", "/_oauth/org"}
-# Tools that answer with what the caller wrote, and the server's log.
-OTHER_TOOLS = {"add", "remember", "reflect", "logs"}
+# Tools that answer with what the caller wrote, messages, and the server's log.
+OTHER_TOOLS = {
+    "add",
+    "remember",
+    "reflect",
+    "logs",
+    "send_message",
+    "read_messages",
+    "list_inboxes",
+}
 
 
 @pytest.fixture

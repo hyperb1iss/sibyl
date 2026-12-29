@@ -35,6 +35,7 @@ class McpContext:
     org_id: str
     user_id: str | None = None
     scopes: list[str] | None = None
+    api_key_id: str | None = None
     # API key project restrictions (None = all, list = only these)
     api_key_project_ids: list[str] | None = None
     api_key_memory_space_ids: list[str] | None = None
@@ -152,6 +153,7 @@ async def get_context() -> McpContext | None:
                 org_id=org_id,
                 user_id=user_id,
                 scopes=auth.scopes,
+                api_key_id=str(auth.api_key_id),
                 api_key_project_ids=project_ids,
                 api_key_memory_space_ids=[
                     str(memory_space_id)

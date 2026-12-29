@@ -15,13 +15,13 @@ use [`add`](./mcp-add.md).
 }
 ```
 
-| Category                                  | Actions                                                                                                                 |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| [Tasks](#task-workflow-actions)           | `start_task`, `block_task`, `unblock_task`, `submit_review`, `complete_task`, `archive_task`, `update_task`, `add_note` |
-| [Epics](#epic-workflow-actions)           | `start_epic`, `complete_epic`, `archive_epic`, `update_epic`                                                            |
-| [Memory corrections](#memory-corrections) | `correct_memory`                                                                                                        |
-| [Documentation](#source-operations)       | `crawl`, `sync`, `refresh`, `link_graph`, `link_graph_status`                                                           |
-| [Analysis](#analysis-actions)             | `estimate`, `prioritize`, `detect_cycles`, `suggest`                                                                    |
+| Category                                  | Actions                                                                                                                                                 |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Tasks](#task-workflow-actions)           | `start_task`, `block_task`, `unblock_task`, `submit_review`, `complete_task`, `archive_task`, `update_task`, `add_note`, `assign_task`, `unassign_task` |
+| [Epics](#epic-workflow-actions)           | `start_epic`, `complete_epic`, `archive_epic`, `update_epic`                                                                                            |
+| [Memory corrections](#memory-corrections) | `correct_memory`                                                                                                                                        |
+| [Documentation](#source-operations)       | `crawl`, `sync`, `refresh`, `link_graph`, `link_graph_status`                                                                                           |
+| [Analysis](#analysis-actions)             | `estimate`, `prioritize`, `detect_cycles`, `suggest`                                                                                                    |
 
 The four analysis actions need read access to the project. Everything else is a write: you must be
 an organization owner, admin, or member, and an API key must be
@@ -45,9 +45,9 @@ interface ManageInput {
   key when you retry, and the change happens once. A refused call is not kept, so after
   `is locked by another writer`, retry with the same key. Only a `restore` that found nothing hidden
   is: its retry never brings back what somebody has hidden since.
-- `expected_revision`, for the actions that change a task (except `add_note`) and for
-  `correct_memory`. If the record has changed since that revision, the call is refused. The epic
-  actions ignore it.
+- `expected_revision`, for the actions that change a task (except `add_note`, `assign_task` and
+  `unassign_task`) and for `correct_memory`. If the record has changed since that revision, the call
+  is refused. The epic actions and those three ignore it.
 
 ## Result
 
@@ -70,16 +70,18 @@ Changes also return `data.mutation_receipt`, which records what was written.
 
 These need `project_contributor` on the task's project. `entity_id` is the task.
 
-| Action          | New status | `data`                                                                                     |
-| --------------- | ---------- | ------------------------------------------------------------------------------------------ |
-| `start_task`    | `doing`    | `assignee`. Without one, your own handle is added to the task's assignees                  |
-| `block_task`    | `blocked`  | `reason`                                                                                   |
-| `unblock_task`  | `doing`    | -                                                                                          |
-| `submit_review` | `review`   | `pr_url`, `commit_shas`                                                                    |
-| `complete_task` | `done`     | `learnings`, `actual_hours`, `cited_ids`. They work [as over REST](./rest-tasks.md#finish) |
-| `archive_task`  | `archived` | `reason`. This is final                                                                    |
-| `update_task`   | -          | The fields to change, listed below                                                         |
-| `add_note`      | -          | `content`, `author_type` (`user`, the default, or `agent`), `author_name`                  |
+| Action          | New status | `data`                                                                                                         |
+| --------------- | ---------- | -------------------------------------------------------------------------------------------------------------- |
+| `start_task`    | `doing`    | `assignee`. Without one, your own handle is added to the task's assignees                                      |
+| `block_task`    | `blocked`  | `reason`                                                                                                       |
+| `unblock_task`  | `doing`    | -                                                                                                              |
+| `submit_review` | `review`   | `pr_url`, `commit_shas`                                                                                        |
+| `complete_task` | `done`     | `learnings`, `actual_hours`, `cited_ids`. They work [as over REST](./rest-tasks.md#finish)                     |
+| `archive_task`  | `archived` | `reason`. This is final                                                                                        |
+| `update_task`   | -          | The fields to change, listed below                                                                             |
+| `add_note`      | -          | `content`, `author_type` (`user`, the default, or `agent`), `author_name`                                      |
+| `assign_task`   | -          | `to` (an inbox such as `@ada`, or a room), `note`. [They get a message](./mcp-messages.md#handing-over-a-task) |
+| `unassign_task` | -          | `assignee`. They get a message too                                                                             |
 
 The result of `complete_task`, for example:
 

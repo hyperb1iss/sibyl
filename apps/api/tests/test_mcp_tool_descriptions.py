@@ -33,6 +33,7 @@ from sibyl_core.models.reflection import ReflectionPack
 from sibyl_core.tools.manage import ALL_ACTIONS
 from sibyl_core.tools.responses import ExpandNeighborsResponse, FetchSliceResponse, SearchResponse
 from sibyl_core.tools.usage_exposure import drain_pending_exposure_stamps
+from tests.harness.mcp_client import ask_tool
 from tests.test_event_payloads import page as page  # noqa: PLC0414
 from tests.test_every_read_agrees_store import fill, read as read, tool_calls  # noqa: PLC0414
 from tests.test_mcp_skill import connected
@@ -94,6 +95,8 @@ NOT_ABOUT_READERS: dict[str, Any] = {
     "reader": {"model": "R2", "port": 3},
     "publication_date": "May",
 }
+
+MESSAGES: list[tuple[str, dict[str, Any]]] = [("read_messages", {}), ("list_inboxes", {})]
 
 type Rows = dict[tuple[str, str], dict[str, Any]]
 
@@ -313,12 +316,12 @@ async def test_a_reading_tool_ignores_what_it_does_not_take_and_says_so(
         "UPDATE users SET is_admin = true WHERE uuid = $uuid;", uuid=read.ada
     )
     await act_over_mcp(read, monkeypatch, read.ada)
-    server = create_mcp_server()
     tools = await tools_by_name()
     calls = [
         *tool_calls(read, EntityType.RULE, rows),
         ("fetch_slice", {"entity_id": f"raw_memory:{memory}"}),
         ("logs", {}),
+        *MESSAGES,
         ("synthesis_draft", {"goal": "Quasarwombat"}),
     ]
     answered = set()
@@ -333,8 +336,8 @@ async def test_a_reading_tool_ignores_what_it_does_not_take_and_says_so(
             if extra not in tool.input_schema["properties"]
         }
         with contextlib.suppress(ToolError):
-            plain = await server.call_tool(name, asked)
-            answer = await server.call_tool(name, {**asked, **extras})
+            plain = await ask_tool(name, asked)
+            answer = await ask_tool(name, {**asked, **extras})
             assert answer.structured_content["ignored_arguments"] == list(extras), name
             assert json.loads(answer.content[0].text)["ignored_arguments"] == list(extras), name
             assert "ignored_arguments" not in plain.structured_content
@@ -347,7 +350,8 @@ async def test_a_reading_tool_ignores_what_it_does_not_take_and_says_so(
 
 async def test_manage_names_each_of_its_actions() -> None:
     manage = (await tools_by_name())["manage"]
-    assert ALL_ACTIONS | {"correct_memory"} <= set(re.findall(r"\w+", manage.description or ""))
+    asked_elsewhere = {"assign_task", "correct_memory", "unassign_task"}
+    assert ALL_ACTIONS | asked_elsewhere <= set(re.findall(r"\w+", manage.description or ""))
 
 
 async def test_every_tool_has_a_title_and_answers_all_four_hints() -> None:
@@ -388,11 +392,11 @@ async def test_a_tool_that_says_it_only_reads_changes_no_row(
         "UPDATE users SET is_admin = true WHERE uuid = $uuid;", uuid=read.ada
     )
     await act_over_mcp(read, monkeypatch, read.ada)
-    server = create_mcp_server()
     calls = [
         *tool_calls(read, EntityType.RULE, rows),
         ("fetch_slice", {"entity_id": f"raw_memory:{memory}"}),
         ("logs", {}),
+        *MESSAGES,
     ]
     answered = set()
     before = await rows_of(read)
@@ -401,7 +405,7 @@ async def test_a_tool_that_says_it_only_reads_changes_no_row(
             continue
         # A refusal is no proof, so each tool has to answer at least once.
         with contextlib.suppress(ToolError):
-            await server.call_tool(tool, asked)
+            await ask_tool(tool, asked)
             answered.add(tool)
         await drain_pending_exposure_stamps()
         assert await differences(read, before) == {}, (tool, asked)

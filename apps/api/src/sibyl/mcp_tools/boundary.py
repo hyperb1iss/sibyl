@@ -40,7 +40,9 @@ _READABLE_REFUSALS = (
 )
 
 # The tools that save what they are sent. The others may be asked anything.
-_STORES_TEXT = frozenset({"add", "manage", "reflect", "remember", "synthesis_draft"})
+_STORES_TEXT = frozenset(
+    {"add", "manage", "reflect", "remember", "send_message", "synthesis_draft"}
+)
 
 # What an unknown argument is about, by a word in its name, and what to say instead of
 # ignoring it. Once the answer could tell, others may have read the text, or what the
@@ -48,6 +50,8 @@ _STORES_TEXT = frozenset({"add", "manage", "reflect", "remember", "synthesis_dra
 _NO_TRIAL = "This call has no trial run."
 _ABOUT_READERS = ("scope", "visibility", "private", "public", "shared", "audience", "reader")
 _SAYS_WHO_READS = "The tools for new memories take `memory_scope`, which says who can read them."
+# A message has no such choice.
+_EVERYBODY_READS = "Every member of the organization can read a message."
 _TOLD_TOO_LATE = {
     **dict.fromkeys(_ABOUT_READERS, _SAYS_WHO_READS),
     **dict.fromkeys(("dry_run", "dryrun", "preview", "simulate"), _NO_TRIAL),
@@ -104,6 +108,10 @@ def _saves(name: str, arguments: dict[str, Any]) -> bool:
         return str(arguments.get("action")).lower().strip() not in ANALYSIS_ACTIONS
     switch = {"reflect": "persist", "synthesis_draft": "remember"}.get(name)
     return name in _STORES_TEXT and (switch is None or bool(arguments.get(switch)))
+
+
+def _reason(name: str, why: str) -> str:
+    return _EVERYBODY_READS if name == "send_message" and why is _SAYS_WHO_READS else why
 
 
 def _says_who_reads(key: str, value: Any) -> bool:
@@ -172,7 +180,7 @@ class SibylMCPServer(MCPServer):
             ignored = [given for given in arguments if given not in takes]
             # `dry_run: false` asks for what happens. `public: false` asks for something else.
             unheard = [
-                f"`{one}`. {why}"
+                f"`{one}`. {_reason(name, why)}"
                 for one in ignored
                 for word, why in _TOLD_TOO_LATE.items()
                 if word in one.lower() and not (why is _NO_TRIAL and arguments[one] is False)

@@ -224,58 +224,70 @@ jobs:
         include:
           - part: api-1
             project: api
-            shard: 1/18
+            shard: 1/22
           - part: api-2
             project: api
-            shard: 2/18
+            shard: 2/22
           - part: api-3
             project: api
-            shard: 3/18
+            shard: 3/22
           - part: api-4
             project: api
-            shard: 4/18
+            shard: 4/22
           - part: api-5
             project: api
-            shard: 5/18
+            shard: 5/22
           - part: api-6
             project: api
-            shard: 6/18
+            shard: 6/22
           - part: api-7
             project: api
-            shard: 7/18
+            shard: 7/22
           - part: api-8
             project: api
-            shard: 8/18
+            shard: 8/22
           - part: api-9
             project: api
-            shard: 9/18
+            shard: 9/22
           - part: api-10
             project: api
-            shard: 10/18
+            shard: 10/22
           - part: api-11
             project: api
-            shard: 11/18
+            shard: 11/22
           - part: api-12
             project: api
-            shard: 12/18
+            shard: 12/22
           - part: api-13
             project: api
-            shard: 13/18
+            shard: 13/22
           - part: api-14
             project: api
-            shard: 14/18
+            shard: 14/22
           - part: api-15
             project: api
-            shard: 15/18
+            shard: 15/22
           - part: api-16
             project: api
-            shard: 16/18
+            shard: 16/22
           - part: api-17
             project: api
-            shard: 17/18
+            shard: 17/22
           - part: api-18
             project: api
-            shard: 18/18
+            shard: 18/22
+          - part: api-19
+            project: api
+            shard: 19/22
+          - part: api-20
+            project: api
+            shard: 20/22
+          - part: api-21
+            project: api
+            shard: 21/22
+          - part: api-22
+            project: api
+            shard: 22/22
           - part: core-1
             project: core
             shard: 1/5

@@ -193,6 +193,9 @@ def _install_entities(
     )
     monkeypatch.setattr("sibyl_core.tools.manage.manage", run)
     monkeypatch.setattr(management, "_manage_workflow_transition", run)
+    monkeypatch.setattr(
+        "sibyl.mcp_tools.messages.hand_over", lambda _ctx, action, *_asked: run(action=action)
+    )
     return ran
 
 
@@ -380,6 +383,7 @@ async def test_a_readable_row_is_changed_by_whoever_may_write_its_scope(
         ("reflect", {"content": "a\x00"}),
         ("remember", {"title": "Note", "content": "a\x00"}),
         ("synthesis_draft", {"goal": "a\x00"}),
+        ("send_message", {"to": "@ada", "body": "a\x00"}),
     ],
 )
 async def test_text_the_embedded_engine_cannot_return_is_refused(

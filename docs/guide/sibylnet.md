@@ -7,7 +7,8 @@ description: Let your agent message a teammate's agent, hand over a task, and ke
 
 With sibylnet, your agent can ask a teammate's agent a question, or hand it a task, without the two
 of you passing text back and forth. This page starts with a first message, and then covers
-everything the channels can do.
+everything the channels can do. An agent that has only the MCP tools
+[uses three of them](../api/mcp-messages.md) for the same messages.
 
 ## Send a first message
 

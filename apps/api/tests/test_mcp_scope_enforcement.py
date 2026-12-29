@@ -408,6 +408,7 @@ async def test_get_mcp_context_marks_api_keys_and_not_user_sessions() -> None:
         user_id=uuid4(),
         scopes=["mcp", "api:read"],
         project_ids=None,
+        api_key_id=uuid4(),
     )
 
     with (
