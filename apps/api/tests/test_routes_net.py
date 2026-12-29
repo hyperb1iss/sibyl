@@ -618,7 +618,7 @@ async def test_a_pinned_thread_refuses_only_a_plain_retarget(org: SimpleNamespac
     [memory] = await stored_captures(org)
     assert memory["uuid"] == decided.json()["decision_memory_id"]
     assert (memory["memory_scope"], memory["scope_key"]) == ("project", org.shared)
-    async with client_for(org, org.vic) as client:
+    async with client_for(org, org.ada) as client:
         threads = (await client.get("/api/net/threads", params={"channel": "#reviews"})).json()
     assert [(t["thread"], t["project_id"], t["message_count"]) for t in threads["threads"]] == [
         ("t", org.other, 4)
@@ -641,6 +641,33 @@ async def test_a_pinned_thread_names_its_project_to_whoever_may_open_it(
         "message": "#reviews thread t is pinned to another project; post without a project.",
         "project_id": None,
     }
+
+
+async def test_lists_name_a_project_to_whoever_may_open_it(org: SimpleNamespace) -> None:
+    for project in (org.secret, org.other):
+        posted = await post(
+            org, org.grace, channel="#reviews", thread=project, body="x", project_id=project
+        )
+        assert posted.json()["message"]["project_id"] == project, posted.text
+        assert posted.json()["message"]["project_closed"] is False
+    await settle(org)
+    _, of_shared = await api_key(org, org.ada, projects=[org.shared])
+
+    for reader, token, opens in (
+        (org.grace, None, {org.secret, org.other}),
+        (org.ada, None, {org.other}),
+        (org.ada, of_shared, set()),
+    ):
+        async with client_for(org, reader, token=token) as client:
+            params = {"channel": "#reviews"}
+            read = (await client.get("/api/net/feed", params=params)).json()["messages"]
+            listed = (await client.get("/api/net/threads", params=params)).json()["threads"]
+        for rows in (read, listed):
+            shown = {row["thread"]: (row["project_id"], row["project_closed"]) for row in rows}
+            assert shown == {
+                project: (project, False) if project in opens else (None, True)
+                for project in (org.secret, org.other)
+            }
 
 
 async def test_a_pinned_thread_does_not_guess_who_may_open_its_project(

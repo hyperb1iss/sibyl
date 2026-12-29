@@ -202,10 +202,11 @@ export function messagesInView(
 ): NetMessage[] {
   if (!projectIds?.length) return messages;
   const named = new Map<string, boolean>();
-  for (const { thread, project_id } of messages)
-    if (thread && project_id)
-      named.set(thread, named.get(thread) || projectIds.includes(project_id));
-  return messages.filter(({ thread, project_id }) => {
+  for (const { thread, project_id, project_closed } of messages)
+    if (thread && (project_id || project_closed))
+      named.set(thread, named.get(thread) || projectIds.includes(project_id ?? ''));
+  return messages.filter(({ thread, project_id, project_closed }) => {
+    if (project_closed) return false;
     if (project_id) return projectIds.includes(project_id);
     if (!thread) return true;
     return named.get(thread) ?? !thread.startsWith(TASK_THREAD);

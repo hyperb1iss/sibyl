@@ -37,6 +37,8 @@ export interface NetMessage {
   /** Untrusted text. Render as plain text only. */
   body: string;
   project_id: string | null;
+  /** It names a project that the reader can't open. Then `project_id` is null. */
+  project_closed?: boolean;
   author: NetAuthor;
   api_key_id: string | null;
   decision_memory_id: string | null;
@@ -67,6 +69,8 @@ export interface NetThread {
   /** Null for the row counting a channel's threadless messages. */
   thread: string | null;
   project_id: string | null;
+  /** It is about a project that the reader can't open. Then `project_id` is null. */
+  project_closed?: boolean;
   message_count: number;
   first_message_at: string | null;
   last_message_at: string | null;

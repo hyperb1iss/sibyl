@@ -305,7 +305,9 @@ function ThreadDetails({ info, projectName }: { info: NetThread; projectName?: s
       <dd className="min-w-0 break-words text-sc-fg-muted">
         {info.project_id
           ? (projectName ?? info.project_id)
-          : "none, so each author's part is remembered privately"}
+          : info.project_closed
+            ? "one that you can't open"
+            : "none, so each author's part is remembered privately"}
       </dd>
       <dt className="font-semibold">saved to memory through</dt>
       <dd className="text-sc-fg-muted">

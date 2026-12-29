@@ -223,6 +223,12 @@ async def stored_tasks(organization_id: str, task_ids: Iterable[str]) -> list[An
     return await manager.get_many(list(dict.fromkeys(task_ids)), include_embeddings=False)
 
 
+async def closed_projects(ctx: AuthContext, project_ids: Iterable[str | None]) -> set[str]:
+    """Those of these projects that ``ctx`` can't open. One that is gone is among them."""
+    named = {project_id for project_id in project_ids if project_id}
+    return named - await policy.accessible_project_ids_for_read(ctx) if named else named
+
+
 async def without_closed_notices(
     ctx: AuthContext, messages: Sequence[NetMessageRecord]
 ) -> list[NetMessageRecord]:
@@ -254,6 +260,7 @@ __all__ = [
     "assignment_warnings",
     "cannot_open",
     "channel_can_open",
+    "closed_projects",
     "noticed_task_id",
     "project_can_open",
     "stored_tasks",
