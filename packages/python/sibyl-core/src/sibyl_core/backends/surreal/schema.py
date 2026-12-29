@@ -354,24 +354,24 @@ DEFINE FIELD OVERWRITE created_at ON relates_to TYPE option<datetime>;
 UPDATE (
     SELECT VALUE id
     FROM relates_to
-    WHERE type::is::string(created_at)
-        AND string::is::datetime(created_at)
+    WHERE type::is_string(created_at)
+        AND string::is_datetime(created_at)
 ) SET created_at = type::datetime(created_at);
 UPDATE relates_to SET created_at = time::now()
     WHERE created_at = NONE
-        OR !type::is::datetime(created_at);
+        OR !type::is_datetime(created_at);
 DEFINE FIELD OVERWRITE created_at ON relates_to TYPE datetime DEFAULT time::now();
 
 DEFINE FIELD OVERWRITE created_at ON mentions TYPE option<datetime>;
 UPDATE (
     SELECT VALUE id
     FROM mentions
-    WHERE type::is::string(created_at)
-        AND string::is::datetime(created_at)
+    WHERE type::is_string(created_at)
+        AND string::is_datetime(created_at)
 ) SET created_at = type::datetime(created_at);
 UPDATE mentions SET created_at = time::now()
     WHERE created_at = NONE
-        OR !type::is::datetime(created_at);
+        OR !type::is_datetime(created_at);
 DEFINE FIELD OVERWRITE created_at ON mentions TYPE datetime DEFAULT time::now();
 """
 
@@ -381,12 +381,12 @@ DEFINE FIELD OVERWRITE updated_at ON entity TYPE option<datetime>;
 UPDATE (
     SELECT VALUE id
     FROM entity
-    WHERE type::is::string(updated_at)
-        AND string::is::datetime(updated_at)
+    WHERE type::is_string(updated_at)
+        AND string::is_datetime(updated_at)
 ) SET updated_at = type::datetime(updated_at);
 UPDATE entity SET updated_at = NONE
     WHERE updated_at != NONE
-        AND !type::is::datetime(updated_at);
+        AND !type::is_datetime(updated_at);
 """
 
 
@@ -440,7 +440,7 @@ ENTITY_WORK_ITEM_COLUMN_CANONICALIZATION_DEFINITIONS = "\n".join(
     f"""
 UPDATE entity SET {column} = attributes.{column}
 WHERE ({column} = NONE OR {column} = '')
-    AND type::is::string(attributes.{column})
+    AND type::is_string(attributes.{column})
     AND attributes.{column} != '';
 """
     for column in ("project_id", "epic_id", "status", "priority", "complexity", "feature")
@@ -532,12 +532,12 @@ DEFINE FIELD IF NOT EXISTS modified_by ON entity TYPE option<string>;
 UPDATE entity SET created_by = attributes.created_by
 WHERE created_by = NONE
     AND attributes.created_by != NONE
-    AND type::is::string(attributes.created_by)
+    AND type::is_string(attributes.created_by)
     AND attributes.created_by != '';
 UPDATE entity SET modified_by = attributes.modified_by
 WHERE modified_by = NONE
     AND attributes.modified_by != NONE
-    AND type::is::string(attributes.modified_by)
+    AND type::is_string(attributes.modified_by)
     AND attributes.modified_by != '';
 """
 
@@ -580,60 +580,60 @@ WHERE citation_count = 0
 MEMORY_QUALITY_METADATA_MIGRATION_DEFINITIONS = """
 UPDATE entity SET attributes.importance = attributes.retention_importance
 WHERE attributes.importance = NONE
-    AND type::is::number(attributes.retention_importance);
+    AND type::is_number(attributes.retention_importance);
 UPDATE entity SET attributes.importance = attributes.memory_importance
 WHERE attributes.importance = NONE
-    AND type::is::number(attributes.memory_importance);
+    AND type::is_number(attributes.memory_importance);
 UPDATE entity SET attributes.confidence = attributes.promotion_confidence
 WHERE attributes.confidence = NONE
-    AND type::is::number(attributes.promotion_confidence);
+    AND type::is_number(attributes.promotion_confidence);
 UPDATE entity SET attributes.confidence = attributes.reflection_confidence
 WHERE attributes.confidence = NONE
-    AND type::is::number(attributes.reflection_confidence);
+    AND type::is_number(attributes.reflection_confidence);
 UPDATE entity SET attributes.confidence = attributes.projection_confidence
 WHERE attributes.confidence = NONE
-    AND type::is::number(attributes.projection_confidence);
+    AND type::is_number(attributes.projection_confidence);
 UPDATE entity SET attributes.confidence = attributes.share_confidence
 WHERE attributes.confidence = NONE
-    AND type::is::number(attributes.share_confidence);
+    AND type::is_number(attributes.share_confidence);
 UPDATE entity SET
     attributes.retention_importance = attributes.importance,
     attributes.memory_importance = attributes.importance
-WHERE type::is::number(attributes.importance);
+WHERE type::is_number(attributes.importance);
 UPDATE entity SET
     attributes.promotion_confidence = attributes.confidence,
     attributes.reflection_confidence = attributes.confidence,
     attributes.projection_confidence = attributes.confidence,
     attributes.share_confidence = attributes.confidence
-WHERE type::is::number(attributes.confidence);
+WHERE type::is_number(attributes.confidence);
 UPDATE relates_to SET attributes.importance = attributes.retention_importance
 WHERE attributes.importance = NONE
-    AND type::is::number(attributes.retention_importance);
+    AND type::is_number(attributes.retention_importance);
 UPDATE relates_to SET attributes.importance = attributes.memory_importance
 WHERE attributes.importance = NONE
-    AND type::is::number(attributes.memory_importance);
+    AND type::is_number(attributes.memory_importance);
 UPDATE relates_to SET attributes.confidence = attributes.promotion_confidence
 WHERE attributes.confidence = NONE
-    AND type::is::number(attributes.promotion_confidence);
+    AND type::is_number(attributes.promotion_confidence);
 UPDATE relates_to SET attributes.confidence = attributes.reflection_confidence
 WHERE attributes.confidence = NONE
-    AND type::is::number(attributes.reflection_confidence);
+    AND type::is_number(attributes.reflection_confidence);
 UPDATE relates_to SET attributes.confidence = attributes.projection_confidence
 WHERE attributes.confidence = NONE
-    AND type::is::number(attributes.projection_confidence);
+    AND type::is_number(attributes.projection_confidence);
 UPDATE relates_to SET attributes.confidence = attributes.share_confidence
 WHERE attributes.confidence = NONE
-    AND type::is::number(attributes.share_confidence);
+    AND type::is_number(attributes.share_confidence);
 UPDATE relates_to SET
     attributes.retention_importance = attributes.importance,
     attributes.memory_importance = attributes.importance
-WHERE type::is::number(attributes.importance);
+WHERE type::is_number(attributes.importance);
 UPDATE relates_to SET
     attributes.promotion_confidence = attributes.confidence,
     attributes.reflection_confidence = attributes.confidence,
     attributes.projection_confidence = attributes.confidence,
     attributes.share_confidence = attributes.confidence
-WHERE type::is::number(attributes.confidence);
+WHERE type::is_number(attributes.confidence);
 """
 
 ENTITY_REVISION_MIGRATION_DEFINITIONS = """
@@ -1021,10 +1021,7 @@ def _graph_schema_migrations(
         SchemaMigration(
             version=migration.version,
             name=migration.name,
-            statements=tuple(
-                render_surreal_compatible_sql(statement, url=url)
-                for statement in migration.statements
-            ),
+            statements=migration.statements,
             action=(
                 partial(
                     migrate_lifecycle_repair,
@@ -1283,27 +1280,6 @@ async def _first_invalid_graph_enum_value(
     return None
 
 
-def render_fulltext_compatible_sql(sql: str, *, url: str) -> str:
-    if is_embedded_surreal_url(url):
-        return sql.replace("FULLTEXT ANALYZER", "SEARCH ANALYZER")
-    return sql
-
-
-def render_surreal_compatible_sql(sql: str, *, url: str) -> str:
-    rendered = render_fulltext_compatible_sql(sql, url=url)
-    if not is_embedded_surreal_url(url):
-        rendered = (
-            rendered.replace("type::is::string", "type::is_string")
-            .replace("type::is::object", "type::is_object")
-            .replace("type::is::array", "type::is_array")
-            .replace("type::is::int", "type::is_int")
-            .replace("type::is::number", "type::is_number")
-            .replace("type::is::datetime", "type::is_datetime")
-            .replace("string::is::datetime", "string::is_datetime")
-        )
-    return rendered
-
-
 async def _renew_schema_ownership(ownership: SchemaOwnership) -> None:
     while True:
         await asyncio.sleep(ownership.lease_seconds / 3)
@@ -1371,9 +1347,6 @@ async def hold_schema_ownership(client: object) -> AsyncGenerator[SchemaOwnershi
 
 
 async def _server_index_engine(driver: SchemaDriver) -> int | None:
-    """The server's index engine; the embedded engine is SurrealDB 2.x and is not asked."""
-    if is_embedded_surreal_url(driver._url):
-        return None
     return index_engine_of(await driver.execute_query("INFO FOR DB;"))
 
 
@@ -1389,7 +1362,7 @@ async def _graph_schema_is_current(driver: SchemaDriver) -> bool:
             return False
         # A database written before its 4.x server is not current until its
         # indexes are rebuilt. A marked one costs nothing more; an unmarked
-        # one on a 3.x server or the embedded engine costs one INFO FOR DB.
+        # one on a 3.x server costs one INFO FOR DB.
         if (
             not index_engine_current(record.get(INDEX_ENGINE_FIELD))
             and await _server_index_engine(driver) is not None
@@ -1476,7 +1449,7 @@ async def _bootstrap_owned_schema(
 
     for block in (
         ANALYZER_DEFINITIONS,
-        render_surreal_compatible_sql(NODE_DEFINITIONS, url=driver._url),
+        NODE_DEFINITIONS,
     ):
         await _execute_graph_schema_block(driver, block, ownership=ownership)
     # Orphaned edges must be gone before EDGE_DEFINITIONS enforces relation
@@ -1491,7 +1464,7 @@ async def _bootstrap_owned_schema(
             )
     await _execute_graph_schema_block(
         driver,
-        render_surreal_compatible_sql(EDGE_DEFINITIONS, url=driver._url),
+        EDGE_DEFINITIONS,
         ownership=ownership,
     )
     if force and not reset and current_version >= 23:
@@ -1587,6 +1560,4 @@ __all__ = [
     "bootstrap_schema",
     "drop_all_indexes",
     "rebuild_embedding_indexes_for_dimension",
-    "render_fulltext_compatible_sql",
-    "render_surreal_compatible_sql",
 ]

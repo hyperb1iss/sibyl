@@ -43,7 +43,7 @@ dependencies = [
     # Settings (NoDecode needs 2.7)
     "pydantic-settings>=2.7",
     # Database (server-only)
-    "surrealdb>=2.0.0,<3.0",
+    "surrealdb[embedded]==3.0.0",
     # Auth & HTTP (server-specific deps)
     "email-validator>=2.3.0",
     "pyyaml>=6.0",
@@ -105,7 +105,6 @@ dev = [
     "ty>=1.5.0,<2",
     # Cross-adapter fixtures invoke the installed workspace CLI over HTTP.
     "sibyl-dev",
-    "surrealdb-embedded==3.0.0",
 ]
 
 # =============================================================================

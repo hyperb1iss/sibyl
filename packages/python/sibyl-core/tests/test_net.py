@@ -696,9 +696,7 @@ async def test_the_event_kind_reaches_a_database_that_already_has_the_field(
     # A database that defined the net tables before events existed: the
     # two-kind assertion, and a schema version just short of the fix.
     migration = next(
-        m
-        for m in content_schema._content_schema_migrations(url="memory://")
-        if m.name == "content_net_event_kind"
+        m for m in content_schema._content_schema_migrations() if m.name == "content_net_event_kind"
     )
     await store.execute_query(
         "DEFINE FIELD OVERWRITE kind ON net_messages TYPE string "

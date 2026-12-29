@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from sibyl_core.auth.memory_policy import METADATA_COPY_KEY
 from sibyl_core.backends.surreal.connection import _is_transient_connection_error
 from sibyl_core.backends.surreal.in_clumps import clumped
-from sibyl_core.backends.surreal.schema import EMBEDDING_DIM, render_surreal_compatible_sql
+from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.backends.surreal.schema_source_witness import (
     SOURCE_STATE_WRITE_WITNESS,
     advance_graph_state,
@@ -95,10 +95,10 @@ def _pending_upsert_entries(key: str) -> str:
     return """
         IF attributes.@key@ OR $input.attributes.@key@ {
             [["@key@", object::from_entries(array::concat(
-                IF type::is::object(attributes.@key@) {
+                IF type::is_object(attributes.@key@) {
                     object::entries(attributes.@key@)
                 } ELSE IF attributes.@key@ { [["unknown", true]] } ELSE { [] },
-                IF type::is::object($input.attributes.@key@) {
+                IF type::is_object($input.attributes.@key@) {
                     object::entries($input.attributes.@key@)
                 } ELSE IF $input.attributes.@key@ { [["unknown", true]] } ELSE { [] }
             ))]]
@@ -214,13 +214,12 @@ LET $written = (INSERT INTO entity $placed ON DUPLICATE KEY UPDATE
 """
 
 
-def entity_upsert(stored: str, *, url: str) -> str:
+def entity_upsert(stored: str) -> str:
     """The statements that store `$rows` and bind `$written`, the rows they leave.
 
     `stored` is an expression for the uuids among them that have a row.
     """
-    query = render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=url)
-    return f"LET $stored = {stored};{query}"
+    return f"LET $stored = {stored};{_ENTITY_BULK_UPSERT_QUERY}"
 
 
 # Only a row that is new. The embedded engine doesn't stop at a uuid that is taken:
@@ -1050,7 +1049,7 @@ async def _execute_replace_entities_bulk_query(
             "row_uuids",
             [str(row["uuid"]) for row in rows],
         )
-        upsert = entity_upsert(stored, url=client._url)
+        upsert = entity_upsert(stored)
         if made_from is not None:
             upsert = _WHILE_SOURCE_IS_STORED + upsert
             lookups["made_from"] = made_from.observed_record
@@ -1621,7 +1620,7 @@ async def _publish_operational_inventory(
     # Inspect graph state before this recheck: an older worker must not adopt
     # a newer graph projection as the baseline for its stale replacement.
     await source.current()
-    upsert = entity_upsert("$targets.uuid", url=client._url)
+    upsert = entity_upsert("$targets.uuid")
     legacy_edges, legacy_lookups = relationship_rows(
         [row[0] for row in legacy.relationship_rows] if legacy is not None else []
     )
@@ -1726,7 +1725,7 @@ async def _replace_projected_entities(client, records, *, group_id, projection_s
                 "active": True,
             }
         )
-    upsert = entity_upsert("$previous_targets.uuid", url=client._url)
+    upsert = entity_upsert("$previous_targets.uuid")
     target_ids = [record["uuid"] for record in records]
     previous_targets, previous_lookups = clumped(
         "SELECT uuid FROM entity WHERE group_id=$org AND uuid IN $target_ids",

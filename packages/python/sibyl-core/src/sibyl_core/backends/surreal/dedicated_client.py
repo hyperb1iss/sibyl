@@ -47,10 +47,10 @@ from sibyl_core.backends.surreal.url_schemes import (
 )
 
 if TYPE_CHECKING:
-    from surrealdb._surrealdb_ext import AsyncEmbeddedDB
     from surrealdb.connections.async_ws import AsyncWsSurrealConnection
     from surrealdb.request_message.message import RequestMessage
     from surrealdb.types import Value
+    from surrealdb_embedded import AsyncEmbeddedDB
 
     from sibyl_core.backends.surreal.schema_version import SurrealExecute
 
@@ -101,10 +101,11 @@ def _embedded_engine_key(url: str) -> str:
     # Spellings of one directory (a symlinked /tmp, a trailing slash) must map
     # to one engine, or the registry would open the same files twice.
     parts = split_surreal_url(url)
-    if parts is None or not parts[1] or "?" in parts[1]:
+    if parts is None or not parts[1]:
         return url
     scheme, location = parts
-    return f"{scheme}://{os.path.realpath(os.path.expanduser(location))}"
+    folder, _, _options = location.partition("?")
+    return f"{scheme}://{os.path.realpath(os.path.expanduser(folder))}"
 
 
 def _surreal_ident(name: str) -> str:
@@ -159,7 +160,7 @@ class _FinishingEngine:
 
 def _error_in(answer: asyncio.Future[bytes]) -> Exception | None:
     """The error of a finished query, which the engine reports in its answer."""
-    from surrealdb.data.cbor import decode
+    from sibyl_core.backends.surreal.sdk import decode
 
     if answer.cancelled():
         return None
@@ -176,10 +177,10 @@ def _error_in(answer: asyncio.Future[bytes]) -> Exception | None:
 def _new_sdk_client(url: str) -> SurrealClient:
     from surrealdb import AsyncEmbeddedSurrealConnection, AsyncSurreal
 
-    from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
+    from sibyl_core.backends.surreal.sdk import CONNECTION_OPTIONS, adapt_sdk
 
-    install_compact_cbor()
-    client = AsyncSurreal(url)
+    adapt_sdk()
+    client = AsyncSurreal(url, **CONNECTION_OPTIONS)
     if isinstance(client, AsyncEmbeddedSurrealConnection):
         client._db = cast("AsyncEmbeddedDB", _FinishingEngine(client._db))
     return cast(SurrealClient, client)
@@ -285,21 +286,21 @@ class _ReadOnlyBegin:
     waits, up to a minute, for each writer older than itself. A backup's
     snapshot would hold back every DEFINE INDEX meanwhile, an organization's
     first graph bootstrap included. The options object makes the transaction a
-    reader over the current state. SDK 2.0.0's ``begin`` sends no params, so
+    reader over the current state. The SDK's ``begin`` sends no params, so
     this builds the request itself. SurrealDB 3.x reads a ``begin`` without
     looking at its params and never holds an index build back.
     """
 
-    __slots__ = ("WS_CBOR_DESCRIPTOR", "id")
+    __slots__ = ("id", "method")
 
     def __init__(self) -> None:
+        self.id = str(uuid4())
+
+    def encoded(self, *, v2: bool = False) -> bytes:
         from surrealdb.data.cbor import encode
 
-        self.id = str(uuid4())
-        # The SDK's send loop reads only these two attributes of a request.
-        self.WS_CBOR_DESCRIPTOR = encode(
-            {"id": self.id, "method": "begin", "params": [{"read_only": True}]}
-        )
+        request = {"id": self.id, "method": "begin", "params": [{"read_only": True}]}
+        return encode(request, v2=v2)
 
 
 async def _begin_read_only(client: AsyncWsSurrealConnection) -> UUID:
@@ -572,13 +573,22 @@ class _PooledConnection:
         """Whether this slot currently holds a socket (or an embedded session)."""
         return self._client is not None
 
+    def _lost_its_socket(self) -> bool:
+        # The SDK would open another one for the next request, but not sign in on it.
+        return (
+            is_websocket_surreal_url(self._url)
+            and getattr(self._client, "status", "") == "disconnected"
+        )
+
     async def connect(self, *, attempt: int = 1) -> SurrealClient:
-        if self._client is not None:
+        if self._client is not None and not self._lost_its_socket():
             return self._client
 
         async with self._connect_lock:
             if self._client is not None:
-                return self._client
+                if not self._lost_its_socket():
+                    return self._client
+                await self._close_locked()
 
             if _shares_embedded_engine(self._url):
                 return await self._connect_shared_embedded()
@@ -689,8 +699,14 @@ class _PooledConnection:
         return session
 
     async def _handshake(self, client: SurrealClient) -> None:
-        await self._authenticate(client)
-        await client.use(self._namespace, self._database)
+        from surrealdb.errors import TransportTimeoutError
+
+        try:
+            await self._authenticate(client)
+            await client.use(self._namespace, self._database)
+        except TransportTimeoutError as exc:
+            # The SDK stops waiting for the socket after 10 seconds, whatever the budget is.
+            raise TimeoutError from exc
 
     async def _authenticate(self, client: SurrealClient) -> None:
         if self._requires_auth():
@@ -747,22 +763,11 @@ class DedicatedSurrealClient:
         self._namespace = namespace
         self._database = database
         self._client_kind = client_kind
-        # Embedded URLs are hard-clamped to one connection regardless of any
-        # configured pool size, and this is a correctness boundary. The engine
-        # the Python SDK embeds (surrealdb-core 2.3) misses write-write
-        # conflicts, even inside BEGIN/COMMIT: two queries in flight can both
-        # commit a read-modify-write from the same stale read. The clamp keeps
-        # this client to one query in flight. It does not make a namespace
-        # single-writer: that comes from the builders handing out one shared
-        # client per namespace (auth, content, and the per-org graph LRU), and
-        # two clients on one namespace still lose updates even at one
-        # connection each. The compare-and-set fences in dream checkpoints,
-        # source states, revisions, schema leases, and write witnesses depend
-        # on both. Sites that build a second client on a namespace are tracked
-        # in Sibyl task 192bf5f7. (In-memory stores also hand every connection
-        # a fresh store, so a pool there would fragment it.)
-        # packages/python/sibyl-core/tests/test_embedded_shared_engine.py
-        # enforces the clamp and pins the lost updates with a strict xfail.
+        # An embedded URL gets one connection, whatever pool size is configured. In memory,
+        # every connection has a store of its own. For files, the limit is from the engine of
+        # SDK 2.0, which missed write conflicts. The one of SDK 3.0 finds them, but the
+        # compare-and-set fences in dream checkpoints, source states, revisions, schema leases
+        # and write witnesses have only run with one query at a time per namespace.
         if is_embedded_surreal_url(url):
             self._pool_size = 1
         else:

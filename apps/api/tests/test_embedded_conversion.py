@@ -28,7 +28,7 @@ from surrealdb_embedded import SyncEmbeddedDB
 from sibyl import embedded_conversion as conversion
 from sibyl.embedded_old_engine import Ask, asking, load_engine
 from sibyl_core.backends.surreal.embedded_files import NEW_FOLDER, OLD_FILES, EmbeddedFilesError
-from sibyl_core.backends.surreal.url_schemes import ENGINE_OPTIONS
+from sibyl_core.backends.surreal.url_schemes import ENGINE_OPTIONS, surreal_engine_url
 
 CONVERT = (
     "import sys; from pathlib import Path; from sibyl import embedded_conversion as c;"
@@ -691,7 +691,7 @@ def test_a_run_that_was_killed_starts_over(
 def test_the_engine_knows_the_options_of_its_address(tmp_path: Path) -> None:
     """It ignores one that it doesn't know. So this looks at what they do."""
     store = tmp_path / "store"
-    with SyncEmbeddedDB(f"surrealkv://{store}?{ENGINE_OPTIONS}") as engine:
+    with SyncEmbeddedDB(surreal_engine_url(f"surrealkv://{store}")) as engine:
         for _ in range(48):
             asking(engine)("USE NS n DB d; CREATE t SET text = $text;", text="a" * 1_000_000)
         # More than its buffer holds, so a part is in a table by now. Without the option
@@ -701,7 +701,7 @@ def test_the_engine_knows_the_options_of_its_address(tmp_path: Path) -> None:
             time.sleep(0.05)
 
     assert tables, "48 MB are saved, and the engine still has all of them in memory"
-    assert not (store / "vlog").exists()
+    assert not list(store.rglob("vlog"))
 
 
 def test_the_time_is_not_rounded(folder: Path, old: Callable[..., Any]) -> None:

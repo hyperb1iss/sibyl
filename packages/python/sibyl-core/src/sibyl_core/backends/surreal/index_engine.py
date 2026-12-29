@@ -10,7 +10,7 @@ that database's schema lease. On a 4.x server a database whose schema_version
 record exists without ``index_engine = 4`` predates the server: every index is
 rebuilt, checked, and only then is the record marked. A database the
 bootstrap creates on a 4.x server carries the mark from its first record, and
-a 3.x server or the embedded engine is never touched. Every failure of this
+a 3.x server is never touched. Every failure of this
 step, from the first INFO FOR DB to the mark, raises IndexReadinessError and
 leaves the database unmarked, so the next bootstrap tries again and nothing
 serves it in the meantime.

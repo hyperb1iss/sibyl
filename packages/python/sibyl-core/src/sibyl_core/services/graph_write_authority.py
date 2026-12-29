@@ -320,7 +320,7 @@ async def _replace_seen(
 ) -> dict[str, Entity] | None:
     """Store the records while every row under ``seen`` is unchanged, or else none of them."""
     lookup, ids = clumped("SELECT * FROM entity WHERE uuid IN $ids", "ids", list(seen))
-    upsert = entity_upsert("$existing.uuid", url=client._url)
+    upsert = entity_upsert("$existing.uuid")
 
     async def insert(rows: list[Any], guard: str, params: dict[str, Any]) -> object:
         return await execute_graph_transaction(

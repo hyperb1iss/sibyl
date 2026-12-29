@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
+from sibyl_core.backends.surreal.sdk import adapt_sdk
 from sibyl_core.pytest_stores import (
     auth_client_with_tables,
     content_client_with_tables,
@@ -18,7 +18,7 @@ from sibyl_core.pytest_stores import (
 )
 
 # Raw SDK connections opened by tests speak the wire format Sibyl's own do.
-install_compact_cbor()
+adapt_sdk()
 
 
 _SHARED_STATE = pytest.StashKey[dict[str, tuple[object, dict[str, object]]]]()

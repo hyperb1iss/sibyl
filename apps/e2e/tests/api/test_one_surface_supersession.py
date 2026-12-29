@@ -37,9 +37,7 @@ def _section_ids(payload: dict[str, Any]) -> set[str]:
     return served
 
 
-def _assert_current_only(
-    *, surface: str, ids: set[str], current_id: str, retired_id: str
-) -> None:
+def _assert_current_only(*, surface: str, ids: set[str], current_id: str, retired_id: str) -> None:
     assert current_id in ids, f"{surface} omitted the current successor: {sorted(ids)}"
     assert retired_id not in ids, f"{surface} revived the retired target: {sorted(ids)}"
 

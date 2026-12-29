@@ -99,11 +99,7 @@ async def test_upgrade_preserves_existing_source_and_high_water(monkeypatch):
     try:
         await apply_schema_migrations(
             client.execute_query,
-            [
-                migration
-                for migration in _content_schema_migrations(url=client._url)
-                if migration.version <= 32
-            ],
+            [migration for migration in _content_schema_migrations() if migration.version <= 32],
             name=CONTENT_SCHEMA_NAME,
         )
 

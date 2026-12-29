@@ -79,18 +79,11 @@ def normalize_surreal_url(url: str) -> str:
 
 
 def surreal_engine_url(url: str) -> str:
-    """The URL that the SDK gets: normalized, and with versions for a store in files.
-
-    When a transaction writes a row, upserts another and writes the first one
-    again, the bundled engine (surrealkv 0.9) reads the earlier of the two
-    writes back, unless it keeps versions. Both are in the files either way, so
-    versions bring back what nothing was written on top of since. The rest is
-    for `repair_embedded_database`.
-    """
+    """The URL that the SDK gets: normalized, and with `ENGINE_OPTIONS` for a store in files."""
     if not is_file_backed_surreal_url(url):
         return normalize_surreal_url(url)
     _scheme, location = split_surreal_url(url) or ("", "")
-    return f"surrealkv+versioned://{location}"
+    return f"surrealkv://{location}{'&' if '?' in location else '?'}{ENGINE_OPTIONS}"
 
 
 def surreal_url_host_port(url: str) -> tuple[str, int | None] | None:

@@ -95,8 +95,8 @@ DEFINE EVENT IF NOT EXISTS archive_phase_receipt_immutable ON archive_phase_rece
 DEFINE EVENT IF NOT EXISTS archive_phase_receipt_commit ON archive_phase_receipts
 WHEN $event = 'CREATE' THEN {{
     LET $receipt = $after;
-    IF !type::is::array($receipt.counts) OR !type::is::array($receipt.introduced)
-        OR !type::is::array($receipt.retired) {{ THROW 'Archive phase evidence arrays are missing'; }};
+    IF !type::is_array($receipt.counts) OR !type::is_array($receipt.introduced)
+        OR !type::is_array($receipt.retired) {{ THROW 'Archive phase evidence arrays are missing'; }};
     IF $receipt.phase != string::concat($receipt.store, '_', $receipt.action)
         OR $receipt.committed_revision != $receipt.previous_revision + 1 {{
         THROW 'Archive phase receipt identity or revision is invalid';
@@ -116,7 +116,7 @@ WHEN $event = 'CREATE' THEN {{
         IF $count.kind NOT IN {_KIND_VALUES} {{ THROW 'Archive phase kind is unsupported'; }};
         FOR $number IN [$count.created, $count.skipped, $count.conflicted, $count.quarantined,
             $count.retired, $count.preserved] {{
-            IF !type::is::int($number) OR $number < 0 {{ THROW 'Archive phase counts must be integers'; }};
+            IF !type::is_int($number) OR $number < 0 {{ THROW 'Archive phase counts must be integers'; }};
         }};
         IF $count.created != array::len($receipt.introduced[WHERE kind = $count.kind] ?? [])
             OR $count.retired != array::len($receipt.retired[WHERE introduced.kind = $count.kind] ?? []) {{
@@ -156,11 +156,11 @@ WHEN $event = 'CREATE' THEN {{
             THROW 'Archive introduced body or audience evidence changed';
         }};
         IF $row.kind NOT IN $count_kinds OR $row.kind NOT IN ['raw_capture', 'graph_entity', 'graph_relationship']
-            OR !type::is::string($row.destination_id) OR string::len($row.destination_id) = 0
-            OR !type::is::string($row.physical_id)
-            OR !type::is::string($row.row_sha256) OR string::len($row.row_sha256) != 64
-            OR !type::is::string($row.body_sha256) OR string::len($row.body_sha256) != 64
-            OR !type::is::string($row.audience_sha256) OR string::len($row.audience_sha256) != 64 {{
+            OR !type::is_string($row.destination_id) OR string::len($row.destination_id) = 0
+            OR !type::is_string($row.physical_id)
+            OR !type::is_string($row.row_sha256) OR string::len($row.row_sha256) != 64
+            OR !type::is_string($row.body_sha256) OR string::len($row.body_sha256) != 64
+            OR !type::is_string($row.audience_sha256) OR string::len($row.audience_sha256) != 64 {{
             THROW 'Archive introduced row evidence is missing';
         }};
         IF $row.kind = 'graph_relationship' {{
@@ -172,11 +172,11 @@ WHEN $event = 'CREATE' THEN {{
                 (SELECT * OMIT validation_write_witness FROM source_states WHERE organization_id = $receipt.organization_id AND source_kind = 'graph_entity' AND source_id = $endpoints[1].uuid)[0]];
             IF $endpoints[0] = NONE OR $endpoints[1] = NONE OR $states[0] = NONE OR $states[1] = NONE
                 OR $states[0].deleted OR $states[1].deleted
-                OR !type::is::string($states[0].incarnation) OR string::len($states[0].incarnation) = 0
-        OR !type::is::int($states[0].generation) OR $states[0].generation < 1
+                OR !type::is_string($states[0].incarnation) OR string::len($states[0].incarnation) = 0
+        OR !type::is_int($states[0].generation) OR $states[0].generation < 1
         OR $states[0].revision != $endpoints[0].revision
-                OR !type::is::string($states[1].incarnation) OR string::len($states[1].incarnation) = 0
-        OR !type::is::int($states[1].generation) OR $states[1].generation < 1
+                OR !type::is_string($states[1].incarnation) OR string::len($states[1].incarnation) = 0
+        OR !type::is_int($states[1].generation) OR $states[1].generation < 1
         OR $states[1].revision != $endpoints[1].revision
                 OR $endpoints.uuid != $row.endpoint_ids
                 OR [crypto::sha256(type::string($states[0])), crypto::sha256(type::string($states[1]))] != $row.endpoint_state_sha256
@@ -186,7 +186,7 @@ WHEN $event = 'CREATE' THEN {{
             IF $receipt.store != 'graph' OR $row.revision != NULL OR $row.source_incarnation != NULL
                 OR $row.source_generation != NULL OR $row.source_state_revision != NULL
                 OR array::len($row.endpoint_ids) != 2 OR array::len($row.endpoint_state_sha256) != 2
-                OR !type::is::string($row.binding_sha256) OR string::len($row.binding_sha256) != 64 {{
+                OR !type::is_string($row.binding_sha256) OR string::len($row.binding_sha256) != 64 {{
                 THROW 'Archive relationship evidence cannot invent a source state';
             }};
         }} ELSE {{
@@ -197,9 +197,9 @@ WHEN $event = 'CREATE' THEN {{
                 OR $actual.revision != $row.revision {{ THROW 'Archive introduced source evidence changed'; }};
             IF ($row.kind = 'raw_capture' AND $receipt.store != 'content')
                 OR ($row.kind = 'graph_entity' AND $receipt.store != 'graph')
-                OR !type::is::int($row.revision) OR $row.revision < 1
-                OR !type::is::string($row.source_incarnation) OR string::len($row.source_incarnation) = 0
-                OR !type::is::int($row.source_generation) OR $row.source_generation < 1
+                OR !type::is_int($row.revision) OR $row.revision < 1
+                OR !type::is_string($row.source_incarnation) OR string::len($row.source_incarnation) = 0
+                OR !type::is_int($row.source_generation) OR $row.source_generation < 1
                 OR $row.source_state_revision != $row.revision {{
                 THROW 'Archive canonical source evidence is missing';
             }};
@@ -232,9 +232,9 @@ WHEN $event = 'CREATE' THEN {{
                 THROW 'Archive retirement source evidence changed';
             }};
             IF $retirement.source_incarnation != $retirement.introduced.source_incarnation
-                OR !type::is::int($retirement.source_generation)
+                OR !type::is_int($retirement.source_generation)
                 OR $retirement.source_generation <= $retirement.introduced.source_generation
-                OR !type::is::string($retirement.source_state_sha256) {{
+                OR !type::is_string($retirement.source_state_sha256) {{
                 THROW 'Archive retirement must preserve its retained high-water';
             }};
         }};

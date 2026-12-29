@@ -20,7 +20,6 @@ from surrealdb import AsyncSurreal
 from surrealdb.connections.async_ws import AsyncWsSurrealConnection
 
 from sibyl_core.backends.surreal.auth_schema import AUTH_SCHEMA_CURRENT_VERSION, AUTH_TABLES
-from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
 from sibyl_core.backends.surreal.content_schema import (
     CONTENT_SCHEMA_CURRENT_VERSION,
     CONTENT_TABLES,
@@ -33,6 +32,7 @@ from sibyl_core.backends.surreal.native_cleanup import (
 )
 from sibyl_core.backends.surreal.schema import GRAPH_EDGES, GRAPH_TABLES
 from sibyl_core.backends.surreal.schema_version import GRAPH_SCHEMA_CURRENT_VERSION
+from sibyl_core.backends.surreal.sdk import CONNECTION_OPTIONS, adapt_sdk
 from sibyl_core.backends.surreal.server_version import (
     SURREAL_SERVER_VERSION_STRING,
     is_supported_server_version,
@@ -233,10 +233,12 @@ async def capture_archive_operator_native_root(
     authorization = await authorize_operator()
     if type(authorization) is not ArchiveOperatorAuthorization:
         raise PermissionError("operator capture requires fresh server-owned authorization")
-    if version("surrealdb") != "2.0.0":
-        raise ValueError("operator capture requires the proven native SDK 2.0.0")
-    install_compact_cbor()
-    connection = cast(AsyncWsSurrealConnection, AsyncSurreal(authorization.endpoint))
+    if version("surrealdb") != "3.0.0":
+        raise ValueError("operator capture requires the proven native SDK 3.0.0")
+    adapt_sdk()
+    connection = cast(
+        AsyncWsSurrealConnection, AsyncSurreal(authorization.endpoint, **CONNECTION_OPTIONS)
+    )
     original_socket: NativeOwnedSocket | None = None
     txn_id: UUID | None = None
     failure: BaseException | None = None

@@ -266,9 +266,8 @@ async def test_live_schema_version_keeps_every_migration_entry() -> None:
 @pytest.mark.asyncio
 async def test_live_migration_59_opens_rollup_entries_on_an_upgraded_database() -> None:
     async with _content_store(bootstrap=False) as client:
-        url = _live_surreal_url()
         info = await pin_schema_compatibility_level(client.execute_query, client.execute_query)
-        before = tuple(m for m in _content_schema_migrations(url=url) if m.version <= 58)
+        before = tuple(m for m in _content_schema_migrations() if m.version <= 58)
         await apply_schema_migrations(
             client.execute_query,
             before,

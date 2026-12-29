@@ -41,10 +41,6 @@ _TOKEN_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # classified without caching so one bulk statement cannot pin megabytes.
 _QUERY_TEXT_CACHE_MAX_CHARS = 4096
 _QUERY_TEXT_CACHE_SIZE = 4096
-_SURREAL_QUERY_ID_PATTERN = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-    re.IGNORECASE,
-)
 
 
 class _QueryTextMemo[T]:
@@ -82,6 +78,9 @@ def _first_token(query: str) -> str:
 
 
 def _is_connection_closed_error(exc: BaseException) -> bool:
+    """Whether the socket was lost before the reply came."""
+    if type(exc).__name__ == "ConnectionUnavailableError":
+        return True
     class_names = {type(exc).__name__, type(exc).__qualname__}
     module = type(exc).__module__
     message = str(exc).lower()
@@ -97,10 +96,6 @@ def _is_transient_connection_error(exc: BaseException) -> bool:
         return exc.transient
     if _is_connection_closed_error(exc):
         return True
-    if isinstance(exc, KeyError) and exc.args:
-        missing_key = str(exc.args[0])
-        if _SURREAL_QUERY_ID_PATTERN.fullmatch(missing_key):
-            return True
     return isinstance(exc, TimeoutError) and "opening handshake" in str(exc).lower()
 
 
@@ -169,8 +164,11 @@ class SurrealConnectError(ConnectionError):
         )
         self.url_scheme = _log_scheme(url)
         self.cause_type = type(cause).__name__
-        # Retry decisions keep following the original error.
-        self.transient = _is_transient_connection_error(cause)
+        # Retry decisions keep following the original error. Nobody answers at an
+        # address that refuses, so there is no socket to replace.
+        self.transient = _is_transient_connection_error(cause) and not isinstance(
+            cause.__cause__, OSError
+        )
 
 
 class SurrealTransportError(RuntimeError):

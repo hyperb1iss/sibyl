@@ -25,8 +25,6 @@ from sibyl_core.backends.surreal.schema_raw_lexical import (
     RAW_LEXICAL_READ_FIELDS,
     RAW_LEXICAL_TABLES,
 )
-from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
-from sibyl_core.config import settings
 from sibyl_core.embeddings.providers import (
     EmbeddingProvider,
 )
@@ -121,10 +119,7 @@ def _raw_scope_index_ranges(params: Mapping[str, object]) -> list[_RawIndexRange
 
 
 def _raw_index_hint(index: str) -> str:
-    # The embedded engine plans these small reads on its own; the hint is for
-    # the server planner, which it holds to the range that was counted.
-    if is_embedded_surreal_url(settings.resolved_surreal_url):
-        return ""
+    # Holds the planner to the range that was counted.
     return f" WITH INDEX {index}"
 
 
@@ -261,10 +256,6 @@ class _RawMemoryRecallFilters:
 
 
 def _raw_memory_disjunction(*branches: str) -> str:
-    if is_embedded_surreal_url(settings.resolved_surreal_url):
-        # Embedded KNN cannot prefilter grouped subqueries, including boolean
-        # parentheses. Function arguments retain the same ungrouped predicates.
-        return f"array::any([{', '.join(branches)}])"
     return "(" + " OR ".join(f"({b})" if " AND " in b else b for b in branches) + ")"
 
 
@@ -317,14 +308,10 @@ def _memory_scope_where(
 
 
 def _surreal_type_is_string(field: str) -> str:
-    if is_embedded_surreal_url(settings.resolved_surreal_url):
-        return f"type::is::string({field})"
     return f"type::is_string({field})"
 
 
 def _surreal_type_is_datetime(field: str) -> str:
-    if is_embedded_surreal_url(settings.resolved_surreal_url):
-        return f"type::is::datetime({field})"
     return f"type::is_datetime({field})"
 
 

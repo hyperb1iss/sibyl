@@ -198,7 +198,6 @@ def prepare_archive_raw_apply(
     *,
     prepared: PreparedArchiveRecords,
     key: ArchivePhaseKey,
-    url: str,
     expected_revision: int,
     expected_token: str,
 ) -> PreparedArchivePhaseTransaction:
@@ -263,7 +262,6 @@ def prepare_archive_raw_apply(
         raise ValueError("archive raw selection is empty")
     return prepare_archive_phase_transaction(
         key=key,
-        url=url,
         expected_revision=expected_revision,
         expected_token=expected_token,
         writer_statements="LET $archive_raw_metadata = ["

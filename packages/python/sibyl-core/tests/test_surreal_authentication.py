@@ -292,7 +292,9 @@ async def test_surreal_content_client_retries_closed_raw_let_read(monkeypatch) -
 
 
 @pytest.mark.asyncio
-async def test_surreal_dedicated_client_drops_query_id_keyerror_on_write(monkeypatch) -> None:
+async def test_surreal_dedicated_client_drops_a_lost_socket_on_write(monkeypatch) -> None:
+    from surrealdb.errors import ConnectionUnavailableError
+
     clients: list[FakeAsyncSurreal] = []
 
     class FakeAsyncSurreal:
@@ -310,7 +312,7 @@ async def test_surreal_dedicated_client_drops_query_id_keyerror_on_write(monkeyp
         async def query(self, query: str, params: object | None = None) -> list[dict[str, str]]:
             if query == "RETURN true;":
                 return []
-            raise KeyError("c87ffcce-66d3-4c07-aa06-7e40f3a9e67f")
+            raise ConnectionUnavailableError("WebSocket connection closed before a response")
 
         async def query_raw(self, query, params=None):
             return {"result": [{"status": "OK", "result": await self.query(query, params)}]}
@@ -325,7 +327,7 @@ async def test_surreal_dedicated_client_drops_query_id_keyerror_on_write(monkeyp
         password="root",
     )
 
-    with pytest.raises(KeyError):
+    with pytest.raises(ConnectionUnavailableError):
         await client.execute_query("CREATE audit_logs CONTENT $record;", record={})
 
     assert len(clients) == 1

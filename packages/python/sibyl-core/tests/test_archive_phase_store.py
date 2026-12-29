@@ -19,7 +19,6 @@ from sibyl_core.backends.surreal.content_schema import (
 from sibyl_core.backends.surreal.schema import (
     GRAPH_SCHEMA_MIGRATIONS,
     _graph_schema_migrations,
-    render_surreal_compatible_sql,
 )
 from sibyl_core.backends.surreal.schema_archive_phases import ARCHIVE_PHASE_DEFINITIONS
 from sibyl_core.backends.surreal.schema_source_states import (
@@ -97,9 +96,7 @@ async def phase_client():
         await client.execute_query("DEFINE FIELD incarnation ON source_states TYPE option<string>;")
         await client.execute_query(source_state_event(SourceKind.RAW_CAPTURE, integrity=True))
         await client.execute_query(source_state_event(SourceKind.GRAPH_ENTITY, integrity=True))
-        await client.execute_query(
-            render_surreal_compatible_sql(ARCHIVE_PHASE_DEFINITIONS, url=client._url)
-        )
+        await client.execute_query(ARCHIVE_PHASE_DEFINITIONS)
         yield client
     finally:
         await client.execute_query(f"REMOVE NAMESPACE {namespace};")
@@ -120,7 +117,6 @@ def create_tx(model, token, *, revision=0, batch=0, record_id=None, body_suffix=
         "metadata": {},
     }
     tx = prepare_archive_phase_transaction(
-        url=os.environ.get("SIBYL_ARCHIVE_TEST_SURREAL_URL", "memory://"),
         key=key,
         expected_revision=revision,
         expected_token=token,
@@ -222,7 +218,6 @@ async def test_archive_phase_terminal_rollback_closes_old_apply_even_existing_re
         binding=model, store="content", action="rollback", batch_sequence=0
     )
     rollback = prepare_archive_phase_transaction(
-        url=phase_client._url,
         key=rollback_key,
         expected_revision=1,
         expected_token=token,
@@ -267,7 +262,6 @@ async def test_archive_phase_edited_introduced_row_is_preserved(phase_client):
         id=record["uuid"],
     )
     rollback = prepare_archive_phase_transaction(
-        url=phase_client._url,
         key=ArchivePhaseKey(binding=model, store="content", action="rollback", batch_sequence=0),
         expected_revision=1,
         expected_token=token,
@@ -310,7 +304,7 @@ async def test_archive_phase_actor_and_org_reads_and_native_binding_change(phase
 
 
 async def test_archive_phase_registration_uses_next_store_versions():
-    content_migrations = _content_schema_migrations(url="memory://")
+    content_migrations = _content_schema_migrations()
     content = next(
         migration
         for migration in content_migrations
@@ -332,7 +326,6 @@ async def test_archive_phase_existing_row_outcomes_only_cannot_attribute_introdu
     before_rows = await phase_client.execute_query("SELECT * FROM raw_captures;")
     before_states = await phase_client.execute_query("SELECT * FROM source_states;")
     spoof = prepare_archive_phase_transaction(
-        url=phase_client._url,
         key=key,
         expected_revision=0,
         expected_token=token,
@@ -368,7 +361,6 @@ async def test_archive_phase_wrong_outcome_rejects_before_native_commit(phase_cl
     parameters = original.parameters
     writer = {"record": parameters["record"], "other": str(uuid4())}
     tx = prepare_archive_phase_transaction(
-        url=phase_client._url,
         key=ArchivePhaseKey(binding=model, store="content", action="apply", batch_sequence=0),
         expected_revision=0,
         expected_token=token,
@@ -426,7 +418,6 @@ async def test_archive_phase_graph_edge_uses_actual_endpoints_and_retirement_abs
     )
     key = ArchivePhaseKey(binding=model, store="graph", action="apply", batch_sequence=0)
     tx = prepare_archive_phase_transaction(
-        url=phase_client._url,
         key=key,
         expected_revision=0,
         expected_token=token,
@@ -474,7 +465,6 @@ async def test_archive_phase_graph_edge_uses_actual_endpoints_and_retirement_abs
         binding=model, store="graph", action="rollback", batch_sequence=0
     )
     rollback = prepare_archive_phase_transaction(
-        url=phase_client._url,
         key=rollback_key,
         expected_revision=1,
         expected_token=token,
@@ -541,7 +531,6 @@ async def test_archive_phase_graph_edge_uses_actual_endpoints_and_retirement_abs
         await read_archive_phase_receipt(phase_client.execute_query, key=key, token=rollback_token)
     final_key = ArchivePhaseKey(binding=model, store="graph", action="rollback", batch_sequence=1)
     final = prepare_archive_phase_transaction(
-        url=phase_client._url,
         key=final_key,
         expected_revision=2,
         expected_token=rollback_token,
@@ -568,9 +557,7 @@ async def test_archive_phase_schema_reapplication_hardens_permissions_and_retain
     before_controls = await phase_client.execute_query("SELECT * FROM archive_phase_controls;")
     for table in ("archive_phase_controls", "archive_phase_receipts"):
         await phase_client.execute_query(f"ALTER TABLE {table} PERMISSIONS FULL;")
-    await phase_client.execute_query(
-        render_surreal_compatible_sql(ARCHIVE_PHASE_DEFINITIONS, url=phase_client._url)
-    )
+    await phase_client.execute_query(ARCHIVE_PHASE_DEFINITIONS)
     info = await phase_client.execute_query("INFO FOR DB;")
     for table in ("archive_phase_controls", "archive_phase_receipts"):
         assert "SCHEMAFULL" in info["tables"][table]
@@ -624,7 +611,7 @@ async def test_archive_phase_registered_upgrade_preserves_prior_native_rows(
     before_rows = await phase_client.execute_query("SELECT * FROM raw_captures;")
     before_states = await phase_client.execute_query("SELECT * FROM source_states;")
     migrations = (
-        _content_schema_migrations(url=phase_client._url)
+        _content_schema_migrations()
         if store == "content"
         else _graph_schema_migrations(url=phase_client._url)
     )
@@ -657,7 +644,6 @@ async def test_archive_phase_uses_only_canonical_store_inventory(phase_client, s
         identifier = str(uuid4())
         key = ArchivePhaseKey(binding=model, store="graph", action="apply", batch_sequence=0)
         tx = prepare_archive_phase_transaction(
-            url=phase_client._url,
             key=key,
             expected_revision=0,
             expected_token=token,
@@ -689,7 +675,7 @@ async def test_archive_phase_registered_fresh_content_bootstrap():
     )
     try:
         assert (await client.execute_query("INFO FOR DB;"))["tables"] == {}
-        bootstrap = _content_schema_migrations(url=client._url)[:1]
+        bootstrap = _content_schema_migrations()[:1]
         applied = await apply_schema_migrations(client.execute_query, bootstrap, name="content")
         assert [migration.version for migration in applied] == [1]
         assert await get_schema_version(client.execute_query, name="content") == 1
@@ -768,7 +754,7 @@ async def test_archive_apply_progress_native_seed_commit_lost_ack_and_edited_tar
         0,
         token,
     )
-    _, _, tx = raw_fixtures.phase(value, key=key, token=token, url=phase_client._url)
+    _, _, tx = raw_fixtures.phase(value, key=key, token=token)
     await commit(phase_client, tx)
     first = await read_archive_apply_progress(phase_client.execute_query, key=key, prepared=value)
     assert first.state == "committed" and first.expected_revision == 1 and first.token == token
@@ -829,14 +815,13 @@ async def test_archive_apply_progress_native_exact_counts_wrong_introduction(
 async def test_archive_apply_progress_native_extra_apply_and_closed_history(phase_client, tmp_path):
     value, key = progress_inputs(tmp_path)
     token = str(uuid4())
-    _, _, first = raw_fixtures.phase(value, key=key, token=token, url=phase_client._url)
+    _, _, first = raw_fixtures.phase(value, key=key, token=token)
     await commit(phase_client, first)
     original = await read_archive_apply_progress(
         phase_client.execute_query, key=key, prepared=value
     )
     assert original.state == "committed"
     rollback = prepare_archive_phase_transaction(
-        url=phase_client._url,
         key=ArchivePhaseKey(
             binding=value.binding, store="content", action="rollback", batch_sequence=0
         ),
@@ -912,7 +897,7 @@ async def test_archive_apply_progress_rejects_corrupted_membership(
     phase_client, tmp_path, mutation
 ):
     value, key = progress_inputs(tmp_path)
-    _, _, tx = raw_fixtures.phase(value, key=key, url=phase_client._url)
+    _, _, tx = raw_fixtures.phase(value, key=key)
     await commit(phase_client, tx)
     payload = deepcopy(await progress_payload(phase_client, key))
     row = payload["receipts"][0]
@@ -1000,7 +985,6 @@ async def test_archive_apply_progress_native_count_mismatch_without_identity_cor
     second = {**record, "uuid": str(uuid4())}
     tx = prepare_archive_phase_transaction(
         key=key,
-        url=phase_client._url,
         expected_revision=0,
         expected_token=token,
         writer_statements="""CREATE raw_captures CONTENT $first;
@@ -1028,7 +1012,7 @@ async def test_archive_apply_progress_native_graph_compiler_complete_inventory(
 ):
     parsed, plan = graph_fixtures.inputs(tmp_path)
     value = graph_fixtures.prepared(parsed, plan)
-    key, token, tx = graph_fixtures.phase(value, url=phase_client._url)
+    key, token, tx = graph_fixtures.phase(value)
     assert (
         await read_archive_apply_progress(phase_client.execute_query, key=key, prepared=value)
     ).state == "missing"
@@ -1049,7 +1033,7 @@ async def test_archive_apply_progress_native_raw_quarantine_normalized_counts(
 ):
     parsed, plan = raw_fixtures.inputs(tmp_path, count=2, protected=(1,))
     value = raw_fixtures.prepared(parsed, plan)
-    key, token, tx = raw_fixtures.phase(value, url=phase_client._url)
+    key, token, tx = raw_fixtures.phase(value)
     await commit(phase_client, tx)
     progress = await read_archive_apply_progress(
         phase_client.execute_query, key=key, prepared=value
@@ -1064,7 +1048,7 @@ async def test_archive_apply_progress_native_mapped_aliases_acknowledge_one_phys
 ):
     parsed, plan = graph_fixtures.inputs(tmp_path / "existing", count=1)
     installed = graph_fixtures.prepared(parsed, plan)
-    await commit(phase_client, graph_fixtures.phase(installed, url=phase_client._url)[2])
+    await commit(phase_client, graph_fixtures.phase(installed)[2])
     destination = graph_fixtures.graph_rows(installed)[0].row.destination_id
     await phase_client.execute_query(
         "UPDATE entity SET entity_type='project' WHERE uuid=$id;", id=destination
@@ -1104,7 +1088,7 @@ async def test_archive_apply_progress_native_mapped_aliases_acknowledge_one_phys
         item.body is None and item.row.disposition is ArchiveDisposition.SKIPPED
         for item in graph_fixtures.graph_rows(value)
     )
-    key, token, tx = graph_fixtures.phase(value, url=phase_client._url)
+    key, token, tx = graph_fixtures.phase(value)
     assert len(tx.parameters["archive_graph_guards"]) == 1
     assert (
         await read_archive_apply_progress(phase_client.execute_query, key=key, prepared=value)

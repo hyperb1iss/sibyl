@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
+from surrealdb.errors import ConnectionUnavailableError
 
 from sibyl.auth.api_key_common import api_key_prefix, hash_api_key
 from sibyl.auth.passwords import hash_password, verify_password
@@ -933,9 +934,9 @@ async def test_log_audit_event_records_request_attribution() -> None:
 
 
 @pytest.mark.asyncio
-async def test_log_audit_event_skips_transient_query_id_failure() -> None:
+async def test_log_audit_event_is_skipped_when_the_socket_is_lost() -> None:
     client = SimpleNamespace(
-        execute_query=AsyncMock(side_effect=KeyError("c87ffcce-66d3-4c07-aa06-7e40f3a9e67f"))
+        execute_query=AsyncMock(side_effect=ConnectionUnavailableError("the socket closed"))
     )
 
     await surreal_auth_runtime._log_audit_event(

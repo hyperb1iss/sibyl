@@ -10,7 +10,6 @@ from surrealdb import AsyncSurreal
 from surrealdb.errors import SurrealError, parse_query_error
 
 from sibyl_core.backends.surreal import SurrealContentClient
-from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.backends.surreal.schema_archive_phases import ARCHIVE_PHASE_DEFINITIONS
 from sibyl_core.backends.surreal.schema_source_states import (
     SOURCE_STATE_DEFINITIONS,
@@ -49,9 +48,7 @@ async def isolated_store():
         await client.execute_query("DEFINE FIELD incarnation ON source_states TYPE option<string>;")
         await client.execute_query(source_state_event(SourceKind.RAW_CAPTURE, integrity=True))
         await client.execute_query(source_state_event(SourceKind.GRAPH_ENTITY, integrity=True))
-        await client.execute_query(
-            render_surreal_compatible_sql(ARCHIVE_PHASE_DEFINITIONS, url=client._url)
-        )
+        await client.execute_query(ARCHIVE_PHASE_DEFINITIONS)
         yield client
     finally:
         await client.execute_query(f"REMOVE NAMESPACE {client.namespace};")
@@ -83,7 +80,6 @@ def first_apply(client, key, token):
         record.update(group_id=key.binding.organization_id, entity_type="topic", name="Captured")
     return prepare_archive_phase_transaction(
         key=key,
-        url=client._url,
         expected_revision=0,
         expected_token=token,
         writer_statements=f"CREATE {table} CONTENT $record; "
@@ -101,7 +97,7 @@ async def test_unused_store_close_is_terminal_replayable_and_blocks_delayed_appl
     async with isolated_store() as client:
         delayed = first_apply(client, apply_key, token)
         tx = prepare_archive_unused_store_close(
-            key=close_key, url=client._url, expected_token=token, rollback_token=closed
+            key=close_key, expected_token=token, rollback_token=closed
         )
         await client.execute_query(tx.query, **tx.parameters)
         first = await read_archive_phase_receipt(client.execute_query, key=close_key, token=closed)
@@ -135,7 +131,7 @@ async def test_unused_store_close_preserves_committed_other_store_after_interrup
             content.execute_query, key=content_apply, token=token
         )
         closure = prepare_archive_unused_store_close(
-            key=graph_close, url=graph._url, expected_token=token, rollback_token=closed
+            key=graph_close, expected_token=token, rollback_token=closed
         )
         await graph.execute_query(closure.query, **closure.parameters)
         assert (
@@ -155,7 +151,7 @@ async def test_unused_store_close_rejects_committed_apply_without_changing_evide
         await client.execute_query(tx.query, **tx.parameters)
         before = await client.execute_query("SELECT * FROM archive_phase_receipts;")
         closure = prepare_archive_unused_store_close(
-            key=close_key, url=client._url, expected_token=token, rollback_token=str(uuid4())
+            key=close_key, expected_token=token, rollback_token=str(uuid4())
         )
         with pytest.raises(SurrealError, match="already has committed phase evidence"):
             await client.execute_query(closure.query, **closure.parameters)
@@ -178,7 +174,6 @@ async def test_unused_store_close_rejects_nonclosure_shapes(bad):
     with pytest.raises(ValueError, match=expected):
         prepare_archive_unused_store_close(
             key=key,
-            url="memory://",
             expected_token=token,
             rollback_token=token if bad == "unchanged-token" else str(uuid4()),
         )
@@ -189,7 +184,6 @@ async def test_unused_store_close_does_not_relax_ordinary_rollback_admission():
     async with isolated_store() as client:
         tx = prepare_archive_phase_transaction(
             key=key,
-            url=client._url,
             expected_revision=0,
             expected_token=str(uuid4()),
             rollback_token=str(uuid4()),
@@ -244,7 +238,7 @@ async def test_unused_store_close_native_actual_first_apply_race(store, winner):
             assert cuts == [[], []]
             apply = first_apply(client, apply_key, token)
             close = prepare_archive_unused_store_close(
-                key=close_key, url=client._url, expected_token=token, rollback_token=closed
+                key=close_key, expected_token=token, rollback_token=closed
             )
             for db, transaction, tx in zip(sockets, transactions, (close, apply), strict=True):
                 body = tx.query.removeprefix("BEGIN TRANSACTION;").removesuffix(

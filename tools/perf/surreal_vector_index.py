@@ -21,7 +21,7 @@ from typing import Any, cast
 
 from surrealdb import AsyncSurreal
 
-from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
+from sibyl_core.backends.surreal.sdk import CONNECTION_OPTIONS, adapt_sdk
 from sibyl_core.backends.surreal.url_schemes import redact_surreal_url
 
 JsonObject = dict[str, Any]
@@ -612,8 +612,8 @@ async def _benchmark_index(
 
 
 async def _connect(*, url: str, namespace: str, database: str) -> Any:
-    install_compact_cbor()
-    db = AsyncSurreal(url)
+    adapt_sdk()
+    db = AsyncSurreal(url, **CONNECTION_OPTIONS)
     await db.use(namespace, database)
     return db
 
@@ -664,7 +664,7 @@ async def _run_queries(
     measurements: list[QueryMeasurement] = []
     for sample in query_samples:
         started = time.perf_counter()
-        rows = await db.query(
+        [rows] = await db.query(
             sql,
             {
                 "organization_id": TARGET_ORGANIZATION_ID,
@@ -691,7 +691,7 @@ async def _surreal_engine_version(db: Any) -> str | None:
     for statement in ("RETURN version();", "SELECT version();"):
         result: object | None = None
         try:
-            result = await db.query(statement)
+            [result] = await db.query(statement)
         except Exception as exc:
             _error_text(exc)
         if result is None:
@@ -704,7 +704,7 @@ async def _surreal_engine_version(db: Any) -> str | None:
 
 async def _table_info(db: Any, table: str) -> JsonObject | None:
     try:
-        result = await db.query(f"INFO FOR TABLE {table};")
+        [result] = await db.query(f"INFO FOR TABLE {table};")
     except Exception:
         return None
     if isinstance(result, dict):

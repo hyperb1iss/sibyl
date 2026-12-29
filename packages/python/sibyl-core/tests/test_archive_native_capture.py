@@ -294,29 +294,6 @@ async def test_archive_native_capture_complex_physical_identifier_snapshot(
         {"a.b": UUID("12345678-1234-4234-8234-123456789abc")},
     ]
     record = RecordID("raw_captures", identifier)
-    if nul_physical_key and is_embedded_surreal_url(url):
-        # Embedded storage cannot encode NUL physical keys. This ordinary
-        # CREATE control precedes capture and records the backend boundary.
-        with pytest.raises(
-            Exception, match="Key encoding error: to be serialized string contained a null byte"
-        ):
-            await create(client, record, {"payload": "physical"})
-        count = await client.execute_query("RETURN array::len(SELECT id FROM raw_captures);")
-        assert count == 0
-        with pytest.raises(
-            Exception, match="Key encoding error: to be serialized string contained a null byte"
-        ):
-            await capture_archive_native_records(
-                client.execute_query, url=url, record_ids=(record,)
-            )
-        evidence(
-            {
-                "namespace": namespace,
-                "baseline": "embedded_physical_NUL_key_rejected",
-                "count": count,
-            }
-        )
-        return
     await create(client, record, {"payload": "physical"})
     original = identifier[0]
     calls = 0

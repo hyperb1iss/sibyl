@@ -84,10 +84,12 @@ def test_every_scheme_gets_one_consistent_treatment(scheme: Scheme) -> None:
 
     client = DedicatedSurrealClient(url=url, namespace="org_scheme", database="graph", pool_size=8)
     # The client hands the SDK a lowercase scheme and keeps the rest verbatim.
-    # Every store in files is opened with versions, however its URL is written.
+    # Every store in files is opened the same way, however its URL is written.
     scheme_part, _, rest = url.partition("://")
-    engine_scheme = "surrealkv+versioned" if scheme.file_backed else scheme_part.lower()
-    assert client._url == f"{engine_scheme}://{rest}"
+    if scheme.file_backed:
+        assert client._url == f"surrealkv://{rest}?{url_schemes.ENGINE_OPTIONS}"
+    else:
+        assert client._url == f"{scheme_part.lower()}://{rest}"
     assert client._pool[0]._url == client._url
     # Embedded engines hold one connection and never sign in; servers get the
     # configured pool and authenticate.

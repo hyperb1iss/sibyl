@@ -30,7 +30,6 @@ from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema import (
     EDGE_DEFINITIONS,
     NODE_DEFINITIONS,
-    render_fulltext_compatible_sql,
 )
 from sibyl_core.backends.surreal.schema_helpers import split_statements
 from sibyl_core.backends.surreal.schema_invariants import (
@@ -349,10 +348,8 @@ async def _search_indexes(url: str, databases: list[tuple[str, str]]) -> list[_I
 
     They come from the code: when a repair was killed, the database can lack one.
     """
-    graph = _defined(url, split_statements(NODE_DEFINITIONS) + split_statements(EDGE_DEFINITIONS))
-    content = _defined(
-        url, (text for step in _content_schema_migrations(url=url) for text in step.statements)
-    )
+    graph = _defined(split_statements(NODE_DEFINITIONS) + split_statements(EDGE_DEFINITIONS))
+    content = _defined(text for step in _content_schema_migrations() for text in step.statements)
     found = []
     for namespace, database in databases:
         async with _connected(url, namespace, database) as client:
@@ -379,10 +376,9 @@ async def _search_indexes(url: str, databases: list[tuple[str, str]]) -> list[_I
     return found
 
 
-def _defined(url: str, statements: Iterable[str]) -> dict[tuple[str, str], re.Match[str]]:
+def _defined(statements: Iterable[str]) -> dict[tuple[str, str], re.Match[str]]:
     """The text and vector indexes that the statements leave behind."""
-    rendered = (render_fulltext_compatible_sql(statement, url=url) for statement in statements)
-    indexes = surviving_indexes(rendered)
+    indexes = surviving_indexes(statements)
     return {key: index for key, index in indexes.items() if _SEARCH.search(index["body"])}
 
 

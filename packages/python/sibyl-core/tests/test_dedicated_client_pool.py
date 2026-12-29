@@ -1214,7 +1214,7 @@ class _RecordingConnection(AsyncWsSurrealConnection):
         self.sent: list[dict[str, Any]] = []
 
     async def _send(self, message: Any, process: str, bypass: bool = False) -> dict[str, Any]:
-        request = sdk_cbor.decode(message.WS_CBOR_DESCRIPTOR)
+        request = sdk_cbor.decode(message.encoded())
         self.sent.append(request)
         return {"id": request["id"], "result": self.result}
 

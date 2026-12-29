@@ -794,7 +794,6 @@ wheels = [
 name = "sibyl-core"
 source = { editable = "../../packages/python/sibyl-core" }
 dependencies = [
-    { name = "anyio" },
     { name = "cryptography" },
     { name = "httpx" },
     { name = "packaging" },
@@ -809,7 +808,6 @@ dependencies = [
 requires-dist = [
     { name = "anthropic", marker = "extra == 'llm'", specifier = ">=1.0.0,<2" },
     { name = "anthropic", extras = ["bedrock"], marker = "extra == 'bedrock'", specifier = ">=1.0.0,<2" },
-    { name = "anyio", specifier = ">=4.14.2" },
     { name = "boto3", marker = "extra == 'bedrock'", specifier = ">=1.28.57,<2" },
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35.2,<2" },
     { name = "botocore", marker = "extra == 'bedrock'", specifier = ">=1.31.57,<2" },
@@ -825,7 +823,7 @@ requires-dist = [
     { name = "sentence-transformers", marker = "extra == 'reranking'", specifier = ">=5.6.1" },
     { name = "snowballstemmer", specifier = ">=2.2,<3" },
     { name = "structlog", specifier = ">=24.0" },
-    { name = "surrealdb", marker = "extra == 'graph'", specifier = ">=2.0.0,<3.0" },
+    { name = "surrealdb", extras = ["embedded"], marker = "extra == 'graph'", specifier = "==3.0.0" },
 ]
 provides-extras = ["bedrock", "embeddings", "graph", "llm", "reranking", "s3"]
 
@@ -841,7 +839,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff" },
-    { name = "surrealdb", specifier = ">=2.0.0,<3.0" },
+    { name = "surrealdb", extras = ["embedded"], specifier = "==3.0.0" },
     { name = "ty", specifier = ">=1.5.0,<2" },
 ]
 

@@ -12,10 +12,6 @@ from sibyl_core.backends.surreal.index_engine import (
     index_readiness_step,
     settle_database_indexes,
 )
-from sibyl_core.backends.surreal.schema import (
-    render_fulltext_compatible_sql,
-    render_surreal_compatible_sql,
-)
 from sibyl_core.backends.surreal.schema_archive_imports import (
     ARCHIVE_IMPORT_DEFINITIONS,
     ARCHIVE_IMPORT_TABLES,
@@ -788,32 +784,32 @@ DEFINE FIELD OVERWRITE review_state ON raw_captures TYPE string DEFAULT 'pending
 CONTENT_MEMORY_QUALITY_METADATA_MIGRATION_DEFINITIONS = """
 UPDATE raw_captures SET metadata.importance = metadata.retention_importance
 WHERE metadata.importance = NONE
-    AND type::is::number(metadata.retention_importance);
+    AND type::is_number(metadata.retention_importance);
 UPDATE raw_captures SET metadata.importance = metadata.memory_importance
 WHERE metadata.importance = NONE
-    AND type::is::number(metadata.memory_importance);
+    AND type::is_number(metadata.memory_importance);
 UPDATE raw_captures SET metadata.confidence = metadata.promotion_confidence
 WHERE metadata.confidence = NONE
-    AND type::is::number(metadata.promotion_confidence);
+    AND type::is_number(metadata.promotion_confidence);
 UPDATE raw_captures SET metadata.confidence = metadata.reflection_confidence
 WHERE metadata.confidence = NONE
-    AND type::is::number(metadata.reflection_confidence);
+    AND type::is_number(metadata.reflection_confidence);
 UPDATE raw_captures SET metadata.confidence = metadata.projection_confidence
 WHERE metadata.confidence = NONE
-    AND type::is::number(metadata.projection_confidence);
+    AND type::is_number(metadata.projection_confidence);
 UPDATE raw_captures SET metadata.confidence = metadata.share_confidence
 WHERE metadata.confidence = NONE
-    AND type::is::number(metadata.share_confidence);
+    AND type::is_number(metadata.share_confidence);
 UPDATE raw_captures SET
     metadata.retention_importance = metadata.importance,
     metadata.memory_importance = metadata.importance
-WHERE type::is::number(metadata.importance);
+WHERE type::is_number(metadata.importance);
 UPDATE raw_captures SET
     metadata.promotion_confidence = metadata.confidence,
     metadata.reflection_confidence = metadata.confidence,
     metadata.projection_confidence = metadata.confidence,
     metadata.share_confidence = metadata.confidence
-WHERE type::is::number(metadata.confidence);
+WHERE type::is_number(metadata.confidence);
 """
 
 CONTENT_RAW_CAPTURE_REVISION_MIGRATION_DEFINITIONS = (
@@ -939,12 +935,12 @@ CONTENT_LEGACY_CONTENT_CHECKPOINT_BACKFILL = """
 LET $checkpoint_rows = (SELECT id, revision, metadata FROM raw_captures
              WHERE legacy_content_checkpoint = NONE
              AND array::len((metadata.correction_history ?? []).filter(|$entry|
-                 type::is::object($entry)
+                 type::is_object($entry)
                  AND string::lowercase(string::trim(type::string($entry.action ?? ''))) = 'revise'
                  AND $entry.prior_revision = NONE)) > 0);
 FOR $row IN $checkpoint_rows {
     LET $history = $row.metadata.correction_history ?? [];
-    LET $legacy = $history.filter(|$entry| type::is::object($entry)
+    LET $legacy = $history.filter(|$entry| type::is_object($entry)
         AND string::lowercase(string::trim(type::string($entry.action ?? ''))) = 'revise'
         AND $entry.prior_revision = NONE);
     LET $capture_id = $row.id;
@@ -959,22 +955,16 @@ FOR $row IN $checkpoint_rows {
 """
 
 
-def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
-    compatible_schema = render_fulltext_compatible_sql(
-        CONTENT_SCHEMA_DEFINITIONS.removesuffix(ARCHIVE_PHASE_DEFINITIONS),
-        url=url,
-    )
-    phase_statements = tuple(
-        render_surreal_compatible_sql(statement, url=url) for statement in ARCHIVE_PHASE_STATEMENTS
-    )
+def _content_schema_migrations() -> tuple[SchemaMigration, ...]:
+    schema = CONTENT_SCHEMA_DEFINITIONS.removesuffix(ARCHIVE_PHASE_DEFINITIONS)
     return (
         SchemaMigration(
             version=1,
             name="content_schema_bootstrap",
             statements=tuple(
-                split_statements(CONTENT_ANALYZER_DEFINITIONS) + split_statements(compatible_schema)
+                split_statements(CONTENT_ANALYZER_DEFINITIONS) + split_statements(schema)
             )
-            + phase_statements,
+            + ARCHIVE_PHASE_STATEMENTS,
         ),
         SchemaMigration(
             version=2,
@@ -1026,14 +1016,7 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
         SchemaMigration(
             version=11,
             name="highlight_snippets_and_code_analyzer",
-            statements=tuple(
-                split_statements(
-                    render_fulltext_compatible_sql(
-                        CONTENT_HIGHLIGHT_SNIPPET_MIGRATION_DEFINITIONS,
-                        url=url,
-                    )
-                )
-            ),
+            statements=tuple(split_statements(CONTENT_HIGHLIGHT_SNIPPET_MIGRATION_DEFINITIONS)),
         ),
         SchemaMigration(
             version=12,
@@ -1083,12 +1066,7 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
             version=20,
             name="content_memory_quality_metadata",
             statements=tuple(
-                split_statements(
-                    render_surreal_compatible_sql(
-                        CONTENT_MEMORY_QUALITY_METADATA_MIGRATION_DEFINITIONS,
-                        url=url,
-                    )
-                )
+                split_statements(CONTENT_MEMORY_QUALITY_METADATA_MIGRATION_DEFINITIONS)
             ),
         ),
         SchemaMigration(
@@ -1128,12 +1106,9 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
         SchemaMigration(
             version=27,
             name="content_legacy_content_checkpoint",
-            statements=tuple(
-                render_surreal_compatible_sql(statement, url=url)
-                for statement in (
-                    CONTENT_LEGACY_CONTENT_CHECKPOINT_DEFINITIONS,
-                    CONTENT_LEGACY_CONTENT_CHECKPOINT_BACKFILL,
-                )
+            statements=(
+                CONTENT_LEGACY_CONTENT_CHECKPOINT_DEFINITIONS,
+                CONTENT_LEGACY_CONTENT_CHECKPOINT_BACKFILL,
             ),
         ),
         SchemaMigration(
@@ -1279,11 +1254,7 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
             version=49,
             name="content_raw_lexical_corpora",
             statements=tuple(
-                split_statements(
-                    render_surreal_compatible_sql(
-                        raw_lexical_definitions(_load_schema_file("10_tables.surql")), url=url
-                    )
-                )
+                split_statements(raw_lexical_definitions(_load_schema_file("10_tables.surql")))
             ),
             action=migrate_raw_lexical,
         ),
@@ -1295,16 +1266,12 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
         SchemaMigration(
             version=51,
             name="content_archive_phase_receipts",
-            statements=phase_statements,
+            statements=ARCHIVE_PHASE_STATEMENTS,
         ),
         SchemaMigration(
             version=52,
             name="content_derivation_source_witness",
-            statements=(
-                render_surreal_compatible_sql(
-                    source_derivation_event(SourceKind.RAW_CAPTURE), url=url
-                ),
-            ),
+            statements=(source_derivation_event(SourceKind.RAW_CAPTURE),),
         ),
         SchemaMigration(
             version=53,
@@ -1398,10 +1365,7 @@ def _content_schema_migrations(*, url: str) -> tuple[SchemaMigration, ...]:
         SchemaMigration(
             version=65,
             name="content_event_lookups",
-            statements=tuple(
-                render_surreal_compatible_sql(event, url=url)
-                for event in installed_source_events(SourceKind.RAW_CAPTURE)
-            ),
+            statements=tuple(installed_source_events(SourceKind.RAW_CAPTURE)),
             # Deleting a capture retires its association by the ID of the capture.
             action=migrate_derivation_target_index,
         ),
@@ -1444,11 +1408,11 @@ async def _migrate_validation_dependencies(execute_query) -> None:
         await execute_query(statement)
 
 
-def content_schema_invariant_plan(*, url: str = "") -> SchemaInvariantPlan:
+def content_schema_invariant_plan() -> SchemaInvariantPlan:
     return SchemaInvariantPlan(
         schemafull_tables=(*CONTENT_TABLES, "source_states", "memory_derivations"),
         relation_tables=CONTENT_RELATION_TABLES,
-        unique_indexes=expected_unique_indexes(_content_schema_migrations(url=url)),
+        unique_indexes=expected_unique_indexes(_content_schema_migrations()),
     )
 
 
@@ -1474,7 +1438,7 @@ async def bootstrap_content_schema(client: SurrealContentClient, *, reset: bool 
     await _assert_content_migrations_safe(client)
     await apply_schema_migrations(
         client.execute_query,
-        _content_schema_migrations(url=getattr(client, "_url", "")),
+        _content_schema_migrations(),
         name=CONTENT_SCHEMA_NAME,
         scope="content_schema_migration",
         batch_execute=execute_definition_batch,

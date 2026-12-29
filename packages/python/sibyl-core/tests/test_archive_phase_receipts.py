@@ -174,7 +174,6 @@ def test_archive_phase_transaction_snapshots_parameters_and_rejects_reserved_bin
     parameters = {"record": {"metadata": {"value": [1, 2]}}}
     body = "LET $sibyl_archive_phase_outcomes = [];"
     tx = prepare_archive_phase_transaction(
-        url="memory://",
         key=key,
         expected_revision=0,
         expected_token=token,
@@ -189,7 +188,6 @@ def test_archive_phase_transaction_snapshots_parameters_and_rejects_reserved_bin
     for invalid in ({"sibyl_archive_phase_org": "forged"}, {"record": datetime.now(UTC)}):
         with pytest.raises(ValueError):
             prepare_archive_phase_transaction(
-                url="memory://",
                 key=key,
                 expected_revision=0,
                 expected_token=token,
@@ -205,7 +203,6 @@ def test_archive_phase_transaction_snapshots_parameters_and_rejects_reserved_bin
     ):
         with pytest.raises(ValueError):
             prepare_archive_phase_transaction(
-                url="memory://",
                 key=key,
                 expected_revision=0,
                 expected_token=token,
@@ -215,7 +212,6 @@ def test_archive_phase_transaction_snapshots_parameters_and_rejects_reserved_bin
     forged = key.binding.model_copy(update={"actor_id": "forged"})
     with pytest.raises(ValidationError):
         prepare_archive_phase_transaction(
-            url="memory://",
             key=key.model_copy(update={"binding": forged}),
             expected_revision=0,
             expected_token=token,
@@ -232,7 +228,6 @@ def test_archive_phase_control_requires_canonical_token_and_boolean_terminal():
         )
     with pytest.raises(ValueError):
         prepare_archive_phase_transaction(
-            url="memory://",
             key=key,
             expected_revision=0,
             expected_token=str(uuid4()),

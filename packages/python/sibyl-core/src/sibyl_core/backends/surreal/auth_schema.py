@@ -11,7 +11,6 @@ from sibyl_core.backends.surreal.index_engine import (
     index_readiness_step,
     settle_database_indexes,
 )
-from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.backends.surreal.schema_helpers import is_missing_table_error, split_statements
 from sibyl_core.backends.surreal.schema_invariants import (
     SchemaInvariantPlan,
@@ -686,13 +685,13 @@ UPDATE api_keys SET project_scope_restricted = true WHERE (uuid IN
     OR [uuid, organization_id, user_id] IN
     (SELECT VALUE [details.api_key_id, organization_id, user_id] FROM audit_logs
      WHERE action = 'auth.api_key.create'
-     AND type::is::int(details.project_scope_count) AND details.project_scope_count > 0));
+     AND type::is_int(details.project_scope_count) AND details.project_scope_count > 0));
 UPDATE api_keys SET memory_scope_restricted = true WHERE (uuid IN
     (SELECT VALUE api_key_id FROM api_key_memory_space_scopes)
     OR [uuid, organization_id, user_id] IN
     (SELECT VALUE [details.api_key_id, organization_id, user_id] FROM audit_logs
      WHERE action = 'auth.api_key.create'
-     AND type::is::int(details.memory_space_scope_count) AND details.memory_space_scope_count > 0));
+     AND type::is_int(details.memory_space_scope_count) AND details.memory_space_scope_count > 0));
 """
 
 # One row carries an MCP OAuth authorization from /authorize through login,
@@ -911,7 +910,7 @@ async def backfill_api_key_scope_restrictions(
     for statement in split_statements(AUTH_KEY_SCOPE_BACKFILL_DEFINITIONS):
         scoped_statement = statement.replace(" WHERE (", " WHERE uuid IN $api_key_ids AND (", 1)
         await client.execute_query(
-            render_surreal_compatible_sql(scoped_statement, url=getattr(client, "_url", "")),
+            scoped_statement,
             api_key_ids=api_key_ids,
         )
 
@@ -935,7 +934,7 @@ async def bootstrap_auth_schema(client: SurrealAuthClient, *, reset: bool = Fals
     async def execute_query(statement: str, **params: object) -> object:
         return await _execute_auth_schema_query(
             client.execute_query,
-            render_surreal_compatible_sql(statement, url=getattr(client, "_url", "")),
+            statement,
             **params,
         )
 

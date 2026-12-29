@@ -302,20 +302,6 @@ def _admitted(candidates: Iterable[RetrievalCandidate], plan: RetrievalPlan) -> 
 _LANES = ["fulltext", "exact_key", "vector", "expansion"]
 
 
-def _mark_embedded_vector_gap(
-    request: pytest.FixtureRequest, graph: SurrealGraphClient, lane: str
-) -> None:
-    # The embedded engine evaluates an OR inside an HNSW bracket as false, so
-    # any project-narrowed vector lane comes back empty there, before this
-    # change and after it. The server engine is what this lane is pinned on.
-    if lane == "vector" and graph.is_embedded:
-        request.applymarker(
-            pytest.mark.xfail(
-                strict=True, reason="embedded engine empties an OR inside an HNSW bracket"
-            )
-        )
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lane", _LANES)
 @pytest.mark.parametrize(
@@ -324,13 +310,11 @@ def _mark_embedded_vector_gap(
     ids=["all-projects", "explicit-project"],
 )
 async def test_a_lane_fetches_exactly_the_rows_the_reader_may_read(
-    request: pytest.FixtureRequest,
     graph: SurrealGraphClient,
     lane: str,
     project: str | None,
     readable: set[str],
 ) -> None:
-    _mark_embedded_vector_gap(request, graph, lane)
     plan = _plan(graph, project=project)
 
     fetched = await _lane(graph, plan, lane)
@@ -346,10 +330,9 @@ async def test_a_lane_fetches_exactly_the_rows_the_reader_may_read(
 @pytest.mark.parametrize("as_text", [True, False], ids=["text", "object"])
 @pytest.mark.parametrize("lane", _LANES)
 async def test_a_lane_finds_the_rows_whose_readers_only_an_old_copy_names(
-    request: pytest.FixtureRequest, graph: SurrealGraphClient, lane: str, as_text: bool
+    graph: SurrealGraphClient, lane: str, as_text: bool
 ) -> None:
     """Rows from before Sibyl 1.3 can hold their metadata inside it and nowhere else."""
-    _mark_embedded_vector_gap(request, graph, lane)
     for uuid, (entity_type, project_id, scope) in _ROWS.items():
         copy = {**scope, **({"project_id": project_id} if project_id else {})}
         if entity_type is EntityType.PROJECT or not copy:
@@ -373,9 +356,8 @@ async def test_a_lane_finds_the_rows_whose_readers_only_an_old_copy_names(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lane", _LANES)
 async def test_granting_a_key_a_project_keeps_its_project_less_rows(
-    request: pytest.FixtureRequest, graph: SurrealGraphClient, lane: str
+    graph: SurrealGraphClient, lane: str
 ) -> None:
-    _mark_embedded_vector_gap(request, graph, lane)
     private_only = {memory_scope_policy_key(MemoryScope.PRIVATE, READER)}
     with_project = private_only | {memory_scope_policy_key(MemoryScope.PROJECT, PROJECT_P)}
 

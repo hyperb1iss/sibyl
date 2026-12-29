@@ -97,7 +97,7 @@ def test_migration_36_promotes_attribute_only_work_item_columns() -> None:
         match = re.match(r"UPDATE entity SET (\w+) = attributes\.\1\s+WHERE", statement)
         assert match is not None, statement
         columns.append(match.group(1))
-        assert f"type::is::string(attributes.{match.group(1)})" in statement
+        assert f"type::is_string(attributes.{match.group(1)})" in statement
     assert columns == ["project_id", "epic_id", "status", "priority", "complexity", "feature"]
     assert migration.action is canonicalize_entity_work_item_columns
     rendered = next(

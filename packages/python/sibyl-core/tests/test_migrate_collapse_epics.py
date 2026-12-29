@@ -15,7 +15,6 @@ import pytest
 
 from sibyl_core.auth.memory_policy import UNREADABLE_PROJECT_ID
 from sibyl_core.backends.surreal.records import normalize_records
-from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.migrate.collapse_epics import (
     MIGRATED_FROM_EPIC_STATUS_KEY,
     collapse_epics_in_org,
@@ -98,7 +97,7 @@ async def _create_legacy_epic_child(
         metadata.pop("parent_task_id", None)
         attributes["metadata"] = json.dumps(metadata)
     record["attributes"] = attributes
-    query = render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=client._url)
+    query = _ENTITY_BULK_UPSERT_QUERY
     await client.execute_query(query, rows=[record])
 
 

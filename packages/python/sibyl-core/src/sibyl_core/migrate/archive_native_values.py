@@ -140,7 +140,9 @@ def _typed_tree(value: object, annotations: object) -> object:
                 if _canonical(literal) != _canonical({"table": table, "id": identifier["value"]}):
                     raise ValueError("native record descriptor differs from its JSON value")
                 native_id = _typed_tree(identifier["value"], identifier["native_types"])
-                if type(native_id) not in (str, int, list, dict, UUID):
+                if not isinstance(native_id, str | int | list | dict | UUID) or isinstance(
+                    native_id, bool
+                ):
                     raise ValueError("unsupported native record identifier")
                 return RecordID(table, native_id)
             raise ValueError("unsupported native type descriptor")

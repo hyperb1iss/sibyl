@@ -25,7 +25,6 @@ from sibyl_core.backends.surreal.schema import (
     GRAPH_SCHEMA_CURRENT_VERSION,
     NODE_DEFINITIONS,
     _graph_schema_migrations,
-    render_surreal_compatible_sql,
 )
 from sibyl_core.backends.surreal.schema_derivations import DERIVATION_TARGET_ID_INDEX
 from sibyl_core.backends.surreal.schema_source_integrity import (
@@ -86,7 +85,7 @@ async def initialize(client, name, url, migrations):
         # whose historical version-two entry intentionally has no statements.
         await prepare_source_integrity_upgrade(client.execute_query)
         for block in (ANALYZER_DEFINITIONS, NODE_DEFINITIONS, EDGE_DEFINITIONS):
-            await client.execute_query(render_surreal_compatible_sql(block, url=url))
+            await client.execute_query(block)
     return await apply_schema_migrations(client.execute_query, migrations, name=name)
 
 
@@ -105,7 +104,7 @@ async def store(request):
     writer = client if is_embedded_surreal_url(url) else SurrealContentClient(**opts)
     org = str(uuid4())
     migrations = (
-        _content_schema_migrations(url=url)
+        _content_schema_migrations()
         if request.param == "content"
         else _graph_schema_migrations(url=url, group_id=org)
     )
@@ -281,7 +280,6 @@ async def test_derivation_source_witness_actual_overlap(store, winner, mutation)
     """
     tx = prepare_archive_phase_transaction(
         key=key,
-        url=store.url,
         expected_revision=0,
         expected_token=token,
         writer_statements=check,
@@ -811,7 +809,7 @@ async def test_derivation_source_witness_canonical_raw_ingestion():
         namespace=namespace,
     )
     try:
-        await initialize(client, "content", url, _content_schema_migrations(url=url))
+        await initialize(client, "content", url, _content_schema_migrations())
         org, actor, identity = str(uuid4()), str(uuid4()), str(uuid4())
         now = datetime.now(UTC)
         memory = RawMemory(
