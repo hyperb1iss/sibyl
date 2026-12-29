@@ -18,11 +18,11 @@ import pytest
 from sibyl_core.models.context import ContextFacet
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.retrieval import _search_candidates as candidate_module
+from sibyl_core.retrieval import _search_plan as plan_module
 from sibyl_core.retrieval import _search_sources as source_module
 from sibyl_core.retrieval._search_plan import (
     RetrievalPlan,
     RetrievalSignal,
-    SearchFilter,
     build_context_retrieval_plan,
 )
 from sibyl_core.services.graph import SurrealGraphClient, normalize_records, prepare_graph_schema
@@ -143,19 +143,24 @@ async def test_a_stored_row_that_lost_its_attribute_stamp_stays_private(
         assert stored[0]["memory_scope"] == "private"
         assert "memory_scope" not in stored[0]["attributes"]
 
-        search_filter = SearchFilter(project_ids=(project,) if project else ())
-        for reader, admitted in (("bob", False), ("alice", True)):
-            plan = _plan(reader, project, org)
-            lane = await source_module._node_fulltext_candidates(
-                client=client, plan=plan, search_filter=search_filter, limit=5
+        plans = {reader: _plan(reader, project, org) for reader in ("alice", "bob")}
+        lanes = {
+            reader: await source_module._node_fulltext_candidates(
+                client=client,
+                plan=plan,
+                search_filter=plan_module._search_filter_for_plan(plan),
+                limit=5,
             )
-            assert [candidate.id for candidate in lane] == ["note-private"]
-            assert (
-                candidate_module._candidate_allowed(
-                    lane[0], plan=plan, requested_types=set(), facet=None
-                )
-                is admitted
-            ), reader
+            for reader, plan in plans.items()
+        }
+        [note] = lanes["alice"]
+        assert note.id == "note-private"
+        # In a project, the row takes none of Bob's places either.
+        assert not project or lanes["bob"] == []
+        for reader, plan in plans.items():
+            assert candidate_module._candidate_allowed(
+                note, plan=plan, requested_types=set(), facet=None
+            ) is (reader == "alice")
 
         # Graph expansion hydrates whole rows rather than the lane projection.
         full_row = normalize_records(

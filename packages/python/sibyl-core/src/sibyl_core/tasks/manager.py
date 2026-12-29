@@ -15,6 +15,7 @@ from sibyl_core.models.tasks import (
     TaskStatus,
 )
 from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_row_filter import rows_asked_for, rows_open_to
 from sibyl_core.services.graph_visibility import GraphRowReader
 
 log = structlog.get_logger()
@@ -135,28 +136,26 @@ class TaskManager:
         query = f"{task_title} {task_description} {' '.join(technologies)}"
 
         # Search across all knowledge types in parallel
-        patterns, rules, templates, procedures, episodes, error_patterns = await asyncio.gather(
-            self._entity_manager.search(
-                query=query, entity_types=[EntityType.PATTERN], limit=limit
-            ),
-            self._entity_manager.search(query=query, entity_types=[EntityType.RULE], limit=limit),
-            self._entity_manager.search(
-                query=query, entity_types=[EntityType.TEMPLATE], limit=limit
-            ),
-            self._entity_manager.search(
-                query=query, entity_types=[EntityType.PROCEDURE], limit=limit
-            ),
-            self._entity_manager.search(
-                query=query, entity_types=[EntityType.EPISODE], limit=limit
-            ),
-            self._entity_manager.search(
-                query=query, entity_types=[EntityType.ERROR_PATTERN], limit=limit
-            ),
+        kinds = (
+            EntityType.PATTERN,
+            EntityType.RULE,
+            EntityType.TEMPLATE,
+            EntityType.PROCEDURE,
+            EntityType.EPISODE,
+            EntityType.ERROR_PATTERN,
+        )
+        rows = rows_open_to(reader)
+        found = await asyncio.gather(
+            *(
+                self._entity_manager.search(
+                    query=query, entity_types=[kind], limit=limit, rows=rows
+                )
+                for kind in kinds
+            )
         )
 
         # Suggestions name knowledge rows by id, which is enough to enumerate
         # private memories to whoever asks for a hint.
-        found = [patterns, rules, templates, procedures, episodes, error_patterns]
         readable = {
             entity.id
             for entity, _score in await self.readable(
@@ -217,6 +216,10 @@ class TaskManager:
             query=query,
             entity_types=[EntityType.TASK],
             limit=limit * 2,  # Get extra for filtering
+            rows=rows_asked_for(
+                rows_open_to(reader),
+                status=",".join(status.value for status in status_filter or ()),
+            ),
         )
 
         # Filter and convert to Task objects

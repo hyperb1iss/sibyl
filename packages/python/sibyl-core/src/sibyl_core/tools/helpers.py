@@ -9,6 +9,7 @@ import structlog
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.models.entities import EntityType
 from sibyl_core.models.tasks import MAX_TITLE_LENGTH as MAX_TITLE_LENGTH
+from sibyl_core.services.graph_row_filter import rows_open_to_writer
 from sibyl_core.services.graph_visibility import GraphRowReader, ReaderByOneRule, ReaderScope
 
 log = structlog.get_logger()
@@ -544,13 +545,15 @@ async def _auto_discover_links(
             return []
         # The search embeds the text. The entity's own write waited on the
         # provider, and it may have been retired or deleted in the meantime.
-        if graph_metadata_retired((await entity_manager.get(exclude_id)).metadata):
+        entry = await entity_manager.get(exclude_id)
+        if graph_metadata_retired(entry.metadata):
             return []
 
         results = await entity_manager.search(
             query=query,
             entity_types=AUTO_LINK_ENTITY_TYPES,
             limit=limit * 2,  # Over-fetch to filter by threshold
+            rows=rows_open_to_writer(entry),
         )
 
         # Filter by threshold and exclude self

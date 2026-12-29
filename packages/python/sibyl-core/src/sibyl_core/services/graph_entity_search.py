@@ -41,6 +41,7 @@ from sibyl_core.services.graph_records import (
     entities_from_rows,
     entity_type_literal,
 )
+from sibyl_core.services.graph_row_filter import EVERY_ROW, RowFilter
 from sibyl_core.services.graph_search import (
     bounded_similarity_score as _bounded_similarity_score,
 )
@@ -216,7 +217,13 @@ class _EntitySearchManager:
         entity_types: Sequence[EntityType] | None = None,
         limit: int = 10,
         knn_type_overfetch: int = 0,
+        rows: RowFilter = EVERY_ROW,
     ) -> list[tuple[Entity, float]]:
+        """The best matches among the rows that `rows` lets through.
+
+        A caller that drops some of the answer passes what it drops them for.
+        Otherwise rows that nobody gets can take every place in it.
+        """
         search_query = build_fulltext_query(query)
         if not search_query:
             return []
@@ -249,12 +256,14 @@ class _EntitySearchManager:
                 search_query=search_query,
                 entity_types=entity_types,
                 limit=result_limit,
+                rows=rows,
             ),
             self._vector_search(
                 query=query,
                 entity_types=entity_types,
                 limit=result_limit,
                 knn_type_overfetch=knn_type_overfetch,
+                rows=rows,
             ),
         ]
         if anchor_search_query and anchor_search_query != search_query:
@@ -264,6 +273,7 @@ class _EntitySearchManager:
                     search_query=anchor_search_query,
                     entity_types=entity_types,
                     limit=result_limit,
+                    rows=rows,
                 )
             )
         search_results = await asyncio.gather(*searches)
@@ -288,6 +298,7 @@ class _EntitySearchManager:
                 query=query,
                 entity_types=entity_types,
                 limit=limit,
+                rows=rows,
             )
         return results
 
@@ -298,6 +309,7 @@ class _EntitySearchManager:
         search_query: str,
         entity_types: Sequence[EntityType] | None,
         limit: int,
+        rows: RowFilter = EVERY_ROW,
     ) -> list[tuple[Entity, float]]:
         """BM25 candidates over every fulltext field, one bounded query per field.
 
@@ -332,6 +344,7 @@ class _EntitySearchManager:
                     + type_clause
                     + f"""
                       AND {match.where_clause}
+                      AND {rows.where}
                     ORDER BY score DESC, created_at DESC, uuid DESC
                     LIMIT $limit;
                     """,
@@ -340,13 +353,14 @@ class _EntitySearchManager:
                     limit=limit,
                     _query_label="entity.search.fulltext",
                     **match.params,
+                    **rows.params,
                 )
                 for match in matches
             )
         )
         best_by_uuid: dict[str, tuple[Entity, float]] = {}
-        for rows in field_rows:
-            for row in normalize_records(rows):
+        for found in field_rows:
+            for row in normalize_records(found):
                 entity = _entity_from_row(row)
                 score = _row_score(row)
                 current = best_by_uuid.get(entity.id)
@@ -366,10 +380,11 @@ class _EntitySearchManager:
         search_query: str,
         entity_types: Sequence[EntityType] | None,
         limit: int,
+        rows: RowFilter = EVERY_ROW,
     ) -> list[tuple[Entity, float]]:
         type_values = [entity_type.value for entity_type in entity_types or ()]
         type_clause = "AND entity_type IN $entity_types" if type_values else ""
-        rows = normalize_records(
+        found = normalize_records(
             await self._client.execute_query(
                 "SELECT "
                 + _ENTITY_SEARCH_FIELDS
@@ -378,8 +393,9 @@ class _EntitySearchManager:
                 WHERE group_id = $group_id
                 """
                 + type_clause
-                + """
-                  AND content @AND@ $search_query
+                + f"""
+                  AND content @@ $search_query
+                  AND {rows.where}
                 ORDER BY created_at DESC, uuid DESC
                 LIMIT $limit;
                 """,
@@ -388,16 +404,21 @@ class _EntitySearchManager:
                 entity_types=type_values,
                 limit=limit,
                 _query_label="entity.search.fulltext_explicit_anchors",
+                **rows.params,
             )
         )
         return [
             (entity, _bounded_similarity_score(query, entity))
-            for entity in (_entity_from_row(row) for row in rows)
+            for entity in (_entity_from_row(row) for row in found)
         ]
 
     @staticmethod
     def _typed_overfetch_vector_query(
-        *, candidate_limit: int, overfetch: int, admit_unstamped: bool = False
+        *,
+        candidate_limit: int,
+        overfetch: int,
+        admit_unstamped: bool = False,
+        rows: RowFilter = EVERY_ROW,
     ) -> str:
         # The inner query walks the HNSW index with only the group predicate;
         # the type filter applies to the materialized pool outside the bracket.
@@ -409,13 +430,15 @@ class _EntitySearchManager:
             " FROM entity WITH INDEX idx_entity_embedding WHERE group_id = $group_id"
             f" AND {_stamp_in_query_space(admit_unstamped=admit_unstamped)}"
             f" AND name_embedding <|{pool}, {overfetch_knn_effort}|> $query_embedding"
-            ") WHERE entity_type IN $entity_types"
+            f") WHERE entity_type IN $entity_types AND {rows.where}"
             " ORDER BY score DESC, created_at DESC, uuid DESC"
             " LIMIT $limit;"
         )
 
     @staticmethod
-    def _exact_vector_query(*, type_count: int, admit_unstamped: bool) -> str:
+    def _exact_vector_query(
+        *, type_count: int, admit_unstamped: bool, rows: RowFilter = EVERY_ROW
+    ) -> str:
         # Every branch binds the complete index key. Compatible stamp and
         # requested type partitions are disjoint, so LIMIT applies once.
         stamp_partitions = (
@@ -454,8 +477,9 @@ class _EntitySearchManager:
                 IF array::len(name_embedding ?? []) = $embedding_dimensions {{
                     vector::similarity::cosine(name_embedding, $query_embedding)
                 }} ELSE {{ NONE }} AS score
-            FROM entity
+            FROM {rows.source}
             WHERE {predicate}
+                AND {rows.where}
                 AND array::len(name_embedding ?? []) = $embedding_dimensions
             ORDER BY score DESC, created_at DESC, uuid DESC
             LIMIT $limit;
@@ -469,6 +493,7 @@ class _EntitySearchManager:
         entity_types: Sequence[EntityType] | None,
         limit: int,
         knn_type_overfetch: int = 0,
+        rows: RowFilter = EVERY_ROW,
     ) -> list[tuple[Entity, float]]:
         if self._embedding_provider is None:
             return []
@@ -504,14 +529,15 @@ class _EntitySearchManager:
             # Only vectors from the query's model are comparable with it; rows
             # still awaiting the embedding sweep stay reachable lexically.
             embedding_metadata = self._embedding_provider.metadata.to_dict()
-            rows: list[dict[str, Any]] = []
+            found: list[dict[str, Any]] = []
             if type_values and knn_type_overfetch > 0:
-                rows = normalize_records(
+                found = normalize_records(
                     await self._client.execute_query(
                         self._typed_overfetch_vector_query(
                             candidate_limit=candidate_limit,
                             overfetch=knn_type_overfetch,
                             admit_unstamped=readiness.admit_unstamped,
+                            rows=rows,
                         ),
                         group_id=self._group_id,
                         query_embedding=query_embedding,
@@ -519,10 +545,11 @@ class _EntitySearchManager:
                         limit=candidate_limit,
                         embedding_metadata=embedding_metadata,
                         _query_label="entity.search.vector.overfetch",
+                        **rows.params,
                     )
                 )
-                if len(rows) >= candidate_limit:
-                    return [(_entity_from_row(row), _row_score(row)) for row in rows]
+                if len(found) >= candidate_limit:
+                    return [(_entity_from_row(row), _row_score(row)) for row in found]
                 # Yield shortfall: the query embedding sits in a cluster the
                 # requested types do not reach at this depth, so the exactness
                 # argument no longer covers the tail. Fall through to the
@@ -530,10 +557,14 @@ class _EntitySearchManager:
                 # over the eligible vector space.
                 log.info(
                     "entity_vector_search_overfetch_fallback",
-                    typed_yield=len(rows),
+                    typed_yield=len(found),
                     candidate_limit=candidate_limit,
                 )
-            rows = normalize_records(
+            # The embedded engine finds nothing when a vector walk has an OR in its
+            # condition, so there the rows are narrowed after the walk.
+            embedded = getattr(self._client, "is_embedded", False)
+            narrowed = "true" if embedded else rows.where
+            found = normalize_records(
                 await self._client.execute_query(
                     "SELECT *"
                     " FROM ("
@@ -547,8 +578,10 @@ class _EntitySearchManager:
                     + type_clause
                     + f"""
                           AND {_stamp_in_query_space(admit_unstamped=readiness.admit_unstamped)}
+                          AND {narrowed}
                           AND name_embedding <|{candidate_limit}, {knn_effort}|> $query_embedding
                     )
+                    WHERE {rows.where}
                     ORDER BY score DESC, created_at DESC, uuid DESC
                     LIMIT $limit;
                     """,
@@ -558,9 +591,10 @@ class _EntitySearchManager:
                     limit=candidate_limit,
                     embedding_metadata=embedding_metadata,
                     _query_label="entity.search.vector",
+                    **rows.params,
                 )
             )
-            if len(rows) < candidate_limit:
+            if len(found) < candidate_limit:
                 # Filtered HNSW can exhaust its traversal before the eligible
                 # rows. Score the whole eligible slice before limiting output,
                 # unless the walk already returned every row of the requested
@@ -568,12 +602,13 @@ class _EntitySearchManager:
                 # short, and the exact pass over it would only re-score rows
                 # the walk has in hand.
                 try:
-                    if not await self._vector_walk_exhausted(type_values, len(rows)):
-                        rows = normalize_records(
+                    if not await self._vector_walk_exhausted(type_values, len(found)):
+                        found = normalize_records(
                             await self._client.execute_query(
                                 self._exact_vector_query(
                                     type_count=len(type_values),
                                     admit_unstamped=readiness.admit_unstamped,
+                                    rows=rows,
                                 ),
                                 group_id=self._group_id,
                                 query_embedding=query_embedding,
@@ -586,13 +621,14 @@ class _EntitySearchManager:
                                     for field in VECTOR_SPACE_FIELDS
                                 },
                                 _query_label="entity.search.vector.exact",
+                                **rows.params,
                             )
                         )
                 except Exception as exc:
                     log.warning(
                         "entity_vector_search_completion_failed",
                         error_type=type(exc).__name__,
-                        ann_yield=len(rows),
+                        ann_yield=len(found),
                         candidate_limit=candidate_limit,
                     )
         except Exception as exc:
@@ -602,7 +638,7 @@ class _EntitySearchManager:
             )
             return []
 
-        return [(_entity_from_row(row), _row_score(row)) for row in rows]
+        return [(_entity_from_row(row), _row_score(row)) for row in found]
 
     async def _vector_walk_exhausted(self, type_values: Sequence[str], returned: int) -> bool:
         """Whether a filtered vector walk already returned every row it could.
@@ -643,6 +679,7 @@ class _EntitySearchManager:
         query: str,
         entity_types: Sequence[EntityType] | None = None,
         limit: int = 10,
+        rows: RowFilter = EVERY_ROW,
     ) -> list[tuple[Entity, float]]:
         normalized_query = _normalize_search_text(query)
         if not normalized_query:
@@ -651,7 +688,7 @@ class _EntitySearchManager:
         type_values = [entity_type.value for entity_type in entity_types or ()]
         type_clause = "AND entity_type IN $entity_types" if type_values else ""
         candidate_limit = min(max(int(limit) * 8, 50), 500)
-        rows = normalize_records(
+        found = normalize_records(
             await self._client.execute_query(
                 "SELECT "
                 + _ENTITY_SEARCH_FIELDS
@@ -660,18 +697,20 @@ class _EntitySearchManager:
                 WHERE group_id = $group_id
                 """
                 + type_clause
-                + """
+                + f"""
+                AND {rows.where}
                 ORDER BY created_at DESC, uuid DESC
                 LIMIT $candidate_limit;
                 """,
                 group_id=self._group_id,
                 entity_types=type_values,
                 candidate_limit=candidate_limit,
+                **rows.params,
             )
         )
 
         scored: list[tuple[Entity, float]] = []
-        for row in rows:
+        for row in found:
             entity = _entity_from_row(row)
             score = _bounded_similarity_score(query, entity)
             if score > 0:
@@ -686,13 +725,14 @@ class _EntitySearchManager:
         *,
         entity_types: Sequence[EntityType] | None = None,
         limit: int = 10,
+        rows: RowFilter = EVERY_ROW,
     ) -> list[tuple[Entity, float]]:
         type_values = [entity_type.value for entity_type in entity_types or ()]
         type_clause = "AND entity_type IN $entity_types" if type_values else ""
         # The name index (graph migration 37) turns this from a table scan
         # into a point lookup; the hint matters when a type filter is present,
         # since the planner otherwise prefers the broader type index.
-        rows = normalize_records(
+        found = normalize_records(
             await self._client.execute_query(
                 "SELECT "
                 + _ENTITY_SEARCH_FIELDS
@@ -702,7 +742,8 @@ class _EntitySearchManager:
                   AND name = $name_query
                 """
                 + type_clause
-                + """
+                + f"""
+                  AND {rows.where}
                 ORDER BY created_at DESC, uuid DESC
                 LIMIT $limit;
                 """,
@@ -710,6 +751,7 @@ class _EntitySearchManager:
                 name_query=query,
                 entity_types=type_values,
                 limit=max(int(limit), 1),
+                **rows.params,
             )
         )
-        return [(_entity_from_row(row), 1.0) for row in rows]
+        return [(_entity_from_row(row), 1.0) for row in found]

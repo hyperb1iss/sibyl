@@ -4,7 +4,7 @@ import asyncio
 import re
 import time
 from collections.abc import Awaitable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict
 
@@ -30,11 +30,13 @@ from sibyl_core.retrieval.candidates import (
     CandidateSignal,
     candidate_contract_metadata,
 )
+from sibyl_core.retrieval.drawn_names import copies_last
 from sibyl_core.retrieval.fusion import rrf_merge
 from sibyl_core.retrieval.hybrid import _apply_current_entity_gate
 from sibyl_core.retrieval.temporal import parse_temporal_datetime
 from sibyl_core.services import document_search as document_search_service
 from sibyl_core.services.graph_read_availability import GraphReadMemo
+from sibyl_core.services.graph_row_filter import rows_asked_for, rows_open_to
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
 from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
@@ -397,6 +399,12 @@ async def _list_graph_entities_for_filters(
     return matched
 
 
+def _texts(value: Any) -> list[str]:
+    """What a metadata field holds, in small letters. It can have been stored as any type."""
+    each = value if isinstance(value, list | tuple | set) else [value]
+    return [str(item).lower() for item in each if item is not None]
+
+
 def _matches_graph_filters(
     entity: Any,
     *,
@@ -425,15 +433,13 @@ def _matches_graph_filters(
     ):
         return False
 
-    if language:
-        entity_langs = _get_field(entity, "languages", [])
-        if language.lower() not in [lang.lower() for lang in entity_langs]:
-            return False
+    if language and language.lower() not in _texts(_get_field(entity, "languages")):
+        return False
 
-    if category:
-        entity_cat = _get_field(entity, "category", "")
-        if category.lower() not in entity_cat.lower():
-            return False
+    if category and not any(
+        category.lower() in stored for stored in _texts(_get_field(entity, "category"))
+    ):
+        return False
 
     if status:
         entity_status = _get_field(entity, "status")
@@ -458,10 +464,8 @@ def _matches_graph_filters(
     if source and _get_field(entity, "source_id") != source:
         return False
 
-    if assignee:
-        entity_assignees = _get_field(entity, "assignees", [])
-        if assignee.lower() not in [a.lower() for a in entity_assignees]:
-            return False
+    if assignee and assignee.lower() not in _texts(_get_field(entity, "assignees")):
+        return False
 
     if since_date:
         created_at = _normalize_temporal_datetime(_get_field(entity, "created_at"))
@@ -1114,6 +1118,19 @@ async def search(
             client = runtime.client
             entity_manager = runtime.entity_manager
 
+            rows = rows_asked_for(
+                rows_open_to(
+                    replace(reader, accessible_projects=accessible_projects), project=project
+                ),
+                status=status,
+                category=category,
+                language=language,
+                assignee=assignee,
+                source=source,
+                since=since_date,
+                as_of=resolved_as_of,
+            )
+
             def graph_result_allowed(entity: Any) -> bool:
                 return _matches_graph_filters(
                     entity,
@@ -1171,6 +1188,7 @@ async def search(
                             result_filter=graph_result_allowed,
                             reader=reader,
                             read_memo=read_memo,
+                            rows=rows,
                         ),
                         timeout_seconds=TIMEOUTS["search"],
                         operation_name="hybrid_search",
@@ -1207,6 +1225,7 @@ async def search(
                                 if knn_type_overfetch > 0
                                 else {}
                             ),
+                            rows=rows,
                         ),
                         timeout_seconds=TIMEOUTS["search"],
                         operation_name="search",
@@ -1244,6 +1263,7 @@ async def search(
                             query=query,
                             entity_types=entity_types,
                             limit=limit,
+                            rows=rows,
                         ),
                         timeout_seconds=TIMEOUTS["search"],
                         operation_name="search_exact_name",
@@ -1303,6 +1323,7 @@ async def search(
                             query=query,
                             entity_types=None,
                             limit=limit * 3,
+                            rows=rows,
                         ),
                         timeout_seconds=TIMEOUTS["search"],
                         operation_name="search_untyped_fallback",
@@ -1416,10 +1437,12 @@ async def search(
         result for result in raw_memory_results if seen_ids.get(result.id) is result
     ]
 
-    all_results = _rank_fuse_search_results(
-        deduped_graph_results,
-        deduped_doc_results,
-        deduped_raw_memory_results,
+    all_results = copies_last(
+        _rank_fuse_search_results(
+            deduped_graph_results,
+            deduped_doc_results,
+            deduped_raw_memory_results,
+        )
     )
 
     # Apply pagination
