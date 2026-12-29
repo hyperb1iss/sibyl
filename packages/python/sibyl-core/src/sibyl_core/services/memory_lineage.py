@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import chain
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
@@ -22,13 +22,18 @@ from sibyl_core.memory_pipeline.lifecycle import (
 )
 from sibyl_core.memory_pipeline.source_lifecycle import (
     CORRECTION_BLOCKERS_KEY,
+    TEXT_CHANGED_AT_KEY,
     correction_blocked,
     correction_event,
     merge_source_correction,
     quotes_older_text,
 )
 from sibyl_core.models.entities import Entity
-from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES, _projection_identity_scope
+from sibyl_core.projection.memory import (
+    PROJECTABLE_ENTITY_TYPES,
+    _projection_identity_scope,
+    project_memory_entities,
+)
 from sibyl_core.projection.pending import pending_patch
 from sibyl_core.projection.reconcile import RECONCILE_PENDING_KEY
 from sibyl_core.services import content_client, content_models
@@ -294,7 +299,11 @@ async def _delete_what_quotes_older_texts(
 
 
 async def redraw_shared_names(
-    client: SurrealGraphClient, organization_id: str, left: Sequence[str]
+    client: SurrealGraphClient,
+    organization_id: str,
+    left: Sequence[str],
+    *,
+    draw: Callable[[str, Sequence[Entity]], Awaitable[bool]] | None = None,
 ) -> bool:
     """Have the names that these entries leave behind drawn from other memories.
 
@@ -302,7 +311,8 @@ async def redraw_shared_names(
     and goes with that one. If another memory mentions it as well, the usual
     job writes the row again from there. A job gets 25 of those memories at
     most, and it draws a name only from a memory of the same scope. What only
-    quotes an older text of these entries is deleted first.
+    quotes an older text of these entries is deleted first. ``draw`` does the
+    job's work where no worker takes jobs.
 
     The change that made the entries leave is stored by now, so a failure here
     is only logged and answered with False. The names come back with the next
@@ -357,10 +367,72 @@ async def redraw_shared_names(
         await queue_extraction(
             organization_id, [entry for own, entry in chosen.items() if own in from_model]
         )
-        return await queue_projection(organization_id, list(chosen.values()))
+        return await (draw or queue_projection)(organization_id, list(chosen.values()))
     except Exception as exc:
         log.warning("shared_names_not_redrawn", error_type=type(exc).__name__)
         return False
+
+
+async def forget_undone_edits(runtime: GraphRuntime, restored: Sequence[str]) -> None:
+    """Take away what quotes a later text of these entries than the one they have.
+
+    A restore that writes over entries puts an earlier text back and deletes nothing.
+    A name that a newer entry mentions as well is drawn from there. That is done
+    here, because a restore can run without the server.
+    """
+    organization_id = runtime.client.group_id
+    since = f"attributes.{TEXT_CHANGED_AT_KEY} AS since"
+    links: list[str] = []
+    entries: set[str] = set()
+    for batch in content_client.value_batches(dict.fromkeys(restored)):
+        now, clumps = clumped(
+            f"SELECT uuid AS entry, {since} FROM entity WHERE uuid IN $entries",
+            "entries",
+            batch,
+        )
+        rows, _ = clumped(
+            f"SELECT attributes.source_entity_id AS entry, {since} FROM entity "
+            "WITH INDEX idx_entity_projection_source "
+            "WHERE group_id = $group_id AND attributes.source_entity_id IN $entries "
+            "AND attributes.category IN ['memory_projection', 'memory_fact_projection']",
+            "entries",
+            batch,
+        )
+        drawn, _ = clumped(
+            f"SELECT uuid, source_id AS entry, {since} FROM relates_to "
+            "WHERE source_id IN $entries AND attributes.auto_projected = true",
+            "entries",
+            batch,
+        )
+        found = await runtime.client.execute_query(
+            f"RETURN {{ now: {now}, rows: {rows}, links: {drawn} }};",
+            group_id=organization_id,
+            **clumps,
+        )
+        [stored] = cast("list[dict[str, Any]]", normalize_graph_records(found))
+        has = {row["entry"]: row.get("since") for row in stored["now"]}
+        later = [
+            row
+            for row in (*stored["rows"], *stored["links"])
+            if row["entry"] in has and row.get("since") != has[row["entry"]]
+        ]
+        entries |= {str(row["entry"]) for row in later}
+        links += [str(row["uuid"]) for row in later if "uuid" in row]
+    await runtime.relationship_manager.delete_bulk(links)
+
+    async def draw(organization_id: str, others: Sequence[Entity]) -> bool:
+        # The vectors come from the server, like those of the restored rows.
+        drawn = await project_memory_entities(
+            entity_manager=runtime.entity_manager,
+            relationship_manager=runtime.relationship_manager,
+            sources=others,
+            group_id=organization_id,
+            generate_embeddings=False,
+        )
+        return not drawn.errors
+
+    if entries:
+        await redraw_shared_names(runtime.client, organization_id, sorted(entries), draw=draw)
 
 
 async def redraw_edited_entry(runtime: GraphRuntime, entry: Entity) -> None:

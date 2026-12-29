@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import chain, groupby
 from types import MappingProxyType
 from typing import Any
 
@@ -17,6 +18,7 @@ from sibyl_core.backends.surreal.schema_version import SurrealExecute
 from sibyl_core.backends.surreal.schema_work_item_columns import missing_work_item_columns
 from sibyl_core.embeddings.provenance import leave_out_misfit_vector, mark_unverified_vector
 from sibyl_core.memory_pipeline.observations import SourceKind
+from sibyl_core.memory_pipeline.source_lifecycle import TEXT_CHANGED_AT_KEY
 from sibyl_core.migrate.source_integrity import (
     ArchiveDatetime,
     build_integrity_archive,
@@ -608,8 +610,9 @@ def _source_write_statements(
 
 
 def _text_of(row: Mapping[str, Any]) -> tuple[object, ...]:
-    """What names, facts and passages are drawn from."""
-    return tuple(row.get(field) or "" for field in ("name", "description", "content"))
+    """What names and facts are drawn from. An edit deletes them, even if the next takes it back."""
+    changed_at = (row.get("attributes") or {}).get(TEXT_CHANGED_AT_KEY)
+    return changed_at, *(row.get(field) or "" for field in ("name", "description", "content"))
 
 
 def _entry_of(row: Mapping[str, Any]) -> str | None:
@@ -1192,8 +1195,8 @@ async def plan_source_restore(
 
     # Units without an incoming row only retire destination rows. Planning and
     # writing them first frees any physical key a later unit's row reuses. Facts and
-    # names come after their entries, and passages after both, because a long fact
-    # has some too. They are those of the archive and any others that are stored
+    # names are planned after their entries, and passages after both, because a long
+    # fact has some too. They are those of the archive and any others that are stored
     # here, whether the archive lists them as deleted or not at all.
     # A clean restore deletes every row that isn't listed, so it has no unit.
     drawn_from = {
@@ -1214,14 +1217,21 @@ async def plan_source_restore(
                 cut_from[key] = entry
     # A passage can name another passage, or itself. That one is a row like any other.
     cut_from = {key: entry for key, entry in cut_from.items() if entry not in cut_from}
-    keys = sorted(
-        {*incoming_states, *cut_from},
-        key=lambda key: (key in cut_from, key in drawn_from, key in incoming_rows, key),
-    )
+
+    def place(key: tuple[str, str]) -> tuple[bool, ...]:
+        return key in cut_from, key in drawn_from, key in incoming_rows
+
+    keys = sorted({*incoming_states, *cut_from}, key=lambda key: (place(key), key))
     decided: dict[tuple[str, str], _UnitDecision] = {}
-    # The entries that get another text back than the one that is here.
+    # The entries that were edited since the archive and get their text back from there.
     undone: set[tuple[str, str]] = set()
-    for batch_keys in restore_batches(keys):
+    retirements: list[_UnitBatch] = []
+    facts_and_names: list[_UnitBatch] = []
+    others: list[_UnitBatch] = []
+    written = {(False, False, False): retirements, (False, True, True): facts_and_names}
+    groups = [restore_batches([*group]) for _, group in groupby(keys, key=place)]
+    for batch_keys in chain.from_iterable(groups):
+        batches = written.get(place(batch_keys[0]), others)
         record_keys = {
             key: record_key
             for key in batch_keys
@@ -1308,13 +1318,18 @@ async def plan_source_restore(
                     raise ValueError("archive physical record identity conflicts with destination")
                 batch.writes.append(decision.write)
                 plan.restored.append(key[1])
-                if previous_row and _text_of(previous_row) != _text_of(decision.write["record"]):
+                if (
+                    previous_row
+                    and _entry_of(previous_row) is None
+                    and _text_of(previous_row) != _text_of(decision.write["record"])
+                ):
                     undone.add(key)
             if decision.conflict is not None and key in incoming_states:
                 plan.conflicts.append(_conflict(key, decision.conflict))
             if decision.delete is not None:
                 batch.deletes.append(decision.delete)
-                retired.add(key)
+                if batches is retirements:
+                    retired.add(key)
             if decision.ledger is not None:
                 batch.ledger_writes.append(decision.ledger)
             if decision.retire_association:
@@ -1363,7 +1378,10 @@ async def plan_source_restore(
             if decision.delete is not None:
                 plan.vacated.add(decision.delete)
         if batch.changes_anything():
-            plan.batches.append(batch)
+            batches.append(batch)
+    # An entry is written after its facts and names. If the restore stops in between, it
+    # still has the later text, so the next run brings them back for the same reason.
+    plan.batches += [*retirements, *facts_and_names, *others]
 
     if clean and kind is SourceKind.GRAPH_ENTITY:
         # What was drawn since from an entry that stays isn't in the archive.

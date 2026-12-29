@@ -112,13 +112,14 @@ def backup(command: Command, ways: SimpleNamespace, tmp_path: Path) -> SimpleNam
         path = str(tmp_path / f"{name}.tar.gz")
         return await command("import", path, *kind, *flags, fails=fails)
 
-    async def overwrite(name: str = "backup") -> None:
+    async def overwrite(name: str = "backup", *, fails: bool = False) -> None:
         """Restore only the graph, over the entries that are there."""
         with tarfile.open(tmp_path / f"{name}.tar.gz") as archive:
             [graph] = [each for each in archive.getmembers() if each.name.endswith("graph.json")]
             archive.extract(graph, tmp_path, filter="data")
         path = str(tmp_path / graph.name)
-        await command("restore", path, "--org-id", ways.id, "--yes", "--overwrite", group=db)
+        how = ("--org-id", ways.id, "--yes", "--overwrite")
+        await command("restore", path, *how, group=db, fails=fails)
 
     return SimpleNamespace(take=take, restore=restore, overwrite=overwrite)
 

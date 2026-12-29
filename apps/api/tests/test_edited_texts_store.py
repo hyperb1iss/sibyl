@@ -23,6 +23,7 @@ from sibyl_core.models.memory_extraction import (
     MemoryBatchEntityExtractionResult,
     SourceMemoryExtraction,
 )
+from sibyl_core.services import source_archive_store
 from sibyl_core.services.memory_lineage import redraw_shared_names
 from tests.test_clean_keeps_what_stays_store import (
     backup as backup,  # noqa: PLC0414
@@ -39,9 +40,11 @@ from tests.test_replaced_texts_store import (
     BOUGHT,
     NEW,
     OLD,
+    Save,
     drawn_from,
     neighbours,
     opens,
+    save as save,  # noqa: PLC0414
     ways_to_find,
 )
 from tests.test_routes_net import (
@@ -501,18 +504,132 @@ async def test_a_text_that_a_restore_puts_back_has_its_names_and_facts_again(
         assert await drawn_from(ways, other) == {}
 
 
-@over_mcp
-async def test_what_somebody_hid_stays_hidden_after_an_edit(
-    ways: SimpleNamespace, write: Write
-) -> None:
-    entry = await write("grace", f"Gate {uuid4().hex}", BOUGHT.format(OLD))
-    drawn = await drawn_from(ways, entry)
-    for each in drawn:
-        body = {"metadata": {"excluded_from_recall": True}}
-        answer = await ways.member("grace").ask("PATCH", f"/entities/{each}", json=body)
-        assert answer.status_code == 200, answer.text
+either_restore = pytest.mark.parametrize("how", ["clean", "overwrite"])
 
+
+async def restored(backup: SimpleNamespace, how: str, *, fails: bool = False) -> None:
+    await (backup.restore(fails=fails) if how == "clean" else backup.overwrite(fails=fails))
+
+
+@over_mcp
+@either_restore
+async def test_names_and_facts_come_back_after_an_edit_that_was_taken_back(
+    ways: SimpleNamespace, write: Write, backup: SimpleNamespace, how: str
+) -> None:
+    entry = await write("ada", f"Gate {uuid4().hex}", BOUGHT.format(OLD))
+    before = await drawn_from(ways, entry)
+    await backup.take()
     for word in (NEW, OLD):
         await edit(ways, entry, content=BOUGHT.format(word))
 
+    await restored(backup, how)
+
+    assert before.items() <= (await drawn_from(ways, entry)).items()
+    assert all([await opens(ways, "grace", each) for each in before])
+
+
+@pytest.mark.parametrize("save", ["mcp"], indirect=True)
+@either_restore
+async def test_names_and_facts_of_a_memory_come_back_the_same_way(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, how: str
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await save("ada", title, BOUGHT.format(OLD), kind="episode")
+    before = await drawn_from(ways, entry)
+    assert before
+    await backup.take()
+    for word in (NEW, OLD):
+        assert await save("ada", title, BOUGHT.format(word), kind="episode") == entry
+
+    await restored(backup, how)
+
+    assert all([await opens(ways, "grace", each) for each in before])
+
+
+@over_mcp
+@either_restore
+@pytest.mark.parametrize("last", ["a fact", "the entry"])
+async def test_a_restore_that_stopped_is_finished_by_the_next(
+    ways: SimpleNamespace,
+    write: Write,
+    backup: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    last: str,
+) -> None:
+    entry = await write("ada", f"Gate {uuid4().hex}", BOUGHT.format(OLD))
+    before = await drawn_from(ways, entry)
+    await backup.take()
+    await edit(ways, entry, content=WITHOUT_IT)
+    apply = source_archive_store.apply_source_restore
+    written = {entry} if last == "the entry" else {*before}
+
+    async def stops(execute_query: Any, plan: Any) -> None:
+        places = [n for n, batch in enumerate(plan.batches) if batch.units[0]["source"] in written]
+        if places:
+            plan.batches = plan.batches[: places[0] + 1]
+        await apply(execute_query, plan)
+        if places:
+            raise ConnectionError("the server went away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(source_archive_store, "ARCHIVE_RESTORE_BATCH_SIZE", 1)
+        patched.setattr(source_archive_store, "apply_source_restore", stops)
+        await restored(backup, how, fails=True)
+
+    await restored(backup, how)
+
+    assert before.items() <= (await drawn_from(ways, entry)).items()
+    assert all([await opens(ways, "grace", each) for each in before])
+    assert LAMP in await neighbours(ways, "grace", entry)
+
+
+@over_mcp
+@pytest.mark.parametrize("change", ["edit", "save again"])
+async def test_a_newer_entry_keeps_a_name_when_the_edit_that_had_it_is_undone(
+    ways: SimpleNamespace, write: Write, backup: SimpleNamespace, change: str
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await write("ada", title, WITHOUT_IT)
+    before = await drawn_from(ways, entry)
+    await backup.take()
+    if change == "edit":
+        await edit(ways, entry, content=BOUGHT.format(OLD))
+    else:
+        assert await write("ada", title, BOUGHT.format(OLD)) == entry
+    newer = await write("grace", f"Shop {title}", BOUGHT.format(NEW))
+    shop = await named_in(ways, newer)
+    assert OLD in (await opens(ways, "grace", shop) or "")
+
+    await backup.overwrite()
+
+    said = await opens(ways, "grace", shop) or ""
+    assert NEW in said
+    assert OLD not in said
+    assert shop in await drawn_from(ways, newer)
+    assert await drawn_from(ways, entry) == before
+    assert OLD not in await neighbours(ways, "grace", entry)
+
+
+@over_mcp
+@pytest.mark.parametrize("change", ["edit", "save again"])
+@pytest.mark.parametrize("says_that_it_is_shown", [False, True])
+async def test_what_somebody_hid_stays_hidden_after_an_edit(
+    ways: SimpleNamespace, write: Write, change: str, says_that_it_is_shown: bool
+) -> None:
+    title = f"Gate {uuid4().hex}"
+    entry = await write("grace", title, BOUGHT.format(OLD))
+    drawn = await drawn_from(ways, entry)
+    if says_that_it_is_shown:
+        await edit(ways, entry, by="grace", metadata={"excluded_from_recall": False})
+    for each in drawn:
+        await edit(ways, each, by="grace", metadata={"excluded_from_recall": True})
+
+    for word in (NEW, OLD):
+        if change == "edit":
+            await edit(ways, entry, content=BOUGHT.format(word))
+        else:
+            assert await write("grace", title, BOUGHT.format(word)) == entry
+
+        assert BOUGHT.format(word) in (await drawn_from(ways, entry)).values()
         assert not any([await opens(ways, "grace", each) for each in drawn])

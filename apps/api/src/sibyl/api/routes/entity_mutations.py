@@ -1048,10 +1048,10 @@ async def _draw_again(
         update.content is not None
         or update.spans is not None
         or update.atomic is not None
-        or existing.name != updated.name
+        or (existing.name != updated.name and should_project_passages(updated))
     ):
         # A rewritten body invalidates every span cut from the old one, a new
-        # title stands on each of them, and a re-declared plan changes where
+        # title stands on each span there is, and a re-declared plan changes where
         # the seams belong. In each case the stored spans keep serving the
         # previous revision until they are replaced, so the re-cut happens on
         # the request path: the only other caller of the reprojection is an arq

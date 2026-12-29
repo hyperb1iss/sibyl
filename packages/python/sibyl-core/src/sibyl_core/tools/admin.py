@@ -865,6 +865,29 @@ async def _settle_texts(
     return undone
 
 
+async def _forget_undone_edits(runtime: Any, integrity: dict[str, Any] | None) -> list[str]:
+    """Take away what quotes a later text of an entry that has an earlier one again.
+
+    The graph is asked here too, so this can be done by the next run as well.
+    """
+    from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES
+    from sibyl_core.services.memory_lineage import forget_undone_edits
+    from sibyl_core.services.source_archive_store import told
+
+    try:
+        rows = [row["record"] for row in (integrity or {}).get("source_rows", [])]
+        await forget_undone_edits(
+            runtime, [row["uuid"] for row in rows if row["entity_type"] in PROJECTABLE_ENTITY_TYPES]
+        )
+    except Exception as exc:
+        log.warning("graph_restore_undone_edits_stay", error_type=type(exc).__name__)
+        return [
+            "links from later texts of restored entries are still there; "
+            f"running the same restore again removes them: {told(exc)}"
+        ]
+    return []
+
+
 async def restore_backup(
     backup_data: BackupData,
     *,
@@ -1028,6 +1051,9 @@ async def restore_backup(
         undone = await _settle_texts(
             driver, organization_id, list(made_from), since=planned_at, clean=clean
         )
+        # A clean restore deletes what the backup doesn't have.
+        if not errors and not clean:
+            undone += await _forget_undone_edits(runtime, integrity)
         errors += [but + left for left in undone]
 
     duration = time.time() - start_time

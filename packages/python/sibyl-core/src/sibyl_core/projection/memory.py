@@ -17,9 +17,14 @@ import structlog
 
 from sibyl_core.auth.memory_policy import memory_row_names_audience
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
-from sibyl_core.memory_pipeline.lifecycle import PENDING_KEYS, graph_metadata_retired
+from sibyl_core.memory_pipeline.lifecycle import (
+    PENDING_KEYS,
+    graph_metadata_recallable,
+    graph_metadata_retired,
+)
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.memory_pipeline.source_lifecycle import (
+    CORRECTION_BLOCKERS_KEY,
     SOURCE_BINDINGS_KEY,
     TEXT_CHANGED_AT_KEY,
     correction_blocked,
@@ -147,6 +152,13 @@ _SCOPE_METADATA_KEYS = (
     "source_id",
     "raw_source_id",
 )
+# What hides a row. The other lifecycle keys say which text it is from, and whether
+# that is corrected or still to be compared.
+_VERDICT_KEYS = frozenset(LIFECYCLE_METADATA_KEYS) - {
+    *PENDING_KEYS,
+    CORRECTION_BLOCKERS_KEY,
+    SOURCE_BINDINGS_KEY,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -766,6 +778,22 @@ async def _persist_projection_batch(
     )
 
 
+def _still_hidden(entity: Entity, stored: Entity) -> Entity:
+    """The row to write over a stored one, so that what a person hid stays hidden.
+
+    A write leaves alone what it doesn't name. An entry can say that it isn't hidden
+    itself, which is no answer to whoever hid this row. What the server hid along with
+    the entry comes back: its own changes to a row name nobody.
+    """
+    hides = {
+        key
+        for key in _VERDICT_KEYS & stored.metadata.keys()
+        if stored.modified_by and not graph_metadata_recallable({key: stored.metadata[key]})
+    }
+    kept = {key: value for key, value in entity.metadata.items() if key not in hides}
+    return entity.model_copy(update={"metadata": kept})
+
+
 def _text_version(row: Any) -> object:
     metadata = getattr(row, "metadata", None) or {}
     return metadata.get(SOURCE_BINDINGS_KEY) or {}, metadata.get(TEXT_CHANGED_AT_KEY)
@@ -1168,7 +1196,7 @@ async def _missing_projected_entities(
         if len(sources) > 1 and graph_metadata_retired(entity.metadata):
             continue
         if await _is_left_behind(existing, stored):
-            missing.append(entity)
+            missing.append(_still_hidden(entity, existing))
     return missing
 
 
