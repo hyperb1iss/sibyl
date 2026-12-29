@@ -1,8 +1,13 @@
 version: 2
 
 updates:
+  # One entry for all three lockfiles: they repeat each other's ranges and
+  # versions, so a pull request that updates only one of them can't pass.
   - package-ecosystem: "uv"
-    directory: "/"
+    directories:
+      - "/"
+      - "/apps/e2e"
+      - "/hooks"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -24,62 +29,6 @@ updates:
         patterns:
           - "*"
       python-major:
-        update-types:
-          - "major"
-        patterns:
-          - "*"
-
-  - package-ecosystem: "uv"
-    directory: "/apps/e2e"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "12:10"
-      timezone: "Etc/UTC"
-    open-pull-requests-limit: 4
-    cooldown:
-      default-days: 3
-      semver-major-days: 14
-    groups:
-      e2e-python-security:
-        applies-to: security-updates
-        patterns:
-          - "*"
-      e2e-python-version:
-        update-types:
-          - "minor"
-          - "patch"
-        patterns:
-          - "*"
-      e2e-python-major:
-        update-types:
-          - "major"
-        patterns:
-          - "*"
-
-  - package-ecosystem: "uv"
-    directory: "/hooks"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "12:20"
-      timezone: "Etc/UTC"
-    open-pull-requests-limit: 4
-    cooldown:
-      default-days: 3
-      semver-major-days: 14
-    groups:
-      hooks-python-security:
-        applies-to: security-updates
-        patterns:
-          - "*"
-      hooks-python-version:
-        update-types:
-          - "minor"
-          - "patch"
-        patterns:
-          - "*"
-      hooks-python-major:
         update-types:
           - "major"
         patterns:
