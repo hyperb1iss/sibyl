@@ -1560,6 +1560,7 @@ async def test_manage_mcp_project_analysis_uses_registered_read_grants(monkeypat
         data={
             "organization_id": ctx.org_id,
             "user_id": ctx.user_id,
+            "author_name": "",
         },
         organization_id=ctx.org_id,
         principal_id=ctx.user_id,

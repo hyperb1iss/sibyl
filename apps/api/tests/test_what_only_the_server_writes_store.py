@@ -244,4 +244,7 @@ async def test_no_way_to_write_changes_what_shows_whose_an_entry_is(
         assert says(row, "principal_id") | says(row, "created_by") <= {app.ada}
         for key in ANYWHERE.keys() - {"memory_scope"}:
             assert PLANTED[key] not in says(row, key)
+        # Only an entry of its own, like "Two", can name a task. A note goes to the one asked for.
+        if row["entity_type"] == "note" and not row["name"].startswith("Two "):
+            assert tasks_of(row) <= {there["task"]}
         assert row["entity_type"] == "note" or uuid == there["lesson"] or not tasks_of(row)
