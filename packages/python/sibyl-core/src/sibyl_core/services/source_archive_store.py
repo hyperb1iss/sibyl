@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any
 
 from sibyl_core.backends.surreal.in_clumps import clumped
@@ -344,6 +345,7 @@ def _decide_unit(
     keep_edited: bool,
     taken_back: bool,
     clean: bool,
+    reopens: bool = False,
     entry: _UnitDecision | None = None,
     entry_there: bool = False,
 ) -> _UnitDecision:
@@ -399,7 +401,7 @@ def _decide_unit(
     keeps_history = stays if same_state else trusted
     if row is not None and previous_row is not None and not (entry_decides or keeps_history):
         recallable, audience = _source_visibility(previous_row, kind)
-        recallable = recallable and not taken_back
+        recallable = (recallable or reopens) and not taken_back
         _, incoming_audience = _source_visibility(row, kind)
         if not recallable or audience != incoming_audience:
             return _UnitDecision(
@@ -407,7 +409,8 @@ def _decide_unit(
             )
     decision = _UnitDecision()
     if row is None:
-        goes = forward if entry is None else not (skip_existing and entry_there)
+        # With --clean, what is here in spite of the deletion goes: it is newer than the archive.
+        goes = (forward or clean) if entry is None else not (skip_existing and entry_there)
         decision.delete = stored if goes else None
         if fresh or (forward and goes):
             decision.ledger = incoming_state
@@ -548,6 +551,28 @@ def _source_write_statements(
     """,
         {**written_parameters, **retired_parameters},
     )
+
+
+def _entry_of(row: Mapping[str, Any]) -> str | None:
+    """The entry that a passage, a fact or a name was drawn from."""
+    attributes = row.get("attributes") or {}
+    if row.get("entity_type") == "passage":
+        return attributes.get("parent_entity_id")
+    return attributes.get("source_entity_id") if attributes.get("projection_kind") else None
+
+
+def captures_named_by(record: dict[str, Any]) -> set[str]:
+    """The captures that an entry says it is made from. Who can read it depends on them.
+
+    One that names them in a way that no reader understands is readable for nobody.
+    """
+    from sibyl_core.services.graph_capture_availability import _capture_ids
+    from sibyl_core.services.graph_records import _entity_from_row
+
+    try:
+        return _capture_ids(_entity_from_row(record).metadata)
+    except ValueError:
+        return set()
 
 
 def _conflict(key: tuple[str, str], reason: str) -> dict[str, str]:
@@ -878,6 +903,9 @@ class SourceRestorePlan:
     # holds for them now).
     present: set[tuple[str, str]]
     absent: set[tuple[str, str]] = field(default_factory=set)
+    # The captures named by entries that stay although the archive has them otherwise. What
+    # was drawn from an entry names the same ones, so it's up to the entry whether they stay.
+    still_named: set[str] = field(default_factory=set)
     # Every row this restore writes, for the uniqueness preflight, and the
     # record keys of the destination rows it deletes before writing.
     unique_writes: list[UniqueWrite] = field(default_factory=list)
@@ -925,12 +953,14 @@ async def withheld_since(
     *,
     organizations: Sequence[str],
     gone: bool = False,
+    also: Set[str] = frozenset(),
 ) -> WithheldTexts:
     """Which of these texts and of their later ones are withheld, and what led to them.
 
     The marks of replaced texts lead from one to the next, and each is read once.
     With ``gone``, a later text that is no longer there counts as withheld. A
-    first one never does: nothing is known about it here.
+    first one never does: nothing is known about it here. What led to a text in
+    ``also`` is part of the answer too.
     """
     first = set(texts)
     seen: set[str] = set()
@@ -961,7 +991,7 @@ async def withheld_since(
                 later[text] = [following]
                 earlier.setdefault(following, []).append(text)
                 ahead |= {following} - seen
-    return WithheldTexts(withheld, _reached(withheld, earlier), _reached(withheld, later))
+    return WithheldTexts(withheld, _reached(withheld | also, earlier), _reached(withheld, later))
 
 
 async def _stored_passages(
@@ -1013,6 +1043,8 @@ async def plan_source_restore(
     keep_edited: bool = False,
     taken_back: Set[str] = frozenset(),
     left_alone: Set[str] = frozenset(),
+    reopened: Set[str] = frozenset(),
+    closed_by: Mapping[str, Set[str]] = MappingProxyType({}),
     global_scope: bool = False,
     clean_graph_auxiliary: bool = False,
 ) -> SourceRestorePlan:
@@ -1022,7 +1054,11 @@ async def plan_source_restore(
     row lands on a physical key another source holds, fails here.
     ``keep_edited`` leaves a row alone unless the archive has a newer text of
     it, or another incarnation. The rows in ``taken_back`` count as hidden, and
-    those in ``left_alone`` stay as they are.
+    those in ``left_alone`` stay as they are, but a raw memory among them still
+    takes a correction that the archive has. Those in ``reopened`` are closed
+    here for no other reason than one that this restore undoes, so they go back.
+    ``closed_by`` says which revised memories a row was closed by. It has their
+    earlier texts, so it is no reason to keep the later ones.
     """
     from sibyl_core.migrate.source_integrity import validate_integrity_archive
 
@@ -1146,10 +1182,13 @@ async def plan_source_restore(
                 previous=held_states.get(key),
                 previous_row=previous_row,
                 prior_association=held_associations.get(key),
-                skip_existing=skip_existing or key[1] in left_alone,
-                keep_edited=keep_edited,
+                skip_existing=skip_existing
+                or (kind is SourceKind.GRAPH_ENTITY and key[1] in left_alone),
+                # A raw memory that stays still takes a correction from the archive.
+                keep_edited=keep_edited or key[1] in left_alone,
                 taken_back=key[1] in taken_back,
                 clean=clean,
+                reopens=key[1] in reopened,
                 entry=decided[entry] if entry else None,
                 entry_there=entry in plan.present,
             )
@@ -1176,6 +1215,16 @@ async def plan_source_restore(
                 batch.association_writes.append(decision.association)
             if decision.write is not None or (previous_row is not None and decision.delete is None):
                 plan.present.add(key)
+                if (
+                    kind is SourceKind.GRAPH_ENTITY
+                    and previous_row is not None
+                    and decision.conflict
+                    and not decision.write
+                    and _entry_of(previous_row) is None
+                ):
+                    plan.still_named |= captures_named_by(previous_row).difference(
+                        closed_by.get(key[1], ())
+                    )
             else:
                 plan.absent.add(key)
             if decision.write is not None:
@@ -1219,9 +1268,12 @@ async def plan_source_restore(
         if kind is SourceKind.RAW_CAPTURE:
             kept |= await _still_closing(execute_query)
             # Without the withheld text nobody would know why the earlier ones stay
-            # out, and an entry that has a later one stays as it is.
-            since = await withheld_since(execute_query, replaced_texts, organizations=organizations)
-            stay = since.texts | since.before | since.after
+            # out, and an entry that has a later one stays as it is. An entry that
+            # stays for another reason keeps its text the same way.
+            since = await withheld_since(
+                execute_query, replaced_texts, organizations=organizations, also=left_alone
+            )
+            stay = since.texts | since.before | since.after | left_alone
             kept |= {(organization, text) for organization in organizations for text in stay}
         plan.cleanup += await plan_cleanup(
             execute_query,

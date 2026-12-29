@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
@@ -1709,6 +1709,7 @@ async def _restore_content_sources_and_rows(
     clean: bool,
     global_scope: bool,
     keep: frozenset[str] = frozenset(),
+    left_alone: Set[str] = frozenset(),
 ) -> tuple[list[str], list[dict[str, str]]]:
     """Plan the content restore, then write it in bounded transactions.
 
@@ -1736,6 +1737,7 @@ async def _restore_content_sources_and_rows(
         clean=clean,
         skip_existing=False,
         keep_edited=not clean,
+        left_alone=left_alone,
         global_scope=global_scope,
     )
     if organization_id is not None:
@@ -1788,8 +1790,13 @@ async def restore_content_archive_payload(
     *,
     clean: bool = False,
     global_scope: bool = False,
+    left_alone: Set[str] = frozenset(),
 ) -> ContentArchiveRestoreResult:
-    """Restore a content payload into the Surreal content namespace."""
+    """Restore a content payload into the Surreal content namespace.
+
+    The raw memories in ``left_alone`` stay, because an entry that the graph
+    restore leaves alone is made from them. Only a newer correction changes them.
+    """
 
     raw_tables = payload.get("tables")
     if not isinstance(raw_tables, dict):
@@ -1855,6 +1862,7 @@ async def restore_content_archive_payload(
                 clean=clean,
                 global_scope=global_scope,
                 keep=_uncaptured_tables(payload.get("version", "1.0"), tables),
+                left_alone=left_alone,
             )
         except Exception as exc:
             return ContentArchiveRestoreResult(

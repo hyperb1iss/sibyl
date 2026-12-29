@@ -116,6 +116,37 @@ def _stored_source_ids(memory: content_models.RawMemory) -> set[str]:
     return ids
 
 
+async def captures_behind(
+    organization_id: str, capture_ids: Iterable[str]
+) -> dict[str, content_models.RawMemory]:
+    """These captures, and those that they were made from in turn, without their words."""
+    behind: dict[str, content_models.RawMemory] = {}
+    seen: set[str] = set()
+    frontier = set(capture_ids)
+    while frontier:
+        seen |= frontier
+        async with content_client.surreal_content_client() as client:
+            records = [
+                record
+                for batch in content_client.value_batches(
+                    sorted(frontier), batch_size=content_client.ID_LOOKUP_BATCH_SIZE
+                )
+                for record in await content_client.select_many(
+                    client,
+                    "SELECT * OMIT raw_content, embedding FROM raw_captures WHERE uuid IN $ids;",
+                    ids=batch,
+                )
+            ]
+        captures = [
+            memory
+            for memory in map(content_models.raw_memory_from_record, records)
+            if memory.organization_id == organization_id
+        ]
+        behind |= {memory.id: memory for memory in captures}
+        frontier = {source for memory in captures for source in _stored_source_ids(memory)} - seen
+    return behind
+
+
 async def reconcile_raw_source_lifecycle(
     memory: content_models.RawMemory,
     *,

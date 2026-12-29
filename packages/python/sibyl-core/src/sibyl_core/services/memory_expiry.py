@@ -33,7 +33,7 @@ from sibyl_core.errors import RevisionConflictError, ValidationError
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.models.reflection import MemoryLifecycleState, memory_lifecycle_from_metadata
 from sibyl_core.services import content_client
-from sibyl_core.services.content_models import RawMemory, raw_memory_from_record
+from sibyl_core.services.content_models import RawMemory
 from sibyl_core.services.content_raw_persistence import get_raw_memory
 
 if TYPE_CHECKING:
@@ -187,33 +187,10 @@ async def captures_run_out(organization_id: str, capture_ids: Iterable[str]) -> 
     """
     # The CLI reads stamps with this module, and is installed without the
     # database client that this one needs.
-    from sibyl_core.services.memory_source_validation import _stored_source_ids
+    from sibyl_core.services.memory_source_validation import captures_behind
 
-    seen: set[str] = set()
-    frontier = set(capture_ids)
-    while frontier:
-        seen |= frontier
-        async with content_client.surreal_content_client() as client:
-            records = [
-                record
-                for batch in content_client.value_batches(
-                    sorted(frontier), batch_size=content_client.ID_LOOKUP_BATCH_SIZE
-                )
-                for record in await content_client.select_many(
-                    client,
-                    "SELECT * OMIT raw_content, embedding FROM raw_captures WHERE uuid IN $ids;",
-                    ids=batch,
-                )
-            ]
-        captures = [
-            memory
-            for memory in map(raw_memory_from_record, records)
-            if memory.organization_id == organization_id
-        ]
-        if any(memory.metadata.get(CAPTURE_EXPIRES_AT_METADATA_KEY) for memory in captures):
-            return True
-        frontier = {source for memory in captures for source in _stored_source_ids(memory)} - seen
-    return False
+    behind = await captures_behind(organization_id, capture_ids)
+    return any(memory.metadata.get(CAPTURE_EXPIRES_AT_METADATA_KEY) for memory in behind.values())
 
 
 @dataclass(frozen=True, slots=True)

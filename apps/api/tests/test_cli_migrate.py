@@ -433,7 +433,7 @@ def test_migrate_import_uses_archive_org_id(tmp_path: Path) -> None:
     payload, org_id = restore_graph.call_args.args[:2]
     assert payload["organization_id"] == "org-xyz"
     assert org_id == "org-xyz"
-    assert restore_graph.call_args.kwargs == {"clean": False}
+    assert restore_graph.call_args.kwargs == {"clean": False, "stays": None}
 
 
 def test_migrate_import_requires_explicit_source_type_and_target_mode(tmp_path: Path) -> None:
@@ -579,7 +579,11 @@ def test_migrate_import_restores_content_when_surreal_store_is_enabled(tmp_path:
     assert result.exit_code == 0
     payload = restore_content.call_args.args[0]
     assert payload["row_counts"]["document_chunks"] == 1
-    assert restore_content.call_args.kwargs == {"clean": False, "global_scope": False}
+    assert restore_content.call_args.kwargs == {
+        "clean": False,
+        "global_scope": False,
+        "stays": None,
+    }
 
 
 def test_migrate_verify_uses_runtime_verifier(tmp_path: Path) -> None:
