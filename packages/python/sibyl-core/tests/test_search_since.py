@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from sibyl_core.services import content_client, content_raw_recall
+from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
 from sibyl_core.services.surreal_content import remember_raw_memory
 from sibyl_core.tools.search import _matches_graph_filters, parse_since, search
 from tests.test_reflection_identity import content_store as content_store
@@ -88,6 +89,7 @@ async def test_since_filters_raw_memories_before_the_limit(
             AsyncMock(side_effect=RuntimeError("lexical fallback")),
         )
     org = str(uuid4())
+    await get_surreal_graph_runtime(org)
 
     async def remember(text: str) -> str:
         memory = await remember_raw_memory(

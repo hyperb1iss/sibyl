@@ -52,6 +52,12 @@ def test_observed_receipt_meets_zero_budgets() -> None:
         "low_signal_write_count": 0,
     }
     assert write_path_integrity_gate.validate_write_path_integrity_receipt(receipt) == []
+    # The one source that a person wrote. Without it, nothing was selected at all.
+    assert [
+        source["source_id"]
+        for source in receipt["observations"]["dream_sources"]
+        if source["selected_for_reflection"]
+    ] == ["cli-session"]
 
 
 def test_seeded_fixture_counts_hallucinated_forbidden_facts() -> None:

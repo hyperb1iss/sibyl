@@ -228,7 +228,7 @@ def test_scheme_sets_match_the_sdk(tmp_path) -> None:
     }
     assert embedded_by_sdk == url_schemes.EMBEDDED_SCHEMES
     # rocksdb:// is refused by the SDK itself, which is why config refuses it.
-    with pytest.raises(ValueError, match="rocksdb"):
+    with pytest.raises(Exception, match="rocksdb"):
         AsyncSurreal(f"rocksdb://{tmp_path / 'rocksdb'}")
 
 
@@ -342,7 +342,7 @@ async def test_the_client_boundary_keeps_clean_errors_and_replaces_leaky_ones(mo
     raised: list[Exception] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, _url: str) -> None:
+        def __init__(self, _url: str, **_options: object) -> None:
             pass
 
         async def use(self, _namespace: str, _database: str) -> None:
@@ -447,7 +447,7 @@ async def test_deeply_nested_escapes_never_leave_the_client(monkeypatch) -> None
     url = f"http://host:8000/Path%{nesting}3AToken%{nesting}2FCanary42/rpc"
 
     class FakeAsyncSurreal:
-        def __init__(self, _url: str) -> None:
+        def __init__(self, _url: str, **_options: object) -> None:
             pass
 
         async def use(self, _namespace: str, _database: str) -> None:

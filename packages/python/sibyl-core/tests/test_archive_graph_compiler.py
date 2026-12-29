@@ -497,9 +497,9 @@ async def test_graph_compiler_native_exact_create_nulls_dates_weight_and_physica
         snapshot = await cut(native.client, plan.organization_id, row.destination_id, kind=row.kind)
         actual = snapshot["row"]
         evidence = next(x for x in receipt.introduced if x.destination_id == row.destination_id)
-        assert evidence.row_sha256 == snapshot["row_sha"] and evidence.physical_id == str(
-            actual["id"]
-        )
+        record = actual["id"]
+        assert evidence.row_sha256 == snapshot["row_sha"]
+        assert evidence.physical_id == f"{record.table_name}:{record.id}"
         if row.kind is ArchiveKind.GRAPH_ENTITY:
             assert (
                 graph_archive_body(

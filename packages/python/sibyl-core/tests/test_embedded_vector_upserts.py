@@ -36,6 +36,7 @@ from sibyl_core.embeddings.providers import (
 )
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind, SourceObservation
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.content_client import get_shared_surreal_content_client
 from sibyl_core.services.content_models import RawMemory, raw_memory_record
 from sibyl_core.services.content_raw_persistence import replace_raw_memory_records_bulk
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient
@@ -128,6 +129,8 @@ class _SavesMeanwhile(DeterministicEmbeddingProvider):
 
 async def _cross_two_saves() -> None:
     client, _ = await _empty_graph()
+    # Which entries may be shown is asked there.
+    await bootstrap_content_schema(await get_shared_surreal_content_client())
 
     async def stored(*entries: Entity) -> list[Entity]:
         ids = [entry.id for entry in entries]

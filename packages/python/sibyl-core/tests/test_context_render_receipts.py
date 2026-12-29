@@ -410,11 +410,12 @@ def test_legacy_decoder_default_is_not_an_observed_revision(stored, expected, en
 async def test_stored_revision_readback_ignores_authored_provenance_fields():
     from sibyl_core.models.entities import Entity, EntityType
     from sibyl_core.services.graph import EntityManager
-    from sibyl_core.services.graph_client import SurrealGraphClient
+    from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
     from sibyl_core.tools.search import graph_entity_to_search_result
 
     client = SurrealGraphClient(group_id="receipt-observed-revision", url="memory://")
     try:
+        await prepare_graph_schema(client)
         manager = EntityManager(client, group_id=client.group_id)
         await manager.create_direct(
             Entity(

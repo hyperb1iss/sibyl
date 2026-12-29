@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+from contextlib import suppress
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from surrealdb.errors import SurrealError
 
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.content_schema import (
@@ -545,9 +547,10 @@ async def test_derivation_source_witness_binding_origin_events_remain_intact(sto
 
     for field, value in fields:
         if store.name == "graph" and is_embedded_surreal_url(store.url):
-            # The embedded engine discards unknown SCHEMAFULL fields. Native
-            # Surreal rejects the same unsupported fields instead.
-            await change_field(field, value)
+            # The embedded engine discards unknown SCHEMAFULL fields or, in its
+            # newer version, rejects them like native Surreal.
+            with suppress(SurrealError):
+                await change_field(field, value)
         else:
             with pytest.raises(
                 Exception, match="immutable" if store.name == "content" else "no such field exists"
