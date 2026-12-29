@@ -1086,7 +1086,8 @@ async def resolve_raw_memory_prefix(
         rows = await content_client.select_many(
             client,
             "SELECT * FROM ("
-            "SELECT * OMIT raw_content, embedding FROM raw_captures "
+            "SELECT * OMIT raw_content, embedding, metadata.content_revisions, "
+            "metadata.correction_history FROM raw_captures "
             "WHERE (uuid >= $prefix AND uuid < $prefix_upper) "
             "OR source_id = $prefix "
             "OR (source_id >= $prefix AND source_id < $prefix_upper)"

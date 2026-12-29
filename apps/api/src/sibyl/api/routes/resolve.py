@@ -20,7 +20,10 @@ from sibyl.persistence.graph_runtime import execute_surreal_graph_query
 from sibyl_core.auth import AuthOrganization, OrganizationRole
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services.graph_read_availability import rows_for_reader
-from sibyl_core.services.graph_records import entities_from_rows
+from sibyl_core.services.graph_records import (
+    ENTITY_ROW_FIELDS_WITHOUT_VECTORS,
+    entities_from_rows,
+)
 from sibyl_core.services.surreal_content import RawMemory, resolve_raw_memory_prefix
 
 log = structlog.get_logger()
@@ -78,7 +81,7 @@ def _candidate_from_raw_memory(memory: RawMemory) -> ResolveCandidate:
     )
 
 
-async def _first_readable[T](
+async def _first_readable[T: (Entity, RawMemory)](
     read: Callable[[int, int], Awaitable[Sequence[T]]],
     readable: Callable[[Sequence[T]], Awaitable[Sequence[T]]],
     limit: int,
@@ -88,13 +91,14 @@ async def _first_readable[T](
     The first look is as small as the answer. Each further one reads ten times
     as many matches, so that a name that thousands share takes only a few.
     """
-    found: list[T] = []
+    # A row that is saved between two looks moves the others on by one place.
+    found: dict[str, T] = {}
     start, count = 0, limit
     while True:
         matches = await read(start, count)
-        found += await readable(matches)
+        found |= {match.id: match for match in await readable(matches)}
         if len(found) >= limit or len(matches) < count:
-            return found[:limit]
+            return list(found.values())[:limit]
         start, count = start + count, count * 10
 
 
@@ -117,9 +121,8 @@ async def _resolve_via_surreal(
     entity_type_clause = "AND entity_type = $entity_type" if entity_type else ""
     prefix_clause = " OR ".join(clauses)
     query = (
-        "SELECT uuid, name, entity_type, attributes, "  # noqa: S608
-        "memory_scope, project_id, created_by "
-        "FROM entity "
+        # The whole row, because a shared copy is shown only if it is as it was shared.
+        f"SELECT {ENTITY_ROW_FIELDS_WITHOUT_VECTORS} FROM entity "  # noqa: S608
         "WHERE group_id = $group_id "
         f"AND ({prefix_clause}) "
         f"{entity_type_clause} "
