@@ -17,6 +17,7 @@ from sibyl_core.memory_pipeline.quality import normalize_memory_quality_metadata
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.models.relations import declared_relation_targets
+from sibyl_core.services.bookkeeping import requested_metadata
 from sibyl_core.services.graph_read_availability import named_entries, rows_for_reader
 from sibyl_core.services.graph_visibility import GraphRowReader
 from sibyl_core.services.memory_contract import ReflectionPromotionResult
@@ -288,6 +289,7 @@ def _candidate_from_raw_memory(
         **memory.metadata,
         "capture_mode": "promote",
         "imported_capture_id": memory.id,
+        "review_capture_id": None,
         "native_write_path": "raw_memory_promotion",
         "promoted_capture_surface": "raw_memory_promotion",
         "raw_source_ids": [memory.id],
@@ -347,11 +349,12 @@ def _entity_from_candidate(
         capture_surface = "reflection"
     metadata = normalize_memory_quality_metadata(
         # The candidate bag reaches here from a capture's caller-supplied
-        # metadata, so the owner fields it carries are rebuilt from the values
-        # this promotion was authorized against rather than trusted.
+        # metadata, so it says no more than a request may, and the owner fields
+        # it carries are rebuilt from the values this promotion was authorized
+        # against rather than trusted.
         stamp_memory_scope_metadata(
             {
-                **candidate.metadata,
+                **requested_metadata(candidate.metadata),
                 "tags": list(candidate.tags),
                 "organization_id": organization_id,
                 "capture_mode": capture_mode,

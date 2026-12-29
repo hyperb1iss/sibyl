@@ -19,9 +19,10 @@ import pytest
 from sibyl.api.routes import entity_mutations
 from sibyl.jobs import lifecycle_repair
 from sibyl.persistence import content_archive
+from sibyl_core.auth.memory_policy import SERVER_OWNED_METADATA_KEYS
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services import edited_copies, revised_entries
-from sibyl_core.services.bookkeeping import FACTS_DUE
+from sibyl_core.services.bookkeeping import FACTS_DUE, UNREQUESTED_ENTITY_FIELDS
 from sibyl_core.services.edited_copies import reopen_edited_copies
 from sibyl_core.services.revised_entries import redraw_copy
 from tests.test_edited_copies_store import (
@@ -347,6 +348,22 @@ async def test_every_promoted_copy_is_drawn_again(
     await minute()
 
     await assert_all_is_drawn(desk, promoted, before)
+
+
+async def test_a_promoted_copy_has_no_field_that_only_the_server_writes(
+    desk: SimpleNamespace,
+) -> None:
+    """Whatever the metadata of its memory says. One that names other sources is refused."""
+    fields = dict.fromkeys(SERVER_OWNED_METADATA_KEYS | UNREQUESTED_ENTITY_FIELDS, "as asked")
+    del fields["raw_source_ids"]
+    said = {"title": "The lamp", "raw_content": BOUGHT.format(OLD), "metadata": fields}
+    memory = await ask(desk, "ada", "POST", "/memory/raw", json=said)
+
+    copy = await promote(desk, memory.json()["id"])
+
+    row = await desk.graph.entity_manager.get(copy)
+    assert [name for name in fields if row.metadata.get(name) == "as asked"] == []
+    assert await readers(desk, copy) == READERS
 
 
 @pytest.mark.parametrize("kind", ["topic", "passage"])
