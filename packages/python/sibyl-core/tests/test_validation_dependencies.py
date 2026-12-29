@@ -408,7 +408,8 @@ async def test_dependency_native_source_purge_deepest_first(historical, content_
 
 
 def assert_index(plan, expected):
-    pending = list(plan)
+    # A plan is a list of steps or, in newer engines, one tree of operators.
+    pending = [plan] if isinstance(plan, dict) else list(plan)
     seen = []
     while pending:
         node = pending.pop()

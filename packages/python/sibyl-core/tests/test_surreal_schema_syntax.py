@@ -89,6 +89,7 @@ from sibyl_core.backends.surreal.schema_version import (
     SCHEMA_VERSION_DEFINITIONS,
 )
 from sibyl_core.models.entities import EntityType
+from sibyl_core.pytest_stores import ask
 
 # Graph schema v4 removed these Graphiti tables.
 _DEAD_GRAPH_EDGES = ("has_episode", "next_episode", "has_member")
@@ -234,11 +235,12 @@ def _record_access_token(*, namespace: str, database: str, organization_id: str)
 
 
 async def _define_record_access(db: AsyncSurreal) -> None:
-    await db.query(
+    await ask(
+        db,
         f"""
         DEFINE ACCESS record_user ON DATABASE TYPE RECORD
             WITH JWT ALGORITHM HS512 KEY '{_ACCESS_SECRET}';
-        """
+        """,
     )
 
 
@@ -785,22 +787,24 @@ async def test_content_permissions_filter_record_users_by_org() -> None:
     try:
         await db.use(namespace, database)
         await _define_record_access(db)
-        await db.query(
+        await ask(
+            db,
             """
             DEFINE TABLE crawl_sources SCHEMAFULL;
             DEFINE FIELD uuid ON crawl_sources TYPE string;
             DEFINE FIELD organization_id ON crawl_sources TYPE string;
             DEFINE FIELD name ON crawl_sources TYPE string;
-            """
+            """,
         )
-        await db.query(
-            _permission_statement(CONTENT_PERMISSION_MIGRATION_DEFINITIONS, "crawl_sources")
+        await ask(
+            db, _permission_statement(CONTENT_PERMISSION_MIGRATION_DEFINITIONS, "crawl_sources")
         )
-        await db.query(
+        await ask(
+            db,
             """
             CREATE crawl_sources CONTENT { uuid: 'source-a', organization_id: 'org-a', name: 'A' };
             CREATE crawl_sources CONTENT { uuid: 'source-b', organization_id: 'org-b', name: 'B' };
-            """
+            """,
         )
 
         await db.authenticate(
@@ -811,15 +815,16 @@ async def test_content_permissions_filter_record_users_by_org() -> None:
             )
         )
         await db.use(namespace, database)
-        visible = await db.query("SELECT name, organization_id FROM crawl_sources ORDER BY name;")
-        denied_create = await db.query(
+        visible = await ask(db, "SELECT name, organization_id FROM crawl_sources ORDER BY name;")
+        denied_create = await ask(
+            db,
             """
             CREATE crawl_sources CONTENT {
                 uuid: 'source-denied',
                 organization_id: 'org-b',
                 name: 'denied'
             };
-            """
+            """,
         )
     finally:
         await db.close()
@@ -836,7 +841,8 @@ async def test_auth_permissions_filter_record_users_by_org() -> None:
     try:
         await db.use(namespace, database)
         await _define_record_access(db)
-        await db.query(
+        await ask(
+            db,
             """
             DEFINE TABLE projects SCHEMAFULL;
             DEFINE FIELD uuid ON projects TYPE string;
@@ -845,16 +851,17 @@ async def test_auth_permissions_filter_record_users_by_org() -> None:
             DEFINE TABLE api_keys SCHEMAFULL;
             DEFINE FIELD uuid ON api_keys TYPE string;
             DEFINE FIELD organization_id ON api_keys TYPE string;
-            """
+            """,
         )
-        await db.query(_permission_statement(AUTH_PERMISSION_MIGRATION_DEFINITIONS, "projects"))
-        await db.query(_permission_statement(AUTH_PERMISSION_MIGRATION_DEFINITIONS, "api_keys"))
-        await db.query(
+        await ask(db, _permission_statement(AUTH_PERMISSION_MIGRATION_DEFINITIONS, "projects"))
+        await ask(db, _permission_statement(AUTH_PERMISSION_MIGRATION_DEFINITIONS, "api_keys"))
+        await ask(
+            db,
             """
             CREATE projects CONTENT { uuid: 'project-a', organization_id: 'org-a', name: 'A' };
             CREATE projects CONTENT { uuid: 'project-b', organization_id: 'org-b', name: 'B' };
             CREATE api_keys CONTENT { uuid: 'api-key-a', organization_id: 'org-a' };
-            """
+            """,
         )
 
         await db.authenticate(
@@ -865,19 +872,20 @@ async def test_auth_permissions_filter_record_users_by_org() -> None:
             )
         )
         await db.use(namespace, database)
-        visible_projects = await db.query(
-            "SELECT name, organization_id FROM projects ORDER BY name;"
+        visible_projects = await ask(
+            db, "SELECT name, organization_id FROM projects ORDER BY name;"
         )
-        denied_project_create = await db.query(
+        denied_project_create = await ask(
+            db,
             """
             CREATE projects CONTENT {
                 uuid: 'project-denied',
                 organization_id: 'org-b',
                 name: 'denied'
             };
-            """
+            """,
         )
-        hidden_keys = await db.query("SELECT uuid FROM api_keys;")
+        hidden_keys = await ask(db, "SELECT uuid FROM api_keys;")
     finally:
         await db.close()
 
@@ -1767,7 +1775,8 @@ async def test_usage_signal_migration_converts_auto_created_schemaless_table() -
     db = AsyncSurreal("memory://")
     try:
         await db.use("schemafull_repair", "content")
-        await db.query(
+        await ask(
+            db,
             """
             CREATE memory_usage_events CONTENT {
                 uuid: 'event-a',
@@ -1782,17 +1791,17 @@ async def test_usage_signal_migration_converts_auto_created_schemaless_table() -
                 event_at: d'2026-07-11T00:00:00Z',
                 created_at: d'2026-07-11T00:00:00Z'
             };
-            """
+            """,
         )
-        before = await db.query("INFO FOR DB;")
+        before = await ask(db, "INFO FOR DB;")
 
         for statement in split_statements(CONTENT_USAGE_SIGNAL_MIGRATION_DEFINITIONS):
             if "memory_usage_events" not in statement:
                 continue
-            await db.query(statement)
+            await ask(db, statement)
 
-        after = await db.query("INFO FOR DB;")
-        rows = await db.query("SELECT uuid, metadata FROM memory_usage_events;")
+        after = await ask(db, "INFO FOR DB;")
+        rows = await ask(db, "SELECT uuid, metadata FROM memory_usage_events;")
     finally:
         await db.close()
 
@@ -1809,14 +1818,14 @@ async def test_schemafull_repair_migration_converts_drifted_table() -> None:
     db = AsyncSurreal("memory://")
     try:
         await db.use("schemafull_sweep", "content")
-        await db.query("CREATE entity CONTENT { uuid: 'entity-a', organization_id: 'org-a' };")
-        before = await db.query("INFO FOR DB;")
+        await ask(db, "CREATE entity CONTENT { uuid: 'entity-a', organization_id: 'org-a' };")
+        before = await ask(db, "INFO FOR DB;")
 
         for statement in split_statements(CONTENT_SCHEMAFULL_REPAIR_DEFINITIONS):
-            await db.query(statement)
+            await ask(db, statement)
 
-        after = await db.query("INFO FOR DB;")
-        rows = await db.query("SELECT uuid FROM entity;")
+        after = await ask(db, "INFO FOR DB;")
+        rows = await ask(db, "SELECT uuid FROM entity;")
     finally:
         await db.close()
 
@@ -1865,21 +1874,22 @@ async def test_schemafull_repair_restores_relation_metadata_on_auto_created_edge
     db = AsyncSurreal("memory://")
     try:
         await db.use("relation_repair", "content")
-        await db.query("CREATE raw_captures:one; CREATE source_imports:one;")
-        await db.query("RELATE raw_captures:one->derived_from->source_imports:one SET uuid='e1';")
-        before = await db.query("INFO FOR DB;")
+        await ask(db, "CREATE raw_captures:one; CREATE source_imports:one;")
+        await ask(db, "RELATE raw_captures:one->derived_from->source_imports:one SET uuid='e1';")
+        before = await ask(db, "INFO FOR DB;")
 
-        await db.query(
+        await ask(
+            db,
             "DEFINE TABLE IF NOT EXISTS derived_from SCHEMAFULL "
-            "TYPE RELATION IN raw_captures OUT source_imports ENFORCED;"
+            "TYPE RELATION IN raw_captures OUT source_imports ENFORCED;",
         )
-        guarded = await db.query("INFO FOR DB;")
+        guarded = await ask(db, "INFO FOR DB;")
 
         for statement in split_statements(CONTENT_SCHEMAFULL_REPAIR_DEFINITIONS):
-            await db.query(statement)
+            await ask(db, statement)
 
-        after = await db.query("INFO FOR DB;")
-        rows = await db.query("SELECT uuid FROM derived_from;")
+        after = await ask(db, "INFO FOR DB;")
+        rows = await ask(db, "SELECT uuid FROM derived_from;")
     finally:
         await db.close()
 
@@ -1898,21 +1908,21 @@ async def test_auth_replay_identity_survives_bootstrap_and_distinguishes_databas
     db = AsyncSurreal("memory://")
     try:
         await db.use("identity_test", "first")
-        await db.query(AUTH_REPLAY_IDENTITY_MIGRATION_DEFINITIONS)
-        first = await db.query("SELECT instance_id FROM server_identity:singleton;")
+        await ask(db, AUTH_REPLAY_IDENTITY_MIGRATION_DEFINITIONS)
+        first = await ask(db, "SELECT instance_id FROM server_identity:singleton;")
         assert UUID(first[0]["instance_id"])
-        await db.query(AUTH_REPLAY_IDENTITY_MIGRATION_DEFINITIONS)
-        assert await db.query("SELECT instance_id FROM server_identity:singleton;") == first
+        await ask(db, AUTH_REPLAY_IDENTITY_MIGRATION_DEFINITIONS)
+        assert await ask(db, "SELECT instance_id FROM server_identity:singleton;") == first
         # Competing startup initializers must never replace an existing identity.
         insert = split_statements(AUTH_REPLAY_IDENTITY_MIGRATION_DEFINITIONS)[-1]
         await asyncio.gather(*(_execute_auth_schema_query(db.query, insert) for _ in range(8)))
-        assert await db.query("SELECT instance_id FROM server_identity:singleton;") == first
+        assert await ask(db, "SELECT instance_id FROM server_identity:singleton;") == first
         await db.use("identity_test", "replacement")
         statements = split_statements(AUTH_REPLAY_IDENTITY_MIGRATION_DEFINITIONS)
         for statement in statements[:-1]:
-            await db.query(statement)
+            await ask(db, statement)
         await asyncio.gather(*(_execute_auth_schema_query(db.query, insert) for _ in range(8)))
-        replacement = await db.query("SELECT instance_id FROM server_identity:singleton;")
+        replacement = await ask(db, "SELECT instance_id FROM server_identity:singleton;")
         assert replacement != first
     finally:
         await db.close()

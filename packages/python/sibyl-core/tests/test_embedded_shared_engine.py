@@ -21,6 +21,7 @@ from sibyl_core.backends.surreal import dedicated_client as dedicated_client_mod
 from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.pytest_stores import ask
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient
 from sibyl_core.services.graph_runtime import prepare_graph_schema
 
@@ -136,10 +137,11 @@ async def test_a_store_that_was_opened_without_versions_is_read_whole(tmp_path) 
     store = tmp_path / "store"
     async with AsyncSurreal(f"surrealkv://{store}") as earlier:
         await earlier.use("sibyl_auth", "auth")
-        await earlier.query("CREATE users:nova SET name = 'old', bio = 'old';")
-        await earlier.query(
+        await ask(earlier, "CREATE users:nova SET name = 'old', bio = 'old';")
+        await ask(
+            earlier,
             "BEGIN; UPDATE users:nova SET name = 'new'; UPSERT log:one SET n += 1; "
-            "UPDATE users:nova SET bio = 'new'; COMMIT;"
+            "UPDATE users:nova SET bio = 'new'; COMMIT;",
         )
 
     async with _closed_after(_client(f"surrealkv://{store}", "sibyl_auth", "auth")) as client:
@@ -233,7 +235,7 @@ async def test_namespaces_stay_isolated_under_concurrent_mixed_traffic(tmp_path)
     try:
         for namespace, expected in zip(clients, written, strict=True):
             await reader.use(namespace, "graph")
-            rows = await reader.query("SELECT ns, count() AS n FROM probe GROUP BY ns;")
+            rows = await ask(reader, "SELECT ns, count() AS n FROM probe GROUP BY ns;")
             assert rows == [{"ns": namespace, "n": expected}]
     finally:
         await reader.close()
@@ -307,7 +309,7 @@ async def test_embedded_engine_keeps_every_concurrent_increment(tmp_path, store)
     await engine.connect()
     await engine.use("probe", "probe")
     try:
-        await engine.query("CREATE counter:c SET n = 0;")
+        await ask(engine, "CREATE counter:c SET n = 0;")
         reported = 0
 
         async def increment() -> None:
@@ -325,7 +327,7 @@ async def test_embedded_engine_keeps_every_concurrent_increment(tmp_path, store)
         # the expected failure.
         for _ in range(20):
             await asyncio.gather(*(increment() for _ in range(4)))
-            stored = await engine.query("SELECT VALUE n FROM ONLY counter:c;")
+            stored = await ask(engine, "SELECT VALUE n FROM ONLY counter:c;")
             assert stored == reported, f"{reported - stored} increments reported OK were lost"
     finally:
         await engine.close()
@@ -393,7 +395,7 @@ def _install_counting_surreal(monkeypatch) -> list[Any]:
     engines: list[Any] = []
 
     class FakeAsyncSurreal:
-        def __init__(self, url: str) -> None:
+        def __init__(self, url: str, **_options: object) -> None:
             self.url = url
             self.connects = 0
             self.closed = False

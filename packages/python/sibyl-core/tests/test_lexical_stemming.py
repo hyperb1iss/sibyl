@@ -22,6 +22,7 @@ from sibyl_core.backends.surreal.content_schema import (
     CONTENT_SCHEMA_DEFINITIONS,
 )
 from sibyl_core.backends.surreal.schema import ANALYZER_DEFINITIONS, NODE_DEFINITIONS
+from sibyl_core.pytest_stores import ask
 from sibyl_core.query_anchors import (
     _GRADED_ADJECTIVE_ALIASES,
     is_derivational_form,
@@ -87,10 +88,10 @@ async def test_python_normalization_matches_the_engine_analyzer() -> None:
     await db.use("stemming", "graph")
     for statement in ANALYZER_DEFINITIONS.split(";"):
         if statement.strip():
-            await db.query(f"{statement};")
+            await ask(db, f"{statement};")
 
-    engine = await db.query(
-        "RETURN search::analyze('content_analyzer', $text);", {"text": _PROBE_TEXT}
+    engine = await ask(
+        db, "RETURN search::analyze('content_analyzer', $text);", {"text": _PROBE_TEXT}
     )
 
     assert engine == [normalize_keyword_token(word) for word in _PROBE_TEXT.split()]
@@ -98,8 +99,8 @@ async def test_python_normalization_matches_the_engine_analyzer() -> None:
     # The graded adjectives are the sole deliberate divergence: Python folds
     # them, the index does not, so they are the one place a query term and an
     # indexed term can differ.
-    graded = await db.query(
-        "RETURN search::analyze('content_analyzer', $text);", {"text": "fastest strongest"}
+    graded = await ask(
+        db, "RETURN search::analyze('content_analyzer', $text);", {"text": "fastest strongest"}
     )
     assert graded == ["fastest", "strongest"]
 
@@ -110,8 +111,8 @@ async def test_python_normalization_matches_the_engine_analyzer() -> None:
     # production path reaches the branch below. Widening those patterns is a
     # separate change; as it stands the text is under-tokenized rather than
     # mismatched, which fails safe.
-    accented = await db.query(
-        "RETURN search::analyze('content_analyzer', $text);", {"text": "café naïve Zürich"}
+    accented = await ask(
+        db, "RETURN search::analyze('content_analyzer', $text);", {"text": "café naïve Zürich"}
     )
     assert accented == [normalize_keyword_token(word) for word in ("café", "naïve", "Zürich")]
     assert [normalize_keyword_token(word) for word in ("fastest", "strongest")] == [
@@ -127,21 +128,22 @@ async def test_a_query_finds_the_document_that_spells_the_word_differently() -> 
     db = AsyncSurreal("memory://")
     await db.connect()
     await db.use("stemming", "graph")
-    await db.query(
+    await ask(
+        db,
         "DEFINE ANALYZER content_analyzer TOKENIZERS blank, class "
-        "FILTERS lowercase, ascii, snowball(english);"
+        "FILTERS lowercase, ascii, snowball(english);",
     )
-    await db.query("DEFINE TABLE note SCHEMALESS;")
-    await db.query("DEFINE FIELD body ON note TYPE string;")
-    await db.query(
-        "DEFINE INDEX idx_note_body ON note FIELDS body SEARCH ANALYZER content_analyzer BM25;"
+    await ask(db, "DEFINE TABLE note SCHEMALESS;")
+    await ask(db, "DEFINE FIELD body ON note TYPE string;")
+    await ask(
+        db, "DEFINE INDEX idx_note_body ON note FIELDS body SEARCH ANALYZER content_analyzer BM25;"
     )
-    await db.query(
-        "CREATE note:standup SET body = 'I attended three standup meetings about pricing';"
+    await ask(
+        db, "CREATE note:standup SET body = 'I attended three standup meetings about pricing';"
     )
 
     for term in ("meeting", "meetings", "attend", "attended", "attending", "price"):
-        found = await db.query("SELECT id FROM note WHERE body @@ $term;", {"term": term})
+        found = await ask(db, "SELECT id FROM note WHERE body @@ $term;", {"term": term})
         assert found, f"{term!r} should reach the indexed document"
 
     await db.close()
@@ -158,14 +160,15 @@ async def test_graded_adjectives_are_the_gap_the_stemmer_leaves() -> None:
     db = AsyncSurreal("memory://")
     await db.connect()
     await db.use("stemming", "graph")
-    await db.query(
+    await ask(
+        db,
         "DEFINE ANALYZER content_analyzer TOKENIZERS blank, class "
-        "FILTERS lowercase, ascii, snowball(english);"
+        "FILTERS lowercase, ascii, snowball(english);",
     )
 
     async def stem(word: str) -> str:
-        analyzed = await db.query(
-            "RETURN search::analyze('content_analyzer', $text);", {"text": word}
+        analyzed = await ask(
+            db, "RETURN search::analyze('content_analyzer', $text);", {"text": word}
         )
         return str(analyzed[0])
 

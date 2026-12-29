@@ -11,6 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from sibyl.cli import db as db_cli, migrate as migrate_cli
+from sibyl_core.pytest_stores import ask
 from sibyl_core.tools.admin import BackupData
 
 runner = CliRunner()
@@ -976,7 +977,7 @@ class _EmbeddedClient:
         self._connection = connection
 
     async def execute_query(self, statement: str, **params: object) -> object:
-        return await self._connection.query(statement, params or None)
+        return await ask(self._connection, statement, params or None)
 
     async def close(self) -> None:
         return None
@@ -1006,8 +1007,8 @@ async def _seeded_usage_store():
     connection = AsyncSurreal("memory://")
     await connection.use("cli_duplicates", "content")
     for item_id in ("item-0", "item-1", "item-2"):
-        await connection.query(_usage_event("dup", item_id))
-    await connection.query(_usage_event("solo", "item-3"))
+        await ask(connection, _usage_event("dup", item_id))
+    await ask(connection, _usage_event("solo", "item-3"))
     return connection
 
 
@@ -1067,7 +1068,7 @@ def test_duplicates_collapse_keeps_one_row_per_group() -> None:
     try:
         result = _run_duplicates(connection, ["--collapse", "--yes", "--json"])
         remaining = asyncio.run(
-            connection.query("SELECT uuid FROM memory_usage_events ORDER BY uuid;")
+            ask(connection, "SELECT uuid FROM memory_usage_events ORDER BY uuid;")
         )
     finally:
         asyncio.run(connection.close())
@@ -1090,8 +1091,8 @@ async def _seeded_users_store():
         ("u4", "d@example.com", 7),
     ):
         github = "" if github_id is None else f", github_id: {github_id}"
-        await connection.query(
-            f"CREATE users CONTENT {{ uuid: '{uuid}', email: '{email}'{github} }};"
+        await ask(
+            connection, f"CREATE users CONTENT {{ uuid: '{uuid}', email: '{email}'{github} }};"
         )
     return connection
 
@@ -1148,7 +1149,7 @@ def test_duplicates_collapse_spares_rows_with_a_missing_unique_key_component() -
     connection = asyncio.run(_seeded_users_store())
     try:
         result = _run_auth_duplicates(connection, ["--collapse", "--yes", "--json"])
-        remaining = asyncio.run(connection.query("SELECT uuid FROM users ORDER BY uuid;"))
+        remaining = asyncio.run(ask(connection, "SELECT uuid FROM users ORDER BY uuid;"))
     finally:
         asyncio.run(connection.close())
 

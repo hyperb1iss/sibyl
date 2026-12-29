@@ -20,6 +20,7 @@ from sibyl_core.backends.surreal.schema_invariants import (
     expected_unique_indexes,
 )
 from sibyl_core.backends.surreal.schema_version import SchemaMigration, SurrealExecute
+from sibyl_core.pytest_stores import ask
 
 _USAGE_EVENT_TEMPLATE = """
 CREATE memory_usage_events CONTENT {{
@@ -50,7 +51,7 @@ async def db() -> AsyncIterator[AsyncSurreal]:
 
 def _execute(connection: AsyncSurreal) -> SurrealExecute:
     async def run(statement: str, /, **params: object) -> object:
-        return await connection.query(statement, params or None)
+        return await ask(connection, statement, params or None)
 
     return run
 
@@ -132,9 +133,9 @@ def test_auth_plan_requires_the_user_identity_indexes() -> None:
 
 @pytest.mark.asyncio
 async def test_check_flags_a_schemaless_table_and_an_untyped_edge(db: AsyncSurreal) -> None:
-    await db.query("CREATE widgets CONTENT { uuid: 'w1' };")
-    await db.query("CREATE node_a:1; CREATE node_b:1;")
-    await db.query("RELATE node_a:1->links->node_b:1 SET uuid = 'l1';")
+    await ask(db, "CREATE widgets CONTENT { uuid: 'w1' };")
+    await ask(db, "CREATE node_a:1; CREATE node_b:1;")
+    await ask(db, "RELATE node_a:1->links->node_b:1 SET uuid = 'l1';")
 
     violations = await check_schema_invariants(
         _execute(db),
@@ -156,9 +157,9 @@ async def test_check_ignores_tables_that_do_not_exist_yet(db: AsyncSurreal) -> N
 
 @pytest.mark.asyncio
 async def test_ensure_rebuilds_a_unique_index_that_was_skipped(db: AsyncSurreal) -> None:
-    await db.query("DEFINE TABLE widgets SCHEMAFULL;")
-    await db.query("DEFINE FIELD uuid ON widgets TYPE string;")
-    await db.query("CREATE widgets CONTENT { uuid: 'w1' };")
+    await ask(db, "DEFINE TABLE widgets SCHEMAFULL;")
+    await ask(db, "DEFINE FIELD uuid ON widgets TYPE string;")
+    await ask(db, "CREATE widgets CONTENT { uuid: 'w1' };")
     plan = SchemaInvariantPlan(
         schemafull_tables=("widgets",),
         unique_indexes=expected_unique_indexes(
@@ -184,10 +185,10 @@ async def test_ensure_rebuilds_a_unique_index_that_was_skipped(db: AsyncSurreal)
 
 @pytest.mark.asyncio
 async def test_ensure_reports_a_unique_index_duplicate_rows_still_block(db: AsyncSurreal) -> None:
-    await db.query("DEFINE TABLE widgets SCHEMAFULL;")
-    await db.query("DEFINE FIELD uuid ON widgets TYPE string;")
-    await db.query("CREATE widgets CONTENT { uuid: 'w1' };")
-    await db.query("CREATE widgets CONTENT { uuid: 'w1' };")
+    await ask(db, "DEFINE TABLE widgets SCHEMAFULL;")
+    await ask(db, "DEFINE FIELD uuid ON widgets TYPE string;")
+    await ask(db, "CREATE widgets CONTENT { uuid: 'w1' };")
+    await ask(db, "CREATE widgets CONTENT { uuid: 'w1' };")
     plan = SchemaInvariantPlan(
         schemafull_tables=("widgets",),
         unique_indexes=expected_unique_indexes(
@@ -223,14 +224,14 @@ async def test_duplicate_rows_leave_dedupe_unenforced_after_a_clean_migration(
     deduplication the usage service depends on is not enforced at all.
     """
     for index in range(2):
-        await db.query(_USAGE_EVENT_TEMPLATE.format(uuid="dup", item=f"item-{index}"))
+        await ask(db, _USAGE_EVENT_TEMPLATE.format(uuid="dup", item=f"item-{index}"))
 
     skipped: list[str] = []
     for statement in split_statements(CONTENT_USAGE_SIGNAL_MIGRATION_DEFINITIONS):
         if "memory_usage_events" not in statement:
             continue
         try:
-            await db.query(statement)
+            await ask(db, statement)
         except Exception:
             skipped.append(statement)
 
@@ -247,7 +248,7 @@ async def test_duplicate_rows_leave_dedupe_unenforced_after_a_clean_migration(
     assert not report.ok
     assert any("idx_memory_usage_events_uuid" in item.detail for item in report.violations)
 
-    await db.query("DELETE memory_usage_events WHERE item_id = 'item-1';")
+    await ask(db, "DELETE memory_usage_events WHERE item_id = 'item-1';")
     healed = await ensure_schema_invariants(_execute(db), usage_only)
 
     assert healed.ok
@@ -309,9 +310,9 @@ def test_expected_unique_indexes_ignores_indexes_that_promise_no_uniqueness(
 @pytest.mark.asyncio
 async def test_ensure_rebuilds_a_unique_index_declared_with_columns(db: AsyncSurreal) -> None:
     """The COLUMNS spelling has to survive the whole derive-then-rebuild round trip."""
-    await db.query("DEFINE TABLE widgets SCHEMAFULL;")
-    await db.query("DEFINE FIELD uuid ON widgets TYPE string;")
-    await db.query("CREATE widgets CONTENT { uuid: 'w1' };")
+    await ask(db, "DEFINE TABLE widgets SCHEMAFULL;")
+    await ask(db, "DEFINE FIELD uuid ON widgets TYPE string;")
+    await ask(db, "CREATE widgets CONTENT { uuid: 'w1' };")
     plan = SchemaInvariantPlan(
         schemafull_tables=("widgets",),
         unique_indexes=expected_unique_indexes(

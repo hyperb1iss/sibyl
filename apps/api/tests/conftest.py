@@ -11,6 +11,11 @@ from uuid import UUID
 import pytest
 
 from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
+from sibyl_core.pytest_stores import (
+    auth_client_with_tables,
+    content_client_with_tables,
+    graph_stores_with_tables,
+)
 
 # Raw SDK connections opened by tests speak the wire format Sibyl's own do.
 install_compact_cbor()
@@ -108,11 +113,14 @@ def reset_vector_lane_readiness() -> None:
 def forget_shared_content_client(monkeypatch: pytest.MonkeyPatch) -> None:
     # The process keeps one content client, whose sockets belong to the event
     # loop of the test that opened it. The next test opens its own.
-    from sibyl.persistence.surreal import content
+    from sibyl.persistence.surreal import auth, content
     from sibyl_core.services import content_client
 
     for module in (content, content_client):
         monkeypatch.setattr(module._shared_content_client_state, "client", None)
+        content_client_with_tables(monkeypatch, module)
+    auth_client_with_tables(monkeypatch, auth)
+    graph_stores_with_tables(monkeypatch)
 
 
 @pytest.fixture(autouse=True)

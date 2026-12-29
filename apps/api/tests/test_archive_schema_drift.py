@@ -22,6 +22,7 @@ from sibyl_core.backends.surreal import (
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema_version import pin_schema_compatibility_level
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
+from sibyl_core.pytest_stores import ask
 
 
 @pytest_asyncio.fixture
@@ -77,17 +78,18 @@ async def test_schemafull_conversion_blocks_writes_to_rows_carrying_a_drifted_fi
     await connection.use("drifted", "content")
 
     async def execute(statement: str, **params: object) -> object:
-        return await connection.query(statement, params or None)
+        return await ask(connection, statement, params or None)
 
     try:
         # Sibyl's bootstrap holds its databases at compatibility level 3.
         await pin_schema_compatibility_level(execute, execute)
-        await connection.query("REMOVE TABLE IF EXISTS raw_captures;")
-        await connection.query(
-            "CREATE raw_captures CONTENT { uuid: 'cap-1', legacy_extra: 'from-an-older-build' };"
+        await ask(connection, "REMOVE TABLE IF EXISTS raw_captures;")
+        await ask(
+            connection,
+            "CREATE raw_captures CONTENT { uuid: 'cap-1', legacy_extra: 'from-an-older-build' };",
         )
-        await connection.query("ALTER TABLE IF EXISTS raw_captures SCHEMAFULL;")
-        await connection.query("DEFINE FIELD IF NOT EXISTS uuid ON raw_captures TYPE string;")
+        await ask(connection, "ALTER TABLE IF EXISTS raw_captures SCHEMAFULL;")
+        await ask(connection, "DEFINE FIELD IF NOT EXISTS uuid ON raw_captures TYPE string;")
 
         errors: dict[str, str] = {}
         for label, statement in (
@@ -96,7 +98,7 @@ async def test_schemafull_conversion_blocks_writes_to_rows_carrying_a_drifted_fi
             ("merge", "UPDATE raw_captures MERGE { legacy_extra: 'y' };"),
         ):
             try:
-                await connection.query(statement)
+                await ask(connection, statement)
             except Exception as exc:
                 errors[label] = str(exc)
     finally:
