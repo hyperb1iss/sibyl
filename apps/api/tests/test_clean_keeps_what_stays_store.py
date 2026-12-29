@@ -46,6 +46,7 @@ from tests.test_replaced_texts_store import (
     ways_to_find,
     world as world,  # noqa: PLC0414
 )
+from tests.test_restored_texts_store import long
 
 # How a memory was saved makes no difference to a restore.
 pytestmark = pytest.mark.parametrize("save", ["mcp"], indirect=True)
@@ -380,3 +381,31 @@ async def test_a_restore_that_stopped_is_finished_by_the_next_one(
     assert await found(ways, memory.title, NEW) == before
     assert await text_now(ways, hook) is None
     assert (await ways.member("grace").ask("GET", f"/entities/{newer}")).status_code == 404
+
+
+@pytest.mark.parametrize("clean", [True, False], ids=["clean", "merge"])
+async def test_a_title_used_again_after_a_backup_without_it_goes_with_clean(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, clean: bool
+) -> None:
+    """The backup lists the entry as deleted, so its new text and passages are newer."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("grace", title, long(OLD, 9))
+    gone = await ways.member("grace").ask("DELETE", f"/entities/{entry}")
+    assert gone.status_code == 204, gone.text
+    await backup.take()
+    assert await save("grace", title, long(NEW, 9)) == entry
+    text = await text_of(ways, entry)
+    before = await found(ways, title, NEW)
+    assert before.keys() == {"ada", "grace"}
+
+    for _run in range(2):
+        await backup.restore(clean=clean)
+
+        left = await ways.graph.client.execute_query(
+            "SELECT VALUE uuid FROM entity WHERE uuid = $entry "
+            "OR attributes.parent_entity_id = $entry;",
+            entry=entry,
+        )
+        assert bool(left) is not clean
+        assert (await text_now(ways, text) is None) is clean
+        assert await found(ways, title, NEW) == ({} if clean else before)

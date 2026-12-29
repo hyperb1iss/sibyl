@@ -407,7 +407,8 @@ def _decide_unit(
             )
     decision = _UnitDecision()
     if row is None:
-        goes = forward if entry is None else not (skip_existing and entry_there)
+        # With --clean, what is here in spite of the deletion goes: it is newer than the archive.
+        goes = (forward or clean) if entry is None else not (skip_existing and entry_there)
         decision.delete = stored if goes else None
         if fresh or (forward and goes):
             decision.ledger = incoming_state
