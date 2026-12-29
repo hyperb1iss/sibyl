@@ -15,6 +15,7 @@ import asyncio
 import json
 import time
 from datetime import datetime
+from types import CoroutineType
 from typing import Any
 
 import structlog
@@ -49,8 +50,22 @@ class _OldQueueWorker(Worker):
     it before the job has begun, the claim stays, and nobody does the job until
     then. So this one gives those jobs back. It also takes back the count of
     their runs, because a 1.8.0 worker would give up a job that five stops have
-    interrupted.
+    interrupted. A job that is done by then is taken off the queue first.
     """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._being_written_down: set[str] = set()
+
+    async def run_job(self, job_id: str, score: int) -> None:
+        try:
+            await super().run_job(job_id, score)
+        finally:
+            self._being_written_down.discard(job_id)
+
+    def finish_job(self, job_id: str, *args: Any, **kwargs: Any) -> CoroutineType[Any, Any, None]:
+        self._being_written_down.add(job_id)
+        return super().finish_job(job_id, *args, **kwargs)
 
     async def start_jobs(self, job_ids: list[bytes]) -> None:
         starting = asyncio.ensure_future(super().start_jobs(job_ids))
@@ -63,10 +78,12 @@ class _OldQueueWorker(Worker):
 
     async def close(self) -> None:
         interrupted = [job_id for job_id, task in self.tasks.items() if not task.done()]
-        for task in self.tasks.values():
-            task.cancel()
+        for job_id, task in self.tasks.items():
+            if job_id not in self._being_written_down:
+                # That does nothing to a job that has just come to its end.
+                self.job_tasks.get(job_id, task).cancel()
         await asyncio.gather(*self.tasks.values(), return_exceptions=True)
-        # A job that had begun has given its claim back itself.
+        # What became of a job that had begun is written down, and its claim is gone.
         claimed = [job_id for job_id, task in self.tasks.items() if task.cancelled()]
         given_back = [
             *(f"{retry_key_prefix}{job_id}" for job_id in interrupted),
