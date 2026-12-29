@@ -485,3 +485,20 @@ async def test_a_change_queues_a_job_for_every_25_memories_that_it_needs(
     # One of the first two memories is enough for the name that both mention.
     assert set(memories[2:]) < set(asked)
     assert len(set(asked)) == len(asked)
+
+
+async def test_links_take_no_place_of_a_memory_in_a_pack(ways: SimpleNamespace, save: Save) -> None:
+    text = f"{BOUGHT.format(OLD)} That was order"
+    for number in range(16):
+        await save("ada", f"Gate note {number}", f"{text} {number}.", kind="episode")
+
+    async def packed() -> int:
+        body = {"goal": NAME, "intent": "build"}
+        answer = await ways.member("grace").ask("POST", "/context/pack", json=body)
+        names = [item["name"] for part in answer.json()["sections"] for item in part["items"]]
+        return sum("Gate note" in name for name in names)
+
+    beside_links = await packed()
+    await ways.graph.client.execute_query("DELETE relates_to;")
+
+    assert beside_links == await packed() > 0
