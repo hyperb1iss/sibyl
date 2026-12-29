@@ -42,7 +42,7 @@ from sibyl_core.models.context import (
     ContextSection,
 )
 from sibyl_core.models.reflection import memory_lifecycle_from_metadata
-from sibyl_core.retrieval._search_candidates import is_only_a_link
+from sibyl_core.retrieval._search_candidates import is_drawn_name, is_only_a_link
 from sibyl_core.retrieval._search_lifecycle import _superseded_candidate_uuids
 from sibyl_core.retrieval.candidates import UNTITLED_RAW_MEMORY, RetrievalCandidate
 from sibyl_core.retrieval.search import build_context_retrieval_plan, context_search
@@ -744,7 +744,7 @@ class _SameFacts:
         if not name:
             return ""
         facts = self._facts.setdefault(name, [])
-        if _is_drawn_name(row):
+        if is_drawn_name(row.metadata):
             # Each project has a row of its own for a name that its notes mention. It
             # joins the first fact of that name, or keeps the place for one, unmarked.
             if not facts:
@@ -758,11 +758,6 @@ class _SameFacts:
         # A row can show that two facts are one. The first then knows all rows of both.
         facts[same[0]].update(marks, *(facts[index] for index in same[1:]))
         return f"{same[0]}:{name}"
-
-
-def _is_drawn_name(row: _Row) -> bool:
-    """A name that notes mention. The row says which ones, and nothing of its own."""
-    return row.metadata.get("category") == "memory_projection"
 
 
 def _marks(row: _Row) -> set[str]:
@@ -811,7 +806,7 @@ def _lineage_rank(item: ContextItem) -> tuple[int, float]:
         status = str(item.metadata.get("status") or "").lower()
         if status in _IN_FLIGHT_WORK_STATUSES:
             return (-1, -item.score)
-    if _is_drawn_name(item):
+    if is_drawn_name(item.metadata):
         return (_LINEAGE_DEFAULT_RANK + 1, -item.score)
     type_rank = _LINEAGE_TYPE_RANK.get(item_type, _LINEAGE_DEFAULT_RANK)
     return (type_rank, -item.score)

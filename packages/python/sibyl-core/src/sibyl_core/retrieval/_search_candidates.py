@@ -39,6 +39,12 @@ _GRAPH_EXPANSION_METADATA_KEYS = (
     "graph_expansion_direction",
     "graph_expansion_community_id",
 )
+DRAWN_NAME_CATEGORY = "memory_projection"
+
+
+def is_drawn_name(metadata: Mapping[str, Any]) -> bool:
+    """Whether a row is a name that notes mention. It says which ones, and nothing of its own."""
+    return metadata.get("category") == DRAWN_NAME_CATEGORY
 
 
 def _candidate_from_node_record(

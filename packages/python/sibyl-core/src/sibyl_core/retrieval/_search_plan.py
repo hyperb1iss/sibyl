@@ -129,6 +129,8 @@ class SearchFilter:
     edge_uuids: tuple[str, ...] = ()
     edge_types: tuple[str, ...] = ()
     knn_type_overfetch: int = 0
+    # Whether a node lane reads the names that notes mention.
+    drawn_names: bool = True
 
 
 def coerce_fusion_backend(

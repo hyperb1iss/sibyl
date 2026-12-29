@@ -23,12 +23,14 @@ from sibyl_core.memory_pipeline.retrieval import CandidateSourceFailure, Candida
 from sibyl_core.models.context import ContextFacet
 from sibyl_core.models.entities import EntityType
 from sibyl_core.retrieval._search_candidates import (
+    DRAWN_NAME_CATEGORY,
     _candidate_from_edge_record,
     _candidate_from_episode_record,
     _candidate_from_node_record,
     _candidate_from_raw_memory,
     _content_for_record,
     _record_score,
+    is_drawn_name,
 )
 from sibyl_core.retrieval._search_database import _execute_query_records
 from sibyl_core.retrieval._search_plan import (
@@ -272,6 +274,29 @@ async def _recall_raw_candidates(
     )
 
 
+async def _filled_past_copies(
+    found: list[RetrievalCandidate],
+    *,
+    limit: int,
+    read_others: Callable[[], Awaitable[list[RetrievalCandidate]]],
+) -> list[RetrievalCandidate]:
+    """A node lane's rows, and one more for each copy of a name among them.
+
+    Every project has a row of its own for a name that its notes mention. Over
+    many projects a lane can hold one such name many times and little else, and
+    a pack that shows each name once comes back short, without the memories that
+    matched as well. The copies stay, for each has readers of its own. A lane
+    without any, such as one over a single project, reads nothing more.
+    """
+    names = [found_row.name.casefold() for found_row in found if is_drawn_name(found_row.metadata)]
+    copies = len(names) - len(set(names))
+    if not copies or len(found) < limit:
+        return found
+    known = {found_row.id for found_row in found}
+    others = [other for other in await read_others() if other.id not in known]
+    return [*found, *others[:copies]]
+
+
 async def _node_fulltext_candidates(
     *,
     client: Any,
@@ -311,11 +336,21 @@ async def _node_fulltext_candidates(
             current = best_by_uuid.get(candidate.id)
             if current is None or candidate.score > current.score:
                 best_by_uuid[candidate.id] = candidate
-    return sorted(
+    found = sorted(
         best_by_uuid.values(),
         key=_node_fulltext_candidate_sort_key,
         reverse=True,
     )[:result_limit]
+    return await _filled_past_copies(
+        found,
+        limit=result_limit,
+        read_others=lambda: _node_fulltext_candidates(
+            client=client,
+            plan=plan,
+            search_filter=replace(search_filter, drawn_names=False),
+            limit=limit,
+        ),
+    )
 
 
 async def _node_fulltext_field_rows(
@@ -731,6 +766,40 @@ async def _node_vector_candidates(
 ) -> list[RetrievalCandidate]:
     if limit <= 0:
         return []
+    found = await _nearest_nodes(
+        client=client,
+        plan=plan,
+        search_filter=search_filter,
+        query_embedding=query_embedding,
+        embedding_metadata=embedding_metadata,
+        limit=limit,
+        admit_unstamped=admit_unstamped,
+    )
+    return await _filled_past_copies(
+        found,
+        limit=limit,
+        read_others=lambda: _nearest_nodes(
+            client=client,
+            plan=plan,
+            search_filter=replace(search_filter, drawn_names=False),
+            query_embedding=query_embedding,
+            embedding_metadata=embedding_metadata,
+            limit=limit,
+            admit_unstamped=admit_unstamped,
+        ),
+    )
+
+
+async def _nearest_nodes(
+    *,
+    client: Any,
+    plan: RetrievalPlan,
+    search_filter: SearchFilter,
+    query_embedding: Sequence[float],
+    embedding_metadata: EmbeddingMetadata,
+    limit: int,
+    admit_unstamped: bool,
+) -> list[RetrievalCandidate]:
     filter_clauses, filter_params = _node_filter_clause(search_filter)
     candidate_limit = max(int(limit), 1)
     knn_effort = knn_search_effort(candidate_limit, core_config.graph_knn_ef)
@@ -1113,6 +1182,8 @@ def _node_filter_clause(search_filter: SearchFilter) -> tuple[list[str], dict[st
         project_clause, project_params = _node_project_clause(search_filter)
         clauses.append(project_clause)
         params.update(project_params)
+    if not search_filter.drawn_names:
+        clauses.append(f"attributes.category != '{DRAWN_NAME_CATEGORY}'")
     return clauses, params
 
 
