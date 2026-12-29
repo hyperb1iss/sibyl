@@ -21,6 +21,8 @@ _LEASE_DEFINITIONS = (
     "DEFINE FIELD IF NOT EXISTS mutation_revision ON schema_lease TYPE option<int>;",
 )
 _LOST_MARKER = "sibyl_schema_lease_lost"
+# Each owner's name begins with this, so that a lease shows which process it is from.
+_THIS_PROCESS = uuid4().hex
 _PARAMETER_PREFIX = "sibyl_schema_"
 
 
@@ -185,8 +187,12 @@ async def try_acquire_schema_ownership(
     initialize: bool = True,
     mutation_execute: SurrealExecute | None = None,
     renew_after_operation: bool = False,
+    only_process: bool = False,
 ) -> SchemaOwnership | None:
     """Claim an absent or expired lease without stealing from a live migration.
+
+    Only one process at a time can have a database in files open. For `only_process`, a lease from
+    another process is therefore one that was stopped before it could release it.
 
     Lease bootstrap is idempotent DDL with no data movement. The separate table
     survives schema-version resets, so reset cannot discard its own ownership.
@@ -195,18 +201,20 @@ async def try_acquire_schema_ownership(
     duration = _lease_duration(lease_seconds)
     if initialize:
         await execute(f"BEGIN TRANSACTION; {' '.join(_LEASE_DEFINITIONS)} COMMIT TRANSACTION;")
-    owner = uuid4().hex
+    owner = f"{_THIS_PROCESS}-{uuid4().hex}"
+    left_behind = " OR !string::starts_with(owner, $process)" if only_process else ""
     claimed = await execute(
         "BEGIN TRANSACTION; "
         "LET $sibyl_schema_claimed = (UPSERT schema_lease:graph SET owner = $owner, "
         f"deadline = time::now() + {duration}, claimed_at = time::now(), stage = 'bootstrap' "
-        "WHERE owner IS NONE OR deadline <= time::now() RETURN AFTER); "
+        f"WHERE owner IS NONE OR deadline <= time::now(){left_behind} RETURN AFTER); "
         "IF array::len($sibyl_schema_claimed) = 1 { "
         "UPSERT schema_lease:graph_fence SET owner = $owner, "
         "deadline = $sibyl_schema_claimed[0].deadline, "
         "claimed_at = $sibyl_schema_claimed[0].claimed_at, stage = 'bootstrap'; "
         "}; COMMIT TRANSACTION;",
         owner=owner,
+        process=_THIS_PROCESS,
     )
     if claimed is not None:
         raise TypeError("schema ownership claims require checked query execution")

@@ -87,7 +87,10 @@ from sibyl_core.backends.surreal.schema_version import (
 from sibyl_core.backends.surreal.schema_work_item_columns import (
     canonicalize_entity_work_item_columns,
 )
-from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
+from sibyl_core.backends.surreal.url_schemes import (
+    is_embedded_surreal_url,
+    is_file_backed_surreal_url,
+)
 from sibyl_core.config import core_config
 from sibyl_core.memory_pipeline.observations import SourceKind
 from sibyl_core.models.entities import EntityType
@@ -1290,24 +1293,33 @@ async def _renew_schema_ownership(ownership: SchemaOwnership) -> None:
 @asynccontextmanager
 async def _graph_schema_ownership(driver: SchemaDriver) -> AsyncGenerator[SchemaOwnership]:
     async with driver.schema_lease_executor() as lease_execute:
-        ownership = await try_acquire_schema_ownership(
+        try_acquire = partial(
+            try_acquire_schema_ownership,
             lease_execute,
             mutation_execute=driver.execute_query,
             renew_after_operation=is_embedded_surreal_url(driver._url),
+            only_process=is_file_backed_surreal_url(driver._url),
         )
+        ownership = await try_acquire()
+        waits = False
         while ownership is None:
             await asyncio.sleep(0.2)
             active = await lease_execute(
-                "SELECT owner FROM schema_lease:graph WHERE deadline > time::now();"
+                "SELECT VALUE duration::secs(deadline - time::now()) FROM schema_lease:graph"
+                " WHERE deadline > time::now();"
             )
             if not isinstance(active, list):
                 raise TypeError("schema ownership wait expected a record list")
             if not active:
-                ownership = await try_acquire_schema_ownership(
-                    lease_execute,
-                    initialize=False,
-                    mutation_execute=driver.execute_query,
-                    renew_after_operation=is_embedded_surreal_url(driver._url),
+                ownership = await try_acquire(initialize=False)
+            elif not waits:
+                waits = True
+                logger.info(
+                    "The database is already being set up. Sibyl waits until that is done, or until "
+                    "the lease for it ends because whoever had it was stopped.",
+                    lease_ends_in_seconds=active[0],
+                    database=getattr(driver, "_database", None),
+                    group_id=getattr(driver, "group_id", None),
                 )
         try:
             try:
