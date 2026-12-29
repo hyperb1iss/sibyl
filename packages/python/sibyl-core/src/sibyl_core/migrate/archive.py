@@ -462,19 +462,13 @@ def effective_graph_counts(graph_payload: dict[str, Any]) -> dict[str, int]:
             and str(row.get("target_id") or row.get("target_node_uuid")) in entity_ids
         ]
 
-    relationships = linked(graph_payload.get("relationships", []), entity_ids)
-    mentions = linked(graph_payload.get("mentions", []), episode_ids)
+    relationships = normalize_relationship_payloads(graph_payload.get("relationships", []))
+    mentions = normalize_mention_payloads(graph_payload.get("mentions", []))
     return {
         "entity_count": int(graph_payload.get("entity_count") or len(entities)),
-        "relationship_count": int(
-            graph_payload.get("effective_relationship_count")
-            or len(normalize_relationship_payloads(relationships))
-        ),
+        "relationship_count": len(linked(relationships, entity_ids)),
         "episode_count": int(graph_payload.get("episode_count") or len(episodes)),
-        "mention_count": int(
-            graph_payload.get("effective_mention_count")
-            or len(normalize_mention_payloads(mentions))
-        ),
+        "mention_count": len(linked(mentions, episode_ids)),
     }
 
 

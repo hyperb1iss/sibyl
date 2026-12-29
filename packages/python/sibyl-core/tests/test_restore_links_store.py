@@ -209,6 +209,24 @@ async def test_a_link_without_one_of_its_ends_is_left_out(
 
 
 @MERGE_OR_CLEAN
+async def test_the_last_link_with_an_id_counts(
+    graphs: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, clean: bool
+) -> None:
+    """The archive has the links twice, and the last ones have no end."""
+    archive = await backup_of(graphs.filled, monkeypatch)
+    again = {
+        "relates_to": {"lamp to desk": ("lamp", "gone")},
+        "mentions": {"talk to lamp": ("talk", "gone")},
+    }
+    with_links(archive, again)
+
+    result = await restore(graphs.empty, archive, monkeypatch, clean=clean)
+
+    assert (result.relationships_restored, result.mentions_restored) == (0, 0)
+    assert await verified(archive) == []
+
+
+@MERGE_OR_CLEAN
 async def test_an_end_can_be_in_the_database_already(
     graphs: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, clean: bool
 ) -> None:
