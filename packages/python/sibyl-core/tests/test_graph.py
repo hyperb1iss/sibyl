@@ -148,6 +148,9 @@ class _EntityUpdatePatchClient:
         self.calls: list[tuple[str, dict[str, object]]] = []
 
     async def execute_query(self, query: str, **params: object) -> list[dict[str, object]]:
+        if "FROM memory_derivations" in query and "UPDATE" not in query:
+            # Whether the entity is a shared copy. This one isn't.
+            return []
         self.calls.append((query, params))
         if "UPDATE entity MERGE $patch" not in query:
             raise AssertionError("update should happen in one server-side write")

@@ -3809,7 +3809,10 @@ async def _delete_with_guard(
             AsyncMock(return_value=runtime),
         ),
         patch("sibyl.api.routes.entity_policy.verify_entity_project_access", access),
-        patch("sibyl.api.routes.entity_policy._require_scope_visible", AsyncMock()),
+        patch(
+            "sibyl.api.routes.entity_policy._require_scope_visible",
+            AsyncMock(return_value=(existing, set())),
+        ),
         patch("sibyl.api.routes.entity_mutations.broadcast_event", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.delete_project_record", AsyncMock()),
         patch("sibyl.api.routes.entity_mutations.log_audit_event", AsyncMock()),
@@ -3996,7 +3999,10 @@ async def _deletable(existing: Any, ctx: Any, revision: int, linked: list[Any], 
             AsyncMock(return_value=runtime),
         ),
         patch("sibyl.api.routes.entity_policy.verify_entity_project_access", access or AsyncMock()),
-        patch("sibyl.api.routes.entity_policy._require_scope_visible", AsyncMock()),
+        patch(
+            "sibyl.api.routes.entity_policy._require_scope_visible",
+            AsyncMock(return_value=(existing, set())),
+        ),
     ):
         return await check_entity_deletable(
             entity_id=existing.id,

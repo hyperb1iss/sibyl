@@ -609,6 +609,9 @@ body and changes nothing. Its `allowed` is `true` when every memory would be sha
 `false`, `reason` says why the target is refused, and `denied_source_ids` and `missing_source_ids`
 list the memories that would be left out.
 
+Sharing a memory again answers with the copy that is there, and its edits stay. There is a new copy
+if the memory was corrected or restored since, or if the copy was moved to another project.
+
 ## Inspection and Audit
 
 | Method | Path                                     | Who          | Returns                                                              |

@@ -551,7 +551,7 @@ async def get_entity(
     if not include_summary:
         entity = await service.get_entity(entity_id)
         if entity is not None:
-            accessible_projects = await policy.require_entity_read_access(ctx, entity)
+            entity, accessible_projects = await policy.require_entity_read_access(ctx, entity)
             metadata = dict(getattr(entity, "metadata", {}) or {})
             related = None
             if related_limit > 0:
@@ -586,7 +586,7 @@ async def get_entity(
     if include_summary and related_limit == 0:
         entity = await service.get_entity(entity_id)
         if entity is not None:
-            accessible_projects = await policy.require_entity_read_access(ctx, entity)
+            entity, accessible_projects = await policy.require_entity_read_access(ctx, entity)
             metadata = dict(getattr(entity, "metadata", {}) or {})
             if entity.entity_type in {EntityType.PROJECT, EntityType.EPIC}:
                 runtime = await policy.get_entity_graph_runtime(str(org.id))
@@ -623,7 +623,7 @@ async def get_entity(
     graph_bundle = await service.get_entity_bundle(entity_id)
     if graph_bundle is not None:
         entity = graph_bundle.entity
-        accessible_projects = await policy.require_entity_read_access(ctx, entity)
+        entity, accessible_projects = await policy.require_entity_read_access(ctx, entity)
         metadata = dict(getattr(entity, "metadata", {}) or {})
         reader = policy.reader_of(ctx, accessible_projects)
         related = summarize_related_entities(

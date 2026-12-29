@@ -6,12 +6,15 @@ import hashlib
 import json
 from typing import Literal
 
+from sibyl_core.errors import OutdatedEvidenceError
 from sibyl_core.models.entities import Entity
 
 IDENTITY_KEY = "reflection_identity"
 SOURCE_SNAPSHOT_KEY = "source_snapshot_sha256"
 # Which state of its sources a copy was shared from, when an earlier one has a copy too.
 SHARED_STATE_KEY = "share_source_generations"
+# What can change in a copy. Its ID stays the one of the evidence it was made with.
+_CHANGES_IN_A_COPY = frozenset({"kind", "title", "content_sha256", "domain"})
 
 
 def reflection_identity(
@@ -65,13 +68,24 @@ def reflection_entity_id(entity: Entity, *, version: Literal[2, 3] | None = None
     return f"{entity.entity_type.value}_v{identity['version']}_{digest}"
 
 
-def verify_reflection_identity(expected: Entity, stored: Entity) -> None:
-    """Do not trust a stored fingerprint without checking its actual fields."""
+def verify_reflection_identity(expected: Entity, stored: Entity, *, created: bool = True) -> None:
+    """Do not trust a stored fingerprint without checking its actual fields.
+
+    A protected copy may have been edited since. Its association vouches for its
+    kind and its words, so only the rest has to be as it was published. One that
+    was there before (not ``created``) and says otherwise can't stand for the memory.
+    """
     identity = reflection_identity(expected)
+    found = reflection_identity(stored)
+    changes = _CHANGES_IN_A_COPY if stored.derivation_required else frozenset()
     if (
         expected.id != stored.id
-        or expected.content != stored.content
+        or (expected.content != stored.content and not changes)
         or stored.metadata.get(IDENTITY_KEY) != identity
-        or reflection_identity(stored) != identity
+        or any(
+            found.get(key) != identity.get(key) for key in {*found, *identity} if key not in changes
+        )
     ):
-        raise ValueError("reflection identity conflict; existing evidence was not modified")
+        replaced = stored.derivation_required and not created
+        error = OutdatedEvidenceError if replaced else ValueError
+        raise error("reflection identity conflict; existing evidence was not modified")

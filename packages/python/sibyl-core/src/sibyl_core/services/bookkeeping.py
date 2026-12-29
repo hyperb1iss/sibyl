@@ -37,7 +37,9 @@ ACTIVITY_FIELDS: Final = frozenset(
 )
 
 # On an entry since its text or its return to recall was stored, until the queue has taken
-# the job that draws its facts. The value is the revision of the memory that did it.
+# the job that draws its facts. The value is the revision of the memory that did it. A
+# shared copy has one from an edit until all that is drawn from it is drawn again. There it
+# is the copy's own revision, or how often that was tried and when to try again.
 FACTS_DUE: Final = "facts_due"
 
 ENTITY_BOOKKEEPING: Final = (

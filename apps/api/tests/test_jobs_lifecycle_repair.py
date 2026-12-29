@@ -46,10 +46,11 @@ class _Runtime:
 
 @pytest.fixture(autouse=True)
 def quiet_embedding_sweeps(monkeypatch):
-    """Keep the sweeps and interrupted corrections out of tests about the other repairs."""
-    monkeypatch.setattr(
-        lifecycle_repair, "finish_corrections", AsyncMock(return_value=LifecycleRepairResult())
-    )
+    """Keep what has its own tests out of tests about the other repairs."""
+    for repair in ("finish_corrections", "reopen_edited_copies"):
+        monkeypatch.setattr(
+            lifecycle_repair, repair, AsyncMock(return_value=LifecycleRepairResult())
+        )
     monkeypatch.setattr(
         lifecycle_repair,
         "document_chunk_sweep_inputs",
@@ -594,6 +595,8 @@ class _ProbeClient:
             if "FROM type::record($state_key)" in statement:
                 state = {"complete_metadata": _graph_stamp(), "complete_age_seconds": 5}
                 results.append([state] if self.current else [])
+            elif "edited_copies_opened" in statement:
+                results.append([True])
             else:
                 results.append([])
         return results
@@ -741,7 +744,7 @@ async def test_an_idle_organization_still_reports_the_verdict_its_planes_hold(mo
                 "legacy_decision": "adopt",
                 "legacy_warning": LEGACY_WARNING_ADOPTED_WITHOUT_EVIDENCE,
             }
-            return [[state], [], []]
+            return [[state], [], [], [True], []]
 
     client = _WarningProbeClient("idle", current=True)
 

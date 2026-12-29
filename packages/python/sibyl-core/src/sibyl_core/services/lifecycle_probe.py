@@ -34,6 +34,7 @@ from sibyl_core.services.content_raw_embedding_repair import (
     RAW_CAPTURE_EMBEDDING_PLANE,
     raw_plane_current,
 )
+from sibyl_core.services.edited_copies import DUE_COPIES_STATEMENT, LOOKED_AT_STATEMENT
 from sibyl_core.services.embedding_sweep import STATE_PROJECTION, plane_current
 from sibyl_core.services.unfinished_corrections import MARKED_ORGANIZATIONS_STATEMENT
 
@@ -112,11 +113,13 @@ class GraphWork:
     sweep: PlaneFacts | None
     lifecycle_pending: bool
     embeddings_pending: bool
+    edited_copies_pending: bool
 
     @property
     def idle(self) -> bool:
         sweep_current = self.sweep is None or self.sweep.current
-        return sweep_current and not self.lifecycle_pending and not self.embeddings_pending
+        pending = self.lifecycle_pending or self.embeddings_pending or self.edited_copies_pending
+        return sweep_current and not pending
 
 
 async def probe_graph_work(
@@ -132,7 +135,9 @@ async def probe_graph_work(
     none there is no sweep to owe. ``queues_embeddings`` says whether the
     promoted-embedding repair has a provider, asked for on its own because
     that repair resolves its provider itself; without one it would enqueue
-    nothing. The lifecycle row is always asked for.
+    nothing. The lifecycle row is always asked for, and so is whether the
+    graph was looked through for copies that an edit had closed, and whether
+    one is to be drawn again after an edit.
     """
     group_id = str(client.group_id)
     params: dict[str, Any] = {"group_id": group_id, "cursor": "", "limit": 1}
@@ -143,6 +148,7 @@ async def probe_graph_work(
     statements.append(LIFECYCLE_PENDING_STATEMENT)
     if queues_embeddings:
         statements.append(EMBEDDING_PENDING_STATEMENT)
+    statements += [LOOKED_AT_STATEMENT, DUE_COPIES_STATEMENT]
     results = _statement_results(
         await client.execute_query_batch(" ".join(statements), **params), len(statements)
     )
@@ -161,8 +167,12 @@ async def probe_graph_work(
         )
     lifecycle_pending = bool(normalize_records(results.pop(0)))
     embeddings_pending = queues_embeddings and bool(normalize_records(results.pop(0)))
+    looked, due_copies = results
     return GraphWork(
-        sweep=sweep, lifecycle_pending=lifecycle_pending, embeddings_pending=embeddings_pending
+        sweep=sweep,
+        lifecycle_pending=lifecycle_pending,
+        embeddings_pending=embeddings_pending,
+        edited_copies_pending=looked != [True] or bool(due_copies),
     )
 
 

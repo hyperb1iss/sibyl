@@ -357,7 +357,6 @@ async def _insert_entity_if_absent(
     if derivation is not None:
         record["derivation_required"] = True
         from sibyl_core.services.graph_derivations import graph_target_digest
-        from sibyl_core.services.graph_records import entity_from_surreal_row
 
         association = dict(derivation)
         if (
@@ -366,7 +365,8 @@ async def _insert_entity_if_absent(
             or association.get("target_kind") != "graph_entity"
         ):
             raise ValueError("derivation does not match graph target")
-        association["body_sha256"] = graph_target_digest(entity_from_surreal_row(record))
+        published = entity_from_surreal_row(record)
+        association["body_sha256"] = graph_target_digest(published)
         result = normalize_records(
             await execute_query(
                 f"RETURN {{ {_INSERT_ENTITY_IF_ABSENT}"
@@ -392,12 +392,20 @@ async def _insert_entity_if_absent(
         if not created:
             from sibyl_core.services.memory_derivations import observation_from_record
 
+            # Its authority stays the one it was published with, also when the author
+            # has joined or left a project since.
             existing = result[0].get("association")
-            if not isinstance(existing, dict) or any(
-                existing.get(key) != association.get(key)
-                for key in ("active", "body_sha256", "principal_id", "authority_ceiling")
+            if not isinstance(existing, dict) or (
+                existing.get("principal_id") != association.get("principal_id")
             ):
                 raise ValueError("graph derivation replay mismatch")
+            # An entry that was edited since is still the one that was published, but one
+            # that is closed can't stand for it. The caller compares its identity, which
+            # has the readers.
+            now = entity_from_surreal_row(stored)
+            proven = existing.get("body_sha256") == graph_target_digest(now)
+            if existing.get("active") is not True or not proven:
+                raise OutdatedEvidenceError(f"{entity.id} isn't shown any more")
             saved_observations = existing.get("observations")
             expected_observations = association.get("observations")
             if not isinstance(saved_observations, list) or not isinstance(

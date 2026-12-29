@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
+from itertools import count
 from typing import Any, cast
 
 from sibyl_core.auth.memory_policy import (
@@ -714,14 +715,18 @@ async def _apply_share_plan(
         source_authority=plan.source_authority,
     )
     candidate = plan.promotion_candidate
-    try:
-        result = await store(candidate=candidate)
-    except OutdatedEvidenceError:
-        # The memory was hidden and restored since, with the same text. Its
-        # earlier copy stays hidden, so this one gets an ID of its own.
-        generations = [observation.generation for observation in plan.source_observations]
-        state = {**candidate.metadata, SHARED_STATE_KEY: generations}
-        result = await store(candidate=replace(candidate, metadata=state))
+    generations = [observation.generation for observation in plan.source_observations]
+    for earlier in count():
+        try:
+            result = await store(candidate=candidate)
+            break
+        except OutdatedEvidenceError:
+            # The memory was hidden and restored since, with the same text, or its
+            # earlier copy was moved to other readers or names another source now.
+            # That one stays as it is, so this one gets an ID of its own.
+            state = [*generations, earlier] if earlier else generations
+            metadata = {**candidate.metadata, SHARED_STATE_KEY: state}
+            candidate = replace(candidate, metadata=metadata)
     if not result.response.success or result.metadata.get("promotion_state") == "partial":
         return _promotion_write_denied(plan=plan, result=result)
 

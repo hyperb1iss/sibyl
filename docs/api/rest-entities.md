@@ -321,7 +321,8 @@ again. If you can read one of them, `warnings` in the response says so, or the `
 
 Editing such a copy changes the copy alone, and the response has no warning about it. The memory
 that it was made from keeps its old text, and whoever can read that memory still recalls it. Correct
-it as well if the text was wrong there too.
+it as well if the text was wrong there too. That hides the copy and its edits for good. When the
+author shares the memory again, there is a new copy with the memory's words.
 
 In these cases only the entity changes. `warnings` in the response then says why, and names the
 memory and who can correct it:
