@@ -2048,7 +2048,7 @@ async def test_native_entity_manager_rescues_full_explicit_anchor_candidate() ->
         if params.get("_query_label") == "entity.search.fulltext_explicit_anchors"
     )
     assert anchor_call["search_query"] == "report related links"
-    assert "AND content @AND@ $search_query" in anchor_query
+    assert "AND content @@ $search_query" in anchor_query
 
 
 @pytest.mark.asyncio

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Literal
 import structlog
 
 from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_row_filter import rows_open_to
 from sibyl_core.services.graph_runtime import get_surreal_graph_runtime
 from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.tools.responses import ConflictWarning
@@ -77,6 +78,11 @@ async def find_similar_entities(
     query = f"{title}. {content[:500]}" if content else title
 
     try:
+        reader = ReaderScope(
+            user_id=principal_id,
+            accessible_projects=accessible_projects,
+            memory_grants=allowed_memory_scope_keys,
+        )
         # Use entity manager's semantic search
         results = await entity_manager.search(
             query=query,
@@ -88,6 +94,7 @@ async def find_similar_entities(
             if entity_types
             else None,
             limit=limit * 2,  # Fetch extra for filtering
+            rows=rows_open_to(reader),
         )
 
         scores = {
@@ -101,11 +108,7 @@ async def find_similar_entities(
         readable = await rows_for_reader(
             organization_id,
             [entity for entity, _score in results if entity.id in scores],
-            ReaderScope(
-                user_id=principal_id,
-                accessible_projects=accessible_projects,
-                memory_grants=allowed_memory_scope_keys,
-            ),
+            reader,
             graph_client=runtime.client,
         )
 

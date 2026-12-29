@@ -29,6 +29,7 @@ from sibyl_core.query_anchors import (
     extract_explicit_query_anchors,
     keyword_tokens_from_text,
 )
+from sibyl_core.retrieval.drawn_names import NO_DRAWN_NAMES, copies_last, copies_of_names
 from sibyl_core.retrieval.fusion import rrf_merge_with_metadata
 from sibyl_core.retrieval.query_ranking import (
     extract_keyword_stems,
@@ -42,6 +43,7 @@ from sibyl_core.retrieval.temporal import (
     temporal_boost,
     temporal_proximity_boost,
 )
+from sibyl_core.services.graph_row_filter import EVERY_ROW, RowFilter
 from sibyl_core.utils.log_safety import query_log_fields
 
 if TYPE_CHECKING:
@@ -238,6 +240,12 @@ class _VectorSearchAttempt:
     completed: bool
 
 
+def _scored_copies_last(results: list[tuple[Any, float]]) -> list[tuple[Any, float]]:
+    """`copies_last` for entities with their scores."""
+    scores = {id(entity): score for entity, score in results}
+    return [(entity, scores[id(entity)]) for entity in copies_last(entity for entity, _ in results)]
+
+
 async def _vector_search_attempt(
     query: str,
     entity_manager: Any,
@@ -245,19 +253,37 @@ async def _vector_search_attempt(
     limit: int = 20,
     result_filter: Callable[[Any], bool] | None = None,
     knn_type_overfetch: int = 0,
+    rows: RowFilter = EVERY_ROW,
 ) -> _VectorSearchAttempt:
     try:
         # Omit the kwarg entirely when unset: entity_manager is duck-typed and
         # pre-arm implementers do not accept it; the off-arm call shape must
         # stay byte-identical to main.
         arm_kwargs = {"knn_type_overfetch": knn_type_overfetch} if knn_type_overfetch > 0 else {}
-        results = await entity_manager.search(
-            query=query,
-            entity_types=entity_types,
-            limit=limit,
-            **arm_kwargs,
-        )
-        results = _filter_entity_results(results, result_filter)
+
+        async def read(rows: RowFilter) -> list[tuple[Any, float]]:
+            return await entity_manager.search(
+                query=query,
+                entity_types=entity_types,
+                limit=limit,
+                **arm_kwargs,
+                **({} if rows is EVERY_ROW else {"rows": rows}),
+            )
+
+        results = await read(rows)
+        is_full = len(results) >= limit
+        results = _scored_copies_last(_filter_entity_results(results, result_filter))
+        copies = sum(copies_of_names(entity for entity, _score in results))
+        if is_full and copies:
+            # The copies of a name took places of rows that match as well.
+            known = {_entity_id(entity) for entity, _score in results}
+            others = await read(rows.also(NO_DRAWN_NAMES))
+            others = [
+                other
+                for other in _filter_entity_results(others, result_filter)
+                if _entity_id(other[0]) not in known
+            ]
+            results = [*results[:-copies], *others[:copies], *results[-copies:]]
         log.debug("vector_search_complete", **query_log_fields(query), results=len(results))
         return _VectorSearchAttempt(results=results, completed=True)
     except Exception as e:
@@ -753,6 +779,7 @@ async def hybrid_search(
     reader: GraphRowReader | None = None,
     knn_type_overfetch: int = 0,
     read_memo: GraphReadMemo | None = None,
+    rows: RowFilter = EVERY_ROW,
 ) -> HybridResult:
     """Perform hybrid search combining multiple retrieval strategies.
 
@@ -772,6 +799,7 @@ async def hybrid_search(
         include_metadata: Include detailed source metadata.
         result_filter: Everything that was asked for, the reader's rule included.
         reader: Who asks. They get only entries that they could open.
+        rows: The same as result_filter for the database, as far as it can tell.
 
     Returns:
         HybridResult with merged, scored results.
@@ -810,6 +838,7 @@ async def hybrid_search(
         limit=limit * 2,
         result_filter=result_filter,
         knn_type_overfetch=knn_type_overfetch,
+        rows=rows,
     )
     vector_results = vector_attempt.results
     stage_timings_ms["seed_search"] = _elapsed_ms(stage_started_at)
@@ -830,6 +859,7 @@ async def hybrid_search(
                 None,
                 limit=limit * 2,
                 result_filter=result_filter,
+                rows=rows,
             )
     vector_ids = {_entity_id(entity) for entity, _score in vector_results}
     link_results = [
@@ -1061,7 +1091,7 @@ async def hybrid_search(
     stage_timings_ms["total"] = _elapsed_ms(search_started_at)
 
     # Trim to limit
-    final_results = merged[:limit]
+    final_results = _scored_copies_last(merged)[:limit]
 
     metadata: dict[str, Any] = {
         "query": query,

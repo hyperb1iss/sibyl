@@ -42,9 +42,10 @@ from sibyl_core.models.context import (
     ContextSection,
 )
 from sibyl_core.models.reflection import memory_lifecycle_from_metadata
-from sibyl_core.retrieval._search_candidates import is_drawn_name, is_only_a_link
+from sibyl_core.retrieval._search_candidates import is_only_a_link
 from sibyl_core.retrieval._search_lifecycle import _superseded_candidate_uuids
 from sibyl_core.retrieval.candidates import UNTITLED_RAW_MEMORY, RetrievalCandidate
+from sibyl_core.retrieval.drawn_names import is_drawn_name
 from sibyl_core.retrieval.search import build_context_retrieval_plan, context_search
 from sibyl_core.services.graph_entity_store import _CONTENT_MIRRORS_DESCRIPTION_TYPES
 from sibyl_core.services.graph_read_availability import GraphReadMemo, rows_for_reader

@@ -547,10 +547,10 @@ class TestDocumentRelatedEntities:
         assert response.document_id == str(sample_document.id)
         assert response.total == 1
         assert response.entities[0].id == entity.id
-        runtime.entity_manager.search.assert_awaited_once_with(
-            query=sample_document.title,
-            limit=15,
-        )
+        runtime.entity_manager.search.assert_awaited_once()
+        asked = runtime.entity_manager.search.await_args.kwargs
+        assert (asked["query"], asked["limit"]) == (sample_document.title, 15)
+        assert asked["rows"].params["project_ids"] == ["proj-1"]
 
 
 # =============================================================================

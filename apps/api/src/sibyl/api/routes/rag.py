@@ -55,6 +55,7 @@ from sibyl.persistence.content_runtime import (
 from sibyl_core.auth import OrganizationRole
 from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.services.graph_read_availability import rows_for_reader
+from sibyl_core.services.graph_row_filter import rows_open_to
 
 log = structlog.get_logger()
 
@@ -725,10 +726,12 @@ async def get_document_related_entities(
     try:
         entity_runtime = await get_entity_graph_runtime(auth.organization_id)
 
+        reader = await reader_scope(auth)
         # Semantic search using document title
         search_results = await entity_runtime.entity_manager.search(
             query=doc_title,
             limit=15,
+            rows=rows_open_to(reader),
         )
 
         # Skip very low relevance matches. This block returns the entity's name
@@ -737,7 +740,7 @@ async def get_document_related_entities(
         readable = await rows_for_reader(
             str(organization_uuid),
             [entity for entity, _score in search_results if entity.id in scores],
-            await reader_scope(auth),
+            reader,
         )
         entities = [
             DocumentRelatedEntity(
