@@ -7,6 +7,7 @@ from sibyl_core.backends.surreal.schema_ownership import SchemaOwnership
 from sibyl_core.backends.surreal.schema_source_states import (
     SOURCE_STATE_DEFINITIONS,
     source_state_event,
+    source_state_key,
 )
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
 from sibyl_core.memory_pipeline.observations import SourceKind
@@ -42,6 +43,11 @@ def source_derivation_event(kind: SourceKind) -> str:
     """Fence association publication on each retained target source ledger."""
     table = "entity" if kind is SourceKind.GRAPH_ENTITY else "raw_captures"
     organization_field = "group_id" if kind is SourceKind.GRAPH_ENTITY else "organization_id"
+    # Read by key, and picked by a select before the write: SurrealDB 4.0 has no
+    # index for a filter on a value that is bound while the event runs.
+    state_key = source_state_key(
+        kind, organization="$target.organization_id", source="$target.target_id"
+    )
     return f"""
 DEFINE EVENT OVERWRITE require_target_derivation ON memory_derivations WHEN true THEN {{
     LET $targets = array::distinct(array::concat(
@@ -56,9 +62,8 @@ DEFINE EVENT OVERWRITE require_target_derivation ON memory_derivations WHEN true
     ));
     FOR $target IN $targets {{
         IF $target.target_kind != '{kind.value}' {{ THROW 'derivation target kind mismatch'; }};
-        LET $state = (SELECT * FROM source_states
-            WHERE organization_id = $target.organization_id
-                AND source_kind = $target.target_kind AND source_id = $target.target_id)[0];
+        LET $key = {state_key};
+        LET $state = (SELECT * FROM $key)[0];
         IF $state = NONE {{
             -- Removing an orphan adds no authority; a new binding needs retained history.
             LET $publishing = $event != 'DELETE'
@@ -76,9 +81,11 @@ DEFINE EVENT OVERWRITE require_target_derivation ON memory_derivations WHEN true
         }};
     }};
     IF $event IN ['CREATE', 'UPDATE'] {{
-        UPDATE {table} SET derivation_required = true
-            WHERE uuid = $after.target_id AND {organization_field} = $after.organization_id
-                AND derivation_required != true;
+        LET $organization = $after.organization_id;
+        LET $source = $after.target_id;
+        UPDATE (SELECT VALUE id FROM {table} WHERE uuid = $source
+            AND {organization_field} = $organization AND derivation_required != true)
+            SET derivation_required = true;
     }};
 }};
 """
@@ -125,6 +132,19 @@ async def migrate_source_integrity(
         await ownership.mutate(body)
     else:
         await execute_query("BEGIN TRANSACTION; " + body + " COMMIT TRANSACTION;")
+
+
+def installed_source_events(kind: SourceKind) -> tuple[str, ...]:
+    """The events that keep source states and associations, as every store should hold them."""
+    return (
+        source_state_event(
+            kind,
+            retire_derivations=True,
+            publication_bookkeeping=kind is SourceKind.RAW_CAPTURE,
+            integrity=True,
+        ).replace("DEFINE EVENT IF NOT EXISTS", "DEFINE EVENT OVERWRITE"),
+        source_derivation_event(kind),
+    )
 
 
 migrate_graph_source_integrity = partial(migrate_source_integrity, kind=SourceKind.GRAPH_ENTITY)

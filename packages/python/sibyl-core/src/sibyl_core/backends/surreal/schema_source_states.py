@@ -115,6 +115,14 @@ def _raw_publication_evidence_changed() -> str:
     return " OR ".join(comparisons)
 
 
+def source_state_key(kind: SourceKind, *, organization: str, source: str) -> str:
+    """The record id of one source state, from two SurrealQL expressions."""
+    return (
+        "type::record(string::concat('source_states:', "
+        f"crypto::sha256(type::string([{organization}, '{kind.value}', {source}]))))"
+    )
+
+
 def source_state_event(
     kind: SourceKind,
     *,
@@ -137,10 +145,12 @@ def source_state_event(
     deleted = "$event = 'DELETE'"
     if kind is SourceKind.RAW_CAPTURE:
         deleted += " OR $after.deleted_at != NONE"
+    # SurrealDB 4.0 reads the whole table for an UPDATE that filters on a value
+    # bound in the event, so a select picks the row from an index first.
     retirement = (
         f"""IF $event = 'DELETE' {{
-            UPDATE memory_derivations SET active = false
-                WHERE organization_id = $org AND target_kind = '{kind.value}' AND target_id = $uuid;
+            UPDATE (SELECT VALUE id FROM memory_derivations WHERE organization_id = $org
+                AND target_kind = '{kind.value}' AND target_id = $uuid) SET active = false;
         }};"""
         if retire_derivations
         else ""
@@ -167,7 +177,7 @@ DEFINE EVENT IF NOT EXISTS maintain_source_state ON {table} WHEN true THEN {{
     {marker_guard}
     LET $org = type::string($source.{organization_field});
     LET $uuid = type::string($source.uuid);
-    LET $key = type::record(string::concat('source_states:', crypto::sha256(type::string([$org, '{kind.value}', $uuid]))));
+    LET $key = {source_state_key(kind, organization="$org", source="$uuid")};
     LET $state = (SELECT * FROM $key)[0];
     LET $changed = $event != 'UPDATE' OR {changed};
     UPSERT $key SET organization_id = $org, source_kind = '{kind.value}', source_id = $uuid,
