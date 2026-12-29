@@ -86,9 +86,8 @@ async def command(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Com
         done = await asyncio.to_thread(CliRunner().invoke, group.app, [*arguments])
         assert (done.exit_code != 0) is fails, (done.output, done.exception)
         # In a real process each step has a loop of its own, and opens its own connections.
-        assert [each.await_count for each in closed] == (
-            [1, 1] if "--clean" in arguments else [0, 0]
-        )
+        asks = "--clean" in arguments and "--skip-content" not in arguments
+        assert [each.await_count for each in closed] == ([1, 1] if asks else [0, 0])
         for each in closed:
             each.reset_mock()
         return done.output
@@ -580,6 +579,43 @@ async def test_without_the_graph_the_memory_of_every_entry_stays(
         assert await found(ways, ASKED_FOR_THE_OLD, OLD) == {}
         assert await text_now(ways, later) is None
         assert await text_now(ways, plain) is not None
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+@pytest.mark.parametrize("since", ["saved again", "revised", "edited on its page"])
+async def test_without_the_content_an_entry_has_the_text_of_its_memory(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, since: str, way: str
+) -> None:
+    """A restore of only the graph leaves the memories alone. The minute job does the rest."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("grace", title, OLD_TEXT)
+    first = await found(ways, title, OLD)
+    await backup.take()
+    if since == "saved again":
+        await save("grace", title, NEW_TEXT)
+    elif since == "revised":
+        text = await text_of(ways, entry)
+        await correct(ways, text, "revise", by="grace", revised_content=NEW_TEXT)
+    else:
+        body = {"content": NEW_TEXT}
+        answer = await ways.member("grace").ask("PATCH", f"/entities/{entry}", json=body)
+        assert answer.status_code == 200, answer.text
+    last = await found(ways, title, NEW)
+    assert first.keys() == last.keys() == {"ada", "grace"}
+
+    for _run in range(2):
+        if way == "clean":
+            await backup.restore("backup", "--skip-content")
+        else:
+            await backup.overwrite()
+        await finish_corrections(ways.id, ways.graph)
+
+        if since == "saved again":
+            # The memory with the text of the backup is another one, and still there.
+            assert await found(ways, title, OLD) == first
+        else:
+            assert await found(ways, title, NEW) == last
+            assert await found(ways, ASKED_FOR_THE_OLD, OLD) == {}
 
 
 async def test_the_memory_of_an_entry_that_did_not_change_goes_back_to_the_backup(
