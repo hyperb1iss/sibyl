@@ -316,7 +316,7 @@ def _drawn_again[**P](
             result = await project(*args, **asked)
             rows |= {row.id: row for row in result.created_projected_entities}
             drawn = result.projected_entity_ids_by_source_id
-            for row_id in await _gone_meanwhile(asked["entity_manager"], drawn):
+            for row_id in await _gone_meanwhile(asked["entity_manager"], drawn, rows):
                 rows.pop(row_id, None)
         return replace(
             result, projected_entities=len(rows), created_projected_entities=tuple(rows.values())
@@ -803,15 +803,19 @@ async def _take_back_outdated_links(
         await relationship_manager.delete_bulk(outdated)
 
 
-async def _gone_meanwhile(entity_manager: Any, drawn: Mapping[str, Sequence[str]]) -> set[str]:
-    """The memories, and the rows drawn from them, that a delete took in the meantime.
+async def _gone_meanwhile(
+    entity_manager: Any, drawn: Mapping[str, Sequence[str]], rows: Iterable[str] = ()
+) -> set[str]:
+    """The memories, the rows drawn from them, and those of `rows` that are gone by now.
 
-    What was drawn from a memory that is deleted by now is deleted as well.
+    What was drawn from a memory that is deleted by now is deleted as well. If
+    that fails, the answer has what is known to be gone until then.
     """
     get_many = getattr(entity_manager, "get_many", None)
-    if not drawn or not callable(get_many):
-        return set()
-    ids = {*drawn, *chain(*drawn.values())}
+    ids = {*drawn, *chain(*drawn.values()), *rows}
+    gone: set[str] = set()
+    if not ids or not callable(get_many):
+        return gone
     try:
         gone = ids - {row.id for row in await get_many([*ids], include_embeddings=False)}
         for source_id in drawn.keys() & gone:
@@ -822,7 +826,6 @@ async def _gone_meanwhile(entity_manager: Any, drawn: Mapping[str, Sequence[str]
                 )
     except Exception as exc:
         log.warning("memory_projection_rows_unchecked", error_type=type(exc).__name__)
-        return set()
     return gone
 
 

@@ -904,12 +904,9 @@ async def test_a_job_draws_again_only_from_what_is_left(
     assert {row.id for row in result.created_projected_entities} == parts.keys()
 
 
-async def test_nothing_is_left_when_a_second_entry_goes_while_a_job_draws_again(
-    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    app = people
-    kept = (await stored(app)).keys()
-    entries = [
+async def two_entries(app: SimpleNamespace) -> list[str]:
+    """Two entries that have a name each."""
+    return [
         await add(
             app,
             EntityType.EPISODE,
@@ -919,14 +916,10 @@ async def test_nothing_is_left_when_a_second_entry_goes_while_a_job_draws_again(
         )
         for title in ("Wilma", "Peter")
     ]
-    write_rows = projection._write_projection_entities
-    leaving = list(entries)
 
-    async def deleting_first(*arguments: Any, **named: Any) -> Any:
-        await delete(app, "grace", leaving.pop(0))
-        return await write_rows(*arguments, **named)
 
-    monkeypatch.setattr(projection, "_write_projection_entities", deleting_first)
+async def draw_from(app: SimpleNamespace, entries: list[str]) -> set[str]:
+    """Run the job that draws names from entries, and say which rows it reports."""
     result = await projection.project_memory_entities(
         sources=[await app.graph.entity_manager.get(entry) for entry in entries],
         entity_manager=app.graph.entity_manager,
@@ -934,10 +927,67 @@ async def test_nothing_is_left_when_a_second_entry_goes_while_a_job_draws_again(
         group_id=app.id,
         generate_embeddings=False,
     )
+    assert result.projected_entities == len(result.created_projected_entities)
+    return {row.id for row in result.created_projected_entities}
+
+
+@pytest.mark.parametrize("when", ["before it reads again", "before it writes again"])
+async def test_nothing_is_left_when_a_second_entry_goes_while_a_job_draws_again(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    app = people
+    kept = (await stored(app)).keys()
+    entries = await two_entries(app)
+    write_rows, look = projection._write_projection_entities, projection._gone_meanwhile
+    leaving = list(entries)
+
+    async def deleting_first(*arguments: Any, **named: Any) -> Any:
+        await delete(app, "grace", leaving.pop(0))
+        return await write_rows(*arguments, **named)
+
+    async def deleting_after(*arguments: Any) -> set[str]:
+        gone = await look(*arguments)
+        if when == "before it reads again" and leaving:
+            await delete(app, "grace", leaving.pop(0))
+        return gone
+
+    monkeypatch.setattr(projection, "_write_projection_entities", deleting_first)
+    monkeypatch.setattr(projection, "_gone_meanwhile", deleting_after)
+    reported = await draw_from(app, entries)
 
     assert not leaving
     assert (await stored(app)).keys() == kept
-    assert result.created_projected_entities == ()
+    assert reported == set()
+
+
+async def test_a_job_reports_what_is_stored_when_it_can_take_back_only_a_part(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both entries go before the job writes. Then the second cleanup fails."""
+    app = people
+    kept = (await stored(app)).keys()
+    entries = await two_entries(app)
+    write_rows, delete_many = projection._write_projection_entities, EntityManager.delete_many
+    cleanups: list[str] = []
+
+    async def deleting_first(*arguments: Any, **named: Any) -> Any:
+        for entry in entries:
+            await delete(app, "grace", entry)
+        monkeypatch.setattr(EntityManager, "delete_many", failing_the_second_time)
+        return await write_rows(*arguments, **named)
+
+    async def failing_the_second_time(self: EntityManager, ids: list[str], **more: Any) -> set[str]:
+        cleanups.extend(ids)
+        if len(cleanups) == 2:
+            raise ConnectionError("no answer")
+        return await delete_many(self, ids, **more)
+
+    monkeypatch.setattr(projection, "_write_projection_entities", deleting_first)
+    reported = await draw_from(app, entries)
+
+    assert sorted(cleanups) == sorted(entries)
+    assert reported == (await stored(app)).keys() - kept
+    assert len(reported) == 1
 
 
 async def test_a_restore_brings_none_of_it_back(
