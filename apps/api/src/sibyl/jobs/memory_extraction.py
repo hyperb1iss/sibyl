@@ -26,6 +26,7 @@ from sibyl_core.ai.memory_extraction import (
     memory_batch_entity_extractor,
 )
 from sibyl_core.embeddings.providers import configured_embedding_provider
+from sibyl_core.memory_pipeline.lifecycle import raw_memory_lifecycle_recallable
 from sibyl_core.models.entities import Entity
 from sibyl_core.models.memory_extraction import (
     ExtractedMemoryEntity,
@@ -35,11 +36,14 @@ from sibyl_core.observability import elapsed_ms, telemetry_registry
 from sibyl_core.projection import project_extracted_memory_entities
 from sibyl_core.services.graph import get_surreal_graph_runtime
 from sibyl_core.services.graph_embeddings import withheld_entity_ids
+from sibyl_core.services.surreal_content import get_raw_memory
 
 log = structlog.get_logger()
 
 _PROJECTABLE_MEMORY_TYPES = frozenset({"document", "episode", "session"})
 _MIN_EXTRACTION_SIGNAL_TOKENS = 3
+# When a fact holds, as the projection reads it from its source.
+_VALIDITY_KEYS = ("valid_at", "valid_from")
 _SIGNAL_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9'-]{2,}")
 
 
@@ -201,7 +205,7 @@ async def extract_memory_entities(
     """Run bounded LLM entity extraction for memory source prose."""
     started_at = time.perf_counter()
     selection = _source_payload_selection(
-        sources_data,
+        await _as_stored(sources_data, group_id=group_id, created_source_ids=created_source_ids),
         created_source_ids=created_source_ids,
         max_source_chars=max_source_chars,
     )
@@ -613,6 +617,54 @@ def _limited_entities(
     max_entities: int,
 ) -> list[ExtractedMemoryEntity]:
     return result.entities[: max(1, max_entities)]
+
+
+async def _as_stored(
+    sources_data: list[dict[str, Any]],
+    *,
+    group_id: str,
+    created_source_ids: list[str] | None,
+) -> list[dict[str, Any]]:
+    """The sources as they are stored now: the job holds the copies of when it was queued.
+
+    What the model finds quotes the text that it was given, so it has to be the
+    text that readers have. A source that is gone is dropped further on, with
+    those that were retired.
+    """
+    if not sources_data:
+        return []
+    ids = [
+        created_source_ids[index]
+        if created_source_ids is not None and index < len(created_source_ids)
+        else str(source.get("id") or "")
+        for index, source in enumerate(sources_data)
+    ]
+    runtime = await get_surreal_graph_runtime(group_id)
+    entities = await runtime.entity_manager.get_many(ids, include_embeddings=False)
+    stored = {
+        entity.id: entity.model_dump(mode="json", exclude={"embedding"})
+        for entity in await asyncio.gather(
+            *(_with_the_imported_text(entity, group_id=group_id) for entity in entities)
+        )
+    }
+    return [
+        {**source, **stored.get(source_id, {})}
+        for source_id, source in zip(ids, sources_data, strict=True)
+    ]
+
+
+async def _with_the_imported_text(entity: Entity, *, group_id: str) -> Entity:
+    """The entry of an imported document holds its address, and the memory behind it the text."""
+    memory_id = entity.metadata.get("raw_memory_id")
+    if not memory_id or not entity.metadata.get("document_id"):
+        return entity
+    memory = await get_raw_memory(organization_id=group_id, memory_id=str(memory_id))
+    if memory is None or not raw_memory_lifecycle_recallable(memory):
+        return entity.model_copy(update={"content": ""})
+    since = {key: memory.metadata[key] for key in _VALIDITY_KEYS if memory.metadata.get(key)}
+    return entity.model_copy(
+        update={"content": memory.raw_content, "metadata": {**since, **entity.metadata}}
+    )
 
 
 async def _capture_projection_payloads(

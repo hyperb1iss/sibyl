@@ -10,6 +10,7 @@ import pytest
 from sibyl.config import settings
 from sibyl.jobs import memory_extraction
 from sibyl.persistence.content_common import DocumentChunkRecord
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.memory_extraction import (
     ExtractedMemoryEntity,
     MemoryBatchEntityExtractionResult,
@@ -65,6 +66,34 @@ class StoredRows:
         ]
 
 
+def as_queued() -> AsyncMock:
+    """The bulk read of a graph that has no other text for the queued sources."""
+    return AsyncMock(return_value=[])
+
+
+class StoredEntities:
+    """An entity manager with one source, stored as it was queued, and what the job writes."""
+
+    def __init__(self, entity_type: str, content: str, **metadata: object) -> None:
+        source = Entity(
+            id="session-created",
+            entity_type=EntityType(entity_type),
+            name=entity_type.title(),
+            content=content,
+            metadata=metadata,
+        )
+        self.rows = {source.id: source}
+        self.written: list[Entity] = []
+
+    async def get_many(self, ids: list[str], **_: object) -> list[Entity]:
+        return [self.rows[each] for each in ids if each in self.rows]
+
+    async def create_direct_bulk(self, entities: list[Entity], **_: object) -> list[str]:
+        self.rows |= {entity.id: entity for entity in entities}
+        self.written += entities
+        return [entity.id for entity in entities]
+
+
 class FakeQueue:
     def __init__(self, *, queue_depth: int = 0) -> None:
         self.queue_depth = queue_depth
@@ -91,11 +120,7 @@ async def test_extract_memory_entities_runs_bounded_llm_extraction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = FakeExtractor()
-    entity_manager = SimpleNamespace(
-        create_direct_bulk=AsyncMock(
-            side_effect=lambda entities, **_: [entity.id for entity in entities]
-        )
-    )
+    entity_manager = StoredEntities("session", "SurrealDB 3.0 adds native RRF for graph retrieval.")
     relationship_manager = SimpleNamespace(create_bulk=AsyncMock(return_value=(1, 0)))
 
     async def fake_runtime(group_id: object, **_: object) -> SimpleNamespace:
@@ -137,8 +162,7 @@ async def test_extract_memory_entities_runs_bounded_llm_extraction(
     assert "source_id: session-created" in fake.prompts[0]
     assert "SurrealDB 3.0 adds native RR" in fake.prompts[0]
     assert "native RRF" not in fake.prompts[0]
-    created_entities = entity_manager.create_direct_bulk.await_args.args[0]
-    assert created_entities[0].metadata["projection_extractor"] == "llm"
+    assert entity_manager.written[0].metadata["projection_extractor"] == "llm"
 
 
 @pytest.mark.asyncio
@@ -165,10 +189,10 @@ async def test_extract_memory_entities_links_document_chunks(
         content="The second chunk talks about unrelated retrieval plumbing.",
     )
     saved_chunks: list[DocumentChunkRecord] = []
-    entity_manager = SimpleNamespace(
-        create_direct_bulk=AsyncMock(
-            side_effect=lambda entities, **_: [entity.id for entity in entities]
-        )
+    entity_manager = StoredEntities(
+        "document",
+        "SurrealDB 3.0 adds native RRF for graph retrieval.",
+        document_id=str(document_id),
     )
     relationship_manager = SimpleNamespace(create_bulk=AsyncMock(return_value=(1, 0)))
 
@@ -218,11 +242,10 @@ async def test_extract_memory_entities_links_document_chunks(
         max_tokens=512,
     )
 
-    created_entities = entity_manager.create_direct_bulk.await_args.args[0]
     assert result["linked_chunks"] == 1
     assert saved_chunks == [chunk]
     assert saved_chunks[0].has_entities
-    assert saved_chunks[0].entity_ids == [created_entities[0].id]
+    assert saved_chunks[0].entity_ids == [entity_manager.written[0].id]
     assert other_chunk.entity_ids == []
 
 
@@ -235,9 +258,10 @@ async def test_extract_memory_entities_rejects_cross_org_chunk_payload(
     organization_id = uuid4()
     other_organization_id = uuid4()
     entity_manager = SimpleNamespace(
+        get_many=as_queued(),
         create_direct_bulk=AsyncMock(
             side_effect=lambda entities, **_: [entity.id for entity in entities]
-        )
+        ),
     )
     relationship_manager = SimpleNamespace(create_bulk=AsyncMock(return_value=(1, 0)))
 
@@ -303,7 +327,10 @@ async def test_extract_memory_entities_noops_low_signal_sources(
     monkeypatch.setattr(
         memory_extraction,
         "get_surreal_graph_runtime",
-        AsyncMock(side_effect=AssertionError("low-signal sources must not project")),
+        # It has no more than the read, so to project anything would fail.
+        AsyncMock(
+            return_value=SimpleNamespace(entity_manager=SimpleNamespace(get_many=as_queued()))
+        ),
     )
 
     result = await memory_extraction.extract_memory_entities(
@@ -346,7 +373,10 @@ async def test_extract_memory_entities_noops_trimmed_low_signal_sources(
     monkeypatch.setattr(
         memory_extraction,
         "get_surreal_graph_runtime",
-        AsyncMock(side_effect=AssertionError("trimmed low-signal sources must not project")),
+        # It has no more than the read, so to project anything would fail.
+        AsyncMock(
+            return_value=SimpleNamespace(entity_manager=SimpleNamespace(get_many=as_queued()))
+        ),
     )
 
     result = await memory_extraction.extract_memory_entities(
@@ -556,7 +586,7 @@ async def test_queued_extraction_carries_pre_prompt_protected_snapshot(monkeypat
     )
     snapshot = (SimpleNamespace(entity=entity), {"active": True})
     loader = AsyncMock(return_value=snapshot)
-    manager = SimpleNamespace(load_projection_source=loader)
+    manager = SimpleNamespace(load_projection_source=loader, get_many=as_queued())
     runtime = SimpleNamespace(entity_manager=manager, relationship_manager=SimpleNamespace())
     monkeypatch.setattr(
         memory_extraction, "get_surreal_graph_runtime", AsyncMock(return_value=runtime)

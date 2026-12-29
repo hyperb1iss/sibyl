@@ -313,7 +313,7 @@ class TestBackfillEntityEmbeddingsJob:
         entity_manager = MagicMock()
         entity_manager.backfill_embeddings_if_current = AsyncMock(return_value=["session-123"])
         relationship_manager = MagicMock()
-        relationship_manager.create_direct_bulk = AsyncMock(return_value=["rel-session-project"])
+        relationship_manager.embed_stored = AsyncMock(return_value=["rel-session-project"])
         runtime = SimpleNamespace(
             entity_manager=entity_manager,
             relationship_manager=relationship_manager,
@@ -333,9 +333,7 @@ class TestBackfillEntityEmbeddingsJob:
         assert result["entities"] == 1
         assert result["relationships"] == 1
         entity_manager.backfill_embeddings_if_current.assert_awaited_once()
-        assert (
-            relationship_manager.create_direct_bulk.await_args.kwargs["generate_embeddings"] is True
-        )
+        relationship_manager.embed_stored.assert_awaited_once_with(["rel-session-project"])
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

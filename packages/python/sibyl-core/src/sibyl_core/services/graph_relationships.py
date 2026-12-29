@@ -50,6 +50,7 @@ from sibyl_core.services.graph_records import (
     _relationship_fact,
     readable_legacy_relationship_metadata,
     readable_relationship_from_surreal_row,
+    relationship_from_surreal_row,
     relationship_weight_predicate,
 )
 
@@ -117,6 +118,20 @@ DELETE $edge_targets
     WHERE group_id = $group_id
       AND operational_derivation_required != true AND operational_source_binding = NONE
     RETURN BEFORE;
+"""
+
+
+_LINK_TEXTS = (
+    "SELECT uuid, group_id, name, fact, source_id, target_id, attributes,"
+    " fact_embedding != NONE AS embedded FROM relates_to WHERE uuid IN $uuids"
+)
+_LINK_KEYS = "SELECT VALUE id FROM relates_to WHERE uuid IN $uuids"
+_STORE_FACT_VECTORS = """
+SET fact_embedding = $links[uuid].vector ?? NONE,
+    attributes.embedding_metadata = $links[uuid].stamp
+WHERE group_id = $group_id AND fact_embedding = NONE
+    AND name = $links[uuid].name AND fact = $links[uuid].fact
+RETURN NONE;
 """
 
 
@@ -225,6 +240,53 @@ class RelationshipManager:
                 or graph_metadata_retired(edge.metadata)
             },
         )
+
+    async def embed_stored(
+        self, relationship_ids: Sequence[str], *, embedding_batch_size: int = 64
+    ) -> list[str]:
+        """Give stored links the vectors they are owed, and return those that are still there.
+
+        A queued job can come long after its links were written. By then a link
+        may quote another text, or have gone with its entry, so the caller says
+        only which links to look at. A vector is stored only beside the fact
+        that it was made from.
+        """
+        unique_ids = list(dict.fromkeys(relationship_ids))
+        size = max(int(embedding_batch_size), 1)
+        found: list[str] = []
+        for start in range(0, len(unique_ids), size):
+            lookup, clumps = clumped(_LINK_TEXTS, "uuids", unique_ids[start : start + size])
+            rows = [
+                row
+                for row in normalize_records(
+                    await self._client.execute_query(f"RETURN {lookup};", **clumps)
+                )
+                if row["group_id"] == self._group_id
+            ]
+            found += [str(row["uuid"]) for row in rows]
+            owed = {str(row["uuid"]): row for row in rows if not row.pop("embedded")}
+            embedded = await self._embedded(
+                [relationship_from_surreal_row(row) for row in owed.values()]
+            )
+            links = {
+                link.id: {
+                    "name": owed[link.id]["name"],
+                    "fact": owed[link.id]["fact"],
+                    "stamp": link.metadata["embedding_metadata"],
+                    "vector": link.metadata.get("fact_embedding"),
+                }
+                for link in embedded
+                if link.metadata.get("embedding_metadata")
+            }
+            if links:
+                targets, clumps = clumped(_LINK_KEYS, "uuids", list(links))
+                await self._client.execute_query(
+                    f"UPDATE {targets} {_STORE_FACT_VECTORS}",
+                    links=links,
+                    group_id=self._group_id,
+                    **clumps,
+                )
+        return found
 
     async def create(self, relationship: Relationship) -> str:
         [relationship] = await self._embedded([relationship])

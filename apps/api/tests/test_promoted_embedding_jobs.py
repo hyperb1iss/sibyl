@@ -139,6 +139,7 @@ async def test_promoted_embedding_job_stale_entity_keeps_unrelated_relationships
         relationship_type=RelationshipType.RELATED_TO,
         organization_id=str(org.id),
     )
+    await runtime.relationship_manager.create_direct_bulk([edge])
     monkeypatch.setattr(jobs, "configured_embedding_provider", lambda: None)
     monkeypatch.setattr(jobs, "get_surreal_graph_runtime", AsyncMock(return_value=runtime))
     result = await jobs.backfill_entity_embeddings(
