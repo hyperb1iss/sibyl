@@ -247,12 +247,13 @@ def without_links_of(
     deletes none, so only those that were drawn from the archive's text stay out, like
     those of the entries in ``drawn_here``.
     """
+    drawn_from_other_text = staying | drawn_here
     links = [
         edge
         for edge in plan.relationships
         if not (clean and edge["source_id"] in staying)
         and not (
-            edge["source_id"] in staying | drawn_here
+            edge["source_id"] in drawn_from_other_text
             and edge["attributes"].get("auto_projected") is True
         )
     ]
