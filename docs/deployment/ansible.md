@@ -120,6 +120,13 @@ network.
   Caddy are not all healthy within about five minutes of the start. Once they are, the role removes
   the API and web images of every version except the new one and the one before it. If an upgrade is
   interrupted, run the playbook again to finish it.
+- **Going back:** the role stops when the server runs a newer version than the collection has, so an
+  old copy of the collection can't replace it by accident. Collections up to 1.10.0 don't check this
+  yet. To go back on purpose, you need a backup from the older version, because an older Sibyl can't
+  read every database that a newer one has upgraded. Ask people to stop using the server first: the
+  older Sibyl starts on the newer database, and the restore removes what it saves there. Then
+  install the older collection, run it once with `sibyl_allow_downgrade: true`, and
+  [restore the backup](../admin/backup-restore.md#restore-now) with `--clean`.
 - **SurrealDB 4.0:** a server whose data was written by SurrealDB 3.x needs a one-time, one-way
   conversion. Until then the new release refuses to start the database. Either follow the
   [upgrade steps](./surrealdb-4-upgrade.md#ansible), or stay on 3.x by setting both
@@ -172,6 +179,7 @@ The ones most installations look at:
 | ------------------------------- | ---------------------------- | ------------------------------------------------------ |
 | `sibyl_domain`                  | `sibyl.example.com`          | Hostname Caddy serves                                  |
 | `sibyl_version`                 | `1.10.0`                     | ghcr.io image tag                                      |
+| `sibyl_allow_downgrade`         | `false`                      | Let one run replace Sibyl with an older version        |
 | `sibyl_dir`                     | `/opt/sibyl`                 | Deployment directory                                   |
 | `sibyl_proxy_interface`         | `tailscale0`                 | The only interface that accepts SSH, HTTP, and HTTPS   |
 | `sibyl_bind_ip`                 | The Tailscale IPv4 address   | Address Caddy listens on                               |

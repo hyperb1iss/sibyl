@@ -12,6 +12,7 @@ import pytest
 import yaml
 from jinja2 import StrictUndefined
 from jinja2.nativetypes import NativeEnvironment
+from packaging.version import Version
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROLE = REPO_ROOT / "infra/ansible/roles/sibyl"
@@ -178,6 +179,31 @@ def _images_removed(previous: str, version: str, on_server: list[str]) -> list[s
     return removed
 
 
+def _is_version(value: Any, other: str, operator: str, *, version_type: str) -> bool:
+    assert (operator, version_type) == (">=", "semver")
+    return Version(value) >= Version(other)
+
+
+def _refuses(running: str, version: str, *, allowed: object = False) -> bool:
+    """Whether the role stops on a server that runs the image `running`."""
+    task = _task("Refuse to replace Sibyl with an older version")
+    environment = _role_environment()
+    tests: dict[str, Any] = environment.tests
+    tests["version"] = _is_version
+    environment.filters["bool"] = lambda value: str(value).lower() in {"true", "yes", "1"}
+    values: dict[str, Any] = {
+        "sibyl_version": version,
+        "sibyl_allow_downgrade": allowed,
+        "sibyl_previous_image": {"stdout": running},
+    }
+    for name, template in task["vars"].items():
+        values[name] = str(environment.from_string(template).render(values))
+    if not all(environment.compile_expression(when)(values) for when in task["when"]):
+        return False
+    environment.from_string(task["ansible.builtin.assert"]["fail_msg"]).render(values)
+    return not environment.compile_expression(task["ansible.builtin.assert"]["that"])(values)
+
+
 HEALTH_WAIT = "Wait until the stack is healthy on this version"
 API = "ghcr.io/hyperb1iss/sibyl-api"
 WEB = "ghcr.io/hyperb1iss/sibyl-web"
@@ -208,6 +234,42 @@ def test_upgrade_keeps_the_running_version_and_the_one_before(
     previous: str, version: str, removed: list[str]
 ) -> None:
     assert _images_removed(previous, version, ON_SERVER) == removed
+
+
+@pytest.mark.parametrize(
+    ("running", "version", "refused"),
+    [
+        (f"{API}:1.9.1", "1.4.13", True),
+        # As text, 1.10.0 comes before 1.9.1.
+        (f"{API}:1.10.0", "1.9.1", True),
+        (f"{API}:1.9.1", "1.10.0", False),
+        (f"{API}:1.9.1@sha256:{'a' * 64}", "1.9.0", True),
+        (f"{API}:1.9.1", "1.9.1-rc.1", True),
+        (f"{API}:1.9.1-rc.1", "1.9.1", False),
+        (f"{API}:1.9.1", "1.9.1", False),
+        ("registry.example.com:5000/sibyl-api:1.9.1", "1.9.0", True),
+        # A first install, and images that name no version.
+        ("", "1.9.1", False),
+        (f"{API}@sha256:{'a' * 64}", "1.9.1", False),
+        (f"{API}:latest", "1.9.1", False),
+        (f"{API}:1.9.1", "latest", False),
+    ],
+)
+def test_an_older_version_never_replaces_a_newer_one_by_accident(
+    running: str, version: str, *, refused: bool
+) -> None:
+    assert _refuses(running, version) is refused
+    assert not _refuses(running, version, allowed=True)
+    assert not _refuses(running, version, allowed="true")
+
+
+def test_the_version_is_checked_before_anything_of_the_stack_changes() -> None:
+    names = [task["name"] for task in _tasks()]
+    check = names.index("Refuse to replace Sibyl with an older version")
+
+    assert names[check - 1] == "Look up the version the backend runs before the upgrade"
+    assert check < names.index("Carry the old backend's state onto the host")
+    assert check < names.index("Deploy the compose and Caddy config")
 
 
 def test_cleanup_names_nothing_but_sibyl_images() -> None:
