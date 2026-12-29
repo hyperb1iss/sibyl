@@ -863,14 +863,14 @@ class SourceRestorePlan:
     vacated: set[str] = field(default_factory=set)
 
     @property
-    def deleted_since(self) -> set[str]:
-        """The archive rows that were deleted here, or stay out and have no row here."""
-        absent = {source for _, source in self.absent}
-        return {
-            row["source_id"]
-            for row in self.conflicts
-            if row["reason"] == _DELETED_SINCE or row["source_id"] in absent
-        }
+    def gone(self) -> set[str]:
+        """The archive identities that have no row here once the restore lands.
+
+        That includes one that was deleted and whose title was used again: the row
+        with that identity is another one, and nothing in the archive belongs to it.
+        """
+        deleted = {row["source_id"] for row in self.conflicts if row["reason"] == _DELETED_SINCE}
+        return deleted | {source for _, source in self.absent}
 
 
 def _later_text(capture: Mapping[str, Any]) -> str | None:
