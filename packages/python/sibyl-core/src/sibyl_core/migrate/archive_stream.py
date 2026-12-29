@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections import ChainMap
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 from typing import IO, Any
 
@@ -496,27 +498,35 @@ class GraphArchiveCapture:
         from sibyl_core.migrate.graph_companions import relationship_payload
 
         for row in rows:
+            payload = relationship_payload(row)
+            # A delete can leave a link behind whose other end is gone.
+            if not self._entities.issuperset((payload["source_id"], payload["target_id"])):
+                continue
             self._relationships.add(
                 (
                     order_value(row.get("created_at")),
                     order_value(row.get("uuid")),
                     order_value(row.get("archive_record_key")),
                 ),
-                relationship_payload(row),
+                payload,
             )
 
     def add_mentions(self, rows: list[dict[str, Any]]) -> None:
         from sibyl_core.migrate.graph_companions import mention_payload
 
+        uuids = ChainMap(self.source.record_uuids, self._episode_uuids)
         for row in rows:
+            if row["source_record_key"] not in uuids or row["target_record_key"] not in uuids:
+                continue
             self._mentions.add(
                 (order_value(row.get("uuid")), order_value(row.get("archive_record_key"))),
-                mention_payload(row, self._record_uuid, organization_id=self.organization_id),
+                mention_payload(row, uuids.__getitem__, organization_id=self.organization_id),
             )
 
-    def _record_uuid(self, record_key: str) -> str:
-        uuid = self.source.record_uuids.get(record_key)
-        return uuid if uuid is not None else self._episode_uuids[record_key]
+    @cached_property
+    def _entities(self) -> frozenset[str]:
+        """The entities in the archive. They are all read before the first link."""
+        return frozenset(self.source.record_uuids.values())
 
     def add_snapshot(self, snapshot: dict[str, Any]) -> None:
         """Feed a one-statement snapshot (an embedded engine's read)."""

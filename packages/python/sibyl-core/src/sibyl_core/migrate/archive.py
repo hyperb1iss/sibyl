@@ -444,12 +444,26 @@ def normalize_mention_payloads(
 
 
 def effective_graph_counts(graph_payload: dict[str, Any]) -> dict[str, int]:
-    """Return the effective graph counts after restore normalization."""
+    """Return the effective graph counts after restore normalization.
+
+    A restore leaves out a link when one of its ends isn't there.
+    """
 
     entities = list(graph_payload.get("entities", []))
-    relationships = list(graph_payload.get("relationships", []))
     episodes = list(graph_payload.get("episodes", []))
-    mentions = list(graph_payload.get("mentions", []))
+    entity_ids = {str(row.get("id")) for row in entities}
+    episode_ids = {str(row.get("uuid")) for row in episodes}
+
+    def linked(rows: list[dict[str, Any]], sources: set[str]) -> list[dict[str, Any]]:
+        return [
+            row
+            for row in rows
+            if str(row.get("source_id") or row.get("source_node_uuid")) in sources
+            and str(row.get("target_id") or row.get("target_node_uuid")) in entity_ids
+        ]
+
+    relationships = linked(graph_payload.get("relationships", []), entity_ids)
+    mentions = linked(graph_payload.get("mentions", []), episode_ids)
     return {
         "entity_count": int(graph_payload.get("entity_count") or len(entities)),
         "relationship_count": int(

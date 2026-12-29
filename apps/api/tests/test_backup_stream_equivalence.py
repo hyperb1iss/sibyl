@@ -54,6 +54,16 @@ async def _seed(stores, org: str) -> None:
             for index in range(3)
         ]
     )
+    # One link has no row at its end.
+    await graph.execute_query(
+        "DEFINE TABLE OVERWRITE relates_to SCHEMAFULL TYPE RELATION IN entity OUT entity;"
+        "INSERT RELATION INTO relates_to {"
+        " in: (SELECT VALUE id FROM entity WHERE uuid = 'stream-0')[0], out: entity:gone,"
+        " uuid: 'to-gone', name: 'RELATED_TO', fact: '', source_id: 'stream-0',"
+        " target_id: 'gone', group_id: $org };",
+        org=org,
+    )
+    assert len(await graph.execute_query("SELECT uuid FROM relates_to;")) == 2
     for index in range(5):
         await remember_raw_memory(
             organization_id=org,
@@ -134,6 +144,8 @@ async def test_streamed_backup_writes_the_in_memory_archive(monkeypatch, tmp_pat
     graph = json.loads(archive["graph.json"])
     content = json.loads(archive["content.json"])
     assert graph["entity_count"] == 5
+    assert [link["id"] for link in graph["relationships"]] == ["graph-edge"]
+    assert graph["relationship_count"] == 1
     assert content["row_counts"]["raw_captures"] == 5
     assert content["row_counts"]["eval_consolidations"] == 3
     assert not list(tmp_path.rglob("*.spool"))
