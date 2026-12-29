@@ -71,6 +71,7 @@ WAYS = {
             f"state = 'running', claim_id = 'one', error_detail = NONE, {NO_ANSWER}",
             "state = 'failed', claim_id = 'one', error_detail = 'busy', "
             "result_json = NONE, usage_json = $usage, error_type = 'TimeoutError'",
+            f"state = 'recorded', claim_id = 'two', error_detail = NONE, {ANSWERED}",
             f"state = 'returned', claim_id = 'two', error_detail = NONE, {ANSWERED}",
         ],
     ),

@@ -17,6 +17,7 @@ import structlog
 
 from sibyl import config as config_module
 from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
+from sibyl_core.backends.surreal.id_lookups import RAW_CAPTURE_STATE_FOR_KEY
 from sibyl_core.backends.surreal.records import (
     normalize_records as _normalize_records,
     query_error as _query_error,
@@ -376,9 +377,10 @@ def _grown(value: str) -> str:
 
 
 # How far a validation is in each state; the ones that aren't named ended without an
-# answer. An answer counts once it was returned.
-_PROGRESS = {"running": 0, "recorded": 1, "returned": 3}
-_ENDED = 2
+# answer. An answer counts once it was returned, and one that waits for that is worth
+# more than a failure.
+_PROGRESS = {"running": 0, "recorded": 2, "fenced": 3, "returned": 4}
+_ENDED = 1
 
 
 # These records say what was done, and the server never forgets that. Between a
@@ -955,29 +957,30 @@ async def _validations(client, rows: list[_AuxiliaryRow]) -> dict[str, _Validati
     }
 
 
+_DELETED_CAPTURES = (
+    "RETURN array::flatten(array::map($keys, |$key| "  # noqa: S608
+    "(SELECT organization_id, source_id FROM "
+    + RAW_CAPTURE_STATE_FOR_KEY
+    + " WHERE organization_id = $key.org AND source_id = $key.id AND deleted = true)));"
+)
+
+
 async def _deleted_here(client, validations: Mapping[str, _Validation]) -> set[tuple[str, str]]:
     """The memories of these validations that were deleted on this server."""
-    from sibyl_core.backends.surreal.in_clumps import clumped
     from sibyl_core.services.source_archive_store import restore_batches
 
-    read: dict[str, set[str]] = {}
-    for it in validations.values():
-        read.setdefault(str(it.archived["organization_id"]), set()).update(
-            it.archived["source_ids"]
-        )
+    read = {
+        (str(it.archived["organization_id"]), source)
+        for it in validations.values()
+        for source in it.archived["source_ids"]
+    }
     deleted = set()
-    for organization, sources in read.items():
-        for batch in restore_batches(sorted(sources)):
-            lookup, parameters = clumped(
-                "SELECT source_id, deleted FROM source_states WHERE organization_id = $organization "
-                "AND source_kind = 'raw_capture' AND source_id IN $sources",
-                "sources",
-                batch,
-            )
-            states = await client.execute_query(
-                f"RETURN {lookup};", organization=organization, **parameters
-            )
-            deleted |= {(organization, state["source_id"]) for state in states if state["deleted"]}
+    for batch in restore_batches(sorted(read)):
+        states = await client.execute_query(
+            _DELETED_CAPTURES,
+            keys=[{"org": organization, "id": source} for organization, source in batch],
+        )
+        deleted |= {(state["organization_id"], state["source_id"]) for state in states}
     return deleted
 
 

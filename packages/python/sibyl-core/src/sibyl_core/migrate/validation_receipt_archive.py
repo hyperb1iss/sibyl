@@ -6,6 +6,7 @@ import json
 from collections.abc import Set
 from typing import Any
 
+import structlog
 from cryptography.fernet import InvalidToken
 
 from sibyl_core.services import validation_receipts
@@ -24,6 +25,8 @@ from sibyl_core.services.validation_result_codec import (
     validate_result_request,
 )
 from sibyl_core.tasks._evidence_json import canonical
+
+log = structlog.get_logger()
 
 
 def _rows(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -98,6 +101,20 @@ def _status(
     return "unresolved"
 
 
+def _is_from_another_run(row: dict[str, Any], ciphertext: bytes) -> bool:
+    """Whether a run that a restore overtook left this receipt, and the record has an answer.
+
+    Each run has a key of its own, so the record's can't open it. Nobody reads it.
+    """
+    if row.get("result_json") is None:
+        return False
+    try:
+        validation_receipts.decode(row["request_json"], row["recovery_key"], ciphertext)
+    except InvalidToken:
+        return True
+    return False
+
+
 def capture(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Capture only receipts named by this authorized execution snapshot."""
     entries = []
@@ -114,6 +131,9 @@ def capture(rows: list[dict[str, Any]]) -> dict[str, Any]:
     )
     for identity, row in sorted(records.items()):
         ciphertext = found[row["request_json"]] if identity in keyed else None
+        if ciphertext is not None and _is_from_another_run(row, ciphertext):
+            log.info("validation_receipt_left_out", execution_id=identity)
+            ciphertext = None
         entry = {"execution_id": identity, "status": _status(row, ciphertext, records)}
         if ciphertext is not None:
             entry.update(

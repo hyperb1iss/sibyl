@@ -796,6 +796,8 @@ Three things around it:
   far the dream job got. The import adds the records that are missing, and completes those that were
   finished only in the backup. If a memory was deleted since, the checks that the dream job made
   with it come back only as a note that they ran, and what it suggested because of them stays out.
+  The same goes for a suggestion if the model answered this server differently, and a suggestion
+  that was promoted here since stays promoted.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.
 
 Accounts, content, and graph are restored in that order. Content and graph are each checked in full

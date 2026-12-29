@@ -501,7 +501,12 @@ def _decide_unit(
             decision.retire_association = not decision.association and prior_association is not None
             decision.conflict = _NOT_ADOPTED
     if association is not None and trusted and not taken_back:
-        if prior_association is not None and prior_association["active"] is False:
+        # A link that was closed stays so. And one belongs to the row that it came with:
+        # that of a suggestion names the check after which this very row was promoted.
+        keeps_its_own = previous_row is not None and decision.write is None
+        if prior_association is not None and (
+            keeps_its_own or prior_association["active"] is False
+        ):
             return decision
         decision.association = association
     return decision
@@ -597,8 +602,9 @@ def _source_write_statements(
         FOR $association IN $association_writes {{
             LET $existing = $written_associations[
                 type::string([$association.organization_id, $association.target_id])];
-            IF $existing = NONE {{ CREATE memory_derivations CONTENT $association; }}
-            ELSE {{ UPDATE $existing CONTENT $association; }};
+            -- A stored link never gets another check, so the archive's is a new one.
+            IF $existing != NONE {{ DELETE $existing; }};
+            CREATE memory_derivations CONTENT $association;
         }};
         LET $retired_associations_held = object::from_entries({retired}{by_pair});
         FOR $retired IN $retired_associations {{

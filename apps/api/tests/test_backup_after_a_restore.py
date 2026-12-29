@@ -23,6 +23,10 @@ from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.config import settings
 from sibyl_core.services import procedure_validation
 from sibyl_core.services.content_raw_persistence import get_raw_memory, save_raw_memory
+from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
+from sibyl_core.services.graph_entities import EntityManager
+from sibyl_core.services.graph_relationships import RelationshipManager
+from sibyl_core.services.graph_runtime import GraphRuntime
 from sibyl_core.tasks.memory_validation import CriticOutput
 from tests import test_ordinary_cohort_learning as cohorts
 from tests.test_ordinary_cohort_learning import (
@@ -186,6 +190,48 @@ async def test_after_a_merge_of_two_servers_that_got_different_answers(
     assert await suggestions(second) == here
     assert await second.execute_query(texts) == before
     await the_next_backup_can_be_restored(str(org.id), servers, clean=clean)
+
+
+@pytest.mark.parametrize("clean", [False, True])
+@pytest.mark.parametrize("promoted", ["here", "there"])
+async def test_after_a_suggestion_was_promoted(
+    cohort_runtime, servers, monkeypatch, clean, promoted
+):
+    """The dream job checks it once more before that, and its link names this check."""
+    org, _, first, _ = cohort_runtime
+    oid = str(org.id)
+    await servers(first)
+    sources = await capture(cohort_runtime)
+    install_model(monkeypatch, sources[0])
+    await reflection.run_reflection_dream_cycle({}, oid, candidate_limit=0)
+    waiting = await content_archive.export_content_archive_payload(oid)
+    assert (await reflection.run_reflection_dream_cycle({}, oid))["promoted"] == 1
+    archive, here = waiting, first
+    if promoted == "there":
+        archive = await content_archive.export_content_archive_payload(oid)
+        here = await servers()
+        graph = SurrealGraphClient(group_id=oid, url="memory://")
+        await prepare_graph_schema(graph)
+        runtime = GraphRuntime(
+            client=graph,
+            entity_manager=EntityManager(graph, group_id=oid),
+            relationship_manager=RelationshipManager(graph, group_id=oid),
+        )
+        for module in ("memory_reflection", "graph_runtime"):
+            name = f"sibyl_core.services.{module}.get_surreal_graph_runtime"
+            monkeypatch.setattr(name, AsyncMock(return_value=runtime))
+        await restored(waiting, clean=False)
+
+    await restored(archive, clean=clean)
+    night = await reflection.run_reflection_dream_cycle({}, oid)
+
+    assert night["failed"] == 0, night
+    states = await here.execute_query(
+        "SELECT VALUE review_state FROM raw_captures "
+        "WHERE capture_surface = 'reflection_candidate';"
+    )
+    assert states == ["promoted"]
+    await the_next_backup_can_be_restored(oid, servers, clean=clean)
 
 
 @pytest.mark.parametrize("clean", [False, True])

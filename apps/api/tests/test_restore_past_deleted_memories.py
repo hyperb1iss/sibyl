@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
 
 from sibyl.persistence import content_archive
 from sibyl.persistence.surreal import content as content_store
@@ -266,6 +267,34 @@ async def test_a_receipt_stays_out_if_the_server_ran_the_same_validation(store, 
     assert validation_receipts.capture(row["request_json"]) is None
     later = await content_archive.export_content_archive_payload(org)
     assert (await content_archive.restore_content_archive_payload(later)).success
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_a_receipt_of_a_run_that_a_restore_overtook_stays_out_of_a_backup(store, answered):
+    """The restore brought the answer while the server was still waiting for its own."""
+    org = str(uuid4())
+    source = await memory(org, "owner", "Deploys need two approvals.")
+    execution = await validated(store, org, [source])
+    row = (await records(store, "memory_validation_executions"))[execution]
+    validation_receipts.discard(row["request_json"])
+    validation_receipts.retain(
+        row["request_json"], Fernet.generate_key().decode(), json.loads(row["result_json"])
+    )
+    if not answered:
+        # Then the receipt may be all that is left of the answer.
+        await store.execute_query(
+            "UPDATE memory_validation_executions "
+            "SET state = 'running', result_json = NONE, usage_json = NONE;"
+        )
+        with pytest.raises(ValueError, match="authentication failed"):
+            await content_archive.export_content_archive_payload(org)
+        return
+
+    archive = await content_archive.export_content_archive_payload(org)
+
+    entries = archive["validation_receipts"]["executions"]
+    assert [entry["status"] for entry in entries] == ["database"]
+    assert (await content_archive.restore_content_archive_payload(archive)).success
 
 
 @pytest.mark.parametrize("clean", [False, True])
