@@ -770,14 +770,24 @@ Three things around it:
   project, person, or scope since the backup, or hidden, the import leaves the whole entry as it is
   and reports it. A task that was moved to another project therefore stays there with its current
   values. With `--clean`, the raw memories that such an entry was made from stay as well, also those
-  that are newer than the backup. If the backup has a later correction of one of them, it is
-  applied. If one of them was revised since the backup, the other entries made from it stay at their
-  current version too. If you want the backup's version, move the task back before you run the
-  import. That is enough unless another entry that stays is made from the same revised memory. If
-  the import brings a newer version of an entry than the server has, the entry also gets the readers
-  that it has in the backup. The import learns from the graph which raw memories stay, so don't
-  combine `--clean` with `--skip-graph`: that deletes every raw memory that is newer than the
-  backup.
+  that are newer than the backup, and so do the passages, facts, and links that were made from the
+  entry. If the backup has a later correction of one of the raw memories, it is applied. If one of
+  them was revised since the backup, the other entries made from it stay at their current version
+  too. If you want the backup's version, move the task back before you run the import. That is
+  enough unless another entry that stays is made from the same revised memory. If the import brings
+  a newer version of an entry than the server has, the entry also gets the readers that it has in
+  the backup.
+- **Without the graph, every entry on the server stays.** An import with `--clean` and
+  `--skip-graph` therefore leaves the raw memories alone that the entries were made from. With
+  `--global-content-scope` that goes for the entries of every other organization, whose graphs are
+  not in the archive.
+- **Without the content, the raw memories stay.** That is an import with `--skip-content`, or
+  `sibyld db restore`. If the raw memory of a restored entry was edited since the backup, nobody can
+  open the entry at first. Within a minute the server gives it the memory's current text.
+- **A shared copy stays open to the same people.** When somebody edited the copy since, it goes back
+  to the backup's text, and its passages, facts, and links are made again within a minute. If it was
+  shared in another way since, for example with other projects, the copy closes until somebody
+  shares it again.
 - **A backup can be restored after the embedding model or the vector size changed.** Search by
   meaning finds those entries again when the background job has made new vectors for them.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.

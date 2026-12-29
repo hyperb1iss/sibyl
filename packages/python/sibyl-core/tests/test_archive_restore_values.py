@@ -737,14 +737,13 @@ async def test_a_merge_takes_no_passage_from_an_entry_and_mixes_no_texts(graph, 
 async def test_an_entry_that_is_held_back_keeps_its_passages(graph, in_pieces, steps, mode):
     archive = await after(graph, in_pieces, steps)
     before = await rows(graph)
-    # Clean takes what the backup doesn't list, whatever became of the entry.
-    goes = {uuid for uuid in CUTS if mode is CLEAN and uuid not in known_to(archive)}
 
     result = await restore(graph, archive, mode)
 
     held = {row["source_id"]: row["reason"] for row in result.integrity_conflicts}
     assert mode is MERGE or held["decision"] == "retained_source_authority"
-    assert await rows(graph) == {uuid: row for uuid, row in before.items() if uuid not in goes}
+    # Also those that the backup doesn't list.
+    assert await rows(graph) == before
 
 
 @pytest.mark.parametrize("mode", [CLEAN, OVERWRITE], ids=["clean", "overwrite"])

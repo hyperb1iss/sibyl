@@ -582,7 +582,7 @@ def test_migrate_import_restores_content_when_surreal_store_is_enabled(tmp_path:
     assert restore_content.call_args.kwargs == {
         "clean": False,
         "global_scope": False,
-        "stays": None,
+        "left_alone": set(),
     }
 
 

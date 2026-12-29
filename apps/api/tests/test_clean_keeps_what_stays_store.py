@@ -1,4 +1,4 @@
-"""An entry that a restore with --clean leaves alone keeps the memories it is made from.
+"""An entry that a restore leaves alone keeps what it is made from, and what was made from it.
 
 It stays as it is when it was moved or hidden since the backup. Its raw memory
 can be newer than the backup, and without it nobody could read the entry. Runs
@@ -9,6 +9,7 @@ on a live server.
 from __future__ import annotations
 
 import asyncio
+import tarfile
 from collections.abc import Awaitable, Callable
 from functools import wraps
 from pathlib import Path
@@ -20,11 +21,11 @@ from uuid import uuid4
 import pytest
 from typer.testing import CliRunner
 
-from sibyl.cli import migrate
+from sibyl.cli import db, migrate
 from sibyl.persistence import content_archive
 from sibyl_core.memory_pipeline.source_lifecycle import CORRECTION_BLOCKERS_KEY
 from sibyl_core.models.entities import EntityType
-from sibyl_core.services import content_client, graph_client
+from sibyl_core.services import content_client, graph_client, source_archive_store
 from sibyl_core.services.content_raw_persistence import remember_raw_memory
 from sibyl_core.services.surreal_content import get_raw_memory
 from sibyl_core.services.unfinished_corrections import finish_corrections
@@ -61,7 +62,7 @@ type Command = Callable[..., Awaitable[str]]
 
 @pytest.fixture
 async def command(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Command:
-    """Run `sibyld migrate` on the stores of the test, and get what it says."""
+    """Run `sibyld migrate` or `sibyld db` on the stores of the test, and get what it says."""
     here = asyncio.get_running_loop()
 
     def run_async(work: Callable[..., Any]) -> Callable[..., Any]:
@@ -72,7 +73,8 @@ async def command(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Com
 
         return wait
 
-    monkeypatch.setattr(migrate, "run_async", run_async)
+    for module in (migrate, db):
+        monkeypatch.setattr(module, "run_async", run_async)
     monkeypatch.setattr(migrate, "_bootstrap_surreal_runtimes", lambda: None)
     closed = [AsyncMock(), AsyncMock()]
     monkeypatch.setattr(graph_client, "close_graph_clients", closed[0])
@@ -80,13 +82,12 @@ async def command(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Com
     monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: ways.content)
     monkeypatch.setattr(ways.content, "close", AsyncMock())
 
-    async def run(*arguments: str, fails: bool = False) -> str:
-        done = await asyncio.to_thread(CliRunner().invoke, migrate.app, [*arguments])
+    async def run(*arguments: str, group: Any = migrate, fails: bool = False) -> str:
+        done = await asyncio.to_thread(CliRunner().invoke, group.app, [*arguments])
         assert (done.exit_code != 0) is fails, (done.output, done.exception)
         # In a real process each step has a loop of its own, and opens its own connections.
-        assert [each.await_count for each in closed] == (
-            [1, 1] if "--clean" in arguments else [0, 0]
-        )
+        asks = "--clean" in arguments and "--skip-content" not in arguments
+        assert [each.await_count for each in closed] == ([1, 1] if asks else [0, 0])
         for each in closed:
             each.reset_mock()
         return done.output
@@ -99,16 +100,27 @@ def backup(command: Command, ways: SimpleNamespace, tmp_path: Path) -> SimpleNam
     """What a person does: make a backup, and restore it later with --clean."""
     kind = ("--source-type", "surreal-archive", "--target-mode", "surreal")
 
-    async def take(name: str = "backup") -> None:
+    async def take(name: str = "backup", *, content_of_all: bool = False) -> None:
         path = str(tmp_path / f"{name}.tar.gz")
-        await command("export", "--org-id", ways.id, "--skip-auth", "--output", path)
+        which = ("--skip-graph",) if content_of_all else ("--org-id", ways.id)
+        await command("export", *which, "--skip-auth", "--output", path)
 
-    async def restore(name: str = "backup", *, clean: bool = True, fails: bool = False) -> str:
-        flags = ("--yes", "--clean") if clean else ("--yes",)
+    async def restore(
+        name: str = "backup", *more: str, clean: bool = True, fails: bool = False
+    ) -> str:
+        flags = ("--yes", "--clean", *more) if clean else ("--yes", *more)
         path = str(tmp_path / f"{name}.tar.gz")
         return await command("import", path, *kind, *flags, fails=fails)
 
-    return SimpleNamespace(take=take, restore=restore)
+    async def overwrite(name: str = "backup") -> None:
+        """Restore only the graph, over the entries that are there."""
+        with tarfile.open(tmp_path / f"{name}.tar.gz") as archive:
+            [graph] = [each for each in archive.getmembers() if each.name.endswith("graph.json")]
+            archive.extract(graph, tmp_path, filter="data")
+        path = str(tmp_path / graph.name)
+        await command("restore", path, "--org-id", ways.id, "--yes", "--overwrite", group=db)
+
+    return SimpleNamespace(take=take, restore=restore, overwrite=overwrite)
 
 
 async def found(ways: SimpleNamespace, question: str, word: str) -> dict[str, set[str]]:
@@ -495,6 +507,232 @@ async def test_what_was_made_from_a_memory_that_was_hidden_since_stays_closed(
         assert await opened(ways, made) == []
     for word in (OLD, NEW):
         assert await found(ways, title, word) == {}
+
+
+async def parts_of(ways: SimpleNamespace, entry: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The passages, facts and names that were drawn from an entry, and the links of them all."""
+    rows = await ways.graph.client.execute_query(
+        "SELECT uuid, name, content, attributes.correction_blockers AS closed FROM entity "
+        "WHERE attributes.parent_entity_id = $entry OR attributes.source_entity_id = $entry;",
+        entry=entry,
+    )
+    parts = {row.pop("uuid"): row for row in rows}
+    links = await ways.graph.client.execute_query(
+        "SELECT uuid, name, source_id, target_id FROM relates_to WHERE source_id IN $these;",
+        these=[entry, *parts],
+    )
+    return parts, {row.pop("uuid"): row for row in links}
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+async def test_an_entry_that_stays_keeps_what_was_made_from_it(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, way: str
+) -> None:
+    title = f"Shop {uuid4().hex}"
+    other = await save("grace", f"Before {title}", BOUGHT.format(OLD), kind="episode")
+    entry = await save("grace", title, f"{BOUGHT.format(OLD)}\n\n{long(OLD, 3)}", kind="episode")
+    beside, then = await parts_of(ways, other), await parts_of(ways, entry)
+    await backup.take()
+    body = {"content": f"{BOUGHT.format(NEW)}\n\n{long(NEW, 9)}"}
+    answer = await ways.member("grace").ask("PATCH", f"/entities/{entry}", json=body)
+    assert answer.status_code == 200, answer.text
+    await patched(ways, entry, project_id=ways.secret)
+    before = await parts_of(ways, entry)
+    # Both have passages, facts and links that the other one doesn't have.
+    assert all(old.keys() - new.keys() for old, new in zip(before, then, strict=True))
+    assert then[1].keys() - before[1].keys()
+
+    for _run in range(2):
+        await (backup.restore if way == "clean" else backup.overwrite)()
+
+        assert await parts_of(ways, entry) == before
+        assert await parts_of(ways, other) == beside
+
+
+async def fact_of(ways: SimpleNamespace, entry: str, kind: str) -> str:
+    [fact] = [each for each in await drawn_from(ways, entry) if each.startswith(f"{kind}_")]
+    return fact
+
+
+async def lengthen(ways: SimpleNamespace, fact: str, word: str) -> None:
+    """Edit a fact on its page into a text that is cut into passages, as any long one."""
+    body = {"content": long(word, 4)}
+    answer = await ways.member("grace").ask("PATCH", f"/entities/{fact}", json=body)
+    assert answer.status_code == 200, answer.text
+
+
+# The ID of a preference comes after that of a passage, and the ID of an event before it.
+SAID = {"preference": "I prefer the {} lamp from Zephyr Hardware.", "event": BOUGHT}
+
+
+@pytest.mark.parametrize("way", ["clean", "clean graph", "merge", "overwrite"])
+@pytest.mark.parametrize("kind", SAID)
+async def test_a_long_fact_comes_back_with_its_passages(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, kind: str, way: str
+) -> None:
+    entry = await save("grace", f"Shop {uuid4().hex}", SAID[kind].format(OLD), kind="episode")
+    fact = await fact_of(ways, entry, kind)
+    await lengthen(ways, fact, OLD)
+    before = await parts_of(ways, fact)
+    assert len(before[0]) > 1
+    await backup.take()
+
+    if way == "overwrite":
+        await backup.overwrite()
+    else:
+        more = ("--skip-content",) if way == "clean graph" else ()
+        await backup.restore("backup", *more, clean=way != "merge")
+
+    assert await parts_of(ways, fact) == before
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+@pytest.mark.parametrize("kind", SAID)
+async def test_a_fact_that_goes_back_loses_the_passages_of_its_newer_text(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, kind: str, way: str
+) -> None:
+    entry = await save("grace", f"Shop {uuid4().hex}", SAID[kind].format(OLD), kind="episode")
+    fact = await fact_of(ways, entry, kind)
+    before = await parts_of(ways, fact)
+    await backup.take()
+    await lengthen(ways, fact, NEW)
+    assert len((await parts_of(ways, fact))[0]) > 1
+
+    await (backup.restore if way == "clean" else backup.overwrite)()
+
+    assert await parts_of(ways, fact) == before
+
+
+async def test_an_entry_that_stays_keeps_a_newer_fact_and_its_passages(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace
+) -> None:
+    title = f"Shop {uuid4().hex}"
+    entry = await save("grace", title, "Nothing yet.", kind="episode")
+    await backup.take()
+    assert await save("grace", title, BOUGHT.format(NEW), kind="episode") == entry
+    fact = await fact_of(ways, entry, "event")
+    await lengthen(ways, fact, NEW)
+    await patched(ways, entry, project_id=ways.secret)
+    before = await parts_of(ways, entry), await parts_of(ways, fact)
+    assert len(before[1][0]) > 1
+
+    for _run in range(2):
+        await backup.restore()
+
+        assert (await parts_of(ways, entry), await parts_of(ways, fact)) == before
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+async def test_an_entry_that_stays_keeps_the_links_that_people_made(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, way: str
+) -> None:
+    async def link(target: str) -> None:
+        revision = (await ways.graph.entity_manager.get(note)).revision
+        body = {"related_to": [target], "expected_revision": revision}
+        answer = await ways.member("grace").ask("POST", f"/entities/{note}/links", json=body)
+        assert answer.status_code == 200, answer.text
+
+    async def linked() -> set[str]:
+        links = await ways.graph.relationship_manager.get_for_entity(note, direction="outgoing")
+        return {each.target_id for each in links}
+
+    note = await note_on(ways, "What the shops sell", {})
+    [first, second] = [await note_on(ways, f"Shop {street}", {}) for street in ("Elm", "Oak")]
+    await link(first)
+    await backup.take()
+    for each in await ways.graph.relationship_manager.get_for_entity(note, direction="outgoing"):
+        await ways.graph.relationship_manager.delete(each.id)
+    newer = await note_on(ways, "Shop Birch", {})
+    await link(second)
+    await link(newer)
+    await patched(ways, note, project_id=ways.secret)
+    assert await linked() == {second, newer}
+
+    for _run in range(2):
+        await (backup.restore if way == "clean" else backup.overwrite)()
+
+        # With --clean, what is newer than the backup goes, and the link to it.
+        assert await linked() == ({second} if way == "clean" else {first, second, newer})
+
+
+@pytest.mark.parametrize("whose", ["one organization", "all organizations"])
+@pytest.mark.parametrize("since", ["saved again", "revised", "new"])
+async def test_without_the_graph_the_memory_of_every_entry_stays(
+    ways: SimpleNamespace,
+    save: Save,
+    backup: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    since: str,
+    whose: str,
+) -> None:
+    # The entries are read a page at a time, and there is more than one page.
+    monkeypatch.setattr(source_archive_store, "ARCHIVE_RESTORE_BATCH_SIZE", 2)
+    every = whose == "all organizations"
+    title = f"Gate {uuid4().hex}"
+    entry = None if since == "new" else await save("grace", title, OLD_TEXT)
+    # What no entry is made from.
+    plain = await say(ways, "A plain capture.")
+    await backup.take(content_of_all=every)
+    if since == "revised":
+        first = await text_of(ways, str(entry))
+        await correct(ways, first, "revise", by="grace", revised_content=NEW_TEXT)
+    else:
+        entry = await save("grace", title, NEW_TEXT)
+    later = await say(ways, "A later capture.")
+    diary = await say(ways, "A page of the diary.")
+    drill = await say(ways, "The first drill.", **{diary: 1})
+    await note_on(ways, "What the drills showed", {drill: 1})
+    before = await found(ways, title, NEW)
+    assert before.keys() == {"ada", "grace"}
+
+    for _run in range(2):
+        told = await backup.restore(
+            "backup", "--skip-graph", *(("--global-content-scope",) if every else ())
+        )
+
+        assert "Archive import complete" in told
+        assert await found(ways, title, NEW) == before
+        assert await found(ways, ASKED_FOR_THE_OLD, OLD) == {}
+        assert await text_now(ways, later) is None
+        for each in (plain, drill, diary):
+            assert await text_now(ways, each) is not None
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+@pytest.mark.parametrize("since", ["saved again", "revised", "edited on its page"])
+async def test_without_the_content_an_entry_has_the_text_of_its_memory(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, since: str, way: str
+) -> None:
+    """A restore of only the graph leaves the memories alone. The minute job does the rest."""
+    title = f"Gate {uuid4().hex}"
+    entry = await save("grace", title, OLD_TEXT)
+    first = await found(ways, title, OLD)
+    await backup.take()
+    if since == "saved again":
+        await save("grace", title, NEW_TEXT)
+    elif since == "revised":
+        text = await text_of(ways, entry)
+        await correct(ways, text, "revise", by="grace", revised_content=NEW_TEXT)
+    else:
+        body = {"content": NEW_TEXT}
+        answer = await ways.member("grace").ask("PATCH", f"/entities/{entry}", json=body)
+        assert answer.status_code == 200, answer.text
+    last = await found(ways, title, NEW)
+    assert first.keys() == last.keys() == {"ada", "grace"}
+
+    for _run in range(2):
+        if way == "clean":
+            await backup.restore("backup", "--skip-content")
+        else:
+            await backup.overwrite()
+        await finish_corrections(ways.id, ways.graph)
+
+        if since == "saved again":
+            # The memory with the text of the backup is another one, and still there.
+            assert await found(ways, title, OLD) == first
+        else:
+            assert await found(ways, title, NEW) == last
+            assert await found(ways, ASKED_FOR_THE_OLD, OLD) == {}
 
 
 async def test_the_memory_of_an_entry_that_did_not_change_goes_back_to_the_backup(

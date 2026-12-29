@@ -286,6 +286,7 @@ _DESTINATION_CHANGED = "archive destination changed before restore"
 _DELETED_SINCE = "retained_tombstone"
 _HIDDEN_SINCE = "retained_source_revocation"
 _NOT_ADOPTED = "incoming_lineage_not_adopted"
+_PRESERVED = "existing_source_preserved"
 
 
 def restore_batches[T](items: Sequence[T]) -> list[list[T]]:
@@ -304,6 +305,13 @@ class _UnitDecision:
     association: dict[str, Any] | None = None
     retire_association: bool = False
     conflict: str | None = None
+    # A shared copy that keeps its text, so what was drawn from it here still fits.
+    drawn_here: bool = False
+
+    @property
+    def held_back(self) -> bool:
+        """Whether the archive has the unit otherwise, and the destination keeps its own."""
+        return self.conflict not in (None, _NOT_ADOPTED)
 
 
 def _saved_again(
@@ -329,6 +337,34 @@ def _saved_again(
         and stored_record != record
         and (created is None or stored_created is None or stored_created > created)
     )
+
+
+def _moved_association(
+    archived: dict[str, Any] | None,
+    stored: dict[str, Any] | None,
+    row: dict[str, Any] | None,
+    record: dict[str, Any],
+) -> dict[str, Any] | None:
+    """The association of a shared copy that gets an earlier text back, as an edit leaves it.
+
+    It stays the one that is stored here, and only names the other text. So the copy
+    has to be shown for it now, and the archive has to have it from the same sources, on
+    the same authority. Otherwise somebody has to share it again. A copy that has other
+    readers in the archive doesn't get this far.
+    """
+    from sibyl_core.services.graph_derivations import graph_target_digest
+    from sibyl_core.services.graph_records import _entity_from_row
+
+    if archived is None or stored is None or row is None or stored["active"] is not True:
+        return None
+    before, after = _entity_from_row(row), _entity_from_row(record)
+    moved = {**stored, "body_sha256": graph_target_digest(after)}
+    if (
+        stored["body_sha256"] != graph_target_digest(before)
+        or {**archived, "body_sha256": moved["body_sha256"]} != moved
+    ):
+        return None
+    return moved
 
 
 def _decide_unit(
@@ -357,6 +393,9 @@ def _decide_unit(
     it, and then it has the archive's passages and no others, or held back, and
     then its passages stay as they are. Without an entry none stays. In a merge a
     passage has its own history, but none is taken from an entry that is there.
+    A fact or a name has such an ``entry`` only if that is held back. Nothing that was
+    drawn from a shared copy is taken from an archive, so if the copy keeps its text,
+    all of that stays too.
     """
     from copy import deepcopy
 
@@ -381,9 +420,12 @@ def _decide_unit(
         (same_state or forward) and (row is None or previous_row is not None or entry_decides)
     )
     stored = previous_row["archive_record_key"] if previous_row is not None else None
-    if entry is not None and entry.conflict not in (None, _NOT_ADOPTED):
+    is_entry = row is not None and _entry_of(row) is None
+    if entry is not None and entry.held_back:
         goes = not (skip_existing or entry_there)
         return _UnitDecision(delete=stored if goes else None, conflict=entry.conflict)
+    if entry is not None and entry.drawn_here:
+        return _UnitDecision(conflict=_PRESERVED)
     if previous is not None and row is not None and not entry_decides:
         if previous["deleted"]:
             return _UnitDecision(conflict=_DELETED_SINCE)
@@ -420,8 +462,10 @@ def _decide_unit(
     elif previous_row is not None and stays:
         # Two servers can go on from one backup, and an edit on each counts the same.
         if not same_state or any(row.get(it) != previous_row.get(it) for it in ("name", "content")):
-            why = "existing_source_preserved" if preserved else _NOT_ADOPTED
-            return _UnitDecision(conflict=why)
+            if preserved:
+                return _UnitDecision(conflict=_PRESERVED)
+            shared = prior_association is not None and prior_association["active"] is True
+            return _UnitDecision(conflict=_NOT_ADOPTED, drawn_here=shared and is_entry)
     else:
         record = deepcopy(row)
         record.pop("archive_record_key", None)
@@ -440,7 +484,14 @@ def _decide_unit(
         if trusted:
             decision.ledger = {**incoming_state, "revision": record["revision"]}
         else:
-            decision.retire_association = prior_association is not None
+            if kind is SourceKind.GRAPH_ENTITY and is_entry:
+                decision.association = _moved_association(
+                    association, prior_association, previous_row, record
+                )
+            if decision.association and record["attributes"].get("reflection_identity") is not None:
+                # What was drawn from the copy has the other text. The job draws it again.
+                record["attributes"][bookkeeping.FACTS_DUE] = record["revision"]
+            decision.retire_association = not decision.association and prior_association is not None
             decision.conflict = _NOT_ADOPTED
     if association is not None and trusted:
         if prior_association is not None and prior_association["active"] is False:
@@ -573,6 +624,25 @@ def captures_named_by(record: dict[str, Any]) -> set[str]:
         return _capture_ids(_entity_from_row(record).metadata)
     except ValueError:
         return set()
+
+
+async def captures_of_entries(execute_query: SurrealExecute, organization_id: str) -> set[str]:
+    """The captures named by every entry of an organization, a bounded page at a time."""
+    named: set[str] = set()
+    after = ""
+    bound = {"organization": organization_id, "restore_page_size": ARCHIVE_RESTORE_BATCH_SIZE}
+    while True:
+        rows = await execute_query(
+            "SELECT * OMIT content, description, summary, embedding, name_embedding FROM entity "
+            f"WITH NOINDEX WHERE group_id = $organization{after} "
+            "ORDER BY id LIMIT $restore_page_size;",
+            **bound,
+        )
+        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        named.update(*(captures_named_by(row) for row in rows if _entry_of(row) is None))
+        if len(rows) < ARCHIVE_RESTORE_BATCH_SIZE:
+            return named
+        after, bound["restore_cursor"] = " AND id > $restore_cursor", rows[-1]["id"]
 
 
 def _conflict(key: tuple[str, str], reason: str) -> dict[str, str]:
@@ -906,6 +976,11 @@ class SourceRestorePlan:
     # The captures named by entries that stay although the archive has them otherwise. What
     # was drawn from an entry names the same ones, so it's up to the entry whether they stay.
     still_named: set[str] = field(default_factory=set)
+    # The entries that a clean or overwriting restore leaves as they are, with what was
+    # drawn from them.
+    staying: set[tuple[str, str]] = field(default_factory=set)
+    # The shared copies of which only what was drawn from them stays as it is.
+    drawn_here: set[tuple[str, str]] = field(default_factory=set)
     # Every row this restore writes, for the uniqueness preflight, and the
     # record keys of the destination rows it deletes before writing.
     unique_writes: list[UniqueWrite] = field(default_factory=list)
@@ -994,19 +1069,31 @@ async def withheld_since(
     return WithheldTexts(withheld, _reached(withheld | also, earlier), _reached(withheld, later))
 
 
-async def _stored_passages(
-    execute_query: SurrealExecute, entries: Sequence[tuple[str, str]]
+_PASSAGES = (
+    "SELECT group_id, uuid, attributes.parent_entity_id AS entry FROM entity "
+    "WITH INDEX idx_entity_projection_parent "
+    "WHERE attributes.parent_entity_id IN $entries AND entity_type = 'passage'"
+)
+_FACTS_AND_NAMES = (
+    "SELECT group_id, uuid, attributes.source_entity_id AS entry FROM entity "
+    "WITH INDEX idx_entity_projection_source "
+    "WHERE attributes.source_entity_id IN $entries AND entity_type != 'passage' "
+    "AND attributes.projection_kind != NONE"
+)
+_LINKS = (
+    "SELECT group_id, uuid, target_id AS entry FROM relates_to "
+    "WITH INDEX idx_relates_source WHERE source_id IN $entries"
+)
+_DRAWN_LINKS = f"{_LINKS} AND attributes.auto_projected = true"
+
+
+async def _stored_for(
+    execute_query: SurrealExecute, what: str, entries: Iterable[tuple[str, str]]
 ) -> dict[tuple[str, str], tuple[str, str]]:
-    """The passages that are stored for these entries, each with its entry."""
+    """What is stored for these entries, each part with its entry and each link with its end."""
     found: dict[tuple[str, str], tuple[str, str]] = {}
-    for batch in restore_batches(entries):
-        lookup, parameters = clumped(
-            "SELECT group_id, uuid, attributes.parent_entity_id AS entry FROM entity "
-            "WITH INDEX idx_entity_projection_parent "
-            "WHERE attributes.parent_entity_id IN $entries AND entity_type = 'passage'",
-            "entries",
-            [entry for _, entry in batch],
-        )
+    for batch in restore_batches(sorted(entries)):
+        lookup, parameters = clumped(what, "entries", [entry for _, entry in batch])
         for row in normalize_records(await execute_query(f"RETURN {lookup};", **parameters)):
             found[str(row["group_id"]), str(row["uuid"])] = (
                 str(row["group_id"]),
@@ -1096,27 +1183,32 @@ async def plan_source_restore(
         )
 
     # Units without an incoming row only retire destination rows. Planning and
-    # writing them first frees any physical key a later unit's row reuses. The
-    # passages come after their entries, those of the archive and any others that
-    # are stored here, whether the archive lists them as deleted or not at all.
+    # writing them first frees any physical key a later unit's row reuses. Facts and
+    # names come after their entries, and passages after both, because a long fact
+    # has some too. They are those of the archive and any others that are stored
+    # here, whether the archive lists them as deleted or not at all.
     # A clean restore deletes every row that isn't listed, so it has no unit.
-    cut_from = {
+    drawn_from = {
         key: entry
         for key, row in incoming_rows.items()
-        if row.get("entity_type") == "passage"
-        and (entry := (key[0], str((row.get("attributes") or {}).get("parent_entity_id"))))
-        in incoming_rows
+        if (entry := (key[0], str(_entry_of(row)))) in incoming_rows
+    }
+    cut_from = {
+        key: entry
+        for key, entry in drawn_from.items()
+        if incoming_rows[key].get("entity_type") == "passage"
     }
     if kind is SourceKind.GRAPH_ENTITY:
         entries = [key for key in incoming_states if key not in cut_from]
-        for key, entry in (await _stored_passages(execute_query, entries)).items():
+        for key, entry in (await _stored_for(execute_query, _PASSAGES, entries)).items():
             has_unit = key in incoming_states or not clean
             if has_unit and key not in incoming_rows and entry in incoming_states:
                 cut_from[key] = entry
     # A passage can name another passage, or itself. That one is a row like any other.
     cut_from = {key: entry for key, entry in cut_from.items() if entry not in cut_from}
     keys = sorted(
-        {*incoming_states, *cut_from}, key=lambda key: (key in cut_from, key in incoming_rows, key)
+        {*incoming_states, *cut_from},
+        key=lambda key: (key in cut_from, key in drawn_from, key in incoming_rows, key),
     )
     decided: dict[tuple[str, str], _UnitDecision] = {}
     for batch_keys in restore_batches(keys):
@@ -1171,7 +1263,9 @@ async def plan_source_restore(
         batch = _UnitBatch(units=units, digest=digest)
         for key, state_key in zip(batch_keys, state_keys, strict=True):
             previous_row = held_rows.get(key)
-            entry = cut_from.get(key)
+            source = drawn_from.get(key)
+            stays = source in plan.staying or source in plan.drawn_here
+            entry = cut_from.get(key) or (source if stays else None)
             decision = _decide_unit(
                 kind=kind,
                 record_key=record_keys.get(key),
@@ -1215,6 +1309,10 @@ async def plan_source_restore(
                 batch.association_writes.append(decision.association)
             if decision.write is not None or (previous_row is not None and decision.delete is None):
                 plan.present.add(key)
+                if decision.held_back and not skip_existing:
+                    plan.staying.add(key)
+                if decision.drawn_here:
+                    plan.drawn_here.add(key)
                 if (
                     kind is SourceKind.GRAPH_ENTITY
                     and previous_row is not None
@@ -1253,18 +1351,29 @@ async def plan_source_restore(
         if batch.changes_anything():
             plan.batches.append(batch)
 
+    if clean and kind is SourceKind.GRAPH_ENTITY:
+        # What was drawn since from an entry that stays isn't in the archive.
+        for what in (_FACTS_AND_NAMES, _PASSAGES):
+            stored = await _stored_for(execute_query, what, plan.staying | plan.drawn_here)
+            plan.staying |= stored.keys() - incoming_states.keys()
+    kept: set[tuple[object, object]] = {*incoming_states, *plan.staying}
     if clean_graph_auxiliary:
+        # Those to an entry that goes are deleted with it.
+        kept_links = {
+            *await _stored_for(execute_query, _LINKS, plan.staying),
+            *await _stored_for(execute_query, _DRAWN_LINKS, plan.drawn_here),
+        }
         for companion in ("relates_to", "mentions", "episode"):
             plan.cleanup += await plan_cleanup(
                 execute_query,
                 companion,
                 organization_field="group_id",
                 scope="group_id IN $organizations",
-                keep=lambda _identity: False,
+                keep=(kept_links if companion == "relates_to" else set()).__contains__,
                 organizations=organizations,
             )
     if clean:
-        kept = set(incoming_states)
+        stay: Set[str] = frozenset()
         if kind is SourceKind.RAW_CAPTURE:
             kept |= await _still_closing(execute_query)
             # Without the withheld text nobody would know why the earlier ones stay
@@ -1274,13 +1383,12 @@ async def plan_source_restore(
                 execute_query, replaced_texts, organizations=organizations, also=left_alone
             )
             stay = since.texts | since.before | since.after | left_alone
-            kept |= {(organization, text) for organization in organizations for text in stay}
         plan.cleanup += await plan_cleanup(
             execute_query,
             table,
             organization_field=org_field,
             scope="true" if global_scope else f"{org_field} IN $organizations",
-            keep=kept.__contains__,
+            keep=lambda identity: identity in kept or identity[1] in stay,
             **({} if global_scope else {"organizations": organizations}),
         )
     for page in plan.cleanup:

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Set
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from surrealdb import RecordID
@@ -236,6 +236,27 @@ def prepare_companion_restore(
             for row in mentions
         ],
     )
+
+
+def without_links_of(
+    plan: CompanionRestorePlan, staying: Set[str], drawn_here: Set[str], *, clean: bool
+) -> CompanionRestorePlan:
+    """Leave out the archive's links of entries that stay as they are.
+
+    A clean restore keeps the links that such an entry has. An overwriting one
+    deletes none, so only those that were drawn from the archive's text stay out, like
+    those of the entries in ``drawn_here``.
+    """
+    links = [
+        edge
+        for edge in plan.relationships
+        if not (clean and edge["source_id"] in staying)
+        and not (
+            edge["source_id"] in staying | drawn_here
+            and edge["attributes"].get("auto_projected") is True
+        )
+    ]
+    return replace(plan, relationships=links)
 
 
 async def _destination_rows(
