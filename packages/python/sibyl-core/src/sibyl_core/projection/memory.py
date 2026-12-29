@@ -315,6 +315,9 @@ def _drawn_again[**P](
         if drawn.keys() - gone:
             result = await project(*args, **asked)
             rows |= {row.id: row for row in result.created_projected_entities}
+            drawn = result.projected_entity_ids_by_source_id
+            for row_id in await _gone_meanwhile(asked["entity_manager"], drawn):
+                rows.pop(row_id, None)
         return replace(
             result, projected_entities=len(rows), created_projected_entities=tuple(rows.values())
         )

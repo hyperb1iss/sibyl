@@ -762,6 +762,42 @@ async def test_a_job_draws_again_only_from_what_is_left(
     assert {row.id for row in result.created_projected_entities} == parts.keys()
 
 
+async def test_nothing_is_left_when_a_second_entry_goes_while_a_job_draws_again(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = people
+    kept = (await stored(app)).keys()
+    entries = [
+        await add(
+            app,
+            EntityType.EPISODE,
+            title,
+            content=f"{title}{new_word()} Quick came.",
+            metadata=readers(app, "project"),
+        )
+        for title in ("Wilma", "Peter")
+    ]
+    write_rows = projection._write_projection_entities
+    leaving = list(entries)
+
+    async def deleting_first(*arguments: Any, **named: Any) -> Any:
+        await delete(app, "grace", leaving.pop(0))
+        return await write_rows(*arguments, **named)
+
+    monkeypatch.setattr(projection, "_write_projection_entities", deleting_first)
+    result = await projection.project_memory_entities(
+        sources=[await app.graph.entity_manager.get(entry) for entry in entries],
+        entity_manager=app.graph.entity_manager,
+        relationship_manager=app.graph.relationship_manager,
+        group_id=app.id,
+        generate_embeddings=False,
+    )
+
+    assert not leaving
+    assert (await stored(app)).keys() == kept
+    assert result.created_projected_entities == ()
+
+
 async def test_a_restore_brings_none_of_it_back(
     people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
