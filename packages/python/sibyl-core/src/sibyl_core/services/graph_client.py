@@ -15,6 +15,7 @@ from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
 from sibyl_core.backends.surreal.index_engine import (
     database_needs_rebuild,
     index_readiness_step,
+    recorded_index_engine,
 )
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM, bootstrap_schema
 from sibyl_core.backends.surreal.schema_version import GRAPH_SCHEMA_NAME
@@ -381,6 +382,23 @@ async def prepare_graph_schema(client: SurrealGraphClient) -> None:
         _prepared_groups.add(group_id)
 
 
+async def graph_exists(client: SurrealGraphClient) -> bool:
+    """Whether this organization's graph was ever set up. Asks once per organization.
+
+    An organization can hold memories before its first entry, and only the entry
+    needs the graph. Reading a table that isn't there is an error, so whoever
+    reads both has to know.
+    """
+    group_id = client.group_id
+    if group_id in _prepared_groups or graph_schema_fact(group_id, "exists"):
+        return True
+    version, _ = await recorded_index_engine(client.execute_query, name=GRAPH_SCHEMA_NAME)
+    if version is None:
+        return False
+    remember_graph_schema_fact(group_id, "exists", True)
+    return True
+
+
 def mark_graph_schema_dirty(group_id: str) -> None:
     _prepared_groups.discard(group_id)
     _index_ready_groups.discard(group_id)
@@ -423,6 +441,7 @@ __all__ = [
     "close_graph_clients",
     "close_idle_background_clients",
     "get_surreal_graph_client",
+    "graph_exists",
     "graph_schema_fact",
     "mark_graph_schema_dirty",
     "prepare_graph_schema",

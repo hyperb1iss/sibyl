@@ -782,6 +782,7 @@ async def test_graph_runtime_can_skip_schema_preparation(
         "get_surreal_graph_client",
         AsyncMock(return_value=client),
     )
+    monkeypatch.setattr(graph_runtime_module, "graph_exists", AsyncMock(return_value=True))
 
     runtime = await get_surreal_graph_runtime(client.group_id, ensure_schema=False)
 

@@ -108,16 +108,14 @@ class _Organization:
         self._url = f"surrealkv://{path / 'graph.skv'}"
         self.owners = (OLIVE,)
 
-    async def runtime(self, *_args: Any, ensure_schema: bool = True) -> SimpleNamespace:
+    async def client(self, *_args: Any) -> SurrealGraphClient:
         client = SurrealGraphClient(group_id=self.id, url=self._url)
         await client.connect()
-        if ensure_schema:
-            await prepare_graph_schema(client)
-        return SimpleNamespace(client=client)
+        return client
 
     def query(self, statement: str) -> Any:
         async def ask() -> Any:
-            client = (await self.runtime(ensure_schema=False)).client
+            client = await self.client()
             try:
                 return await client.execute_query(statement)
             finally:
@@ -126,7 +124,8 @@ class _Organization:
         return run_async(ask)()
 
     async def seed(self) -> None:
-        client = (await self.runtime()).client
+        client = await self.client()
+        await prepare_graph_schema(client)
         manager = EntityManager(client, group_id=self.id)
         everyone = {"memory_scope": "organization"}
         for entity_id, kind, writer, metadata in (
@@ -193,7 +192,7 @@ def organization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_O
     monkeypatch.setattr(
         content_client, "get_shared_surreal_content_client", AsyncMock(return_value=content)
     )
-    monkeypatch.setattr("sibyl_core.services.graph.get_surreal_graph_runtime", org.runtime)
+    monkeypatch.setattr("sibyl_core.services.graph.get_surreal_graph_client", org.client)
     monkeypatch.setattr(
         "sibyl_core.services.surreal_content.get_raw_memory", AsyncMock(return_value=capture)
     )
@@ -333,12 +332,13 @@ def test_a_dry_run_passes_an_organization_that_stored_nothing(
     known = AsyncMock(return_value=[empty.id])
     monkeypatch.setattr("sibyl.persistence.organization_runtime.list_org_ids", known)
     (tmp_path / "empty").mkdir()
-    monkeypatch.setattr("sibyl_core.services.graph.get_surreal_graph_runtime", empty.runtime)
+    monkeypatch.setattr("sibyl_core.services.graph.get_surreal_graph_client", empty.client)
 
     result = CliRunner().invoke(migrate_cli.app, [command, "--org-id", empty.id])
 
     assert result.exit_code == 0, result.output
     assert "nothing stored yet" in result.output
+    assert not empty.query("INFO FOR DB;")["tables"]
 
 
 def test_several_owners_have_to_say_who_takes_the_rest(organization: _Organization) -> None:
@@ -385,8 +385,8 @@ def test_a_mistyped_organization_gets_no_graph(
     command: str,
     flags: list[str],
 ) -> None:
-    opened = AsyncMock(side_effect=organization.runtime)
-    monkeypatch.setattr("sibyl_core.services.graph.get_surreal_graph_runtime", opened)
+    opened = AsyncMock(side_effect=organization.client)
+    monkeypatch.setattr("sibyl_core.services.graph.get_surreal_graph_client", opened)
     mistyped = str(uuid4())
 
     result = CliRunner().invoke(migrate_cli.app, [command, "--org-id", mistyped, *flags])

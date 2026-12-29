@@ -645,8 +645,6 @@ def test_migrate_collapse_epics_dry_run_then_apply(tmp_path: Path) -> None:
     from sibyl_core.models.tasks import Epic, EpicStatus, Task, TaskStatus
     from sibyl_core.services.graph import (
         EntityManager,
-        GraphRuntime,
-        RelationshipManager,
         SurrealGraphClient,
         prepare_graph_schema,
     )
@@ -693,17 +691,12 @@ def test_migrate_collapse_epics_dry_run_then_apply(tmp_path: Path) -> None:
         finally:
             await client.close()
 
-    # Each command invocation gets a runtime bound to its own loop. The graph
+    # Each command invocation gets a client bound to its own loop. The graph
     # state itself persists on disk between calls.
-    async def _runtime(group: str, **_kwargs: object) -> GraphRuntime:
+    async def _client(_group: str) -> SurrealGraphClient:
         client = _new_client()
         await client.connect()
-        await prepare_graph_schema(client)
-        return GraphRuntime(
-            client=client,
-            entity_manager=EntityManager(client, group_id=group),
-            relationship_manager=RelationshipManager(client, group_id=group),
-        )
+        return client
 
     run_async(_seed)()
 
@@ -712,7 +705,7 @@ def test_migrate_collapse_epics_dry_run_then_apply(tmp_path: Path) -> None:
             "sibyl.persistence.organization_runtime.list_org_ids",
             AsyncMock(return_value=[group_id]),
         ),
-        patch("sibyl_core.services.graph.get_surreal_graph_runtime", side_effect=_runtime),
+        patch("sibyl_core.services.graph.get_surreal_graph_client", side_effect=_client),
     ):
         dry = runner.invoke(
             migrate_cli.app,
