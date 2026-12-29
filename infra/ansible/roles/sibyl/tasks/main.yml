@@ -224,6 +224,26 @@
     - sibyl_previous_image.rc != 0
     - "'No such container' not in sibyl_previous_image.stderr"
 
+# The role deploys the version of the collection that Ansible finds, and an old
+# copy on somebody's machine is easy to miss. An older server can't read a
+# database correctly that a newer one has upgraded.
+- name: Refuse to replace Sibyl with an older version
+  ansible.builtin.assert:
+    that: sibyl_version is version(sibyl_running_version, '>=', version_type='semver')
+    quiet: true
+    fail_msg: >-
+      This server runs Sibyl {{ sibyl_running_version }}, and this copy of the role would replace it
+      with {{ sibyl_version }}. Install the collection of the version you want (ansible-galaxy
+      collection install --force -r requirements.yml). To go back on purpose, together with a backup
+      from that version, set sibyl_allow_downgrade to true for one run.
+  vars:
+    sibyl_running_version: >-
+      {{ sibyl_previous_image.stdout | regex_replace('@.*$', '') | regex_replace('^.*:', '') }}
+  when:
+    - not (sibyl_allow_downgrade | bool)
+    - sibyl_running_version is match('^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$')
+    - sibyl_version is match('^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$')
+
 - name: Decide whether the backend state needs carrying over
   ansible.builtin.set_fact:
     sibyl_carry_state: >-

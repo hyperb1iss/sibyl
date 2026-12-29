@@ -5,6 +5,10 @@ sibyl_dir: /opt/sibyl
 # ghcr.io/hyperb1iss/sibyl-api and sibyl-web image tag to run.
 sibyl_version: "1.10.0"
 
+# The role stops when the server runs a newer Sibyl than sibyl_version. Set true
+# for one run to go back on purpose, together with a backup from that version.
+sibyl_allow_downgrade: false
+
 # SurrealDB image to run. Stated here rather than left to the compose
 # fallback so the engine a host runs is a deliberate, reviewable value: an
 # unset variable would otherwise let a checkout's default silently upgrade
