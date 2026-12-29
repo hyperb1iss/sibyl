@@ -610,6 +610,102 @@ async def _taken_back_since(
     return hidden, left_alone
 
 
+def _with_integrity(
+    backup_data: BackupData, organization_id: str
+) -> tuple[BackupData, dict[str, Any] | None, set[str]]:
+    """A backup with the proof of its entries, and those that an old one can't prove."""
+    from dataclasses import asdict
+
+    from sibyl_core.memory_pipeline.observations import SourceKind
+    from sibyl_core.migrate.archive_lineage import seal_archive_lineage
+    from sibyl_core.migrate.legacy_source_archive import build_legacy_source_archive
+    from sibyl_core.services.graph_entity_store import _entity_record
+
+    if backup_data.version == "3.0":
+        sealed, _, _ = seal_archive_lineage(asdict(backup_data), None)
+        assert sealed is not None
+        backup_data = BackupData(**sealed)
+        return backup_data, backup_data.source_integrity, set()
+    if backup_data.source_integrity is not None:
+        raise ValueError("legacy graph payload cannot carry unrecognized integrity")
+    records = [
+        dict(_entity_record(_entity_from_backup_data(row), group_id=organization_id))
+        for row in backup_data.entities
+    ]
+    integrity, unavailable_ids = build_legacy_source_archive(
+        records, kind=SourceKind.GRAPH_ENTITY, organizations=[organization_id]
+    )
+    return backup_data, integrity, unavailable_ids
+
+
+def _texts_in(integrity: dict[str, Any] | None) -> dict[str, str]:
+    """The raw memory that each entry of a backup has its text from."""
+    return {
+        row["record"]["uuid"]: str(text)
+        for row in (integrity or {}).get("source_rows", [])
+        if (text := (row["record"].get("attributes") or {}).get("raw_memory_id"))
+    }
+
+
+@dataclass(frozen=True)
+class WhatStays:
+    """What a restore with --clean leaves as it is on the server."""
+
+    # Entries that count as hidden, and those that keep the text they have.
+    taken_back: set[str]
+    left_alone: set[str]
+    # The raw memories behind every entry that stays.
+    captures: set[str]
+
+
+async def what_stays(backup_data: BackupData, *, organization_id: str) -> WhatStays:
+    """Decide which entries a restore with --clean leaves alone, and what they are made from.
+
+    Content is restored first and can't ask later: it would have deleted by then
+    what those entries need, and brought back values that the answer depends on.
+    So this is asked once, before either is written, and both halves go by it.
+    """
+    from sibyl_core.memory_pipeline.observations import SourceKind
+    from sibyl_core.memory_pipeline.source_lifecycle import correction_event, made_from_older_text
+    from sibyl_core.services.graph_records import _entity_from_row
+    from sibyl_core.services.memory_source_validation import captures_behind
+    from sibyl_core.services.source_archive_store import captures_named_by, plan_source_restore
+
+    _, integrity, _ = _with_integrity(backup_data, organization_id)
+    driver = (await get_graph_runtime(organization_id)).client
+    taken_back, left_alone = await _taken_back_since(
+        driver, organization_id, _texts_in(integrity), clean=True
+    )
+    records = [row["record"] for row in (integrity or {}).get("source_rows", [])]
+    while True:
+        plan = await plan_source_restore(
+            driver.execute_query,
+            integrity,
+            kind=SourceKind.GRAPH_ENTITY,
+            organizations=[organization_id],
+            skip_existing=False,
+            taken_back=taken_back,
+            left_alone=left_alone,
+            clean=True,
+        )
+        behind = await captures_behind(organization_id, plan.still_named)
+        now = {name: correction_event(memory, blocking=False) for name, memory in behind.items()}
+        going_back = set(plan.restored) - left_alone
+        # A memory that was revised and stays would leave these with its older text.
+        outdated = {
+            record["uuid"]
+            for record in records
+            if record["uuid"] in going_back
+            and any(
+                made_from_older_text(_entity_from_row(record).metadata, now[name])
+                for name in captures_named_by(record) & now.keys()
+            )
+        }
+        if not outdated:
+            return WhatStays(taken_back, left_alone, set(behind))
+        left_alone |= outdated
+
+
 async def _settle_texts(
     graph: Any, organization_id: str, entries: list[str], *, since: datetime, clean: bool
 ) -> list[str]:
@@ -646,7 +742,7 @@ async def _settle_texts(
             current = [
                 text
                 for entry in there
-                if (text := str(entry["text"])) in texts.keys() - withheld.texts - withheld.before
+                if (text := str(entry["text"])) in texts.keys() - withheld.before
                 # An entry that fewer people read than the text says nothing about it to the others.
                 and (not entry.get("memory_scope") or replaced_by(texts[text], entry)[0])
             ]
@@ -682,6 +778,7 @@ async def restore_backup(
     organization_id: str,
     skip_existing: bool = True,
     clean: bool = False,
+    stays: WhatStays | None = None,
 ) -> RestoreResult:
     """Restore graph data from a backup.
 
@@ -689,6 +786,7 @@ async def restore_backup(
         backup_data: The backup data to restore.
         organization_id: Organization UUID to restore into.
         skip_existing: If True, skip entities/relationships that already exist.
+        stays: What `what_stays` said before the content was restored.
 
     Returns:
         RestoreResult with restore statistics.
@@ -717,22 +815,17 @@ async def restore_backup(
     writing = False
 
     try:
-        from dataclasses import asdict
-
         from sibyl_core.memory_pipeline.observations import SourceKind
         from sibyl_core.migrate.archive import (
             normalize_mention_payloads,
             normalize_relationship_payloads,
         )
-        from sibyl_core.migrate.archive_lineage import seal_archive_lineage
         from sibyl_core.migrate.graph_companion_restore import (
             apply_companions,
             plan_companions,
             prepare_companion_restore,
         )
         from sibyl_core.migrate.graph_companions import relationship_from_archive
-        from sibyl_core.migrate.legacy_source_archive import build_legacy_source_archive
-        from sibyl_core.services.graph_entity_store import _entity_record
         from sibyl_core.services.source_archive_store import (
             apply_source_restore,
             check_unique_writes,
@@ -752,25 +845,11 @@ async def restore_backup(
             _mention_from_payload(row, organization_id=organization_id)
             for row in normalize_mention_payloads(backup_data.mentions)
         ]
-        unavailable_ids: set[str] = set()
+        backup_data, integrity, unavailable_ids = _with_integrity(backup_data, organization_id)
         if backup_data.version == "3.0":
-            sealed, _, _ = seal_archive_lineage(asdict(backup_data), None)
-            assert sealed is not None
-            backup_data = BackupData(**sealed)
-            integrity = backup_data.source_integrity
             quarantined = [
                 row for row in backup_data.lineage_validation if row.get("status") == "quarantined"
             ]
-        else:
-            if backup_data.source_integrity is not None:
-                raise ValueError("legacy graph payload cannot carry unrecognized integrity")
-            records = [
-                dict(_entity_record(_entity_from_backup_data(row), group_id=organization_id))
-                for row in backup_data.entities
-            ]
-            integrity, unavailable_ids = build_legacy_source_archive(
-                records, kind=SourceKind.GRAPH_ENTITY, organizations=[organization_id]
-            )
         companions = prepare_companion_restore(
             organization_id=organization_id,
             episodes=episodes,
@@ -779,13 +858,11 @@ async def restore_backup(
         )
         runtime = await get_graph_runtime(organization_id)
         driver = runtime.client
-        made_from = {
-            row["record"]["uuid"]: str(text)
-            for row in (integrity or {}).get("source_rows", [])
-            if (text := (row["record"].get("attributes") or {}).get("raw_memory_id"))
-        }
-        taken_back, left_alone = await _taken_back_since(
-            driver, organization_id, made_from, clean=clean
+        made_from = _texts_in(integrity)
+        taken_back, left_alone = (
+            (stays.taken_back, stays.left_alone)
+            if stays is not None
+            else await _taken_back_since(driver, organization_id, made_from, clean=clean)
         )
         # Every write is decided, and every refusal raised, before the first
         # one is sent. The writes then go out in bounded transactions.

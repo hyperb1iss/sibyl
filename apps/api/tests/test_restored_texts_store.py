@@ -72,11 +72,18 @@ def backups(ways: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
 
     async def restore(backup: tuple[Any, Any], mode: dict[str, bool]) -> Any:
         content, graph = deepcopy(backup)
+        stays, left_alone = None, frozenset()
+        if mode["clean"]:
+            stays = await admin.what_stays(deepcopy(graph), organization_id=ways.id)
+            left_alone = stays.captures
         done = await with_the_store(
-            content_archive.restore_content_archive_payload, content, clean=mode["clean"]
+            content_archive.restore_content_archive_payload,
+            content,
+            clean=mode["clean"],
+            left_alone=left_alone,
         )
         assert done.success, done.errors
-        result = await admin.restore_backup(graph, organization_id=ways.id, **mode)
+        result = await admin.restore_backup(graph, organization_id=ways.id, stays=stays, **mode)
         assert result.success, result.errors
         return result
 
@@ -208,8 +215,7 @@ async def test_an_interrupted_correction_closes_its_entry_after_a_restore_too(
 
     await backups.restore(backup, mode)
     assert await closed()
-    left = await get_raw_memory(organization_id=ways.id, memory_id=second)
-    assert (left is None) is (mode is CLEAN and not named)
+    assert await get_raw_memory(organization_id=ways.id, memory_id=second) is not None
 
 
 @pytest.mark.parametrize("mode", [CLEAN, OVERWRITE, MERGE], ids=["clean", "overwrite", "merge"])

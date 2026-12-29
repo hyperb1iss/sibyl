@@ -550,6 +550,20 @@ def _source_write_statements(
     )
 
 
+def captures_named_by(record: dict[str, Any]) -> set[str]:
+    """The captures that an entry says it is made from. Who can read it depends on them.
+
+    One that names them in a way that no reader understands is readable for nobody.
+    """
+    from sibyl_core.services.graph_capture_availability import _capture_ids
+    from sibyl_core.services.graph_records import _entity_from_row
+
+    try:
+        return _capture_ids(_entity_from_row(record).metadata)
+    except ValueError:
+        return set()
+
+
 def _conflict(key: tuple[str, str], reason: str) -> dict[str, str]:
     return {"organization_id": key[0], "source_id": key[1], "reason": reason}
 
@@ -878,6 +892,8 @@ class SourceRestorePlan:
     # holds for them now).
     present: set[tuple[str, str]]
     absent: set[tuple[str, str]] = field(default_factory=set)
+    # The captures named by entries that stay although the archive has them otherwise.
+    still_named: set[str] = field(default_factory=set)
     # Every row this restore writes, for the uniqueness preflight, and the
     # record keys of the destination rows it deletes before writing.
     unique_writes: list[UniqueWrite] = field(default_factory=list)
@@ -925,12 +941,14 @@ async def withheld_since(
     *,
     organizations: Sequence[str],
     gone: bool = False,
+    also: Set[str] = frozenset(),
 ) -> WithheldTexts:
     """Which of these texts and of their later ones are withheld, and what led to them.
 
     The marks of replaced texts lead from one to the next, and each is read once.
     With ``gone``, a later text that is no longer there counts as withheld. A
-    first one never does: nothing is known about it here.
+    first one never does: nothing is known about it here. Those in ``also`` count
+    as withheld in any case.
     """
     first = set(texts)
     seen: set[str] = set()
@@ -955,7 +973,7 @@ async def withheld_since(
         ahead = set()
         for row in rows:
             text, following = str(row["uuid"]), _later_text(row)
-            if not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]:
+            if text in also or not _source_visibility(row, SourceKind.RAW_CAPTURE)[0]:
                 withheld.add(text)
             if following:
                 later[text] = [following]
@@ -1176,6 +1194,8 @@ async def plan_source_restore(
                 batch.association_writes.append(decision.association)
             if decision.write is not None or (previous_row is not None and decision.delete is None):
                 plan.present.add(key)
+                if kind is SourceKind.GRAPH_ENTITY and decision.conflict and not decision.write:
+                    plan.still_named |= captures_named_by(previous_row or {})
             else:
                 plan.absent.add(key)
             if decision.write is not None:
@@ -1219,9 +1239,12 @@ async def plan_source_restore(
         if kind is SourceKind.RAW_CAPTURE:
             kept |= await _still_closing(execute_query)
             # Without the withheld text nobody would know why the earlier ones stay
-            # out, and an entry that has a later one stays as it is.
-            since = await withheld_since(execute_query, replaced_texts, organizations=organizations)
-            stay = since.texts | since.before | since.after
+            # out, and an entry that has a later one stays as it is. An entry that
+            # stays for another reason keeps its text the same way.
+            since = await withheld_since(
+                execute_query, replaced_texts, organizations=organizations, also=left_alone
+            )
+            stay = since.texts | since.before | since.after | left_alone
             kept |= {(organization, text) for organization in organizations for text in stay}
         plan.cleanup += await plan_cleanup(
             execute_query,

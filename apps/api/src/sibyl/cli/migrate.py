@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from sibyl_core.migrate.scope_backfill import ScopeBackfillResult
     from sibyl_core.migrate.unopened_rows import UnopenedRows
     from sibyl_core.services.graph import SurrealGraphClient
+    from sibyl_core.tools.admin import WhatStays
 
 
 def _archive_json_default(value: object) -> str:
@@ -395,14 +396,44 @@ def _report_restore_integrity(
         )
 
 
+def _what_stays(graph: dict[str, object], org_id: str) -> WhatStays:
+    """Which entries --clean leaves as they are, asked before anything is written."""
+
+    @run_async
+    async def _ask() -> WhatStays:
+        from sibyl.cli.db import _coerce_graph_backup_data, _prepare_graph_runtime_async
+        from sibyl_core.services.content_client import close_shared_surreal_content_client
+        from sibyl_core.services.graph_client import close_graph_clients
+        from sibyl_core.tools.admin import what_stays
+
+        try:
+            await _prepare_graph_runtime_async(org_id, clean=False)
+            return await what_stays(
+                _coerce_graph_backup_data(graph, org_id), organization_id=org_id
+            )
+        finally:
+            # Each step has an event loop of its own, and a connection stays with its loop.
+            await close_graph_clients()
+            await close_shared_surreal_content_client()
+
+    return _ask()
+
+
 def _restore_content_payload(
-    payload: dict[str, object], *, clean: bool, global_scope: bool = False
+    payload: dict[str, object],
+    *,
+    clean: bool,
+    global_scope: bool = False,
+    stays: WhatStays | None = None,
 ) -> bool:
     @run_async
     async def _restore() -> bool:
         try:
             result = await restore_content_archive_payload(
-                payload, clean=clean, global_scope=global_scope
+                payload,
+                clean=clean,
+                global_scope=global_scope,
+                left_alone=stays.captures if stays else frozenset(),
             )
             _report_restore_integrity(
                 integrity_conflicts=result.integrity_conflicts, quarantined=result.quarantined
@@ -424,7 +455,9 @@ def _restore_content_payload(
     return _restore()
 
 
-def _restore_graph_payload(backup_dict: dict[str, object], org_id: str, *, clean: bool) -> bool:
+def _restore_graph_payload(
+    backup_dict: dict[str, object], org_id: str, *, clean: bool, stays: WhatStays | None = None
+) -> bool:
     """Restore graph data from a decoded archive payload."""
 
     @run_async
@@ -447,6 +480,7 @@ def _restore_graph_payload(backup_dict: dict[str, object], org_id: str, *, clean
                 organization_id=org_id,
                 skip_existing=not clean,
                 clean=clean,
+                stays=stays,
             )
 
             _report_restore_integrity(
@@ -804,6 +838,15 @@ def import_archive(
 
     _bootstrap_surreal_runtimes()
 
+    restore_content = restore_content and CONTENT_FILENAME in archive.files
+    stays = None
+    if clean and restore_content and restore_graph:
+        try:
+            stays = _what_stays(json.loads(archive.files[GRAPH_FILENAME]), effective_org_id)
+        except Exception as exc:
+            error(f"Import failed before anything was written: {exc}")
+            raise typer.Exit(code=1) from exc
+
     if restore_auth and AUTH_FILENAME in archive.files:
         info("Restoring auth payload into Surreal auth storage...")
         payload = auth_payload_from_archive(archive)
@@ -811,11 +854,11 @@ def import_archive(
             error("Auth import failed")
             raise typer.Exit(code=1)
 
-    if restore_content and CONTENT_FILENAME in archive.files:
+    if restore_content:
         info("Restoring content payload into Surreal content storage...")
         payload = content_payload_from_archive(archive)
         if payload is None or not _restore_content_payload(
-            payload, clean=clean, global_scope=global_content_scope
+            payload, clean=clean, global_scope=global_content_scope, stays=stays
         ):
             error("Content import failed")
             raise typer.Exit(code=1)
@@ -823,7 +866,7 @@ def import_archive(
     if restore_graph:
         info(f"Restoring graph payload into {settings.store} store...")
         payload = json.loads(archive.files[GRAPH_FILENAME].decode("utf-8"))
-        if not _restore_graph_payload(payload, effective_org_id, clean=clean):
+        if not _restore_graph_payload(payload, effective_org_id, clean=clean, stays=stays):
             error("Graph import failed")
             raise typer.Exit(code=1)
 
