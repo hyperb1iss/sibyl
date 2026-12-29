@@ -949,7 +949,10 @@ async def restore_backup(
             clean_graph_auxiliary=clean,
         )
         companions = without_links_of(
-            companions, {identity for _, identity in plan.staying}, clean=clean
+            companions,
+            {identity for _, identity in plan.staying},
+            {identity for _, identity in plan.drawn_here},
+            clean=clean,
         )
         # A save from here on stops the restore of its entry, or comes after it.
         planned_at = datetime.now(UTC)

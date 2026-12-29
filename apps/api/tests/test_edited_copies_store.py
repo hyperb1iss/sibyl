@@ -43,6 +43,10 @@ from sibyl_core.tools.admin import (
     create_backup,
     restore_backup,
 )
+from tests.test_clean_keeps_what_stays_store import (
+    backup as backup,  # noqa: PLC0414
+    command as command,  # noqa: PLC0414
+)
 from tests.test_edited_entity_embeddings import offline_provider
 from tests.test_every_named_entry_store import Jobs
 from tests.test_every_read_agrees_store import add, read as read  # noqa: PLC0414
@@ -956,3 +960,63 @@ async def test_the_proof_names_what_an_update_really_leaves(
     now = graph_target_digest(await desk.graph.entity_manager.get(copy))
     assert (await proof(desk, copy))["body_sha256"] == now
     assert updates in ({"content": ""}, {"description": None}) or now != before
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+@pytest.mark.parametrize("words", ["content", "name"])
+async def test_an_edited_copy_that_goes_back_to_a_backup_stays_open(
+    desk: SimpleNamespace, copy: str, backup: SimpleNamespace, words: str, way: str
+) -> None:
+    """It is left as an edit back to the text of the backup leaves it."""
+    before = await proof(desk, copy)
+    ways = await ways_to_find(desk, "grace", ASKED, OLD)
+    facts = await drawn(desk, copy)
+    pages = await shown_of(desk, "grace", facts)
+    assert ways
+    assert len(pages) > 1
+    await backup.take()
+    await edited(desk, copy, **EDITS[words])
+    await reopen_edited_copies(desk.graph)
+    await desk.jobs.run()
+
+    for _run in range(2):
+        await (backup.restore if way == "clean" else backup.overwrite)()
+
+        assert await readers(desk, copy) == READERS
+        assert await proof(desk, copy) == before
+        assert await found(desk, "grace", NEW) == set()
+        await reopen_edited_copies(desk.graph)
+        await desk.jobs.run()
+        assert await ways_to_find(desk, "grace", ASKED, OLD) == ways
+        assert await drawn(desk, copy) == facts
+        assert len(await shown_of(desk, "grace", facts)) == len(pages)
+
+    await correct(desk, desk.memory, "hide", by="ada")
+    assert await readers(desk, copy) == ()
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+@pytest.mark.parametrize(
+    "since",
+    [
+        "active = false",
+        "principal_id = 'somebody else'",
+        "authority_ceiling.projects = []",
+        "observations[0].generation += 1",
+        "body_sha256 = 'another text'",
+    ],
+)
+async def test_a_copy_that_was_shared_otherwise_since_the_backup_closes_when_it_goes_back(
+    desk: SimpleNamespace, copy: str, backup: SimpleNamespace, since: str, way: str
+) -> None:
+    await backup.take()
+    await edited(desk, copy, **EDITS["content"])
+    await desk.graph.client.execute_query(
+        f"UPDATE memory_derivations SET {since} WHERE target_id = $copy;",  # noqa: S608
+        copy=copy,
+    )
+
+    await (backup.restore if way == "clean" else backup.overwrite)()
+
+    assert (await proof(desk, copy))["active"] is False
+    assert await readers(desk, copy) == ()

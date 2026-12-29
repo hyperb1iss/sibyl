@@ -777,6 +777,10 @@ Three things around it:
   enough unless another entry that stays is made from the same revised memory. If the import brings
   a newer version of an entry than the server has, the entry also gets the readers that it has in
   the backup.
+- **A shared copy stays open to the same people.** When somebody edited the copy since, it goes back
+  to the backup's text, and its passages, facts, and links are made again within a minute. If it was
+  shared in another way since, for example with other projects, the copy closes until somebody shares
+  it again.
 - **A backup can be restored after the embedding model or the vector size changed.** Search by
   meaning finds those entries again when the background job has made new vectors for them.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.

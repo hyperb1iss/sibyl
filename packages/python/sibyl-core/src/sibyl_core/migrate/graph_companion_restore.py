@@ -239,18 +239,22 @@ def prepare_companion_restore(
 
 
 def without_links_of(
-    plan: CompanionRestorePlan, staying: Set[str], *, clean: bool
+    plan: CompanionRestorePlan, staying: Set[str], drawn_here: Set[str], *, clean: bool
 ) -> CompanionRestorePlan:
     """Leave out the archive's links of entries that stay as they are.
 
     A clean restore keeps the links that such an entry has. An overwriting one
-    deletes none, so only those that were drawn from the archive's text stay out.
+    deletes none, so only those that were drawn from the archive's text stay out, like
+    those of the entries in ``drawn_here``.
     """
     links = [
         edge
         for edge in plan.relationships
-        if edge["source_id"] not in staying
-        or not (clean or edge["attributes"].get("auto_projected") is True)
+        if not (clean and edge["source_id"] in staying)
+        and not (
+            edge["source_id"] in staying | drawn_here
+            and edge["attributes"].get("auto_projected") is True
+        )
     ]
     return replace(plan, relationships=links)
 

@@ -286,6 +286,7 @@ _DESTINATION_CHANGED = "archive destination changed before restore"
 _DELETED_SINCE = "retained_tombstone"
 _HIDDEN_SINCE = "retained_source_revocation"
 _NOT_ADOPTED = "incoming_lineage_not_adopted"
+_PRESERVED = "existing_source_preserved"
 
 
 def restore_batches[T](items: Sequence[T]) -> list[list[T]]:
@@ -304,6 +305,8 @@ class _UnitDecision:
     association: dict[str, Any] | None = None
     retire_association: bool = False
     conflict: str | None = None
+    # A shared copy that keeps its text, so what was drawn from it here still fits.
+    drawn_here: bool = False
 
     @property
     def held_back(self) -> bool:
@@ -336,6 +339,34 @@ def _saved_again(
     )
 
 
+def _moved_association(
+    archived: dict[str, Any] | None,
+    stored: dict[str, Any] | None,
+    row: dict[str, Any] | None,
+    record: dict[str, Any],
+) -> dict[str, Any] | None:
+    """The association of a shared copy that gets an earlier text back, as an edit leaves it.
+
+    It stays the one that is stored here, and only names the other text. So the copy
+    has to be shown for it now, and to the same readers, and the archive has to have it
+    from the same sources, on the same authority. Otherwise somebody has to share it again.
+    """
+    from sibyl_core.services.graph_derivations import graph_target_digest, same_target_readers
+    from sibyl_core.services.graph_records import _entity_from_row
+
+    if archived is None or stored is None or row is None or stored["active"] is not True:
+        return None
+    before, after = _entity_from_row(row), _entity_from_row(record)
+    moved = {**stored, "body_sha256": graph_target_digest(after)}
+    if (
+        stored["body_sha256"] != graph_target_digest(before)
+        or not same_target_readers(before, after)
+        or {**archived, "body_sha256": moved["body_sha256"]} != moved
+    ):
+        return None
+    return moved
+
+
 def _decide_unit(
     *,
     kind: SourceKind,
@@ -362,7 +393,9 @@ def _decide_unit(
     it, and then it has the archive's passages and no others, or held back, and
     then its passages stay as they are. Without an entry none stays. In a merge a
     passage has its own history, but none is taken from an entry that is there.
-    A fact or a name has such an ``entry`` only if that is held back.
+    A fact or a name has such an ``entry`` only if that is held back. Nothing that was
+    drawn from a shared copy is taken from an archive, so if the copy keeps its text,
+    all of that stays too.
     """
     from copy import deepcopy
 
@@ -387,9 +420,12 @@ def _decide_unit(
         (same_state or forward) and (row is None or previous_row is not None or entry_decides)
     )
     stored = previous_row["archive_record_key"] if previous_row is not None else None
+    is_entry = row is not None and _entry_of(row) is None
     if entry is not None and entry.held_back:
         goes = not (skip_existing or entry_there)
         return _UnitDecision(delete=stored if goes else None, conflict=entry.conflict)
+    if entry is not None and entry.drawn_here:
+        return _UnitDecision(conflict=_PRESERVED)
     if previous is not None and row is not None and not entry_decides:
         if previous["deleted"]:
             return _UnitDecision(conflict=_DELETED_SINCE)
@@ -426,8 +462,10 @@ def _decide_unit(
     elif previous_row is not None and stays:
         # Two servers can go on from one backup, and an edit on each counts the same.
         if not same_state or any(row.get(it) != previous_row.get(it) for it in ("name", "content")):
-            why = "existing_source_preserved" if preserved else _NOT_ADOPTED
-            return _UnitDecision(conflict=why)
+            if preserved:
+                return _UnitDecision(conflict=_PRESERVED)
+            shared = prior_association is not None and prior_association["active"] is True
+            return _UnitDecision(conflict=_NOT_ADOPTED, drawn_here=shared and is_entry)
     else:
         record = deepcopy(row)
         record.pop("archive_record_key", None)
@@ -446,7 +484,14 @@ def _decide_unit(
         if trusted:
             decision.ledger = {**incoming_state, "revision": record["revision"]}
         else:
-            decision.retire_association = prior_association is not None
+            if kind is SourceKind.GRAPH_ENTITY and is_entry:
+                decision.association = _moved_association(
+                    association, prior_association, previous_row, record
+                )
+            if decision.association and record["attributes"].get("reflection_identity") is not None:
+                # What was drawn from the copy has the other text. The job draws it again.
+                record["attributes"][bookkeeping.FACTS_DUE] = record["revision"]
+            decision.retire_association = not decision.association and prior_association is not None
             decision.conflict = _NOT_ADOPTED
     if association is not None and trusted:
         if prior_association is not None and prior_association["active"] is False:
@@ -915,6 +960,8 @@ class SourceRestorePlan:
     # The entries that a clean or overwriting restore leaves as they are, with what was
     # drawn from them.
     staying: set[tuple[str, str]] = field(default_factory=set)
+    # The shared copies of which only what was drawn from them stays as it is.
+    drawn_here: set[tuple[str, str]] = field(default_factory=set)
     # Every row this restore writes, for the uniqueness preflight, and the
     # record keys of the destination rows it deletes before writing.
     unique_writes: list[UniqueWrite] = field(default_factory=list)
@@ -1018,6 +1065,7 @@ _LINKS = (
     "SELECT group_id, uuid, target_id AS entry FROM relates_to "
     "WITH INDEX idx_relates_source WHERE source_id IN $entries"
 )
+_DRAWN_LINKS = f"{_LINKS} AND attributes.auto_projected = true"
 
 
 async def _stored_for(
@@ -1196,7 +1244,8 @@ async def plan_source_restore(
         for key, state_key in zip(batch_keys, state_keys, strict=True):
             previous_row = held_rows.get(key)
             source = drawn_from.get(key)
-            entry = cut_from.get(key) or (source if source in plan.staying else None)
+            stays = source in plan.staying or source in plan.drawn_here
+            entry = cut_from.get(key) or (source if stays else None)
             decision = _decide_unit(
                 kind=kind,
                 record_key=record_keys.get(key),
@@ -1242,6 +1291,8 @@ async def plan_source_restore(
                 plan.present.add(key)
                 if decision.held_back and not skip_existing:
                     plan.staying.add(key)
+                if decision.drawn_here:
+                    plan.drawn_here.add(key)
                 if (
                     kind is SourceKind.GRAPH_ENTITY
                     and previous_row is not None
@@ -1283,12 +1334,13 @@ async def plan_source_restore(
     if clean and kind is SourceKind.GRAPH_ENTITY:
         # What was drawn since from an entry that stays isn't in the archive.
         for what in (_PASSAGES, _FACTS_AND_NAMES):
-            stored = await _stored_for(execute_query, what, plan.staying)
+            stored = await _stored_for(execute_query, what, plan.staying | plan.drawn_here)
             plan.staying |= stored.keys() - incoming_states.keys()
     kept: set[tuple[object, object]] = {*incoming_states, *plan.staying}
     if clean_graph_auxiliary:
         there = plan.present | plan.staying
         links = await _stored_for(execute_query, _LINKS, plan.staying)
+        links |= await _stored_for(execute_query, _DRAWN_LINKS, plan.drawn_here)
         kept_links = {link for link, end in links.items() if end in there}
         for companion in ("relates_to", "mentions", "episode"):
             plan.cleanup += await plan_cleanup(
