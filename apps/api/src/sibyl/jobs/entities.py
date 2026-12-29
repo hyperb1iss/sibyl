@@ -962,7 +962,7 @@ async def backfill_entity_embeddings(
 async def _backfill_unbound_embeddings(
     runtime, entities_data, group_id, *, relationships, completion_manifest, embedding_usage
 ):
-    from sibyl_core.models.entities import Entity, Relationship
+    from sibyl_core.models.entities import Entity
 
     expected_manifest = Entity.model_validate(completion_manifest) if completion_manifest else None
     if expected_manifest is not None:
@@ -1048,32 +1048,14 @@ async def _backfill_unbound_embeddings(
 
     relationship_ids: list[str] = []
     if relationships:
-        relationship_models = [
-            Relationship.model_validate(relationship_data) for relationship_data in relationships
-        ]
-        create_direct_bulk = getattr(runtime.relationship_manager, "create_direct_bulk", None)
-        if callable(create_direct_bulk):
-            relationship_ids = list(
-                await _retry_surreal_write_conflict(
-                    "entity_embedding_backfill_relationships",
-                    lambda: create_direct_bulk(
-                        relationship_models,
-                        generate_embeddings=True,
-                    ),
-                )
-            )
-        else:
-            relationship_ids = [
-                await runtime.relationship_manager.create(relationship)
-                for relationship in relationship_models
-            ]
-        expected_relationship_ids = {relationship.id for relationship in relationship_models}
-        if set(relationship_ids) != expected_relationship_ids:
-            missing_ids = sorted(expected_relationship_ids - set(relationship_ids))
-            raise RuntimeError(
-                "partial relationship embedding backfill; "
-                f"missing current relationships: {', '.join(missing_ids)}"
-            )
+        # Each link is read as it is stored: the job holds the copies of when it
+        # was queued, and their text may have been revised or deleted since.
+        relationship_ids = await _retry_surreal_write_conflict(
+            "entity_embedding_backfill_relationships",
+            lambda: runtime.relationship_manager.embed_stored(
+                [str(relationship["id"]) for relationship in relationships]
+            ),
+        )
 
     manifest_state = None
     if expected_manifest is not None:

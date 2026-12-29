@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from sibyl.jobs import memory_extraction
+from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.memory_extraction import (
     ExtractedMemoryEntity,
     MemoryBatchEntityExtractionResult,
@@ -320,8 +321,18 @@ async def _observe_extraction_cases(
             ]
 
     class ProbeEntityManager:
-        async def create_direct_bulk(self, entities: Sequence[Any], **_: Any) -> list[str]:
-            return [str(entity.id) for entity in entities]
+        """Holds the sources, and what the projection writes."""
+
+        def __init__(self) -> None:
+            self.written: dict[str, Entity] = {}
+
+        async def get_many(self, ids: Sequence[str], **_: Any) -> list[Entity]:
+            drawn = [self.written[each] for each in ids if each in self.written]
+            return [*_stored_sessions(cases, ids), *drawn]
+
+        async def create_direct_bulk(self, entities: Sequence[Entity], **_: Any) -> list[str]:
+            self.written |= {entity.id: entity for entity in entities}
+            return [entity.id for entity in entities]
 
     class ProbeRelationshipManager:
         async def create_bulk(self, relationships: Sequence[Any]) -> tuple[int, int]:
@@ -482,15 +493,33 @@ async def _observe_dream_source_cases(
     )
 
 
+def _stored_sessions(
+    cases: Sequence[SeededExtractionCase | LowSignalCase], ids: Sequence[str]
+) -> list[Entity]:
+    return [
+        Entity(
+            id=case.source_id,
+            entity_type=EntityType.SESSION,
+            name=case.source_id,
+            content=case.content,
+        )
+        for case in cases
+        if case.source_id in ids
+    ]
+
+
 async def _observe_low_signal_cases(
     cases: Sequence[LowSignalCase],
 ) -> tuple[LowSignalCase, ...]:
     if not cases:
         return ()
 
-    async def fail_runtime(*_: object, **__: object) -> None:
-        msg = "low-signal probe must not project"
-        raise AssertionError(msg)
+    async def stored(ids: Sequence[str], **_: Any) -> list[Entity]:
+        return _stored_sessions(cases, ids)
+
+    async def read_only_runtime(*_: object, **__: object) -> SimpleNamespace:
+        """Holds the sources, and has nothing that a projection could write with."""
+        return SimpleNamespace(entity_manager=SimpleNamespace(get_many=stored))
 
     old_extractor = memory_extraction.memory_batch_entity_extractor
     old_runtime = memory_extraction.get_surreal_graph_runtime
@@ -499,7 +528,7 @@ async def _observe_low_signal_cases(
             Any,
             lambda **_: _raise_low_signal_probe_error(),
         )
-        memory_extraction.get_surreal_graph_runtime = cast(Any, fail_runtime)
+        memory_extraction.get_surreal_graph_runtime = cast(Any, read_only_runtime)
         observed: list[LowSignalCase] = []
         for case in cases:
             result = await memory_extraction.extract_memory_entities(
