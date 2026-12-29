@@ -362,6 +362,9 @@ async def test_what_was_made_from_an_entry_goes_along(
         row("a lesson in use"),
         row("a lesson that the one in use links to"),
         row("a lesson that the edited one links to"),
+        row("a lesson that its own name links to"),
+        row("a name that links to its lesson", "a lesson that its own name links to"),
+        row("a lesson that a name links to"),
         row("a name that another memory mentions", "memory"),
         row("a name of another memory", "other"),
         row("a name of an edited lesson", "an edited lesson"),
@@ -393,6 +396,11 @@ async def test_what_was_made_from_an_entry_goes_along(
         ("a note", "RELATED_TO", "lesson", linked),
         ("a lesson in use", "RELATED_TO", "a lesson that the one in use links to", linked),
         ("an edited lesson", "RELATED_TO", "a lesson that the edited one links to", linked),
+        (
+            *("a name that links to its lesson", "RELATED_TO"),
+            *("a lesson that its own name links to", linked),
+        ),
+        ("a name of the lesson", "RELATED_TO", "a lesson that a name links to", linked),
     ]
     await put(client, [*goes, *stays], links)
     assert len(await stored(client, "relates_to")) == len(links)
@@ -400,6 +408,7 @@ async def test_what_was_made_from_an_entry_goes_along(
     lessons = [
         *("lesson", "another lesson", "an edited lesson", "a lesson in use"),
         *("a lesson that the one in use links to", "a lesson that the edited one links to"),
+        *("a lesson that its own name links to", "a lesson that a name links to"),
         "a lesson that is not stored",
     ]
     execute = graph_entities._execute_graph_transaction

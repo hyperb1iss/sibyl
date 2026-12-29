@@ -377,21 +377,25 @@ async def test_a_lesson_stays_that_somebody_uses(
     assert {lesson, *parts} <= (await stored(app)).keys()
 
 
-async def test_a_lesson_stays_that_the_other_lesson_links_to(
-    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("start", ["the other lesson", "its own name"])
+async def test_a_lesson_stays_that_somebody_linked_to(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, start: str
 ) -> None:
     app = people
-    task = await finish(app, monkeypatch, "grace", new_word(), "project")
+    word = new_word()
+    task = await finish(app, monkeypatch, "grace", word, "project")
     lesson, procedure = lesson_ids(task)
-    parts = await made_from(app, lesson, procedure)
-    # Ada's link counts as an edit of the lesson that it starts from.
-    link = {"related_to": [procedure], "expected_revision": (await stored(app))[lesson]["revision"]}
-    await ask(app.member("ada"), f"/entities/{lesson}/links", **link)
+    name = await called(app, f"Shop {word}")
+    source, target = (lesson, procedure) if start == "the other lesson" else (name, lesson)
+    # Ada's link counts as an edit of the row that it starts from.
+    link = {"related_to": [target], "expected_revision": (await stored(app))[source]["revision"]}
+    await ask(app.member("ada"), f"/entities/{source}/links", **link)
+    kept = {source, target, *await made_from(app, source, target)}
 
     await delete(app, "grace", task)
 
     await assert_deleted(app, task)
-    assert {lesson, procedure, *parts} <= (await stored(app)).keys()
+    assert kept <= (await stored(app)).keys()
 
 
 async def test_a_name_is_drawn_again_when_the_lesson_it_came_from_goes(

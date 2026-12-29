@@ -62,14 +62,14 @@ log = structlog.get_logger()
 # One transaction deletes at most this many rows with their links.
 _DELETED_TOGETHER = 200
 
-# A lesson stays when an entry that stays has a link to it, unless the server drew
-# that link because the two are alike, or the entry is a passage of the lesson. One
-# that stays can keep the next, so this runs once for each of them.
+# A lesson stays when somebody linked to it, wherever that link starts, except from
+# what this delete was asked for and from the other lesson if that goes. The server
+# draws links of its own, from the passages of the lesson and from what is alike. One
+# lesson that stays can keep the next, so this runs once for each of them.
 _UNUSED_LESSONS = """
 LET $lessons = SELECT id, uuid FROM $lessons.id WHERE (SELECT VALUE id FROM <-relates_to
     WHERE source_id NOT IN array::concat($leaving, $lessons.uuid)
-    AND attributes.auto_linked != true
-    AND in.attributes.source_entity_id != target_id LIMIT 1) = [];
+    AND attributes.auto_linked != true AND attributes.auto_projected != true LIMIT 1) = [];
 """
 
 # Adds those of `$drawn` that were taken from an entry that is gone and that no other
