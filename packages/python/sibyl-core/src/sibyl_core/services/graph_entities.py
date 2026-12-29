@@ -62,6 +62,35 @@ log = structlog.get_logger()
 # One transaction deletes at most this many rows with their links.
 _DELETED_TOGETHER = 200
 
+# A lesson stays when somebody linked to it, wherever that link starts, except from
+# what this delete was asked for and from the other lesson if that goes. The server
+# draws links of its own, from the passages of the lesson and from what is alike. One
+# lesson that stays can keep the next, so this runs once for each of them.
+_UNUSED_LESSONS = """
+LET $lessons = SELECT id, uuid FROM $lessons.id WHERE (SELECT VALUE id FROM <-relates_to
+    WHERE source_id NOT IN array::concat($leaving, $lessons.uuid)
+    AND attributes.auto_linked != true AND attributes.auto_projected != true LIMIT 1) = [];
+"""
+
+# Adds those of `$drawn` that were taken from an entry that is gone and that no other
+# entry mentions. Nobody can open a name, a fact or a passage without what it
+# was taken from, so an edit keeps none of them. `$gone` go in the same transaction,
+# and this runs before that: the embedded engine doesn't see the links of a row when
+# one of them went in the same transaction.
+_LEFT_OVER = """
+LET $left = SELECT VALUE id FROM $drawn WHERE attributes.projection_kind != NONE
+    AND (attributes.source_entity_id IN $gone
+        OR type::record(string::concat('source_states:', crypto::sha256(type::string(
+            [$group_id, 'graph_entity', attributes.source_entity_id])))).deleted = true)
+    AND (SELECT VALUE id FROM <-relates_to WHERE source_id NOT IN $gone AND name = 'MENTIONS'
+        AND attributes.auto_projected = true LIMIT 1) = [];
+LET $kept = SELECT VALUE uuid FROM $drawn
+    WHERE attributes.projection_kind != NONE AND id NOT IN $left;
+LET $edges = array::union($edges, array::flatten(
+    (SELECT VALUE array::concat(<-relates_to, ->relates_to) FROM $left)));
+LET $entities = array::union($entities, $left);
+"""
+
 
 class EntityManager(_EntityWorkItemManager):
     supports_bounded_entity_list = True
@@ -121,9 +150,23 @@ class EntityManager(_EntityWorkItemManager):
         )
         return _entity_from_row(row), created
 
-    async def create_direct(self, entity: Entity, *, generate_embedding: bool = True) -> str:
+    async def create_direct(
+        self,
+        entity: Entity,
+        *,
+        generate_embedding: bool = True,
+        made_from: Entity | None = None,
+    ) -> str:
+        """Store an entity, new or over the one that has its id.
+
+        With ``made_from``, an entry as it was read, only while that row is stored.
+        A delete of it that runs at the same time comes before this or after it.
+
+        Raises:
+            EntityNotFoundError: If the row of ``made_from`` is gone.
+        """
         entity = await self._prepared(entity, generate_embedding=generate_embedding)
-        await _replace_entity(self._client, entity, group_id=self._group_id)
+        await _replace_entity(self._client, entity, group_id=self._group_id, made_from=made_from)
         return entity.id
 
     async def _prepared(self, entity: Entity, *, generate_embedding: bool) -> Entity:
@@ -449,6 +492,8 @@ class EntityManager(_EntityWorkItemManager):
         *,
         at_revision: tuple[str, int] | None = None,
         as_read: Sequence[Mapping[str, object]] | None = None,
+        made_from: str | None = None,
+        lessons: Sequence[str] = (),
     ) -> set[str]:
         """Delete several entities and their links in one transaction.
 
@@ -457,6 +502,16 @@ class EntityManager(_EntityWorkItemManager):
         ``RevisionConflictError`` says which. ``as_read`` names the stored rows
         that they were read from (see `observed_row`). If one of the ids has
         another row by now, or a row changed, nothing is deleted.
+
+        ``made_from`` names one of them whose names, facts and passages go
+        along, except those that another entry mentions as well. ``lessons``
+        are the ids of what that one taught, if it is a task. They go along
+        with their own names, facts and passages, except a lesson that somebody
+        edited or that another entry links to. Two entries that share a name can
+        be deleted at the same time, and each delete still sees the other entry.
+        So the names that were kept are looked at once more after the commit,
+        and so is what a job stored for the entry in the meantime. If that
+        fails, it is logged, and the delete is done all the same.
 
         Returns the ids that existed. The links and rows are looked up by index
         first, in clumps the planner serves (see `in_clumps`), and deleted by
@@ -473,9 +528,11 @@ class EntityManager(_EntityWorkItemManager):
             return set()
         params: dict[str, Any] = {}
 
-        def ids_from(table: str, column: str) -> str:
+        def ids_from(
+            table: str, column: str, name: str = "ids", values: Sequence[str] = wanted
+        ) -> str:
             lookup, clumps = clumped(
-                f"SELECT VALUE id FROM {table} WHERE {column} IN $ids", "ids", wanted
+                f"SELECT VALUE id FROM {table} WHERE {column} IN ${name}", name, values
             )
             params.update(clumps)
             return lookup
@@ -499,19 +556,68 @@ class EntityManager(_EntityWorkItemManager):
             IF $changed != [] {{ RETURN {{deleted: []}}; }};
             """
             entities = "$rows"
+        made = ""
+        sources = [made_from, *lessons] if made_from is not None else []
+        if sources:
+            params["leaving"] = wanted
+            taught = ids_from("entity", "uuid", "taught", lessons)
+            made = f"""
+            LET $lessons = SELECT id, uuid FROM {taught} WHERE modified_by = NONE;
+            {_UNUSED_LESSONS * len(lessons)}
+            LET $gone = array::concat($leaving, $lessons.uuid);
+            LET $entities = array::union($entities, $lessons.id);
+            LET $edges = array::union($edges, array::flatten(
+                (SELECT VALUE array::concat(<-relates_to, ->relates_to) FROM $lessons.id)));
+            LET $drawn = array::union(
+                {ids_from("entity", "attributes.source_entity_id", "sources", sources)},
+                (SELECT VALUE out FROM $edges WHERE name = 'MENTIONS'));
+            {_LEFT_OVER}
+            """
+        edges = f"""array::union(
+                {ids_from("relates_to", "source_id")},
+                {ids_from("relates_to", "target_id")})"""
 
+        result = await self._delete_at_once(guard, edges, entities, made, params)
+        actual, deleted = result.get("actual"), result.get("deleted")
+        if at_revision is not None and isinstance(actual, int):
+            raise RevisionConflictError(*at_revision, actual)
+        if not isinstance(deleted, list):
+            raise RuntimeError("Delete returned no transaction receipt")
+        if sources:
+            params = {"leaving": sources}
+            by_source = ids_from("entity", "attributes.source_entity_id", "sources", sources)
+            by_id = ids_from("entity", "uuid", "kept", result.get("kept") or [])
+            made = f"""
+            LET $gone = array::complement($leaving,
+                (SELECT VALUE uuid FROM {ids_from("entity", "uuid", "again", sources)}));
+            LET $edges = SELECT VALUE id FROM $edges WHERE source_id IN $gone;
+            LET $drawn = array::union({by_source}, {by_id});
+            {_LEFT_OVER}
+            """
+            edges = ids_from("relates_to", "source_id", "late", sources)
+            try:
+                deleted += (await self._delete_at_once("", edges, "[]", made, params))["deleted"]
+            except Exception as exc:
+                # The entries are deleted by now, and the caller has to know that.
+                log.warning("delete_left_names", entity_id=made_from, error_type=type(exc).__name__)
+        return {str(entity_id) for entity_id in deleted}
+
+    async def _delete_at_once(
+        self, guard: str, edges: str, entities: str, made: str, params: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Delete these links and rows, and what `made` adds to them, in one transaction."""
         [result] = await _execute_graph_transaction(
             self._client,
             f"""
             BEGIN TRANSACTION;
             LET $result = {{
             {guard}
-            LET $edges = array::union(
-                {ids_from("relates_to", "source_id")},
-                {ids_from("relates_to", "target_id")});
+            LET $edges = {edges};
             LET $entities = {entities};
+            {made}
             DELETE $edges WHERE group_id = $group_id;
-            RETURN {{deleted: (DELETE $entities WHERE group_id = $group_id RETURN BEFORE).uuid}};
+            LET $deleted = (DELETE $entities WHERE group_id = $group_id RETURN BEFORE).uuid;
+            RETURN {{deleted: $deleted, kept: $kept}};
             }};
             RETURN $result;
             COMMIT TRANSACTION;
@@ -519,12 +625,7 @@ class EntityManager(_EntityWorkItemManager):
             group_id=self._group_id,
             **params,
         )
-        actual, deleted = result.get("actual"), result.get("deleted")
-        if at_revision is not None and isinstance(actual, int):
-            raise RevisionConflictError(*at_revision, actual)
-        if not isinstance(deleted, list):
-            raise RuntimeError("Delete returned no transaction receipt")
-        return {str(entity_id) for entity_id in deleted}
+        return result
 
     async def delete_private_rows_of(self, accounts: Set[str]) -> tuple[int, list[str]]:
         """Delete what is private to these accounts and written by them, with its links.

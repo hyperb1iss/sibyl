@@ -43,7 +43,10 @@ from sibyl_core.backends.surreal.schema_lifecycle_repair import (
     LIFECYCLE_REPAIR_FIELDS,
     migrate_lifecycle_repair,
 )
-from sibyl_core.backends.surreal.schema_operational_omission import OPERATIONAL_OMISSION_STATEMENTS
+from sibyl_core.backends.surreal.schema_operational_omission import (
+    CLEAR_OMISSION_EVENT,
+    OPERATIONAL_OMISSION_STATEMENTS,
+)
 from sibyl_core.backends.surreal.schema_operational_relationships import (
     OPERATIONAL_RELATIONSHIP_DEFINITIONS,
 )
@@ -52,6 +55,7 @@ from sibyl_core.backends.surreal.schema_ownership import (
     try_acquire_schema_ownership,
 )
 from sibyl_core.backends.surreal.schema_source_integrity import (
+    installed_source_events,
     migrate_graph_source_integrity,
     prepare_source_integrity_upgrade,
     source_derivation_event,
@@ -999,6 +1003,13 @@ GRAPH_SCHEMA_MIGRATIONS = (
         version=38,
         name="graph_derivation_target_index",
         action=migrate_derivation_target_index,
+    ),
+    SchemaMigration(
+        version=39,
+        name="graph_event_lookups",
+        # The events as they were read a whole table for every association
+        # written and every entry deleted.
+        statements=(*installed_source_events(SourceKind.GRAPH_ENTITY), CLEAR_OMISSION_EVENT),
     ),
 )
 

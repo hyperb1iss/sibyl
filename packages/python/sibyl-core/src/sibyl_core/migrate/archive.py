@@ -444,23 +444,32 @@ def normalize_mention_payloads(
 
 
 def effective_graph_counts(graph_payload: dict[str, Any]) -> dict[str, int]:
-    """Return the effective graph counts after restore normalization."""
+    """Return the effective graph counts after restore normalization.
+
+    A restore leaves out a link when one of its ends isn't there.
+    """
 
     entities = list(graph_payload.get("entities", []))
-    relationships = list(graph_payload.get("relationships", []))
     episodes = list(graph_payload.get("episodes", []))
-    mentions = list(graph_payload.get("mentions", []))
+    # The model trims an ID, and a link has it as it is stored.
+    entity_ids = {str(row.get("id")).strip() for row in entities}
+    episode_ids = {str(row.get("uuid")).strip() for row in episodes}
+
+    def linked(rows: list[dict[str, Any]], sources: set[str]) -> list[dict[str, Any]]:
+        return [
+            row
+            for row in rows
+            if str(row.get("source_id") or row.get("source_node_uuid")).strip() in sources
+            and str(row.get("target_id") or row.get("target_node_uuid")).strip() in entity_ids
+        ]
+
+    relationships = normalize_relationship_payloads(graph_payload.get("relationships", []))
+    mentions = normalize_mention_payloads(graph_payload.get("mentions", []))
     return {
         "entity_count": int(graph_payload.get("entity_count") or len(entities)),
-        "relationship_count": int(
-            graph_payload.get("effective_relationship_count")
-            or len(normalize_relationship_payloads(relationships))
-        ),
+        "relationship_count": len(linked(relationships, entity_ids)),
         "episode_count": int(graph_payload.get("episode_count") or len(episodes)),
-        "mention_count": int(
-            graph_payload.get("effective_mention_count")
-            or len(normalize_mention_payloads(mentions))
-        ),
+        "mention_count": len(linked(mentions, episode_ids)),
     }
 
 

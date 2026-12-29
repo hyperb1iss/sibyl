@@ -18,6 +18,7 @@ from sibyl_core.migrate.scope_backfill import backfill_entity_scope_in_org
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.services import surreal_content
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient, prepare_graph_schema
+from sibyl_core.tools.admin import RestoreResult
 
 ORG = "org-notice"
 FORMER = str(uuid4())
@@ -138,7 +139,7 @@ async def test_a_count_that_fails_does_not_fail_a_restore(monkeypatch: pytest.Mo
     assert [entry["error"] for entry in logs] == ["unreachable"]
 
 
-_RESTORED = MagicMock(
+_RESTORED = RestoreResult(
     success=True,
     errors=[],
     quarantined=[],

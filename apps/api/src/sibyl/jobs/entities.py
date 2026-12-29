@@ -27,7 +27,7 @@ from sibyl_core.embeddings.providers import (
     capture_embedding_usage,
     configured_embedding_provider,
 )
-from sibyl_core.errors import EntityExistsError, RevisionConflictError
+from sibyl_core.errors import EntityExistsError, EntityNotFoundError, RevisionConflictError
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_retired
 from sibyl_core.models.tasks import Task
 from sibyl_core.projection import (
@@ -1114,17 +1114,23 @@ async def _derive_from_task(
     so whichever writes last writes what the stored task says. None means that
     there is nothing to derive from: the task is gone, or it was deleted and
     saved again, and the new one has no learnings yet.
+
+    A lesson is stored only while the task is, and never deleted here. So the
+    delete of the task finds every lesson and decides about it.
     """
     task = await _existing_row(entity_manager, task_id)
-    if not isinstance(task, Task) or not task.learnings:
-        log.info("task_learning_nothing_stored", task_id=task_id, task_gone=task is None)
-        return None
-    while True:
-        derived = await derive(task)
+    while isinstance(task, Task) and task.learnings:
+        derived = None
+        with suppress(EntityNotFoundError):
+            derived = await derive(task)
         now = await _existing_row(entity_manager, task_id)
-        if not isinstance(now, Task) or not now.learnings or now.stored_state == task.stored_state:
+        if now is not None and (
+            not isinstance(now, Task) or not now.learnings or now.stored_state == task.stored_state
+        ):
             return derived
         task = now
+    log.info("task_learning_nothing_stored", task_id=task_id, task_gone=task is None)
+    return None
 
 
 async def create_learning_episode(
@@ -1172,7 +1178,7 @@ async def create_learning_episode(
             episode = build_learning_episode(task)
             _attach_learning_policy_metadata(episode, decision, restored_policy_context)
 
-            episode_id = await entity_manager.create_direct(episode)
+            episode_id = await entity_manager.create_direct(episode, made_from=task)
 
             log.info(
                 "create_learning_episode_entity_created",
@@ -1301,7 +1307,7 @@ async def create_learning_procedure(
                 }
 
             _attach_learning_policy_metadata(procedure, decision, restored_policy_context)
-            procedure_id = await entity_manager.create_direct(procedure)
+            procedure_id = await entity_manager.create_direct(procedure, made_from=task)
 
             inherited = await _inherited_knowledge_links(
                 relationship_manager,
@@ -1512,8 +1518,6 @@ async def update_task(
 
 
 async def _entity_exists(entity_manager: Any, entity_id: str) -> bool:
-    from sibyl_core.errors import EntityNotFoundError
-
     try:
         return await entity_manager.get(entity_id) is not None
     except (EntityNotFoundError, KeyError):

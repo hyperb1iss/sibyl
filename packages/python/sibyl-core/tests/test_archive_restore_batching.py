@@ -10,7 +10,7 @@ from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services import source_archive_store
 from sibyl_core.tools.admin import create_backup, restore_backup
-from tests.test_graph_archive_atomicity import STAMP, episode, fingerprint
+from tests.test_graph_archive_atomicity import STAMP, episode
 from tests.test_reflection_identity import content_store as content_store
 from tests.test_source_integrity_archive import destination as destination
 from tests.test_source_integrity_archive import runtime as runtime
@@ -297,7 +297,7 @@ async def test_what_was_deleted_since_the_backup_stays_out_with_its_edges(
 
 
 @pytest.mark.parametrize("clean", [True, False])
-async def test_an_edge_to_nowhere_is_refused_next_to_what_was_deleted_since(
+async def test_an_edge_to_nowhere_stays_out_next_to_what_was_deleted_since(
     runtime, monkeypatch, clean
 ):
     monkeypatch.setattr("sibyl_core.tools.admin.get_graph_runtime", AsyncMock(return_value=runtime))
@@ -313,13 +313,13 @@ async def test_an_edge_to_nowhere_is_refused_next_to_what_was_deleted_since(
     )
     archive.relationship_count = len(archive.relationships)
     assert await runtime.entity_manager.delete("entity-1")
-    before = await fingerprint(runtime.client)
 
     result = await restore_backup(archive, organization_id=runtime.client.group_id, clean=clean)
 
-    assert not result.success
-    assert any("relationship endpoint is missing" in error for error in result.errors)
-    assert await fingerprint(runtime.client) == before
+    assert result.success, result.errors
+    after = await inventory(runtime.client)
+    assert [row["uuid"] for row in after["edges"]] == ["edge-2", "edge-3", "edge-4"]
+    assert result.relationships_restored + result.relationships_skipped == 6
 
 
 def test_an_entry_deleted_during_the_restore_is_no_reason_to_give_up() -> None:
@@ -330,7 +330,7 @@ def test_an_entry_deleted_during_the_restore_is_no_reason_to_give_up() -> None:
     )
 
 
-async def test_merge_refuses_an_edge_to_an_entity_the_archive_retires(
+async def test_merge_leaves_out_an_edge_to_an_entity_the_archive_retires(
     runtime, destination, monkeypatch
 ):
     for identity in ("keeper", "retired"):
@@ -362,10 +362,11 @@ async def test_merge_refuses_an_edge_to_an_entity_the_archive_retires(
     monkeypatch.setattr(
         "sibyl_core.tools.admin.get_graph_runtime", AsyncMock(return_value=destination)
     )
-    before = await fingerprint(destination.client)
 
     result = await restore_backup(archive, organization_id=runtime.client.group_id)
 
-    assert not result.success
-    assert any("relationship endpoint is missing" in error for error in result.errors)
-    assert await fingerprint(destination.client) == before
+    assert result.success, result.errors
+    assert (result.relationships_restored, result.relationships_skipped) == (0, 1)
+    after = await inventory(destination.client)
+    assert "keeper" in {row["uuid"] for row in after["entities"]}
+    assert after["edges"] == []

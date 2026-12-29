@@ -109,7 +109,7 @@ def _with_tables(
 
 
 def _open_with_tables(
-    client: DedicatedSurrealClient, tables: Iterable[str], wanted: Callable[[], bool] = lambda: True
+    client: Any, tables: Iterable[str], wanted: Callable[[], bool] = lambda: True
 ) -> None:
     if client._url != "memory://":
         return

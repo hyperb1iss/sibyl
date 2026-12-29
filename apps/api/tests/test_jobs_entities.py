@@ -932,7 +932,7 @@ async def test_what_a_private_task_taught_stays_with_its_reader(job: Any) -> Non
     )
     entity_manager = MagicMock()
     entity_manager.get = AsyncMock(return_value=task)
-    entity_manager.create_direct = AsyncMock(side_effect=lambda row: row.id)
+    entity_manager.create_direct = AsyncMock(side_effect=lambda row, **_more: row.id)
     entity_manager.get_notes_for_task = AsyncMock(return_value=[])
     relationship_manager = MagicMock()
     relationship_manager.create_direct_bulk = AsyncMock(return_value=[])
