@@ -451,15 +451,16 @@ def effective_graph_counts(graph_payload: dict[str, Any]) -> dict[str, int]:
 
     entities = list(graph_payload.get("entities", []))
     episodes = list(graph_payload.get("episodes", []))
-    entity_ids = {str(row.get("id")) for row in entities}
-    episode_ids = {str(row.get("uuid")) for row in episodes}
+    # The model trims an ID, and a link has it as it is stored.
+    entity_ids = {str(row.get("id")).strip() for row in entities}
+    episode_ids = {str(row.get("uuid")).strip() for row in episodes}
 
     def linked(rows: list[dict[str, Any]], sources: set[str]) -> list[dict[str, Any]]:
         return [
             row
             for row in rows
-            if str(row.get("source_id") or row.get("source_node_uuid")) in sources
-            and str(row.get("target_id") or row.get("target_node_uuid")) in entity_ids
+            if str(row.get("source_id") or row.get("source_node_uuid")).strip() in sources
+            and str(row.get("target_id") or row.get("target_node_uuid")).strip() in entity_ids
         ]
 
     relationships = normalize_relationship_payloads(graph_payload.get("relationships", []))

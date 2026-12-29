@@ -18,7 +18,12 @@ import pytest
 
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema import bootstrap_schema
-from sibyl_core.migrate.archive import GRAPH_FILENAME, LoadedArchive, build_manifest
+from sibyl_core.migrate.archive import (
+    GRAPH_FILENAME,
+    LoadedArchive,
+    build_manifest,
+    effective_graph_counts,
+)
 from sibyl_core.migrate.verify import verify_graph_archive
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services.graph import EntityManager, RelationshipManager, SurrealGraphClient
@@ -205,6 +210,7 @@ async def test_a_backup_has_the_links_of_an_entry_whose_id_has_spaces(
     assert {link["id"] for link in archive.relationships} == {"lamp to desk", *links}
     await restore(graphs.empty, archive, monkeypatch, clean=clean)
     assert await stored(graphs.empty.client, "relates_to") == sorted(["lamp to desk", *links])
+    assert effective_graph_counts(asdict(archive))["relationship_count"] == 3
 
 
 @MERGE_OR_CLEAN
