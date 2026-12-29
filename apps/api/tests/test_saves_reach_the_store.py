@@ -913,7 +913,7 @@ async def test_a_task_that_changed_while_its_lesson_was_written(
 ) -> None:
     """The first job writes its lesson after the second job has written its own.
 
-    A lesson outlives its task, and a new task under the same title has none yet.
+    A lesson goes with its task, and a new task under the same title has none yet.
     """
     task_id = await new_task(world, world.ada)
     write = EntityManager.create_direct
@@ -939,12 +939,15 @@ async def test_a_task_that_changed_while_its_lesson_was_written(
 
     before, after = revisions
     assert (before == after) is (meanwhile == "deleted and finished anew")
-    kept = (await read(world, world.ada, lesson_id))["content"]
-    learned, forgotten = "nebulaferret", "quasarwombat"
     if meanwhile == "deleted":
-        learned, forgotten = forgotten, learned
-    assert learned in kept
-    assert forgotten not in kept
+        rows = await world.graph.client.execute_query(
+            "SELECT uuid FROM entity WHERE uuid = $lesson;", lesson=lesson_id
+        )
+        assert rows == []
+        return
+    kept = (await read(world, world.ada, lesson_id))["content"]
+    assert "nebulaferret" in kept
+    assert "quasarwombat" not in kept
 
 
 async def test_a_new_task_has_no_lesson_until_it_is_finished(
