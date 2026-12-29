@@ -30,6 +30,7 @@ from sibyl_core.tools import admin
 from tests.test_every_read_agrees_store import add
 from tests.test_replaced_texts_store import (
     ASKED_FOR_THE_OLD,
+    BOUGHT,
     NEW,
     NEW_TEXT,
     OLD,
@@ -329,6 +330,72 @@ async def test_the_newer_text_of_an_entry_that_goes_back_does_not_stay(
     assert await text_now(ways, first) == OLD_TEXT
     assert await text_now(ways, newer) is None
     assert await found(ways, title, NEW) == {}
+
+
+async def drawn_from(ways: SimpleNamespace, entry: str) -> list[str]:
+    return await ways.graph.client.execute_query(
+        "SELECT VALUE uuid FROM entity WHERE attributes.source_entity_id = $entry;", entry=entry
+    )
+
+
+async def opened(ways: SimpleNamespace, entries: list[str]) -> list[str]:
+    """Those of these entries that Grace can open."""
+    pages = [await ways.member("grace").ask("GET", f"/entities/{each}") for each in entries]
+    assert {page.status_code for page in pages} <= {200, 404}
+    return [each for each, page in zip(entries, pages, strict=True) if page.status_code == 200]
+
+
+@pytest.mark.parametrize("where", ["on its page", "as a correction"])
+async def test_an_edited_entry_goes_back_with_what_was_made_from_it(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, where: str
+) -> None:
+    """The edit closed the note and the facts, and that says nothing about who stays."""
+    title = f"Shop {uuid4().hex}"
+    entry = await save("grace", title, BOUGHT.format(OLD), kind="episode")
+    text = await text_of(ways, entry)
+    note = await note_on(ways, "What the shops sell", {text: 1})
+    made = [note, *await drawn_from(ways, entry)]
+    assert len(made) > 2
+    before = await found(ways, title, OLD)
+    assert before.keys() == {"ada", "grace"}
+    assert await opened(ways, made) == made
+    await backup.take()
+    if where == "on its page":
+        body = {"content": BOUGHT.format(NEW)}
+        answer = await ways.member("grace").ask("PATCH", f"/entities/{entry}", json=body)
+        assert answer.status_code == 200, answer.text
+    else:
+        await correct(ways, text, "revise", by="grace", revised_content=BOUGHT.format(NEW))
+    assert await found(ways, title, OLD) == {}
+    assert note not in await opened(ways, made)
+
+    for _run in range(2):
+        await backup.restore()
+
+        assert await opened(ways, made) == made
+        assert await found(ways, title, OLD) == before
+    assert await found(ways, title, NEW) == {}
+
+
+@pytest.mark.parametrize("correction", ["hide", "redact", "delete"])
+async def test_what_was_made_from_a_memory_that_was_hidden_since_stays_closed(
+    ways: SimpleNamespace, save: Save, backup: SimpleNamespace, correction: str
+) -> None:
+    title = f"Shop {uuid4().hex}"
+    entry = await save("grace", title, BOUGHT.format(OLD), kind="episode")
+    text = await text_of(ways, entry)
+    note = await note_on(ways, "What the shops sell", {text: 1})
+    made = [entry, note, *await drawn_from(ways, entry)]
+    await backup.take()
+    await correct(ways, text, "revise", by="grace", revised_content=BOUGHT.format(NEW))
+    await correct(ways, text, correction, by="grace")
+
+    for _run in range(2):
+        await backup.restore()
+
+        assert await opened(ways, made) == []
+    for word in (OLD, NEW):
+        assert await found(ways, title, word) == {}
 
 
 async def test_the_memory_of_an_entry_that_did_not_change_goes_back_to_the_backup(

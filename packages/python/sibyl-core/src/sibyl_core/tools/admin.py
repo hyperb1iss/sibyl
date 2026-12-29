@@ -610,6 +610,59 @@ async def _taken_back_since(
     return hidden, left_alone
 
 
+async def _closed_by_a_revise(graph: Any, organization_id: str, entries: list[str]) -> set[str]:
+    """Those of these entries that nobody gets only because a memory behind them was revised.
+
+    One that is hidden itself isn't among them, and neither is one that is made
+    from a memory that was hidden or deleted.
+    """
+    from sibyl_core.backends.surreal.in_clumps import clumped
+    from sibyl_core.backends.surreal.records import normalize_records
+    from sibyl_core.memory_pipeline.lifecycle import (
+        graph_metadata_recallable,
+        raw_memory_lifecycle_recallable,
+    )
+    from sibyl_core.memory_pipeline.source_lifecycle import (
+        CORRECTION_BLOCKERS_KEY,
+        correction_blocked,
+    )
+    from sibyl_core.services.graph_records import _entity_from_row
+    from sibyl_core.services.memory_source_validation import captures_behind
+    from sibyl_core.services.source_archive_store import restore_batches
+
+    closed: dict[str, dict[str, Any]] = {}
+    for batch in restore_batches(entries):
+        lookup, ids = clumped(
+            "SELECT * OMIT content, embedding, name_embedding FROM entity "
+            f"WHERE uuid IN $entries AND attributes.{CORRECTION_BLOCKERS_KEY} != NONE",
+            "entries",
+            batch,
+        )
+        rows = normalize_records(await graph.execute_query(f"RETURN {lookup};", **ids))
+        for metadata, uuid in ((_entity_from_row(row).metadata, str(row["uuid"])) for row in rows):
+            if correction_blocked(metadata) and isinstance(metadata[CORRECTION_BLOCKERS_KEY], dict):
+                closed[uuid] = metadata
+    memories = await captures_behind(
+        organization_id, {root for it in closed.values() for root in it[CORRECTION_BLOCKERS_KEY]}
+    )
+    shown = {
+        name
+        for name, memory in memories.items()
+        if memory.deleted_at is None and raw_memory_lifecycle_recallable(memory)
+    }
+
+    def without_their_revises(metadata: dict[str, Any]) -> dict[str, Any]:
+        blockers = metadata[CORRECTION_BLOCKERS_KEY].items()
+        others = {root: state for root, state in blockers if root not in shown}
+        return {**metadata, CORRECTION_BLOCKERS_KEY: others}
+
+    return {
+        uuid
+        for uuid, metadata in closed.items()
+        if graph_metadata_recallable(without_their_revises(metadata))
+    }
+
+
 def _with_integrity(
     backup_data: BackupData, organization_id: str
 ) -> tuple[BackupData, dict[str, Any] | None, set[str]]:
@@ -654,6 +707,8 @@ class WhatStays:
     # Entries that count as hidden, and those that keep the text they have.
     taken_back: set[str]
     left_alone: set[str]
+    # Entries that go back with a memory, because only its revise closed them.
+    reopened: set[str]
     # The raw memories behind every entry that stays.
     captures: set[str]
 
@@ -677,6 +732,9 @@ async def what_stays(backup_data: BackupData, *, organization_id: str) -> WhatSt
         driver, organization_id, _texts_in(integrity), clean=True
     )
     records = [row["record"] for row in (integrity or {}).get("source_rows", [])]
+    reopened = await _closed_by_a_revise(
+        driver, organization_id, [record["uuid"] for record in records]
+    )
     while True:
         plan = await plan_source_restore(
             driver.execute_query,
@@ -686,6 +744,7 @@ async def what_stays(backup_data: BackupData, *, organization_id: str) -> WhatSt
             skip_existing=False,
             taken_back=taken_back,
             left_alone=left_alone,
+            reopened=reopened,
             clean=True,
         )
         behind = await captures_behind(organization_id, plan.still_named)
@@ -702,7 +761,7 @@ async def what_stays(backup_data: BackupData, *, organization_id: str) -> WhatSt
             )
         }
         if not outdated:
-            return WhatStays(taken_back, left_alone, set(behind))
+            return WhatStays(taken_back, left_alone, reopened, set(behind))
         left_alone |= outdated
 
 
@@ -874,6 +933,7 @@ async def restore_backup(
             skip_existing=skip_existing,
             taken_back=taken_back,
             left_alone=left_alone,
+            reopened=stays.reopened if stays is not None else set(),
             clean=clean,
             clean_graph_auxiliary=clean,
         )

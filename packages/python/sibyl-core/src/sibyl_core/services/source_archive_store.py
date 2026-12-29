@@ -344,6 +344,7 @@ def _decide_unit(
     keep_edited: bool,
     taken_back: bool,
     clean: bool,
+    reopens: bool = False,
     entry: _UnitDecision | None = None,
     entry_there: bool = False,
 ) -> _UnitDecision:
@@ -399,7 +400,7 @@ def _decide_unit(
     keeps_history = stays if same_state else trusted
     if row is not None and previous_row is not None and not (entry_decides or keeps_history):
         recallable, audience = _source_visibility(previous_row, kind)
-        recallable = recallable and not taken_back
+        recallable = (recallable or reopens) and not taken_back
         _, incoming_audience = _source_visibility(row, kind)
         if not recallable or audience != incoming_audience:
             return _UnitDecision(
@@ -549,6 +550,14 @@ def _source_write_statements(
     """,
         {**written_parameters, **retired_parameters},
     )
+
+
+def _entry_of(row: Mapping[str, Any]) -> str | None:
+    """The entry that a passage, a fact or a name was drawn from."""
+    attributes = row.get("attributes") or {}
+    if row.get("entity_type") == "passage":
+        return attributes.get("parent_entity_id")
+    return attributes.get("source_entity_id") if attributes.get("projection_kind") else None
 
 
 def captures_named_by(record: dict[str, Any]) -> set[str]:
@@ -893,7 +902,8 @@ class SourceRestorePlan:
     # holds for them now).
     present: set[tuple[str, str]]
     absent: set[tuple[str, str]] = field(default_factory=set)
-    # The captures named by entries that stay although the archive has them otherwise.
+    # The captures named by entries that stay although the archive has them otherwise. What
+    # was drawn from an entry names the same ones, so it's up to the entry whether they stay.
     still_named: set[str] = field(default_factory=set)
     # Every row this restore writes, for the uniqueness preflight, and the
     # record keys of the destination rows it deletes before writing.
@@ -1032,6 +1042,7 @@ async def plan_source_restore(
     keep_edited: bool = False,
     taken_back: Set[str] = frozenset(),
     left_alone: Set[str] = frozenset(),
+    reopened: Set[str] = frozenset(),
     global_scope: bool = False,
     clean_graph_auxiliary: bool = False,
 ) -> SourceRestorePlan:
@@ -1042,7 +1053,8 @@ async def plan_source_restore(
     ``keep_edited`` leaves a row alone unless the archive has a newer text of
     it, or another incarnation. The rows in ``taken_back`` count as hidden, and
     those in ``left_alone`` stay as they are, but a raw memory among them still
-    takes a correction that the archive has.
+    takes a correction that the archive has. Those in ``reopened`` are closed
+    here for no other reason than one that this restore undoes, so they go back.
     """
     from sibyl_core.migrate.source_integrity import validate_integrity_archive
 
@@ -1172,6 +1184,7 @@ async def plan_source_restore(
                 keep_edited=keep_edited or key[1] in left_alone,
                 taken_back=key[1] in taken_back,
                 clean=clean,
+                reopens=key[1] in reopened,
                 entry=decided[entry] if entry else None,
                 entry_there=entry in plan.present,
             )
@@ -1198,8 +1211,15 @@ async def plan_source_restore(
                 batch.association_writes.append(decision.association)
             if decision.write is not None or (previous_row is not None and decision.delete is None):
                 plan.present.add(key)
-                if kind is SourceKind.GRAPH_ENTITY and decision.conflict and not decision.write:
-                    plan.still_named |= captures_named_by(previous_row or {})
+                if (
+                    kind is SourceKind.GRAPH_ENTITY
+                    and previous_row is not None
+                    and decision.conflict
+                    and not decision.write
+                    and key[1] not in reopened
+                    and _entry_of(previous_row) is None
+                ):
+                    plan.still_named |= captures_named_by(previous_row)
             else:
                 plan.absent.add(key)
             if decision.write is not None:
