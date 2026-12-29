@@ -105,7 +105,7 @@ function Say({
       </button>
       {say.isError && (
         <p role="alert" className="bg-sc-bg-elevated px-6 py-3 text-sc-red">
-          That didn't go through. Try it again.
+          That didn't go through. {failureReason(say.error, 'Try it again.')}
         </p>
       )}
     </form>

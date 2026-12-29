@@ -25,6 +25,7 @@ IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
 _MAX_IDEMPOTENCY_KEY_LENGTH = 255
 _PENDING_RESPONSE_STATUS = 102
 _REQUEST_CLAIM_ATTRIBUTE = "_sibyl_idempotency_claim"
+_TAKEN_OVER_ATTRIBUTE = "_sibyl_idempotency_claim_was_taken_over"
 
 log = structlog.get_logger()
 
@@ -232,9 +233,12 @@ async def release_refused_request(request: object) -> None:
     refused body. Given back, it lets the client send the same request again
     once nothing stands in its way, or a changed one. The caller has to hear
     the refusal, so a key that can't be given back is logged.
+
+    An interrupted run that this one took over may have saved something, so its
+    key stays claimed: the same request can be sent again, and no other one.
     """
     claim = _request_claim(request)
-    if claim is None:
+    if claim is None or getattr(_state(request), _TAKEN_OVER_ATTRIBUTE, False):
         return
     try:
         await content_runtime.release_api_idempotency_record(None, record=claim)
@@ -242,14 +246,26 @@ async def release_refused_request(request: object) -> None:
         log.warning("api_idempotency_release_failed", path=claim.path, error=str(exc))
 
 
+@contextlib.asynccontextmanager
+async def refusals_give_the_key_back(request: object) -> AsyncGenerator[None]:
+    """Let a request that is refused before anything is saved be sent again."""
+    try:
+        yield
+    except HTTPException:
+        await release_refused_request(request)
+        raise
+
+
+def _state(request: object) -> object:
+    return getattr(request, "state", request)
+
+
 def store_request_claim(request: object, claim: ApiIdempotencyRecord) -> None:
-    state = getattr(request, "state", request)
-    setattr(state, _REQUEST_CLAIM_ATTRIBUTE, claim)
+    setattr(_state(request), _REQUEST_CLAIM_ATTRIBUTE, claim)
 
 
 def _request_claim(request: object) -> ApiIdempotencyRecord | None:
-    state = getattr(request, "state", request)
-    claim = getattr(state, _REQUEST_CLAIM_ATTRIBUTE, None)
+    claim = getattr(_state(request), _REQUEST_CLAIM_ATTRIBUTE, None)
     return claim if isinstance(claim, ApiIdempotencyRecord) else None
 
 
@@ -417,6 +433,7 @@ async def replay_idempotent_response[ResponseModelT: BaseModel](
             organization_id=str(organization_id),
         )
         store_request_claim(request, record)
+        setattr(_state(request), _TAKEN_OVER_ATTRIBUTE, True)
         return None
     response = response_model.model_validate(record.response_body)
     receipt = getattr(response, "mutation_receipt", None)

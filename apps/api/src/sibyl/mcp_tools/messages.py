@@ -32,6 +32,7 @@ MAX_MESSAGES = 100
 _ARGUMENTS = {"channel": "to", "project_id": "project"}
 # The routes name commands of the CLI in these.
 _REFUSALS = {
+    "inbox_without_at": "{to} is a member's handle.{close} A room of that name is #{to}.",
     "inbox_retired": "{to} has left the organization. `read_messages` still shows their inbox.",
     "unknown_inbox": "Nobody has the inbox {to}.{close} `list_inboxes` has all of them.",
 }
@@ -78,9 +79,16 @@ def public_name(name: str | None) -> str | None:
 
 
 def with_key(idempotency_key: str | None) -> Any:
-    """The one thing of a request that these routes look at outside FastAPI."""
+    """What the route for a new message looks at in a request outside FastAPI.
+
+    A request over HTTP with the same key takes the lock of this address.
+    """
     given = (idempotency_key or "").strip()
-    return SimpleNamespace(headers={IDEMPOTENCY_KEY_HEADER: given} if given else {})
+    return SimpleNamespace(
+        method="POST",
+        url=SimpleNamespace(path="/api/net/messages"),
+        headers={IDEMPOTENCY_KEY_HEADER: given} if given else {},
+    )
 
 
 def client_label(context: Context | None) -> str | None:

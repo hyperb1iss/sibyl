@@ -86,6 +86,29 @@ describe('StreamPanel', () => {
     expect(field).toHaveValue(`${BODY} too`);
   });
 
+  it('says why something was refused, and keeps the words', async () => {
+    const reason = "ada is a member's handle, and their inbox is @ada";
+    const fetched = vi.fn(async () =>
+      Response.json({ error: 'inbox_without_at', message: reason }, { status: 422 })
+    );
+    vi.stubGlobal('fetch', fetched);
+    const { user } = render(
+      <StreamPanel
+        stream={streamOf(message('m1', 'hello', 'Grace'))}
+        onPick={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    await user.type(screen.getByRole('textbox'), BODY);
+    await user.click(screen.getByRole('button', { name: 'say it' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `That didn't go through. ${reason}.`
+    );
+    expect(screen.getByRole('textbox')).toHaveValue(BODY);
+  });
+
   it('links a project to its page, and marks the one that was picked', () => {
     const stream = streamsFrom(
       [item('project', 'p9', '/projects?id=p9'), item('decision', 'd1', '/entities/d1')],

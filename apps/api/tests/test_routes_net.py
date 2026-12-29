@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import SecretStr
 
 from sibyl.api import net_events
@@ -625,6 +625,55 @@ async def test_a_pinned_thread_refuses_only_a_plain_retarget(org: SimpleNamespac
     ]
 
 
+async def test_a_pinned_thread_names_its_project_to_whoever_may_open_it(
+    org: SimpleNamespace,
+) -> None:
+    pinned = await post(
+        org, org.grace, channel="#reviews", thread="t", body="start", project_id=org.secret
+    )
+    assert pinned.status_code == 201, pinned.text
+    refused = await post(
+        org, org.ada, channel="#reviews", thread="t", body="move", project_id=org.shared
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {
+        "error": "thread_project_pinned",
+        "message": "#reviews thread t is pinned to another project; post without a project.",
+        "project_id": None,
+    }
+
+
+async def test_a_pinned_thread_does_not_guess_who_may_open_its_project(
+    org: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pinned = await post(
+        org, org.grace, channel="#reviews", thread="t", body="start", project_id=org.other
+    )
+    assert pinned.status_code == 201, pinned.text
+    check = net_routes.verify_entity_project_access
+
+    async def out_of_reach(session: object, ctx: object, project: str, **asked: object) -> object:
+        if project == org.other:
+            raise HTTPException(status_code=503, detail="The database is out of reach.")
+        return await check(session, ctx, project, **asked)
+
+    monkeypatch.setattr(net_routes, "verify_entity_project_access", out_of_reach)
+    answer = await post(
+        org, org.ada, channel="#reviews", thread="t", body="move", project_id=org.shared
+    )
+    assert answer.status_code == 503, answer.text
+
+
+async def test_a_decision_that_may_not_be_saved_leaves_its_key_free(org: SimpleNamespace) -> None:
+    _, secret = await api_key(org, org.ada, projects=[org.shared])
+    more = {"headers": {"Idempotency-Key": uuid4().hex}, "token": secret}
+    decision = {"channel": "#reviews", "body": "Keyset paging", "kind": "decision"}
+    refused = await post(org, org.ada, project_id=org.other, **decision, **more)
+    assert refused.status_code == 403, refused.text
+    sent = await post(org, org.ada, project_id=org.shared, **decision, **more)
+    assert sent.status_code == 201, sent.text
+
+
 async def test_agents_from_different_projects_share_one_inbox(org: SimpleNamespace) -> None:
     # Ada works in a repository linked to the shared project, Grace in one
     # linked to the other; the CLI names a project only on their decisions.
@@ -696,6 +745,32 @@ async def test_a_retried_decision_lands_once(org: SimpleNamespace) -> None:
     assert [row["uuid"] for row in await stored_captures(org)] == [
         first.json()["decision_memory_id"]
     ]
+
+
+async def test_a_refused_message_leaves_its_key_free_for_a_corrected_one(
+    org: SimpleNamespace,
+) -> None:
+    pinned = await post(
+        org, org.grace, channel="#reviews", thread="t", body="start", project_id=org.other
+    )
+    assert pinned.status_code == 201, pinned.text
+    wrong_and_right: list[tuple[dict[str, object], dict[str, object], int]] = [
+        ({"channel": "@nobody"}, {"channel": "@grace"}, 422),
+        ({"channel": "@nobody", "kind": "decision"}, {"channel": "@grace"}, 422),
+        ({"channel": "#reviews", "thread": "t", "project_id": org.shared}, {"thread": "u"}, 409),
+    ]
+    for wrong, right, status in wrong_and_right:
+        headers = {"Idempotency-Key": uuid4().hex}
+        body = {"body": "Which one?", **wrong}
+        refused = await post(org, org.ada, headers=headers, **body)
+        assert refused.status_code == status, refused.text
+        sent = await post(org, org.ada, headers=headers, **{**body, **right})
+        assert sent.status_code == 201, (wrong, sent.text)
+        again = await post(org, org.ada, headers=headers, **{**body, **right})
+        assert again.json()["message"]["id"] == sent.json()["message"]["id"]
+        other = await post(org, org.ada, headers=headers, **{**body, **right, "body": "Else"})
+        assert other.status_code == 409, other.text
+    assert len(await stored_messages(org)) == 4
 
 
 async def test_deleting_the_organization_purges_its_channels(

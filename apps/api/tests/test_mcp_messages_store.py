@@ -32,6 +32,7 @@ from tests.test_routes_net import (
     email,
     live_namespace as live_namespace,  # noqa: PLC0414
     org as org,  # noqa: PLC0414
+    post,
     settle,
     stored_messages,
     token_for,
@@ -132,11 +133,47 @@ async def test_a_message_sent_again_is_sent_once(org: SimpleNamespace, use: Use)
     assert len(await stored_messages(org)) == 1
 
 
+async def test_a_message_that_is_sent_over_http_at_the_same_time_is_sent_once(
+    org: SimpleNamespace, use: Use, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    under_way = asyncio.Event()
+    check = net.refuse_unknown_inbox
+
+    async def take_a_moment(*asked: Any) -> None:
+        under_way.set()
+        await asyncio.sleep(0.3)
+        await check(*asked)
+
+    monkeypatch.setattr(net, "refuse_unknown_inbox", take_a_moment)
+    key = uuid4().hex
+
+    async def over_http() -> Any:
+        return await post(
+            org,
+            org.ada,
+            headers={"Idempotency-Key": key},
+            channel="#reviews",
+            body=BUG,
+            agent="claude-code",
+        )
+
+    async def over_mcp() -> dict[str, Any]:
+        await under_way.wait()
+        return await use("ada", "send_message", to="#reviews", body=BUG, idempotency_key=key)
+
+    sent, again = await asyncio.gather(over_http(), over_mcp())
+
+    assert sent.json()["message"]["id"] == again["message"]["id"]
+    assert len(await stored_messages(org)) == 1
+
+
 async def test_a_message_that_reaches_nobody_is_refused(org: SimpleNamespace, use: Use) -> None:
     close = await refused(use("ada", "send_message", to="@grce", body=BUG))
     assert "Nobody has the inbox @grce. Did you mean @grace? `list_inboxes` has all" in close
     far = await refused(use("ada", "send_message", to="@zebra", body=BUG))
     assert "Nobody has the inbox @zebra. `list_inboxes` has all of them." in far
+    bare = await refused(use("ada", "send_message", to="grace", body=BUG))
+    assert "grace is a member's handle. Did you mean @grace? A room of that name is #grace." in bare
     assert "optionally prefixed with" in await refused(
         use("ada", "send_message", to="Ada Lovelace", body=BUG)
     )
