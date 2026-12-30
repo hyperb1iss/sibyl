@@ -164,7 +164,7 @@ def test_every_row_is_as_it_was_in_every_organization(
     assert (before[0][-1]["name"], before[2][-1]["name"]) != ("", "")
     assert "10 rows" in said[-1]
     assert old_files(folder) == files
-    assert not list(folder.glob("*.partial"))
+    assert not list(folder.glob("*.partial*"))
     assert (folder / NEW_FOLDER).stat().st_mode & 0o777 == 0o750
 
 
@@ -502,7 +502,7 @@ def test_there_is_nothing_to_do_without_old_files_or_a_second_time(
     (folder / NEW_FOLDER).mkdir()
     convert(folder)
     # As when the run was killed after the new folder had its name.
-    partial = folder / f"{NEW_FOLDER}.partial"
+    partial = folder / f"{NEW_FOLDER}.partial-1"
     partial.mkdir()
 
     assert not conversion.convert_embedded_database(folder, say=said.append)
@@ -592,7 +592,7 @@ def test_the_new_files_are_on_the_disk_before_they_count(
     folder: Path, old: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     old("USE NS n DB d; CREATE t:1;")
-    new, synced = folder / f"{NEW_FOLDER}.partial" / "new", set()
+    synced: set[int] = set()
     sync, rename = os.fsync, Path.rename
 
     def note(handle: int) -> None:
@@ -600,8 +600,8 @@ def test_the_new_files_are_on_the_disk_before_they_count(
         sync(handle)
 
     def check(place: Path, name: Path) -> Path:
-        if place == new:
-            assert {entry.stat().st_ino for entry in (*new.rglob("*"), new)} <= synced
+        if name == folder / NEW_FOLDER:
+            assert {entry.stat().st_ino for entry in (*place.rglob("*"), place)} <= synced
             synced.clear()
         return rename(place, name)
 
@@ -724,15 +724,13 @@ def test_a_run_that_was_killed_starts_over(
     )
     files = old_files(folder)
     run = subprocess.Popen([sys.executable, "-c", CONVERT, str(folder)], stdout=subprocess.DEVNULL)
-    partial = folder / f"{NEW_FOLDER}.partial"
     deadline = time.monotonic() + 60
-    while not (partial / reached).exists():
+    while not list(folder.glob(f"{NEW_FOLDER}.partial-*/{reached}")):
         assert run.poll() is None
         assert time.monotonic() < deadline
         time.sleep(0.001)
     run.send_signal(signal.SIGKILL)
     run.wait()
-    assert partial.exists()
     assert not (folder / NEW_FOLDER).exists()
 
     convert(folder)
@@ -740,8 +738,33 @@ def test_a_run_that_was_killed_starts_over(
     with converted(folder) as ask:
         [counted] = ask("USE NS n DB d; SELECT count() FROM t GROUP ALL;")
     assert counted["count"] == 5000
-    assert not partial.exists()
     assert old_files(folder) == files
+
+
+def test_the_old_engine_of_a_killed_run_is_in_nobodys_way(
+    folder: Path, old: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It lives for a moment longer, and makes its files again when they are gone."""
+    old("USE NS n DB d; CREATE t:1;")
+    (folder / f"{NEW_FOLDER}.partial-1" / "old" / "clog").mkdir(parents=True)
+    copytree, remove = shutil.copytree, shutil.rmtree
+    removed: list[Path] = []
+
+    def note(place: Path, **how: Any) -> None:
+        remove(place, **how)
+        removed.append(place)
+
+    def copy(source: Path, target: Path) -> object:
+        for place in removed:
+            (place / "old" / source.name).mkdir(parents=True, exist_ok=True)
+        return copytree(source, target)
+
+    monkeypatch.setattr(conversion.shutil, "rmtree", note)
+    monkeypatch.setattr(conversion.shutil, "copytree", copy)
+    convert(folder)
+
+    with converted(folder) as ask:
+        assert len(ask("USE NS n DB d; SELECT * FROM t;")) == 1
 
 
 def test_the_engine_knows_the_options_of_its_address(tmp_path: Path) -> None:

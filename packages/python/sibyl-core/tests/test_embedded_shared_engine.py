@@ -16,6 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+import structlog
 
 from sibyl_core.backends.surreal import dedicated_client as dedicated_client_module
 from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
@@ -443,6 +444,28 @@ async def test_a_cancelled_last_close_still_finishes_before_a_reopen(monkeypatch
     assert len(engines) == 2
     assert engines[0].closed
     await second.close()
+
+
+async def test_an_engine_that_never_finishes_closing_does_not_hold_its_server(
+    monkeypatch, tmp_path
+) -> None:
+    """https://github.com/surrealdb/surrealkv/issues/547"""
+    _install_counting_surreal(monkeypatch)
+    import surrealdb
+
+    async def endless(self) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(surrealdb.AsyncSurreal, "close", endless)
+    monkeypatch.setattr(dedicated_client_module, "_ENGINE_CLOSE_SECONDS", 0.05)
+    client = _client(f"surrealkv://{tmp_path / 'store'}", "sibyl_auth")
+    await client.execute_query("RETURN 1")
+
+    with structlog.testing.capture_logs() as logged:
+        await asyncio.wait_for(client.close(), 5)
+
+    assert [line["event"] for line in logged] == ["surreal_embedded_close_abandoned"]
+    assert dedicated_client_module._shared_embedded_engines == {}
 
 
 async def test_a_cancelled_client_close_still_releases_its_lease(monkeypatch, tmp_path) -> None:
