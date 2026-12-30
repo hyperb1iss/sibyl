@@ -8,7 +8,8 @@ SIBYL_LIVE_SURREAL_TESTS=1, on a live server.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -557,6 +558,25 @@ async def test_names_and_facts_of_a_memory_come_back_the_same_way(
     assert all([await opens(ways, "grace", each) for each in before])
 
 
+@contextmanager
+def stopping_after(monkeypatch: pytest.MonkeyPatch, written: set[str]) -> Iterator[None]:
+    """A restore writes one row after the other, and stops when it has written one of these."""
+    apply = source_archive_store.apply_source_restore
+
+    async def stops(execute_query: Any, plan: Any) -> None:
+        places = [n for n, batch in enumerate(plan.batches) if batch.units[0]["source"] in written]
+        if places:
+            plan.batches = plan.batches[: places[0] + 1]
+        await apply(execute_query, plan)
+        if places:
+            raise ConnectionError("the server went away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(source_archive_store, "ARCHIVE_RESTORE_BATCH_SIZE", 1)
+        patched.setattr(source_archive_store, "apply_source_restore", stops)
+        yield
+
+
 @over_mcp
 @either_restore
 @pytest.mark.parametrize("last", ["a fact", "the entry"])
@@ -572,20 +592,8 @@ async def test_a_restore_that_stopped_is_finished_by_the_next(
     before = await drawn_from(ways, entry)
     await backup.take()
     await edit(ways, entry, content=WITHOUT_IT)
-    apply = source_archive_store.apply_source_restore
-    written = {entry} if last == "the entry" else {*before}
 
-    async def stops(execute_query: Any, plan: Any) -> None:
-        places = [n for n, batch in enumerate(plan.batches) if batch.units[0]["source"] in written]
-        if places:
-            plan.batches = plan.batches[: places[0] + 1]
-        await apply(execute_query, plan)
-        if places:
-            raise ConnectionError("the server went away")
-
-    with monkeypatch.context() as patched:
-        patched.setattr(source_archive_store, "ARCHIVE_RESTORE_BATCH_SIZE", 1)
-        patched.setattr(source_archive_store, "apply_source_restore", stops)
+    with stopping_after(monkeypatch, {entry} if last == "the entry" else {*before}):
         await restored(backup, how, fails=True)
 
     await restored(backup, how)
@@ -593,6 +601,87 @@ async def test_a_restore_that_stopped_is_finished_by_the_next(
     assert before.items() <= (await drawn_from(ways, entry)).items()
     assert all([await opens(ways, "grace", each) for each in before])
     assert LAMP in await neighbours(ways, "grace", entry)
+
+
+@over_mcp
+@either_restore
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_a_name_comes_back_to_the_entries_of_two_people(
+    ways: SimpleNamespace,
+    write: Write,
+    backup: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    stopped: bool,
+) -> None:
+    """It quotes the first of them in the backup, and the other one since that was edited."""
+    title = uuid4().hex
+    first = await write("ada", f"One {title}", BOUGHT.format(OLD))
+    second = await write("grace", f"Two {title}", BOUGHT.format(NEW))
+    shop = await named_in(ways, first)
+    await backup.take()
+    await edit(ways, first, content=WITHOUT_IT)
+    await edit(ways, second, by="grace", content=f"{BOUGHT.format(NEW)} It cost ten coins.")
+    assert NEW in (await opens(ways, "ada", shop) or "")
+    if stopped:
+        with stopping_after(monkeypatch, {first, second}):
+            await restored(backup, how, fails=True)
+
+    for _run in range(2):
+        await restored(backup, how)
+
+        assert OLD in (await opens(ways, "grace", shop) or "")
+        assert shop in await drawn_from(ways, first)
+        assert shop in await drawn_from(ways, second)
+
+
+@over_mcp
+@either_restore
+@pytest.mark.parametrize("moved", ["the first", "the second"])
+async def test_a_name_quotes_the_entry_that_all_its_readers_can_open(
+    ways: SimpleNamespace, write: Write, backup: SimpleNamespace, how: str, moved: str
+) -> None:
+    """Of two entries with this name, one went to a project that only Grace is in."""
+    title = uuid4().hex
+    first = await write("ada", f"One {title}", BOUGHT.format(OLD))
+    second = await write("grace", f"Two {title}", BOUGHT.format(NEW))
+    shop = await named_in(ways, first)
+    await backup.take()
+    leaves, stays, word = (first, second, NEW) if moved == "the first" else (second, first, OLD)
+    text = f"{BOUGHT.format(OLD)} It cost ten coins." if moved == "the first" else WITHOUT_IT
+    await edit(ways, first, content=text)
+    await edit(ways, leaves, by="grace", metadata={"project_id": ways.secret})
+
+    for _run in range(2):
+        await restored(backup, how)
+
+        for name in ("ada", "grace"):
+            assert word in (await opens(ways, name, shop) or "")
+            assert await opens(ways, name, stays)
+        assert (await ways.member("ada").ask("GET", f"/entities/{leaves}")).status_code == 403
+
+
+@over_mcp
+async def test_every_name_is_drawn_again_when_many_edits_are_undone(
+    ways: SimpleNamespace, write: Write, backup: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(memory_lineage, "_NAMES_REDRAWN", 8)
+    monkeypatch.setattr(memory_lineage, "_ENTRIES_REDRAWN", 1, raising=False)
+    towns = ("Amber", "Birch", "Cedar", "Dahlia", "Ember", "Fjord")
+    met = " ".join(f"We met {town} Traders." for town in towns)
+    entries = [await write("ada", f"{uuid4().hex} {n}", met) for n in range(3)]
+    await backup.take()
+    shops = []
+    for shop, entry in zip(("Hazel", "Iris", "Juniper"), entries, strict=True):
+        await edit(ways, entry, content=f"I bought a lamp from {shop} Hardware yesterday.")
+        sold = f"I sold a lamp to {shop} Hardware yesterday."
+        newer = await write("grace", f"{uuid4().hex} {shop}", sold)
+        shops += (await drawn_from(ways, entry)).keys() & (await drawn_from(ways, newer)).keys()
+    assert len({*shops}) >= len(entries)
+
+    await backup.overwrite()
+
+    assert all([await opens(ways, "grace", shop) for shop in shops])
 
 
 @over_mcp

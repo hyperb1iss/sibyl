@@ -401,6 +401,8 @@ def _decide_unit(
     all of that stays too. If this restore undoes an edit of the entry, a fact or a
     name is ``redrawn``: the edit deleted it, and drew it again if the new text has it
     too. So neither says that somebody wants it gone. One that was hidden stays hidden.
+    The row that is here can be drawn from somebody else's entry by now. What comes back
+    quotes this entry, so it is for the readers that the entry gets back.
     """
     from copy import deepcopy
 
@@ -450,7 +452,7 @@ def _decide_unit(
         recallable, audience = _source_visibility(previous_row, kind)
         recallable = (recallable or reopens) and not taken_back
         _, incoming_audience = _source_visibility(row, kind)
-        if not recallable or audience != incoming_audience:
+        if not recallable or (audience != incoming_audience and not redrawn):
             return _UnitDecision(
                 conflict=_HIDDEN_SINCE if not recallable else "retained_source_authority"
             )

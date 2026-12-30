@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import chain
+from itertools import batched, chain
 from typing import Any, cast
 
 import structlog
@@ -68,6 +68,8 @@ _PAGE_SIZE = 512
 # memories of each first. A memory has up to eight names, so only a change to
 # many memories at once can reach that.
 _NAMES_REDRAWN = 200
+# Few enough that their names stay within that.
+_ENTRIES_REDRAWN = 10
 _MEMORIES_ASKED = 3
 
 
@@ -431,9 +433,11 @@ async def forget_undone_edits(runtime: GraphRuntime, restored: Sequence[str]) ->
         )
         return not drawn.errors
 
-    if entries and not await redraw_shared_names(
-        runtime.client, organization_id, sorted(entries), draw=draw
-    ):
+    done = [
+        await redraw_shared_names(runtime.client, organization_id, group, draw=draw)
+        for group in batched(sorted(entries), _ENTRIES_REDRAWN, strict=False)
+    ]
+    if not all(done):
         raise RuntimeError("the names that other entries mention as well were not drawn again")
 
 
