@@ -62,14 +62,17 @@ log = structlog.get_logger()
 # One transaction deletes at most this many rows with their links.
 _DELETED_TOGETHER = 200
 
+# Links that the server didn't draw itself.
+_BY_A_PERSON = "attributes.auto_linked != true AND attributes.auto_projected != true"
+
 # A lesson stays when somebody linked to it, wherever that link starts, except from
 # what this delete was asked for and from the other lesson if that goes. The server
 # draws links of its own, from the passages of the lesson and from what is alike. One
 # lesson that stays can keep the next, so this runs once for each of them.
-_UNUSED_LESSONS = """
+_UNUSED_LESSONS = f"""
 LET $lessons = SELECT id, uuid FROM $lessons.id WHERE (SELECT VALUE id FROM <-relates_to
     WHERE source_id NOT IN array::concat($leaving, $lessons.uuid)
-    AND attributes.auto_linked != true AND attributes.auto_projected != true LIMIT 1) = [];
+    AND {_BY_A_PERSON} LIMIT 1) = [];
 """
 
 # Adds those of `$drawn` that were taken from an entry that is gone and that no other
@@ -601,6 +604,27 @@ class EntityManager(_EntityWorkItemManager):
                 # The entries are deleted by now, and the caller has to know that.
                 log.warning("delete_left_names", entity_id=made_from, error_type=type(exc).__name__)
         return {str(entity_id) for entity_id in deleted}
+
+    async def delete_outdated(self, entry_id: str, rows: Sequence[Entity]) -> set[str]:
+        """Delete names and facts that were drawn from an older text of an entry.
+
+        One that another entry mentions as well stays, and so does one that has
+        changed since it was read: a job has written it again by then. The new text
+        can have the same name, so one that a person linked to stays too.
+        """
+        if not rows:
+            return set()
+        lookup, clumps = clumped(
+            "SELECT VALUE id FROM entity WHERE uuid IN $ids", "ids", [row.id for row in rows]
+        )
+        made = f"""
+        LET $drawn = SELECT VALUE id FROM {lookup}
+            WHERE {{record: id, revision: (revision ?? 1)}} IN $as_read
+            AND (SELECT VALUE id FROM <->relates_to WHERE {_BY_A_PERSON} LIMIT 1) = [];
+        {_LEFT_OVER}
+        """
+        params = {**clumps, "gone": [entry_id], "as_read": [observed_row(row) for row in rows]}
+        return {*(await self._delete_at_once("", "[]", "[]", made, params))["deleted"]}
 
     async def _delete_at_once(
         self, guard: str, edges: str, entities: str, made: str, params: Mapping[str, Any]

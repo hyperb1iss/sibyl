@@ -86,16 +86,16 @@ def archive_restore(monkeypatch):
 
 def empty_companion_client():
     """Serialization-only tests expose an empty checked companion snapshot."""
-    return SimpleNamespace(
-        execute_query=AsyncMock(
-            return_value=[
-                {
-                    "rows": {"episode": [], "relates_to": [], "mentions": []},
-                    "fingerprint": "0" * 64,
-                }
-            ]
-        )
-    )
+    companions = {
+        "rows": {"episode": [], "relates_to": [], "mentions": []},
+        "fingerprint": "0" * 64,
+    }
+    drawn = {"now": [], "rows": [], "links": []}
+
+    async def execute_query(statement, **_parameters):
+        return [drawn if statement.startswith("RETURN { now:") else companions]
+
+    return SimpleNamespace(group_id="org", execute_query=AsyncMock(side_effect=execute_query))
 
 
 def archived_entities(archive_restore):

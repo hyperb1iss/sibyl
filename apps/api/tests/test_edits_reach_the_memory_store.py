@@ -793,8 +793,8 @@ async def test_an_entry_that_a_save_takes_over_from_a_memory_being_revised_stays
         for row in rows.values():
             assert bool(await opens(ways, name, row.id)) is (word in row.content), row
     assert all(held_back_with(rows[each], memory) for each in unclear)
-    assert any(OLD in row.content for row in rows.values())
-    assert all(held_back_with(row, memory) for row in rows.values() if OLD in row.content)
+    # What was drawn from the text that the entry had before is gone.
+    assert not any(OLD in row.content for row in rows.values())
 
 
 @over_mcp

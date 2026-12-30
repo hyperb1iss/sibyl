@@ -74,6 +74,13 @@ class ApiQueuePort:
 
         return await enqueue_memory_projection([dict(source) for source in sources_data], group_id)
 
+    async def enqueue_memory_extraction(
+        self, *, sources_data: Sequence[Mapping[str, Any]], group_id: str
+    ) -> None:
+        from sibyl.jobs.memory_extraction import enqueue_memory_extraction_batches
+
+        await enqueue_memory_extraction_batches([dict(source) for source in sources_data], group_id)
+
     async def enqueue_create_learning_episode(
         self,
         task_data: Mapping[str, Any],

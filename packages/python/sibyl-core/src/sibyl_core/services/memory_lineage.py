@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import chain
-from typing import Any
+from itertools import batched, chain
+from typing import Any, cast
 
 import structlog
 
@@ -16,15 +16,24 @@ from sibyl_core.auth.memory_policy import (
 )
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
-from sibyl_core.memory_pipeline.lifecycle import raw_memory_lifecycle_recallable
+from sibyl_core.memory_pipeline.lifecycle import (
+    graph_metadata_retired,
+    raw_memory_lifecycle_recallable,
+)
 from sibyl_core.memory_pipeline.source_lifecycle import (
     CORRECTION_BLOCKERS_KEY,
+    TEXT_CHANGED_AT_KEY,
     correction_blocked,
     correction_event,
     merge_source_correction,
+    quotes_older_text,
 )
 from sibyl_core.models.entities import Entity
-from sibyl_core.projection.memory import PROJECTABLE_ENTITY_TYPES, _projection_identity_scope
+from sibyl_core.projection.memory import (
+    PROJECTABLE_ENTITY_TYPES,
+    _projection_identity_scope,
+    project_memory_entities,
+)
 from sibyl_core.projection.pending import pending_patch
 from sibyl_core.projection.reconcile import RECONCILE_PENDING_KEY
 from sibyl_core.services import content_client, content_models
@@ -48,6 +57,7 @@ from sibyl_core.services.revised_entries import (
     lacks_passages,
     leave_behind,
     make_passages,
+    queue_extraction,
     queue_facts,
     queue_projection,
 )
@@ -58,6 +68,8 @@ _PAGE_SIZE = 512
 # memories of each first. A memory has up to eight names, so only a change to
 # many memories at once can reach that.
 _NAMES_REDRAWN = 200
+# A restore takes this many entries at a time, and up to that many names of each.
+_ENTRIES_REDRAWN = 10
 _MEMORIES_ASKED = 3
 
 
@@ -261,21 +273,57 @@ async def _current_memories(
     return found
 
 
+async def _delete_what_quotes_older_texts(
+    client: SurrealGraphClient, organization_id: str, entry_ids: Sequence[str]
+) -> None:
+    """Delete what was drawn from texts that these entries don't have any more.
+
+    Nobody is shown those rows. But a search reads only so many rows, and with
+    every edit there would be more that take a place in it. One that somebody hid
+    stays, so that it is still hidden if a text of the entry has it again.
+    """
+    manager = EntityManager(client, group_id=organization_id)
+    for entry in await manager.get_many(entry_ids, include_embeddings=False):
+        rows = await client.execute_query(
+            "SELECT * OMIT name_embedding FROM entity WITH INDEX idx_entity_projection_source "
+            "WHERE group_id = $group_id AND attributes.source_entity_id = $entry "
+            "AND attributes.category IN ['memory_projection', 'memory_fact_projection'];",
+            group_id=organization_id,
+            entry=entry.id,
+        )
+        outdated = [
+            row
+            for row in entities_from_rows(normalize_graph_records(rows))
+            if quotes_older_text(row.metadata, entry.metadata)
+            and not graph_metadata_retired({**row.metadata, CORRECTION_BLOCKERS_KEY: None})
+        ]
+        await manager.delete_outdated(entry.id, outdated)
+
+
 async def redraw_shared_names(
-    client: SurrealGraphClient, organization_id: str, left: Sequence[str]
+    client: SurrealGraphClient,
+    organization_id: str,
+    left: Sequence[str],
+    *,
+    draw: Callable[[str, Sequence[Entity]], Awaitable[bool]] | None = None,
+    limit: int | None = None,
 ) -> bool:
     """Have the names that these entries leave behind drawn from other memories.
 
     A name has one row in its scope, which quotes the first memory that has it
     and goes with that one. If another memory mentions it as well, the usual
     job writes the row again from there. A job gets 25 of those memories at
-    most, and it draws a name only from a memory of the same scope.
+    most, and it draws a name only from a memory of the same scope. What only
+    quotes an older text of these entries is deleted first. ``draw`` does the
+    job's work where no worker takes jobs.
 
     The change that made the entries leave is stored by now, so a failure here
     is only logged and answered with False. The names come back with the next
     memory that says them, or when a correction asks again.
     """
+    limit = limit or _NAMES_REDRAWN
     try:
+        await _delete_what_quotes_older_texts(client, organization_id, left)
         rows: list[dict[str, Any]] = []
         for batch in content_client.value_batches(dict.fromkeys(left)):
             rows += normalize_graph_records(
@@ -286,10 +334,10 @@ async def redraw_shared_names(
                     "AND attributes.category = 'memory_projection' LIMIT $limit;",
                     group_id=organization_id,
                     left=batch,
-                    limit=_NAMES_REDRAWN,
+                    limit=limit,
                 )
             )
-        names = {name.id: name for name in entities_from_rows(rows[:_NAMES_REDRAWN])}
+        names = {name.id: name for name in entities_from_rows(rows[:limit])}
         if not names:
             return True
         links, clumps = clumped(
@@ -313,10 +361,104 @@ async def redraw_shared_names(
         for entries in sorted(able.values(), key=len):
             if entries and chosen.keys().isdisjoint(entry.id for entry in entries):
                 chosen[entries[0].id] = entries[0]
-        return await queue_projection(organization_id, list(chosen.values()))
+        # The usual job doesn't find a name that a model found.
+        from_model = {
+            entry.id
+            for name, entries in able.items()
+            if names[name].metadata.get("projection_extractor") == "llm"
+            for entry in entries
+        }
+        await queue_extraction(
+            organization_id, [entry for own, entry in chosen.items() if own in from_model]
+        )
+        return await (draw or queue_projection)(organization_id, list(chosen.values()))
     except Exception as exc:
         log.warning("shared_names_not_redrawn", error_type=type(exc).__name__)
         return False
+
+
+async def forget_undone_edits(runtime: GraphRuntime, restored: Sequence[str]) -> None:
+    """Take away what quotes a later text of these entries than the one they have.
+
+    A restore that writes over entries puts an earlier text back and deletes nothing.
+    A name that a newer entry mentions as well is drawn from there. That is done
+    here, because a restore can run without the server.
+    """
+    organization_id = runtime.client.group_id
+    since = f"attributes.{TEXT_CHANGED_AT_KEY} AS since"
+    links: list[str] = []
+    entries: set[str] = set()
+    for batch in content_client.value_batches(dict.fromkeys(restored)):
+        now, clumps = clumped(
+            f"SELECT uuid AS entry, {since} FROM entity WHERE uuid IN $entries",
+            "entries",
+            batch,
+        )
+        rows, _ = clumped(
+            f"SELECT attributes.source_entity_id AS entry, {since} FROM entity "
+            "WITH INDEX idx_entity_projection_source "
+            "WHERE group_id = $group_id AND attributes.source_entity_id IN $entries "
+            "AND attributes.category IN ['memory_projection', 'memory_fact_projection']",
+            "entries",
+            batch,
+        )
+        drawn, _ = clumped(
+            f"SELECT uuid, source_id AS entry, {since} FROM relates_to "
+            "WHERE source_id IN $entries AND attributes.auto_projected = true",
+            "entries",
+            batch,
+        )
+        found = await runtime.client.execute_query(
+            f"RETURN {{ now: {now}, rows: {rows}, links: {drawn} }};",
+            group_id=organization_id,
+            **clumps,
+        )
+        [stored] = cast("list[dict[str, Any]]", normalize_graph_records(found))
+        has = {row["entry"]: row.get("since") for row in stored["now"]}
+        later = [
+            row
+            for row in (*stored["rows"], *stored["links"])
+            if row["entry"] in has and row.get("since") != has[row["entry"]]
+        ]
+        entries |= {str(row["entry"]) for row in later}
+        links += [str(row["uuid"]) for row in later if "uuid" in row]
+    await runtime.relationship_manager.delete_bulk(links)
+
+    async def draw(organization_id: str, others: Sequence[Entity]) -> bool:
+        # The vectors come from the server, like those of the restored rows.
+        drawn = await project_memory_entities(
+            entity_manager=runtime.entity_manager,
+            relationship_manager=runtime.relationship_manager,
+            sources=others,
+            group_id=organization_id,
+            generate_embeddings=False,
+        )
+        return not drawn.errors
+
+    done = [
+        await redraw_shared_names(
+            runtime.client, organization_id, group, draw=draw, limit=_NAMES_REDRAWN * len(group)
+        )
+        for group in batched(sorted(entries), _ENTRIES_REDRAWN, strict=False)
+    ]
+    if not all(done):
+        raise RuntimeError("the names that other entries mention as well were not drawn again")
+
+
+async def redraw_edited_entry(runtime: GraphRuntime, entry: Entity) -> None:
+    """Draw the names and facts of an entry again whose own title or text was edited.
+
+    Nobody is shown those from before the edit any more. The links to them quote
+    the old text, so they go now.
+    """
+    try:
+        await runtime.relationship_manager.delete_drawn_from([entry.id])
+    except Exception as exc:
+        log.warning("edited_entry_links_stay", entity_id=entry.id, error_type=type(exc).__name__)
+    organization_id = runtime.client.group_id
+    await redraw_shared_names(runtime.client, organization_id, [entry.id])
+    await queue_projection(organization_id, [entry])
+    await queue_extraction(organization_id, [entry])
 
 
 async def propagate_source_correction(
@@ -590,4 +732,5 @@ async def propagate_source_correction(
             receipt.complete = False
     except Exception as exc:
         failed_row("entity", exc)
+    await queue_extraction(memory.organization_id, list(followed.values()))
     return receipt

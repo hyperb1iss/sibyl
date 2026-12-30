@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Final
 
+from sibyl_core.memory_pipeline.source_lifecycle import TEXT_CHANGED_AT_KEY
 from sibyl_core.memory_pipeline.structure import (
     PROBE_LAST_REPLAY_METADATA_KEY,
     PROBE_REHEARSAL_METADATA_KEY,
@@ -59,6 +60,7 @@ UNREQUESTED_ENTITY_FIELDS: Final = ENTITY_BOOKKEEPING | {
     "created_by",
     "organization_id",
     "reflection_identity",
+    TEXT_CHANGED_AT_KEY,
 }
 # Since when the entry made from a capture has another text, and the capture of that one
 # when the same person wrote it for the same readers.

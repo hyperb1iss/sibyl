@@ -17,10 +17,16 @@ import structlog
 
 from sibyl_core.auth.memory_policy import memory_row_names_audience
 from sibyl_core.errors import EntityNotFoundError, RevisionConflictError
-from sibyl_core.memory_pipeline.lifecycle import PENDING_KEYS, graph_metadata_retired
+from sibyl_core.memory_pipeline.lifecycle import (
+    PENDING_KEYS,
+    graph_metadata_recallable,
+    graph_metadata_retired,
+)
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
 from sibyl_core.memory_pipeline.source_lifecycle import (
+    CORRECTION_BLOCKERS_KEY,
     SOURCE_BINDINGS_KEY,
+    TEXT_CHANGED_AT_KEY,
     correction_blocked,
     made_from_replaced_text,
 )
@@ -146,6 +152,13 @@ _SCOPE_METADATA_KEYS = (
     "source_id",
     "raw_source_id",
 )
+# What hides a row. The other lifecycle keys say which text it is from, and whether
+# that is corrected or still to be compared.
+_VERDICT_KEYS = frozenset(LIFECYCLE_METADATA_KEYS) - {
+    *PENDING_KEYS,
+    CORRECTION_BLOCKERS_KEY,
+    SOURCE_BINDINGS_KEY,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -765,15 +778,33 @@ async def _persist_projection_batch(
     )
 
 
+def _still_hidden(entity: Entity, stored: Entity) -> Entity:
+    """The row to write over a stored one, so that what a person hid stays hidden.
+
+    A write leaves alone what it doesn't name. An entry can say that it isn't hidden
+    itself, which is no answer to whoever hid this row. What the server hid along with
+    the entry comes back: its own changes to a row name nobody.
+    """
+    hides = {
+        key
+        for key in _VERDICT_KEYS & stored.metadata.keys()
+        if stored.modified_by and not graph_metadata_recallable({key: stored.metadata[key]})
+    }
+    kept = {key: value for key, value in entity.metadata.items() if key not in hides}
+    return entity.model_copy(update={"metadata": kept})
+
+
 def _text_version(row: Any) -> object:
-    return (getattr(row, "metadata", None) or {}).get(SOURCE_BINDINGS_KEY) or {}
+    metadata = getattr(row, "metadata", None) or {}
+    return metadata.get(SOURCE_BINDINGS_KEY) or {}, metadata.get(TEXT_CHANGED_AT_KEY)
 
 
 def _with_version_of(read: Entity, stored: Entity) -> dict[str, Any]:
-    metadata = dict(stored.metadata or {})
-    metadata.pop(SOURCE_BINDINGS_KEY, None)
-    if version := _text_version(read):
-        metadata[SOURCE_BINDINGS_KEY] = version
+    metadata, version = dict(stored.metadata or {}), read.metadata or {}
+    for key in (SOURCE_BINDINGS_KEY, TEXT_CHANGED_AT_KEY):
+        metadata.pop(key, None)
+        if version.get(key):
+            metadata[key] = version[key]
     return metadata
 
 
@@ -1165,7 +1196,7 @@ async def _missing_projected_entities(
         if len(sources) > 1 and graph_metadata_retired(entity.metadata):
             continue
         if await _is_left_behind(existing, stored):
-            missing.append(entity)
+            missing.append(_still_hidden(entity, existing))
     return missing
 
 
@@ -1497,11 +1528,14 @@ def _inherited_scope_metadata(source: Entity) -> dict[str, object]:
     would.
     """
     metadata = dict(source.metadata or {})
-    return {
+    inherited = {
         key: metadata[key]
         for key in (*_SCOPE_METADATA_KEYS, *LIFECYCLE_METADATA_KEYS)
         if key not in PENDING_KEYS and key in metadata and metadata[key] is not None
     }
+    # Always there, because a row that is written over another keeps what isn't named.
+    inherited[TEXT_CHANGED_AT_KEY] = metadata.get(TEXT_CHANGED_AT_KEY)
+    return inherited
 
 
 def _projection_allowed(source: Entity) -> bool:

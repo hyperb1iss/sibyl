@@ -78,6 +78,7 @@ from sibyl_core.errors import (
     WriteRefusedError,
 )
 from sibyl_core.memory_pipeline.lifecycle import RECONCILE_PENDING_KEY, graph_metadata_recallable
+from sibyl_core.memory_pipeline.source_lifecycle import TEXT_CHANGED_AT_KEY
 from sibyl_core.memory_pipeline.structure import (
     STRUCTURE_METADATA_KEYS,
     MemoryStructureError,
@@ -106,10 +107,11 @@ from sibyl_core.services.graph_write_authority import (
     row_author,
     row_project,
     stored_description,
+    text_change,
 )
 from sibyl_core.services.memory import apply_memory_correction
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
-from sibyl_core.services.memory_lineage import redraw_shared_names
+from sibyl_core.services.memory_lineage import redraw_edited_entry, redraw_shared_names
 from sibyl_core.services.revised_entries import (
     catch_up_with_memory,
     has_no_text,
@@ -1028,6 +1030,76 @@ def _update_failed(entity_id: str, error: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail="Failed to update entity. Please try again.")
 
 
+async def _draw_again(
+    runtime: Any, existing: Entity, updated: Entity, update: EntityUpdate, *, group_id: str
+) -> None:
+    """Bring what was drawn from an entry up to date with an edit that is stored."""
+    if updated.derivation_required and (
+        FACTS_DUE in updated.metadata or not graph_metadata_recallable(updated.metadata)
+    ):
+        # A shared copy has other words or readers, so all that was drawn
+        # from it is closed. The minute job draws what isn't drawn here.
+        await redraw_copy(runtime, updated)
+        return
+    await enqueue_owed_embedding(updated, group_id)
+    if existing.metadata.get(TEXT_CHANGED_AT_KEY) != updated.metadata.get(TEXT_CHANGED_AT_KEY):
+        await redraw_edited_entry(runtime, updated)
+    # A copy that the minute job looks after was left to it above, if it changed.
+    looked_after = updated.metadata.get("reflection_identity") is not None
+    if (
+        update.content is not None
+        or update.spans is not None
+        or update.atomic is not None
+        or (update.name is not None and not looked_after and should_project_passages(updated))
+    ):
+        # A rewritten body invalidates every span cut from the old one, a new
+        # title stands on each span there is, and a re-declared plan changes where
+        # the seams belong. What the request names counts, and not what differs, so
+        # sending it again finishes a re-cut that failed. The stored spans keep serving the
+        # previous revision until they are replaced, so the re-cut happens on
+        # the request path: the only other caller of the reprojection is an arq
+        # job nothing enqueues, which is why this rule was inert before.
+        passage_result = await reproject_entity_passages(
+            entity_manager=runtime.entity_manager,
+            relationship_manager=runtime.relationship_manager,
+            source=updated,
+            group_id=group_id,
+            created_source_id=updated.id,
+        )
+        if passage_result.errors:
+            # The update landed, but stale spans of the previous body
+            # are still being served, so reporting a clean update would
+            # be reporting a re-cut that did not happen.
+            log.error(
+                "update_entity_passage_reprojection_failed",
+                entity_id=updated.id,
+                errors=passage_result.errors,
+            )
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "Entity updated, but its passages were not fully re-cut "
+                    "and stale spans still serve the previous revision: "
+                    f"{'; '.join(passage_result.errors)}"
+                ),
+            )
+    elif entity_scope_stamps(existing) != entity_scope_stamps(updated):
+        # The body did not change, so the cut is still valid, but the
+        # audience did: spans inherit their reader checks from these
+        # stamps, and a stale copy keeps serving a tightened memory's
+        # text through search until it is refreshed. The managers
+        # enable the failed-write recovery path: this trigger diffs
+        # pre/post stamps, so once the parent carries the new stamps a
+        # partial restamp would never re-fire.
+        await restamp_entity_passages(
+            entity_manager=runtime.entity_manager,
+            source=updated,
+            created_source_id=updated.id,
+            relationship_manager=runtime.relationship_manager,
+            group_id=group_id,
+        )
+
+
 async def _update_entity(
     entity_id: str,
     update: EntityUpdate,
@@ -1121,6 +1193,8 @@ async def _update_entity(
 
             if "metadata" in update_data:
                 update_data["metadata"] = _changed_keys(existing, update_data["metadata"])
+            if changed := text_change(existing, update_data):
+                update_data["metadata"] = {**update_data.get("metadata", {}), **changed}
             if ctx.user is not None:
                 update_data["modified_by"] = str(ctx.user.id)
             edited = await _require_edit_access(
@@ -1150,63 +1224,7 @@ async def _update_entity(
             )
             if not updated:
                 raise HTTPException(status_code=500, detail="Update failed")
-            redraw = updated.derivation_required and (
-                FACTS_DUE in updated.metadata or not graph_metadata_recallable(updated.metadata)
-            )
-            if redraw:
-                # A shared copy has other words or readers, so all that was drawn
-                # from it is closed. The minute job draws what isn't drawn here.
-                await redraw_copy(runtime, updated)
-            else:
-                await enqueue_owed_embedding(updated, group_id)
-            if not redraw and (
-                update.content is not None or update.spans is not None or update.atomic is not None
-            ):
-                # A rewritten body invalidates every span cut from the old one,
-                # and a re-declared plan changes where the seams belong. Either
-                # way the stored spans keep serving the previous revision until
-                # they are replaced, so the re-cut happens on the request path:
-                # the only other caller of the reprojection is an arq job nothing
-                # enqueues, which is why this rule was inert before.
-                passage_result = await reproject_entity_passages(
-                    entity_manager=runtime.entity_manager,
-                    relationship_manager=runtime.relationship_manager,
-                    source=updated,
-                    group_id=group_id,
-                    created_source_id=entity_id,
-                )
-                if passage_result.errors:
-                    # The update landed, but stale spans of the previous body
-                    # are still being served, so reporting a clean update would
-                    # be reporting a re-cut that did not happen.
-                    log.error(
-                        "update_entity_passage_reprojection_failed",
-                        entity_id=entity_id,
-                        errors=passage_result.errors,
-                    )
-                    raise HTTPException(
-                        status_code=500,
-                        detail=(
-                            "Entity updated, but its passages were not fully re-cut "
-                            "and stale spans still serve the previous revision: "
-                            f"{'; '.join(passage_result.errors)}"
-                        ),
-                    )
-            elif not redraw and entity_scope_stamps(existing) != entity_scope_stamps(updated):
-                # The body did not change, so the cut is still valid, but the
-                # audience did: spans inherit their reader checks from these
-                # stamps, and a stale copy keeps serving a tightened memory's
-                # text through search until it is refreshed. The managers
-                # enable the failed-write recovery path: this trigger diffs
-                # pre/post stamps, so once the parent carries the new stamps a
-                # partial restamp would never re-fire.
-                await restamp_entity_passages(
-                    entity_manager=runtime.entity_manager,
-                    source=updated,
-                    created_source_id=entity_id,
-                    relationship_manager=runtime.relationship_manager,
-                    group_id=group_id,
-                )
+            await _draw_again(runtime, existing, updated, update, group_id=group_id)
 
             response = EntityResponse(
                 id=updated.id,

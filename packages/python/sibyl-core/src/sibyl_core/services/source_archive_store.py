@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import chain, groupby
 from types import MappingProxyType
 from typing import Any
 
@@ -17,6 +18,7 @@ from sibyl_core.backends.surreal.schema_version import SurrealExecute
 from sibyl_core.backends.surreal.schema_work_item_columns import missing_work_item_columns
 from sibyl_core.embeddings.provenance import leave_out_misfit_vector, mark_unverified_vector
 from sibyl_core.memory_pipeline.observations import SourceKind
+from sibyl_core.memory_pipeline.source_lifecycle import TEXT_CHANGED_AT_KEY
 from sibyl_core.migrate.source_integrity import (
     ArchiveDatetime,
     build_integrity_archive,
@@ -382,6 +384,7 @@ def _decide_unit(
     taken_back: bool,
     clean: bool,
     reopens: bool = False,
+    redrawn: bool = False,
     entry: _UnitDecision | None = None,
     entry_there: bool = False,
 ) -> _UnitDecision:
@@ -395,7 +398,11 @@ def _decide_unit(
     passage has its own history, but none is taken from an entry that is there.
     A fact or a name has such an ``entry`` only if that is held back. Nothing that was
     drawn from a shared copy is taken from an archive, so if the copy keeps its text,
-    all of that stays too.
+    all of that stays too. If this restore undoes an edit of the entry, a fact or a
+    name is ``redrawn``: the edit deleted it, and drew it again if the new text has it
+    too. So neither says that somebody wants it gone. One that was hidden stays hidden.
+    The row that is here can be drawn from somebody else's entry by now. What comes back
+    quotes this entry, so it is for the readers that the entry gets back.
     """
     from copy import deepcopy
 
@@ -426,7 +433,7 @@ def _decide_unit(
         return _UnitDecision(delete=stored if goes else None, conflict=entry.conflict)
     if entry is not None and entry.drawn_here:
         return _UnitDecision(conflict=_PRESERVED)
-    if previous is not None and row is not None and not entry_decides:
+    if previous is not None and row is not None and not (entry_decides or redrawn):
         if previous["deleted"]:
             return _UnitDecision(conflict=_DELETED_SINCE)
         if previous_row is not None and _saved_again(row, incoming_state, previous_row, previous):
@@ -445,7 +452,7 @@ def _decide_unit(
         recallable, audience = _source_visibility(previous_row, kind)
         recallable = (recallable or reopens) and not taken_back
         _, incoming_audience = _source_visibility(row, kind)
-        if not recallable or audience != incoming_audience:
+        if not recallable or (audience != incoming_audience and not redrawn):
             return _UnitDecision(
                 conflict=_HIDDEN_SINCE if not recallable else "retained_source_authority"
             )
@@ -602,6 +609,12 @@ def _source_write_statements(
     """,
         {**written_parameters, **retired_parameters},
     )
+
+
+def _text_of(row: Mapping[str, Any]) -> tuple[object, ...]:
+    """What names and facts are drawn from. An edit deletes them, even if the next takes it back."""
+    changed_at = (row.get("attributes") or {}).get(TEXT_CHANGED_AT_KEY)
+    return changed_at, *(row.get(field) or "" for field in ("name", "description", "content"))
 
 
 def _entry_of(row: Mapping[str, Any]) -> str | None:
@@ -1184,8 +1197,8 @@ async def plan_source_restore(
 
     # Units without an incoming row only retire destination rows. Planning and
     # writing them first frees any physical key a later unit's row reuses. Facts and
-    # names come after their entries, and passages after both, because a long fact
-    # has some too. They are those of the archive and any others that are stored
+    # names are planned after their entries, and passages after both, because a long
+    # fact has some too. They are those of the archive and any others that are stored
     # here, whether the archive lists them as deleted or not at all.
     # A clean restore deletes every row that isn't listed, so it has no unit.
     drawn_from = {
@@ -1206,12 +1219,21 @@ async def plan_source_restore(
                 cut_from[key] = entry
     # A passage can name another passage, or itself. That one is a row like any other.
     cut_from = {key: entry for key, entry in cut_from.items() if entry not in cut_from}
-    keys = sorted(
-        {*incoming_states, *cut_from},
-        key=lambda key: (key in cut_from, key in drawn_from, key in incoming_rows, key),
-    )
+
+    def place(key: tuple[str, str]) -> tuple[bool, ...]:
+        return key in cut_from, key in drawn_from, key in incoming_rows
+
+    keys = sorted({*incoming_states, *cut_from}, key=lambda key: (place(key), key))
     decided: dict[tuple[str, str], _UnitDecision] = {}
-    for batch_keys in restore_batches(keys):
+    # The entries that were edited since the archive and get their text back from there.
+    undone: set[tuple[str, str]] = set()
+    retirements: list[_UnitBatch] = []
+    facts_and_names: list[_UnitBatch] = []
+    others: list[_UnitBatch] = []
+    written = {(False, False, False): retirements, (False, True, True): facts_and_names}
+    groups = [restore_batches([*group]) for _, group in groupby(keys, key=place)]
+    for batch_keys in chain.from_iterable(groups):
+        batches = written.get(place(batch_keys[0]), others)
         record_keys = {
             key: record_key
             for key in batch_keys
@@ -1283,6 +1305,8 @@ async def plan_source_restore(
                 taken_back=key[1] in taken_back,
                 clean=clean,
                 reopens=key[1] in reopened,
+                redrawn=source in undone
+                and (previous_row is None or bool(_entry_of(previous_row))),
                 entry=decided[entry] if entry else None,
                 entry_there=entry in plan.present,
             )
@@ -1296,11 +1320,18 @@ async def plan_source_restore(
                     raise ValueError("archive physical record identity conflicts with destination")
                 batch.writes.append(decision.write)
                 plan.restored.append(key[1])
+                if (
+                    previous_row
+                    and _entry_of(previous_row) is None
+                    and _text_of(previous_row) != _text_of(decision.write["record"])
+                ):
+                    undone.add(key)
             if decision.conflict is not None and key in incoming_states:
                 plan.conflicts.append(_conflict(key, decision.conflict))
             if decision.delete is not None:
                 batch.deletes.append(decision.delete)
-                retired.add(key)
+                if batches is retirements:
+                    retired.add(key)
             if decision.ledger is not None:
                 batch.ledger_writes.append(decision.ledger)
             if decision.retire_association:
@@ -1349,7 +1380,10 @@ async def plan_source_restore(
             if decision.delete is not None:
                 plan.vacated.add(decision.delete)
         if batch.changes_anything():
-            plan.batches.append(batch)
+            batches.append(batch)
+    # An entry is written after its facts and names. If the restore stops in between, it
+    # still has the later text, so the next run brings them back for the same reason.
+    plan.batches += [*retirements, *facts_and_names, *others]
 
     if clean and kind is SourceKind.GRAPH_ENTITY:
         # What was drawn since from an entry that stays isn't in the archive.
