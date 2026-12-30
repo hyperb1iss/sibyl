@@ -122,16 +122,23 @@ def _saves(name: str, arguments: dict[str, Any]) -> bool:
     return name in _STORES_TEXT and (switch is None or bool(arguments.get(switch)))
 
 
-def _too_late(tool: str, argument: str, value: Any, takes: Mapping[str, Any]) -> str | None:
+def _too_late(
+    tool: str, argument: str, given: Mapping[str, Any], takes: Mapping[str, Any]
+) -> str | None:
     """What to say about an unknown argument that has to be refused, not ignored."""
+    value = given[argument]
     for word, why in _TOLD_TOO_LATE.items():
         # `dry_run: false` asks for what happens. `public: false` asks for something else.
         if word in argument.lower() and not (why is _NO_TRIAL and value is False):
             return _EVERYBODY_READS if tool == "send_message" and why is _SAYS_WHO_READS else why
+    # These two are about what gets lost, and null says nothing.
+    if value is None:
+        return None
     if argument == "data" and "action" in takes:
         return _NOT_IN_DATA
     meant = get_close_matches(argument, takes, n=1, cutoff=_LOOKS_LIKE)
-    return f"Did you mean `{meant[0]}`?" if meant else None
+    # Whoever sent `content` didn't mean it with `context`.
+    return f"Did you mean `{meant[0]}`?" if meant and given.get(meant[0]) is None else None
 
 
 def _says_who_reads(key: str, value: Any) -> bool:
@@ -205,7 +212,7 @@ class SibylMCPServer(MCPServer):
             unheard = [
                 f"`{one}`. {why}"
                 for one in ignored
-                if (why := _too_late(name, one, arguments[one], takes))
+                if (why := _too_late(name, one, arguments, takes))
             ]
             if unheard and _saves(name, arguments):
                 raise ToolRefusedError(

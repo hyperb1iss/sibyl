@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
+from sibyl.api.idempotency import idempotency_request_hash, reserve_idempotency_record
 from sibyl.mcp_tools import changes
 from sibyl.persistence.graph_runtime import get_entity_graph_runtime
 from sibyl_core.models.entities import Entity, EntityType
@@ -185,6 +186,39 @@ async def test_a_note_says_whose_agent_wrote_it(world: SimpleNamespace, use: Use
     answer = await use("ada", "change_task", **asked, author_name="Grace")
     assert answer["data"]["author_name"] == "Ada"
     assert answer["ignored_arguments"] == ["author_name"]
+
+
+async def test_a_note_does_not_show_an_address(world: SimpleNamespace, use: Use) -> None:
+    """Some accounts have no other name than their address."""
+    await world.auth.execute_query(
+        "UPDATE users SET name = 'ada@example.com' WHERE uuid = $user;", user=world.ada
+    )
+    answer = await use(
+        "ada", "change_task", action="add_note", task_id="task_1", note="Two are left."
+    )
+    assert answer["data"]["author_name"] == ""
+
+
+async def test_a_retry_from_before_the_update_finds_its_answer(
+    world: SimpleNamespace, use: Use
+) -> None:
+    """`manage` kept the hash of what was sent, so nothing else may count now either."""
+    answer = await use(
+        "ada", "change_task", action="start", task_id="task_1", idempotency_key="key-1"
+    )
+    assert answer["success"] is True
+    record, claimed = await reserve_idempotency_record(
+        organization_id=UUID(world.id),
+        principal_id=str(world.ada),
+        idempotency_key="key-1",
+        method="MCP",
+        path="mcp/manage/start_task",
+        payload={},
+        content_session=None,
+    )
+    assert not claimed
+    sent = {"entity_id": "task_1", "data": {"idempotency_key": "key-1"}}
+    assert record.request_hash == idempotency_request_hash(sent)
 
 
 async def test_what_a_correction_needs_is_asked_for(world: SimpleNamespace, use: Use) -> None:

@@ -225,7 +225,8 @@ refused, and nothing is done, if the tool does not know an argument of one of th
 - Only a trial: a name with `dry_run`, `dryRun`, `preview`, or `simulate` in it, unless its value is
   `false`. Such a call has no trial run.
 - A mistake: a name that is almost one that the tool has, such as `learning` for `learnings`, or the
-  `data` that the earlier tool `manage` took.
+  `data` that the earlier tool `manage` took. It is ignored if its value is `null`, or if you also
+  sent the argument that it looks like.
 
 Only REST reads the scope from `metadata`. So `add` and `remember` refuse `memory_scope` and
 `scope_key` there, and any other key with one of the words about readers if its value says who

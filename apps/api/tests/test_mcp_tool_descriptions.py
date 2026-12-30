@@ -281,6 +281,13 @@ async def test_metadata_does_not_say_who_reads_a_save(
         ("remember", {"title": "Till", "content": "It sticks.", "chatInput": "private"}),
         ("remember", {"title": "Till", "content": "It sticks.", "project_id": "project_1"}),
         ("change_task", {"action": "complete", "task_id": "task_1", "learned": "Oil it."}),
+        # Nothing gets lost: the one it looks like was sent, or this one is empty.
+        ("add", {"title": "Till", "content": "It sticks.", "context": "Somebody asked."}),
+        ("remember", {"title": "Till", "content": "It sticks.", "context": "Somebody asked."}),
+        ("reflect", {"content": "Till", "persist": True, "context": "Somebody asked."}),
+        ("remember", {"title": "Till", "content": "It sticks.", "titles": None}),
+        ("send_message", {"to": "@ada", "text": "Till", "threadId": None}),
+        ("change_task", {"action": "start", "task_id": "task_1", "learning": None, "data": None}),
         # The key or the value alone doesn't say who reads.
         *(
             (tool, {"title": "Till", "content": "It sticks.", "metadata": metadata})
