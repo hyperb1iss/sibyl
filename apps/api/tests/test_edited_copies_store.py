@@ -995,6 +995,47 @@ async def test_an_edited_copy_that_goes_back_to_a_backup_stays_open(
     assert await readers(desk, copy) == ()
 
 
+async def write_vector(desk: SimpleNamespace, copy: str) -> None:
+    """Embed a copy as the job does, which marks its association."""
+    provider = offline_provider()
+    manager = EntityManager(desk.graph.client, group_id=desk.id, embedding_provider=provider)
+    before = (await proof(desk, copy)).get("validation_write_witness")
+    assert await manager.backfill_embeddings_if_current([await manager.get(copy)]) == [copy]
+    assert (await proof(desk, copy))["validation_write_witness"] not in (None, before)
+
+
+@pytest.mark.parametrize("way", ["clean", "overwrite"])
+@pytest.mark.parametrize("embedded", ["since the backup", "before it too"])
+async def test_a_copy_that_was_embedded_since_the_backup_stays_open_when_it_goes_back(
+    desk: SimpleNamespace, copy: str, backup: SimpleNamespace, embedded: str, way: str
+) -> None:
+    """What a job marks on the association doesn't say who may read the copy."""
+    if embedded == "before it too":
+        await write_vector(desk, copy)
+    before = await proof(desk, copy)
+    before.pop("validation_write_witness", None)
+    await backup.take()
+    await edited(desk, copy, **EDITS["content"])
+    await reopen_edited_copies(desk.graph)
+    await desk.jobs.run()
+    await write_vector(desk, copy)
+
+    await (backup.restore if way == "clean" else backup.overwrite)()
+
+    assert await readers(desk, copy) == READERS
+    assert OLD in (await opens(desk, "grace", copy) or "")
+    after = await proof(desk, copy)
+    after.pop("validation_write_witness", None)
+    assert after == before
+    await reopen_edited_copies(desk.graph)
+    await desk.jobs.run()
+    assert copy in await found(desk, "grace", OLD)
+    assert await found(desk, "grace", NEW) == set()
+
+    await correct(desk, desk.memory, "hide", by="ada")
+    assert await readers(desk, copy) == ()
+
+
 @pytest.mark.parametrize("way", ["clean", "overwrite"])
 @pytest.mark.parametrize(
     "since",
@@ -1011,6 +1052,7 @@ async def test_a_copy_that_was_shared_otherwise_since_the_backup_closes_when_it_
 ) -> None:
     await backup.take()
     await edited(desk, copy, **EDITS["content"])
+    await write_vector(desk, copy)
     await desk.graph.client.execute_query(
         f"UPDATE memory_derivations SET {since} WHERE target_id = $copy;",  # noqa: S608
         copy=copy,

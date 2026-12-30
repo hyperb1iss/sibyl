@@ -360,11 +360,14 @@ def _moved_association(
     if archived is None or stored is None or row is None or stored["active"] is not True:
         return None
     before, after = _entity_from_row(row), _entity_from_row(record)
-    moved = {**stored, "body_sha256": graph_target_digest(after)}
-    if (
-        stored["body_sha256"] != graph_target_digest(before)
-        or {**archived, "body_sha256": moved["body_sha256"]} != moved
-    ):
+    # A job that writes a vector or a link marks the association, on each server anew.
+    # That says nothing about where the copy comes from or who may read it.
+    archived, moved = (
+        {name: value for name, value in each.items() if name != "validation_write_witness"}
+        | {"body_sha256": graph_target_digest(after)}
+        for each in (archived, stored)
+    )
+    if stored["body_sha256"] != graph_target_digest(before) or archived != moved:
         return None
     return moved
 
