@@ -1052,6 +1052,7 @@ async def test_a_copy_that_was_shared_otherwise_since_the_backup_closes_when_it_
 ) -> None:
     await backup.take()
     await edited(desk, copy, **EDITS["content"])
+    await write_vector(desk, copy)
     await desk.graph.client.execute_query(
         f"UPDATE memory_derivations SET {since} WHERE target_id = $copy;",  # noqa: S608
         copy=copy,
