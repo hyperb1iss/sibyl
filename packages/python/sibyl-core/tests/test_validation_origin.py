@@ -120,7 +120,7 @@ def test_validation_origin_purged_history_remains_archivable_but_unavailable_liv
     validate_origin_row(derivation, row, historical=True)
     with pytest.raises(ValueError):
         validate_origin_row(derivation, row)
-    assert prepare_payload(payload(derivation, row)) == []
+    assert prepare_payload(payload(derivation, row)) == {}
 
 
 @pytest.mark.parametrize("mutation", ["omit", "wrong", "dangling", "foreign", "legacy"])

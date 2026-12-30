@@ -500,8 +500,13 @@ def _decide_unit(
                 record["attributes"][bookkeeping.FACTS_DUE] = record["revision"]
             decision.retire_association = not decision.association and prior_association is not None
             decision.conflict = _NOT_ADOPTED
-    if association is not None and trusted:
-        if prior_association is not None and prior_association["active"] is False:
+    if association is not None and trusted and not taken_back:
+        # A link that was closed stays so. And one belongs to the row that it came with:
+        # that of a suggestion names the check after which this very row was promoted.
+        keeps_its_own = previous_row is not None and decision.write is None
+        if prior_association is not None and (
+            keeps_its_own or prior_association["active"] is False
+        ):
             return decision
         decision.association = association
     return decision
@@ -597,8 +602,9 @@ def _source_write_statements(
         FOR $association IN $association_writes {{
             LET $existing = $written_associations[
                 type::string([$association.organization_id, $association.target_id])];
-            IF $existing = NONE {{ CREATE memory_derivations CONTENT $association; }}
-            ELSE {{ UPDATE $existing CONTENT $association; }};
+            -- A stored link never gets another check, so the archive's is a new one.
+            IF $existing != NONE {{ DELETE $existing; }};
+            CREATE memory_derivations CONTENT $association;
         }};
         LET $retired_associations_held = object::from_entries({retired}{by_pair});
         FOR $retired IN $retired_associations {{
@@ -799,6 +805,8 @@ class UniqueWrite:
     record: Mapping[str, Any]
     target: str | None = None
     identity: tuple[str, ...] = ()
+    # Whether the row is left out if the destination has its key in another row.
+    gives_way: bool = False
 
 
 # SurrealDB 4.0 charges a statement more than linearly for its subqueries
@@ -833,8 +841,10 @@ def _field_value(record: Mapping[str, Any], path: str) -> Any:
 
 async def check_unique_writes(
     execute_query: SurrealExecute, writes: Sequence[UniqueWrite], *, vacated: set[str]
-) -> None:
+) -> list[UniqueWrite]:
     """Refuse a restore whose writes would collide on any UNIQUE index of the destination.
+
+    Returns the writes that would collide too, but give way to the destination's row.
 
     The indexes come from the destination itself, so a restore checks exactly
     what the database will enforce, including indexes added after this code.
@@ -842,6 +852,7 @@ async def check_unique_writes(
     destination row the restore deletes first or replaces under the same
     identity is not a collision.
     """
+    giving_way = []
     by_table: dict[str, list[UniqueWrite]] = {}
     for write in writes:
         by_table.setdefault(write.table, []).append(write)
@@ -889,11 +900,15 @@ async def check_unique_writes(
                             for column in write.identity
                         ):
                             continue
+                        if write.gives_way:
+                            giving_way.append(write)
+                            break
                         key = ", ".join(f"{f}={v!r}" for f, v in zip(fields, values, strict=True))
                         raise ValueError(
                             f"archive {table} row collides with destination row {row.get('key')} "
                             f"on unique index {name} ({key})"
                         )
+    return giving_way
 
 
 def _unit_state_projection(
@@ -994,6 +1009,9 @@ class SourceRestorePlan:
     staying: set[tuple[str, str]] = field(default_factory=set)
     # The shared copies of which only what was drawn from them stays as it is.
     drawn_here: set[tuple[str, str]] = field(default_factory=set)
+    # The incarnation and generation that each source is at then. One that was deleted
+    # is not in here, even if its ID was used again.
+    current: dict[tuple[str, str], tuple[str, int]] = field(default_factory=dict)
     # Every row this restore writes, for the uniqueness preflight, and the
     # record keys of the destination rows it deletes before writing.
     unique_writes: list[UniqueWrite] = field(default_factory=list)
@@ -1008,6 +1026,14 @@ class SourceRestorePlan:
         """
         deleted = {row["source_id"] for row in self.conflicts if row["reason"] == _DELETED_SINCE}
         return deleted | {source for _, source in self.absent}
+
+    def has_sources(self, organization: object, observed: Sequence[Mapping[str, Any]]) -> bool:
+        """Whether each of these sources is still the one observed then, or a later text of it."""
+        for source in observed:
+            now = self.current.get((str(organization), str(source["source_id"])))
+            if now is None or now[0] != source["incarnation"] or now[1] < source["generation"]:
+                return False
+        return True
 
 
 def _later_text(capture: Mapping[str, Any]) -> str | None:
@@ -1354,6 +1380,15 @@ async def plan_source_restore(
                     plan.still_named |= captures_named_by(previous_row).difference(
                         closed_by.get(key[1], ())
                     )
+                state = decision.ledger or held_states.get(key)
+                if (
+                    state is not None
+                    and not state["deleted"]
+                    and decision.conflict != _DELETED_SINCE
+                    # An older deletion from the archive can win over an edit here.
+                    and not (decision.write and decision.write["record"].get("deleted_at"))
+                ):
+                    plan.current[key] = (state["incarnation"], state["generation"])
             else:
                 plan.absent.add(key)
             if decision.write is not None:

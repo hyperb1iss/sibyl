@@ -50,7 +50,7 @@ async def test_archive_retains_operation_history(table, clean, global_scope, mon
             "method": "POST",
             "path": "/fixture",
             "request_hash": "hash",
-            "response_status_code": 200,
+            "response_status_code": 102,
             "response_body": {"timestamp_text": "2026-09-10T02:47:11.572211763Z"},
         },
     }
@@ -86,12 +86,13 @@ async def test_archive_retains_operation_history(table, clean, global_scope, mon
         assert result.success, result.errors
         assert await store.execute_query(select) == before
 
-        # An older collision must not replace a newer terminal or admission field.
+        # What has gone on since the backup stays, and doesn't hold up the rest.
         mutation = {
             "artifact_revisions": "visibility = 'private'",
-            "eval_attempts": "admitted_at = <datetime>'2026-09-10T02:49:11.572211763Z'",
+            "eval_attempts": "receipt_sha256 = 'c', "
+            "admitted_at = <datetime>'2026-09-10T02:49:11.572211763Z'",
             "eval_consolidations": "promoted_entity_id = 'retained-publication'",
-            "api_idempotency_records": "response_body = {current: true}",
+            "api_idempotency_records": "response_status_code = 201, response_body = {current: true}",
         }[table]
         await store.execute_query(f"UPDATE {table} SET {mutation};")  # noqa: S608
         advanced = await store.execute_query(select)
@@ -100,7 +101,7 @@ async def test_archive_retains_operation_history(table, clean, global_scope, mon
             clean=clean,
             global_scope=global_scope,
         )
-        assert not result.success
+        assert result.success, result.errors
         assert await store.execute_query(select) == advanced
 
         current = await content_archive.export_content_archive_payload(
@@ -125,6 +126,21 @@ async def test_archive_retains_operation_history(table, clean, global_scope, mon
             assert [{k: v for k, v in row.items() if k != "id"} for row in restored] == [
                 {k: v for k, v in row.items() if k != "id"} for row in advanced
             ]
+            # A backup that is further along than the server brings the rest, but
+            # who may read an artifact stays as it is on the server.
+            await destination.execute_query(f"DELETE {table};")
+            for archive, expected in (
+                (archived, before),
+                (current, before if table == "artifact_revisions" else advanced),
+            ):
+                result = await content_archive.restore_content_archive_payload(
+                    archive, clean=clean, global_scope=global_scope
+                )
+                assert result.success, result.errors
+                restored = await destination.execute_query(select)
+                assert [{k: v for k, v in row.items() if k != "id"} for row in restored] == [
+                    {k: v for k, v in row.items() if k != "id"} for row in expected
+                ]
         finally:
             await destination_close()
     finally:
@@ -181,3 +197,43 @@ async def test_restore_keeps_terminal_consolidation_out_of_extraction(eval_api, 
     )
     assert retained.status == "abstained"
     extractor.assert_not_awaited()
+
+
+async def test_a_merge_keeps_the_newer_of_two_versions_of_a_subject(monkeypatch):
+    store = SurrealContentClient(url="memory://")
+    close = store.close
+    await bootstrap_content_schema(store)
+    monkeypatch.setattr(store, "close", AsyncMock())
+    monkeypatch.setattr(content_archive, "build_surreal_content_client", lambda: store)
+    org = str(uuid4())
+    read = "SELECT * OMIT id, updated_at FROM continuity_subjects;"
+    try:
+        await store.execute_query(
+            "CREATE continuity_subjects CONTENT $record;",
+            record={
+                "uuid": str(uuid4()),
+                "organization_id": org,
+                "project_id": "project-1",
+                "subject": "release",
+                "revision": "first",
+                "sources": ["https://ci.example.test/1"],
+            },
+        )
+        older = await content_archive.export_content_archive_payload(org)
+        await store.execute_query(
+            "UPDATE continuity_subjects SET revision = 'second', prior_revisions = ['first'], "
+            "sources += 'https://ci.example.test/2', version += 1, updated_at = time::now();"
+        )
+        newer = await content_archive.export_content_archive_payload(org)
+        second = await store.execute_query(read)
+        result = await content_archive.restore_content_archive_payload(older)
+        assert result.success, result.errors
+        assert await store.execute_query(read) == second
+
+        await store.execute_query("DELETE continuity_subjects;")
+        for archive in (older, newer):
+            result = await content_archive.restore_content_archive_payload(archive)
+            assert result.success, result.errors
+        assert await store.execute_query(read) == second
+    finally:
+        await close()

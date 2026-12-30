@@ -471,12 +471,12 @@ async def advance_dream_cursor(organization_id: str, source_id: str, revision: i
     return len(rows) == 1 and rows[0].get("advanced") is True
 
 
-def archive_dream_restore_statement(table: str, record: dict[str, object]) -> str:
-    """Compile checked operation-history writes inside the raw restore transaction."""
+def dream_archive_guard(table: str, record: dict[str, object]) -> str:
+    """Validate an archived record of the dream job before the archive writer runs."""
     if table == "dream_source_cursors":
         if not isinstance(record.get("source_id"), str) or type(record.get("revision")) is not int:
             raise ValueError("Malformed dream selection cursor")
-        return "IF array::len($existing) = 0 { CREATE dream_source_cursors CONTENT $record; };"
+        return ""
     if table != "dream_source_checkpoints":
         raise ValueError("Unknown dream archive table")
     request = json.loads(str(record.get("request_json", "")))
@@ -518,6 +518,4 @@ def archive_dream_restore_statement(table: str, record: dict[str, object]) -> st
             OR $state.incarnation != {incarnation} OR $state.generation < {generation} {{
             THROW 'Dream archive source was revoked or replaced';
         }};
-        IF array::len($existing) = 0 {{ CREATE dream_source_checkpoints CONTENT $record; }}
-        ELSE {{ IF $existing != [$record] {{ THROW 'Dream archive conflicts with retained stage'; }}; }};
     """

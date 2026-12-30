@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import structlog
 
 from sibyl import config as config_module
 from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
+from sibyl_core.backends.surreal.id_lookups import RAW_CAPTURE_STATE_FOR_KEY
 from sibyl_core.backends.surreal.records import (
     normalize_records as _normalize_records,
     query_error as _query_error,
@@ -43,6 +46,9 @@ from sibyl_core.migrate.archive_stream import (
     spool_path,
     write_json_file,
 )
+
+if TYPE_CHECKING:
+    from sibyl_core.services.source_archive_store import SourceRestorePlan
 
 log = structlog.get_logger()
 
@@ -345,13 +351,107 @@ CONTENT_ARCHIVE_TABLES = tuple(spec.name for spec in _CONTENT_ARCHIVE_TABLE_SPEC
 _CONTENT_ARCHIVE_TABLES_BY_NAME = {spec.name: spec for spec in _CONTENT_ARCHIVE_TABLE_SPECS}
 _BACKUP_ARCHIVE_TABLES = frozenset({"backup_settings", "backups"})
 _GLOBAL_CONTENT_ARCHIVE_TABLES = frozenset({"system_settings", "telemetry_rollups"})
-# Artifact retry receipts refer to immutable revisions. Retain both sides,
-# and refuse a conflicting archive rather than undo a visibility change.
+# Artifact retry receipts refer to immutable revisions, so both are retained.
 _ARTIFACT_HISTORY = ("api_idempotency_records", "artifact_revisions")
+_VALIDATIONS = "memory_validation_executions"
 _RETAINED_OPERATION_TABLES = _VALIDATION_ARCHIVE_TABLES | frozenset(
     {"eval_attempts", "eval_consolidations", *_ARTIFACT_HISTORY}
 )
-_CHECKED_HISTORY_TABLES = _RETAINED_OPERATION_TABLES | {"continuity_subjects"}
+
+
+@dataclass(frozen=True)
+class _RecordOfWork:
+    """How a record goes on after it was written.
+
+    ``changes`` names what can change in it. ``further`` tells whether the record
+    ``$archived`` is what the server's record ``$here`` became later.
+    """
+
+    changes: tuple[str, ...]
+    further: str = "false"
+
+
+def _grown(value: str) -> str:
+    """Whether a value that grows as the work goes on is greater in the archive."""
+    return " > ".join(f"({value.replace('$it', side)})" for side in ("$archived", "$here"))
+
+
+# How far a validation is in each state; the ones that aren't named ended without an
+# answer. An answer counts once it was returned, and one that waits for that is worth
+# more than a failure.
+_PROGRESS = {"running": 0, "recorded": 2, "fenced": 3, "returned": 4}
+_ENDED = 1
+# An answer that a job can use counts from any run. If another run has none, or got it
+# too late, that says nothing about the one that is here.
+_FROM_ANY_RUN = ["recorded", "returned"]
+
+
+# These records say what was done, and the server never forgets that. Between a
+# backup and its restore the work goes on: a request gets its answer, an artifact
+# another audience. The archive's record counts if it is what the server's became
+# later, and else the server's. Only another piece of work under the same ID is a
+# conflict.
+_RECORDS_OF_WORK = {
+    "api_idempotency_records": _RecordOfWork(
+        ("response_status_code", "response_body"), _grown("$it.response_status_code != 102")
+    ),
+    "artifact_revisions": _RecordOfWork(("visibility",)),
+    # Two servers can go on from one backup, and then a subject has another history
+    # on each. A higher version doesn't say that it includes the changes made here.
+    "continuity_subjects": _RecordOfWork(
+        ("revision", "prior_revisions", "sources", "reasons", "version", "updated_at"),
+        _grown("$it.version") + " AND ($archived.revision = $here.revision"
+        " OR $archived.prior_revisions CONTAINS $here.revision)"
+        " AND $archived.prior_revisions CONTAINSALL $here.prior_revisions"
+        " AND $archived.sources CONTAINSALL $here.sources"
+        " AND $archived.reasons.{reason_id, why, until, beneficiary, created_by}"
+        " CONTAINSALL $here.reasons.{reason_id, why, until, beneficiary, created_by}"
+        " AND $archived.reasons CONTAINSALL $here.reasons[WHERE settled_revision != NONE]",
+    ),
+    "dream_source_checkpoints": _RecordOfWork(
+        ("prepared_json", "candidate_fingerprints", "completion_json"),
+        _grown(
+            "[$it.completion_json != NONE, $it.prepared_json != NONE, "
+            "object::len($it.candidate_fingerprints ?? {})]"
+        ),
+    ),
+    "dream_source_cursors": _RecordOfWork(("source_id", "revision"), _grown("$it.revision")),
+    "eval_attempts": _RecordOfWork(
+        (
+            "receipt_sha256",
+            "receipt_base64",
+            "outcome_sha256",
+            "transcript_sha256",
+            "episode_sha256",
+            "capture_id",
+            "admitted_at",
+        ),
+        _grown("$it.receipt_sha256 != NONE"),
+    ),
+    "eval_consolidations": _RecordOfWork(
+        ("promoted_entity_id",), _grown("$it.promoted_entity_id != NONE")
+    ),
+    "memory_validation_attempts": _RecordOfWork(
+        ("outcome_json",), _grown("$it.outcome_json != NONE")
+    ),
+    # Whether one is purged counts too: see _Validation.
+    "memory_validation_executions": _RecordOfWork(
+        (
+            "state",
+            "claim_id",
+            "result_json",
+            "usage_json",
+            "error_type",
+            "error_detail",
+            "recovery_key",
+            "purged",
+            "promotion_write_witness",
+        ),
+        _grown(f"{json.dumps(_PROGRESS)}[$it.state] ?? {_ENDED}")
+        + f" AND ($archived.state IN {json.dumps(_FROM_ANY_RUN)}"
+        " OR $archived.claim_id = $here.claim_id)",
+    ),
+}
 # Tables whose archived values are restored as they are: a message body or a
 # thread name that reads like a timestamp stays text. Their datetimes are
 # converted by name (see _exact_instants).
@@ -797,37 +897,226 @@ async def _check_auxiliary_ownership(client, rows: list[_AuxiliaryRow], organiza
                 raise ValueError("archive identity belongs to another organization")
 
 
-def _check_revoked_history_sources(
-    conflicts: list[dict[str, str]], rows: list[_AuxiliaryRow]
-) -> None:
-    """Refuse history whose source the destination keeps as deleted.
+@dataclass(frozen=True)
+class _Validation:
+    """An archived validation, and what the server's own record of it makes of that."""
 
-    The planner already decided those captures stay tombstoned, so the
-    write-time source check for their dream or validation history would
-    refuse; say so before anything is written.
+    archived: dict[str, Any]
+    request: dict[str, Any]
+    here: dict[str, Any] | None
+    # Whether the archive's record is further along. The write checks once more, and
+    # leaves out what another run did without an answer.
+    taken: bool
+    # Whether the server has another answer, and whether the archive's is the one that
+    # it has afterwards. Only an answer that was returned counts.
+    differs: bool
+    counts: bool
+
+
+def _validation(archived: dict[str, Any], here: dict[str, Any] | None) -> _Validation:
+    """Decide which record of a validation stays.
+
+    One is purged when a memory of it is deleted. What was purged here doesn't come
+    back, and a purge elsewhere says nothing about the memories here.
     """
-    tombstoned = {
-        (conflict["organization_id"], conflict["source_id"])
-        for conflict in conflicts
-        if conflict.get("reason") == "retained_tombstone"
+    text = archived.get("result_json")
+    answer = None if text is None else hashlib.sha256(str(text).encode()).hexdigest()
+    differs = here is not None and not here["purged"] and here["answer"] != answer
+    taken = here is None or (
+        not archived["purged"]
+        and not here["purged"]
+        and _PROGRESS.get(archived["state"], _ENDED) > _PROGRESS.get(here["state"], _ENDED)
+    )
+    has_it = here is None or (here["state"] == "returned" and not here["purged"] and not differs)
+    return _Validation(
+        archived=archived,
+        request=json.loads(archived["request_json"]),
+        here=here,
+        taken=taken,
+        differs=differs,
+        counts=archived["state"] == "returned" and (taken or has_it),
+    )
+
+
+async def _validations(client, rows: list[_AuxiliaryRow]) -> dict[str, _Validation]:
+    """The archive's validations, each after those whose answers it goes on from."""
+    from sibyl_core.backends.surreal.in_clumps import clumped
+    from sibyl_core.services.source_archive_store import restore_batches
+
+    archived = {
+        row.identity: cast("dict[str, Any]", row.record)
+        for row in rows
+        if row.table == _VALIDATIONS
     }
-    if not tombstoned:
-        return
-    for row in rows:
-        organization = row.record.get("organization_id")
-        if row.table == "dream_source_checkpoints":
-            if (organization, row.record.get("source_id")) in tombstoned:
-                raise ValueError("Dream archive source was revoked or replaced")
-        elif row.table == "memory_validation_executions" and row.record.get("purged") is False:
-            sources = row.record.get("source_ids")
-            if isinstance(sources, list) and any(
-                (organization, source) in tombstoned for source in sources
+    here: dict[str, dict[str, Any]] = {}
+    for batch in restore_batches(list(archived)):
+        lookup, parameters = clumped(
+            "SELECT uuid, state, purged, "
+            "IF result_json != NONE { crypto::sha256(result_json) } ELSE { NONE } AS answer "
+            "FROM memory_validation_executions WHERE uuid IN $executions",
+            "executions",
+            batch,
+        )
+        found = await client.execute_query(f"RETURN {lookup};", **parameters)
+        here |= {row["uuid"]: {"answer": None, **row} for row in found}
+    return {
+        identity: _validation(record, here.get(identity)) for identity, record in archived.items()
+    }
+
+
+_DELETED_CAPTURES = (
+    "RETURN array::flatten(array::map($keys, |$key| "  # noqa: S608
+    "(SELECT organization_id, source_id FROM "
+    + RAW_CAPTURE_STATE_FOR_KEY
+    + " WHERE organization_id = $key.org AND source_id = $key.id AND deleted = true)));"
+)
+
+
+async def _deleted_here(client, validations: Mapping[str, _Validation]) -> set[tuple[str, str]]:
+    """The memories of these validations that were deleted on this server."""
+    from sibyl_core.services.source_archive_store import restore_batches
+
+    read = {
+        (str(it.archived["organization_id"]), source)
+        for it in validations.values()
+        for source in it.archived["source_ids"]
+    }
+    deleted = set()
+    for batch in restore_batches(sorted(read)):
+        states = await client.execute_query(
+            _DELETED_CAPTURES,
+            keys=[{"org": organization, "id": source} for organization, source in batch],
+        )
+        deleted |= {(state["organization_id"], state["source_id"]) for state in states}
+    return deleted
+
+
+def _suggestions(integrity: object) -> dict[str, str]:
+    """The archive's suggestions, each with the validation that it was made from."""
+    derivations = integrity.get("derivations") if isinstance(integrity, dict) else None
+    return {
+        str(made["target_id"]): str(made["origin_execution_id"])
+        for made in derivations or []
+        if made.get("origin_execution_id")
+    }
+
+
+def _what_counts(
+    validations: Mapping[str, _Validation],
+    suggestions: Mapping[str, str],
+    deleted: Set[tuple[str, str]],
+) -> tuple[set[str], frozenset[str]]:
+    """The validations whose answer in the archive counts here, and the suggestions left out.
+
+    Two servers can go on from one backup and ask a model the same. The answer that
+    is here stays, and so does a deletion. What the archive made from another answer,
+    or from a memory that was deleted here, stays out, with everything that was made
+    from it in turn. A suggestion that names a validation without its answer would
+    also hold up the server's next backup.
+    """
+    from sibyl_core.services.validation_dependencies import direct_dependencies
+
+    left_out: frozenset[str] = frozenset()
+    while True:
+        counting: set[str] = set()
+        for identity, it in validations.items():
+            organization = str(it.archived["organization_id"])
+            if (
+                it.counts
+                and not any(
+                    source in left_out or (organization, source) in deleted
+                    for source in it.archived["source_ids"]
+                )
+                and all(prior.execution_id in counting for prior in direct_dependencies(it.request))
             ):
-                raise ValueError("Validation archive source was revoked")
+                counting.add(identity)
+        out = frozenset(it for it, origin in suggestions.items() if origin not in counting)
+        if out == left_out:
+            return counting, out
+        left_out = out
+
+
+def _records_to_write(
+    plan: SourceRestorePlan,
+    rows: list[_AuxiliaryRow],
+    validations: Mapping[str, _Validation],
+    counting: Set[str],
+) -> list[_AuxiliaryRow]:
+    """Treat what the dream job recorded about memories that aren't here as the server does.
+
+    A memory that was deleted stays deleted. Its checkpoints go with it, and a
+    validation that read it is purged, with those that go on from its answer. The
+    purged row stays: the suggestion that was made from the validation names it, and
+    a backup without it can't be restored.
+    """
+    from sibyl_core.services.validation_dependencies import direct_dependencies
+
+    readable: set[str] = set()
+    purged = 0
+    written = []
+    for row in rows:
+        record = row.record
+        if row.table == "dream_source_checkpoints":
+            source = {**json.loads(str(record["request_json"])), "source_id": record["source_id"]}
+            if not plan.has_sources(record["organization_id"], [source]):
+                continue
+        elif row.table == _VALIDATIONS:
+            it = validations[row.identity]
+            stands = plan.has_sources(
+                record["organization_id"], it.request["source_bindings"]
+            ) and all(prior.execution_id in readable for prior in direct_dependencies(it.request))
+            if stands and row.identity in counting and not record["purged"]:
+                readable.add(row.identity)
+            if not it.taken:
+                continue
+            if not stands and not record["purged"]:
+                purged += 1
+                for text in ("result_json", "recovery_key", "error_detail"):
+                    record.pop(text, None)
+                record["purged"] = True
+        written.append(row)
+    if purged or len(written) < len(rows):
+        log.info(
+            "content_archive_restore_records_of_work",
+            purged=purged,
+            left_out=len(rows) - len(written),
+        )
+    return written
+
+
+async def _drop_unused_receipts(client, validations: Iterable[_Validation]) -> None:
+    """Drop the server's receipts that hold no answer for the records of these validations.
+
+    One of them can hold up a backup. The keys are in the records, so if only the archive
+    has one, that decides.
+    """
+    from sibyl_core.backends.surreal.in_clumps import clumped
+    from sibyl_core.services import validation_receipts
+    from sibyl_core.services.source_archive_store import restore_batches
+
+    records = {str(it.archived["uuid"]): it.archived for it in validations}
+    receipts = await asyncio.to_thread(
+        validation_receipts.capture_many, [row["request_json"] for row in records.values()]
+    )
+    held = [it for it, row in records.items() if receipts[row["request_json"]] is not None]
+    for batch in restore_batches(held):
+        lookup, parameters = clumped(
+            "SELECT uuid, state, purged, request_json, recovery_key "
+            "FROM memory_validation_executions WHERE uuid IN $executions",
+            "executions",
+            batch,
+        )
+        found = await client.execute_query(f"RETURN {lookup};", **parameters)
+        here = {row["uuid"]: row for row in found}
+        await asyncio.to_thread(
+            validation_receipt_archive.drop_unused_receipts,
+            [here.get(it, records[it]) for it in batch],
+            receipts,
+        )
 
 
 async def _check_auxiliary_history(client, rows: list[_AuxiliaryRow], *, clean: bool) -> None:
-    """Refuse, before any write, an archive row that conflicts with retained history."""
+    """Refuse, before any write, an archive row that is other work than the server's row."""
     from sibyl_core.services.source_archive_store import restore_batches
 
     checks = [
@@ -1300,39 +1589,38 @@ def _delete_by_identity_sql(spec: ContentArchiveTableSpec, identity: str) -> str
     return spec.delete_by_identity_sql.replace("$identity", identity)
 
 
-def _retained_comparison(
-    spec: ContentArchiveTableSpec, record: dict[str, object], *, legacy: bool
-) -> tuple[str, str]:
-    """The record conversion and the test that it differs from retained history."""
-    if spec.name == "continuity_subjects":
-        # The version and evidence carry identity. JSON round trips can truncate updated_at.
-        return "", (
-            "(SELECT * OMIT updated_at FROM $existing) != (SELECT * OMIT updated_at FROM [$record])"
-        )
-    fields = ["created_at"] + (
-        ["admitted_at"] if spec.name == "eval_attempts" and "admitted_at" in record else []
-    )
+def _with_datetimes(record: dict[str, object]) -> str:
+    """Bind an archived record of work with its times as datetimes, whatever text it holds."""
     converted = ", ".join(
         f"IF $record.{field} != NONE AND $record.{field} != NULL "
         f"{{ type::datetime($record.{field}) }} "
         f"ELSE {{ NONE }} AS {field}"
-        for field in fields
+        for field in ("created_at", "admitted_at")
+        if field in record
     )
-    conversion = f"LET $record = (SELECT *, {converted} FROM ONLY $record);\n"  # noqa: S608
-    comparison = "$existing != [$record]"
-    omitted = []
-    if spec.name == "memory_validation_executions":
-        # Dependency guards advance the destination's conflict witness.
-        omitted.append("promotion_write_witness")
-    if legacy and "created_at" not in record:
-        omitted.append("created_at")
-    if omitted:
-        fields_to_omit = ", ".join(omitted)
-        comparison = (
-            f"(SELECT * OMIT {fields_to_omit} FROM $existing) "  # noqa: S608
-            f"!= (SELECT * OMIT {fields_to_omit} FROM [$record])"
-        )
-    return conversion, comparison
+    return f"LET $record = (SELECT *, {converted} FROM ONLY $record);\n" if converted else ""  # noqa: S608
+
+
+def _refuse_other_work(work: _RecordOfWork) -> str:
+    """Refuse a record that says something else than the server's about the same ID."""
+    changes = ", ".join(("created_at", *work.changes))
+    return (
+        f"IF array::len($existing) > 0 AND (SELECT * OMIT {changes} FROM $existing) "  # noqa: S608
+        f"!= (SELECT * OMIT {changes} FROM [$record]) {{ "
+        "THROW 'archive conflicts with retained operation history'; };\n"
+    )
+
+
+def _keep_the_further(spec: ContentArchiveTableSpec, work: _RecordOfWork, identity: str) -> str:
+    """Write a record that the server doesn't have, or that went on since."""
+    row = f"(SELECT VALUE id FROM {spec.name} WHERE {spec.target_identity_field} = {identity})"  # noqa: S608
+    return (
+        f"IF array::len($existing) = 0 {{ {spec.create_sql} }} ELSE {{\n"
+        "LET $archived = $record;\n"
+        "LET $here = $existing[0];\n"
+        f"IF {work.further} {{ UPDATE {row} CONTENT $record; }};\n"
+        "};\n"
+    )
 
 
 def _auxiliary_restore_statement(
@@ -1341,7 +1629,6 @@ def _auxiliary_restore_statement(
     record: dict[str, object],
     *,
     identity: str,
-    legacy: bool = False,
 ) -> str:
     """Preserve operation history and reject foreign identities in the same transaction.
 
@@ -1355,18 +1642,10 @@ def _auxiliary_restore_statement(
             "!= array::len($existing) { "
             "THROW 'archive identity belongs to another organization'; };\n"
         )
-    if spec.name in _DREAM_ARCHIVE_TABLES:
-        from sibyl_core.services.dream_checkpoints import archive_dream_restore_statement
-
-        return existing + ownership_guard + archive_dream_restore_statement(spec.name, record)
     conversion = ""
-    if spec.name in _CHECKED_HISTORY_TABLES:
-        conversion, comparison = _retained_comparison(spec, record, legacy=legacy)
-        write = (
-            f"IF array::len($existing) = 0 {{ {spec.create_sql} }} ELSE {{ "
-            f"IF {comparison} {{ "
-            "THROW 'archive conflicts with retained operation history'; }; };\n"
-        )
+    if work := _RECORDS_OF_WORK.get(spec.name):
+        conversion = _with_datetimes(record)
+        write = _refuse_other_work(work) + _keep_the_further(spec, work, identity)
     elif spec.name == "net_threads":
         write = _NET_THREAD_MERGE
     else:
@@ -1375,11 +1654,15 @@ def _auxiliary_restore_statement(
         from sibyl_core.services.validation_execution import validation_archive_guard
 
         conversion += validation_archive_guard(spec.name, record)
+    elif spec.name in _DREAM_ARCHIVE_TABLES:
+        from sibyl_core.services.dream_checkpoints import dream_archive_guard
+
+        conversion += dream_archive_guard(spec.name, record)
     return f"{conversion}{existing}{ownership_guard}{write}"
 
 
 def _auxiliary_history_check(
-    spec: ContentArchiveTableSpec, record: dict[str, object], *, identity: str, legacy: bool
+    spec: ContentArchiveTableSpec, record: dict[str, object], *, identity: str
 ) -> str | None:
     """Read-only form of the write's conflict with history the destination keeps.
 
@@ -1387,19 +1670,10 @@ def _auxiliary_history_check(
     write. The validation and dream source checks read restored captures and
     stay with the write.
     """
-    existing = _existing_rows_sql(spec, identity)
-    if spec.name == "dream_source_checkpoints":
-        return (
-            existing + "IF array::len($existing) > 0 AND $existing != [$record] { "
-            "THROW 'Dream archive conflicts with retained stage'; };"
-        )
-    if spec.name not in _CHECKED_HISTORY_TABLES:
+    work = _RECORDS_OF_WORK.get(spec.name)
+    if work is None:
         return None
-    conversion, comparison = _retained_comparison(spec, record, legacy=legacy)
-    return (
-        f"{conversion}{existing}IF array::len($existing) > 0 AND ({comparison}) {{ "
-        "THROW 'archive conflicts with retained operation history'; };"
-    )
+    return _with_datetimes(record) + _existing_rows_sql(spec, identity) + _refuse_other_work(work)
 
 
 def _ordered_validation_history(rows):
@@ -1652,16 +1926,14 @@ async def _prepare_auxiliary_content_restore(client, tables, organization_id, *,
             identity_parameter = f"$archive_identity_{index}"
             try:
                 statement = _auxiliary_restore_statement(
-                    spec, organization_id, record, identity=identity_parameter, legacy=legacy
+                    spec, organization_id, record, identity=identity_parameter
                 )
             except ValueError as exc:
                 if len(errors) < 50:
                     errors.append(f"{spec.name} invalid archive row ({type(exc).__name__})")
                 continue
             bind = f"FOR $archive_once IN [true] {{ LET $record = $archive_record_{index}; "
-            check = _auxiliary_history_check(
-                spec, record, identity=identity_parameter, legacy=legacy
-            )
+            check = _auxiliary_history_check(spec, record, identity=identity_parameter)
             restores.append(
                 _AuxiliaryRow(
                     table=spec.name,
@@ -1702,7 +1974,6 @@ async def _restore_content_sources_and_rows(
     integrity,
     auxiliary_restores: list[_AuxiliaryRow],
     tables: Mapping[str, object],
-    pending_receipts,
     *,
     scope,
     organization_id: str | None,
@@ -1710,10 +1981,11 @@ async def _restore_content_sources_and_rows(
     global_scope: bool,
     keep: frozenset[str] = frozenset(),
     left_alone: Set[str] = frozenset(),
-) -> tuple[list[str], list[dict[str, str]]]:
+) -> tuple[list[str], list[dict[str, str]], int]:
     """Plan the content restore, then write it in bounded transactions.
 
-    Returns the restored source ids and the integrity conflicts.
+    Returns the restored source ids, the integrity conflicts, and how many of
+    the auxiliary rows were left out.
     """
     from sibyl_core.backends.surreal.schema_correction_due import mark_corrected_captures
     from sibyl_core.memory_pipeline.observations import SourceKind
@@ -1728,7 +2000,13 @@ async def _restore_content_sources_and_rows(
     )
 
     # Decide every write, and raise every refusal the destination's state alone
-    # can cause, before receipts publish or any row changes.
+    # can cause, before any row changes.
+    validations = await _validations(client, auxiliary_restores)
+    counting, left_out = _what_counts(
+        validations,
+        _suggestions(integrity),
+        await _deleted_here(client, validations),
+    )
     plan = await plan_source_restore(
         client.execute_query,
         integrity,
@@ -1738,28 +2016,45 @@ async def _restore_content_sources_and_rows(
         skip_existing=False,
         keep_edited=not clean,
         left_alone=left_alone,
+        taken_back=left_out,
         global_scope=global_scope,
     )
     if organization_id is not None:
         await _check_auxiliary_ownership(client, auxiliary_restores, organization_id)
     await _check_auxiliary_history(client, auxiliary_restores, clean=clean)
-    _check_revoked_history_sources(plan.conflicts, auxiliary_restores)
+    archived = len(auxiliary_restores)
+    auxiliary_restores = _records_to_write(plan, auxiliary_restores, validations, counting)
     cleanup = await _plan_auxiliary_cleanup(client, organization_id, keep=keep) if clean else []
     # Each auxiliary row deletes and recreates, or creates beside, the rows
     # sharing its identity; any other row on one of its unique keys collides.
     vacated = plan.vacated | {key for page in cleanup for key in page.keys}
-    await check_unique_writes(
+    # A request that was refused gives its key back. The key's answer here is
+    # then to a later request, and the one in the archive has no use anymore.
+    outdated = await check_unique_writes(
         client.execute_query,
         [
             *plan.unique_writes,
             *(
-                UniqueWrite(row.table, row.record, identity=(row.identity_field,))
+                UniqueWrite(
+                    row.table,
+                    row.record,
+                    identity=(row.identity_field,),
+                    gives_way=row.table == "api_idempotency_records",
+                )
                 for row in auxiliary_restores
             ),
         ],
         vacated=vacated,
     )
-    await asyncio.to_thread(validation_receipt_archive.publish, pending_receipts)
+    if outdated:
+        reused = {write.record["uuid"] for write in outdated}
+        auxiliary_restores = [
+            row
+            for row in auxiliary_restores
+            if row.table != "api_idempotency_records" or row.identity not in reused
+        ]
+    # Beside a record that comes without an answer, a receipt of another run looks damaged.
+    await _drop_unused_receipts(client, [it for it in validations.values() if it.here is None])
     # The auxiliary wipe goes first: deleting a raw capture also deletes the
     # relation edges that end at it, which would move a planned wipe page.
     # Then raw captures with their own clean deletes, then auxiliary rows in
@@ -1775,6 +2070,8 @@ async def _restore_content_sources_and_rows(
             await client.execute_query(
                 f"BEGIN TRANSACTION;\n{statements}\nCOMMIT TRANSACTION;", **parameters
             )
+        # Until here, the server's only answer could be in one of them.
+        await _drop_unused_receipts(client, validations.values())
         await _reconcile_restored_threads(client, auxiliary_restores)
         # The archive can be older than the way corrections work now, or have been
         # made while one was under way.
@@ -1782,7 +2079,7 @@ async def _restore_content_sources_and_rows(
         await _restore_links(client, tables)
     except Exception as exc:
         raise RuntimeError(interrupted_restore(exc)) from exc
-    return plan.restored, plan.conflicts
+    return plan.restored, plan.conflicts, archived - len(auxiliary_restores)
 
 
 async def restore_content_archive_payload(
@@ -1847,16 +2144,16 @@ async def restore_content_archive_payload(
             return ContentArchiveRestoreResult(
                 success=False, tables_restored=0, rows_restored=0, errors=errors[:50]
             )
-        pending_receipts = await asyncio.to_thread(
-            validation_receipt_archive.prepare_payload, payload
-        )
+        answers = await asyncio.to_thread(validation_receipt_archive.prepare_payload, payload)
+        for row in auxiliary_restores:
+            if row.table == _VALIDATIONS:
+                row.record.update(answers.get(row.identity, {}))
         try:
-            restored_ids, integrity_conflicts = await _restore_content_sources_and_rows(
+            restored_ids, integrity_conflicts, left_out = await _restore_content_sources_and_rows(
                 client,
                 integrity,
                 auxiliary_restores,
                 tables,
-                pending_receipts,
                 scope=scope,
                 organization_id=organization_id,
                 clean=clean,
@@ -1886,7 +2183,7 @@ async def restore_content_archive_payload(
         )
         dropped_fields.update(auxiliary_dropped)
         tables_restored += auxiliary_tables
-        rows_restored += auxiliary_rows
+        rows_restored += auxiliary_rows - left_out
 
         if dropped_fields:
             log.warning(

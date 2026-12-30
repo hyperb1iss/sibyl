@@ -771,25 +771,33 @@ Three things around it:
   and reports it. A task that was moved to another project therefore stays there with its current
   values. With `--clean`, the raw memories that such an entry was made from stay as well, also those
   that are newer than the backup, and so do the passages, facts, and links that were made from the
-  entry. If the backup has a later correction of one of the raw memories, it is applied. If one of
-  them was revised since the backup, the other entries made from it stay at their current version
-  too. If you want the backup's version, move the task back before you run the import. That is
-  enough unless another entry that stays is made from the same revised memory. If the import brings
-  a newer version of an entry than the server has, the entry also gets the readers that it has in
-  the backup.
+  entry. Only a link to something that the import deletes goes with it. If the backup has a later
+  correction of one of the raw memories, it is applied. If one of them was revised since the backup,
+  the other entries made from it stay at their current version too. If you want the backup's
+  version, move the task back before you run the import. That is enough unless another entry that
+  stays is made from the same revised memory. If the import brings a newer version of an entry than
+  the server has, the entry also gets the readers that it has in the backup.
 - **Without the graph, every entry on the server stays.** An import with `--clean` and
-  `--skip-graph` therefore leaves the raw memories alone that the entries were made from. With
-  `--global-content-scope` that goes for the entries of every other organization, whose graphs are
-  not in the archive.
+  `--skip-graph` therefore deletes none of the raw memories that the entries were made from. If the
+  backup has a later correction of one, it is applied. With `--global-content-scope` that goes for
+  the entries of every other organization, whose graphs are not in the archive.
 - **Without the content, the raw memories stay.** That is an import with `--skip-content`, or
   `sibyld db restore`. If the raw memory of a restored entry was edited since the backup, nobody can
-  open the entry at first. Within a minute the server gives it the memory's current text.
-- **A shared copy stays open to the same people.** When somebody edited the copy since, it goes back
-  to the backup's text, and its passages, facts, and links are made again within a minute. If it was
-  shared in another way since, for example with other projects, the copy closes until somebody
-  shares it again.
+  open the entry at first. A job that runs every minute then gives it the memory's current text.
+- **A shared copy stays open to the same people.** A copy that somebody edited since goes back to
+  the backup's text with `--clean` or `sibyld db restore --overwrite`. The job that runs every
+  minute then makes its passages, facts, and links again. Any other import leaves its text as it is.
+  If it was shared in another way since, for example with other projects, the copy closes until
+  somebody shares it again.
 - **A backup can be restored after the embedding model or the vector size changed.** Search by
   meaning finds those entries again when the background job has made new vectors for them.
+- **What the server recorded about its own work stays,** also with `--clean`: the answers to
+  requests that a client may send again, who may read an artifact, evaluations, validations, and how
+  far the dream job got. The import adds the records that are missing, and completes those that were
+  finished only in the backup. If a memory was deleted since, the checks that the dream job made
+  with it come back only as a note that they ran, and what it suggested because of them stays out.
+  The same goes for a suggestion if the model answered this server differently, and a suggestion
+  that was promoted here since stays promoted.
 - **Rows written during the restore are kept.** `--clean` deletes only what it planned to delete.
 
 Accounts, content, and graph are restored in that order. Content and graph are each checked in full
@@ -800,8 +808,8 @@ failed one leaves whole sources behind, never a row without its history. Then:
 1. Keep the archive and the server as they are, and read which stage failed.
 2. After a lost connection or a concurrent change, run the same import again. It recognizes what is
    already there and finishes the rest.
-3. After a refusal, such as a validation record whose source was revoked on the server, correct the
-   reported conflict first. The same import fails the same way until you do.
+3. After a refusal, such as a row whose ID belongs to another organization on the server, correct
+   the reported conflict first. The same import fails the same way until you do.
 4. If the message says `expected a RELATION`, the server is 1.9.1 or older. Upgrade it, and then run
    the same import again. The archive is complete, and later versions restore it with its links.
 
@@ -823,7 +831,7 @@ are not summarized again.
 A finished validation can exist only as an encrypted receipt, outside the database, when the
 database could not store its result. A backup carries those receipts (content format 2.3 and later),
 so a restore on a new server needs neither the old volume or bucket nor another call to the model
-provider. They land in whichever store the new server uses, a volume or S3.
+provider. The restore saves what they hold in the database.
 
 ::: warning Treat a backup as a secret
 
@@ -837,10 +845,11 @@ it encrypted.
   answered, and what it cost, may stay unknown. A restore does not run it again.
 - **A backup fails when a validation finishes or is purged while it reads the receipts.** Make the
   backup again.
-- **Receipts are written before the content.** If the content then fails, receipts can remain that
-  nothing refers to. Keep the archive and the receipt volume or bucket, resolve the reported
-  conflict, and run the same import again. An import never replaces a receipt that differs, and
-  never restores a key that was erased on the server.
+- **A restore writes no receipts.** It deletes one that is on the server only once its execution has
+  an answer or has ended, or if its key is gone. A key that was erased on the server never comes
+  back.
+- **An answer that waits on the server outlives a restore.** If the same validation failed or never
+  finished in the backup, the server's own run stays.
 
 ## Upgrading From 1.4.9 or Earlier
 

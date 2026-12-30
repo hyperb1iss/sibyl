@@ -89,7 +89,7 @@ async def test_dream_archive_purge_cannot_restore_private_stage(dream_store, mon
         await dream_store.execute_query("DELETE raw_captures;")
         assert not await dream_store.execute_query("SELECT * FROM dream_source_checkpoints;")
         result = await content_archive.restore_content_archive_payload(archive, clean=True)
-        assert not result.success
+        assert result.success, result.errors
         assert not await dream_store.execute_query("SELECT * FROM dream_source_checkpoints;")
         assert not await dream_store.execute_query("SELECT * FROM raw_captures;")
     finally:
@@ -137,7 +137,7 @@ async def test_dream_archive_old_stage_cannot_overwrite_completion(dream_store, 
         )
         before = await dream_store.execute_query("SELECT * FROM dream_source_checkpoints;")
         result = await content_archive.restore_content_archive_payload(archive, clean=True)
-        assert not result.success
+        assert result.success, result.errors
         assert await dream_store.execute_query("SELECT * FROM dream_source_checkpoints;") == before
     finally:
         await close()

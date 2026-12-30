@@ -220,6 +220,12 @@ async def test_merge_refuses_every_unique_index_collision(stores, monkeypatch, u
         payload, global_scope=global_scope
     )
 
+    if table == "api_idempotency_records":
+        # The key was given back and used again, so its answer here is the later one.
+        assert result.success, result.errors
+        kept = await destination.execute_query(f"SELECT * FROM {table};")  # noqa: S608
+        assert kept == [stored]
+        return
     assert not result.success
     assert any(f"unique index {name}" in error for error in result.errors), result.errors
     assert await _fingerprint(destination) == before
