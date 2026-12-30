@@ -1044,11 +1044,13 @@ async def _draw_again(
     await enqueue_owed_embedding(updated, group_id)
     if existing.metadata.get(TEXT_CHANGED_AT_KEY) != updated.metadata.get(TEXT_CHANGED_AT_KEY):
         await redraw_edited_entry(runtime, updated)
+    # A copy that the minute job looks after was left to it above, if it changed.
+    looked_after = updated.metadata.get("reflection_identity") is not None
     if (
         update.content is not None
         or update.spans is not None
         or update.atomic is not None
-        or (update.name is not None and should_project_passages(updated))
+        or (update.name is not None and not looked_after and should_project_passages(updated))
     ):
         # A rewritten body invalidates every span cut from the old one, a new
         # title stands on each span there is, and a re-declared plan changes where
