@@ -151,15 +151,6 @@ def read(request: str, key: str) -> dict | None:
     return None if ciphertext is None else decode(request, key, ciphertext)
 
 
-def restore(request: str, key: str, ciphertext: bytes) -> None:
-    """Durably publish authenticated archive bytes without replacing local history."""
-    decode(request, key, ciphertext)
-    store = _store()
-    name = _name(request)
-    if not store.put_new(name, ciphertext) and store.get(name) != ciphertext:
-        raise ValueError("Validation receipt archive conflicts with local history")
-
-
 def retain(request: str, key: str, result: dict) -> None:
     """Publish one immutable ciphertext durably before database persistence."""
     existing = read(request, key)

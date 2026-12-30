@@ -1,4 +1,4 @@
-"""Logical content restores move pending receipts from a volume into S3."""
+"""Logical content backups carry the answers that wait in S3."""
 
 import io
 import json
@@ -58,21 +58,22 @@ class Anonymous:
         raise _error(403, "AccessDenied")
 
 
-async def test_content_archive_moves_pending_receipt_from_volume_to_bucket(
-    history, monkeypatch, tmp_path
-):
-    monkeypatch.setattr(settings, "validation_receipt_dir", str(tmp_path / "old-volume"))
-    _source, execution = history
-    await retain_completed(execution, monkeypatch)
-    archive = await content_archive.export_content_archive_payload("org")
-    assert archive["validation_receipts"]["executions"][0]["status"] == "journal"
-    ciphertext = next((tmp_path / "old-volume").glob("*.receipt")).read_bytes()
-    (tmp_path / "old-volume").rename(tmp_path / "retired-volume")
-
+async def test_a_backup_carries_an_answer_that_waits_in_the_bucket(history, monkeypatch, tmp_path):
     bucket = Bucket()
     monkeypatch.setattr(s3_receipt_store, "s3_clients", lambda region: (bucket, Anonymous()))
     monkeypatch.setattr(settings, "validation_receipt_url", "s3://sibyl-receipts/team")
     monkeypatch.setattr(settings, "validation_receipt_dir", str(tmp_path / "never-used"))
+    _source, execution = history
+    await retain_completed(execution, monkeypatch)
+    assert list(bucket.objects) == [f"team/{execution.id}.receipt"]
+
+    # Exporting from the bucket lists the prefix once and reads only what exists.
+    bucket.listings = bucket.gets = 0
+    archive = await content_archive.export_content_archive_payload("org")
+    assert archive["validation_receipts"]["executions"][0]["status"] == "journal"
+    assert (bucket.listings, bucket.gets) == (1, 1)
+
+    bucket.objects.clear()
     destination = SurrealContentClient(url="memory://")
     await bootstrap_content_schema(destination)
     close = destination.close
@@ -85,20 +86,10 @@ async def test_content_archive_moves_pending_receipt_from_volume_to_bucket(
 
     monkeypatch.setattr(content_client, "surreal_content_client", session)
     try:
-        restored = await content_archive.restore_content_archive_payload(archive, clean=True)
-        assert restored.success, restored.errors
-        assert bucket.objects == {f"team/{execution.id}.receipt": ciphertext}
-
-        # A second import of the same archive finds the identical receipt in place.
-        again = await content_archive.restore_content_archive_payload(archive, clean=True)
-        assert again.success, again.errors
-        assert bucket.objects == {f"team/{execution.id}.receipt": ciphertext}
-
-        # Exporting from the bucket lists the prefix once and reads only what exists.
-        bucket.listings = bucket.gets = 0
-        exported = await content_archive.export_content_archive_payload("org")
-        assert exported["validation_receipts"] == archive["validation_receipts"]
-        assert (bucket.listings, bucket.gets) == (1, 1)
+        for _ in range(2):
+            restored = await content_archive.restore_content_archive_payload(archive, clean=True)
+            assert restored.success, restored.errors
+            assert bucket.objects == {}
 
         fresh = ValidationExecution(execution.id, "org", "owner")
         row = await fresh.load()

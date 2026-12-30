@@ -154,7 +154,7 @@ async def test_dependency_inventory_archive_and_tamper(historical, content_store
     second = await child(first, "second")
     rows = [second, root, first]
     section = capture(rows)
-    assert prepare(section, rows) == []
+    assert prepare(section, rows) == {}
     for change in ("missing", "closure", "result", "owner"):
         broken = copy.deepcopy(rows)
         if change == "missing":
@@ -255,7 +255,7 @@ async def test_dependency_long_archive_is_iterative_and_order_independent(histor
 
     chain = chain_rows(historical, 1050)
     section = capture(list(reversed(chain)))
-    assert prepare(section, chain) == []
+    assert prepare(section, chain) == {}
     assert len(section["executions"]) == 1051
 
 
@@ -454,7 +454,7 @@ async def test_dependency_legacy_progress_upgrade_and_archive(
     }
     original = [descendant, root]
     section = capture(original)
-    assert prepare(section, original) == []
+    assert prepare(section, original) == {}
     normalized = normalize_legacy_dependencies(original)
     assert normalized[0]["dependency_ids"] == [root["uuid"]]
     assert "dependency_ids" not in original[0]

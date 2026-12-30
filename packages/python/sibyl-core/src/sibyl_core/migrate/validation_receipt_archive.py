@@ -3,7 +3,7 @@
 import base64
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Set
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import structlog
@@ -101,50 +101,40 @@ def _status(
     return "unresolved"
 
 
-def _is_from_another_run(row: dict[str, Any], ciphertext: bytes) -> bool:
-    """Whether a run that a restore overtook left this receipt, and the record has an answer.
+def _waits_for_its_answer(row: dict[str, Any]) -> bool:
+    """Whether a receipt can still have what this record is without.
 
-    Each run has a key of its own, so the record's can't open it. Nobody reads it.
+    Once a validation ended, nobody reads its receipt any more.
     """
-    if row.get("result_json") is None:
-        return False
-    try:
-        validation_receipts.decode(row["request_json"], row["recovery_key"], ciphertext)
-    except InvalidToken:
-        return True
-    return False
+    return row["state"] == "running" and not row["purged"] and row.get("recovery_key") is not None
 
 
-def drop_receipts_of_other_runs(
+def drop_unused_receipts(
     rows: Iterable[dict[str, Any]], receipts: Mapping[str, bytes | None]
 ) -> None:
-    """Drop those of ``receipts`` that hold something else than these records.
+    """Drop those of ``receipts`` that hold no answer for these records.
 
-    Each run has a key of its own. Two servers that go on from one backup can also have
-    an answer each under one key.
+    Each run has a key of its own, so a record can't read what another run left.
     """
     for row in rows:
-        request, key, answer = row["request_json"], row.get("recovery_key"), row.get("result_json")
+        request = row["request_json"]
         if (receipt := receipts[request]) is None:
             continue
-        try:
-            value = canonical(validation_receipts.decode(request, key, receipt)) if key else None
-        except InvalidToken:
-            value = None
-        if value is None or answer not in (None, value):
-            log.info("validation_receipt_dropped", execution_id=row["uuid"])
-            validation_receipts.discard(row["request_json"])
+        if _waits_for_its_answer(row):
+            try:
+                validation_receipts.decode(request, row["recovery_key"], receipt)
+                continue
+            except InvalidToken:
+                pass
+        log.info("validation_receipt_dropped", execution_id=row["uuid"])
+        validation_receipts.discard(request)
 
 
 def capture(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Capture only receipts named by this authorized execution snapshot."""
     entries = []
     records = _rows(rows)
-    keyed = {
-        identity
-        for identity, row in records.items()
-        if not row["purged"] and row.get("recovery_key") is not None
-    }
+    keyed = {identity for identity, row in records.items() if _waits_for_its_answer(row)}
     # One batched read keeps the caller's snapshot-compare window short: the
     # S3 store lists its prefix once instead of a GetObject per execution.
     found = validation_receipts.capture_many(
@@ -152,9 +142,6 @@ def capture(rows: list[dict[str, Any]]) -> dict[str, Any]:
     )
     for identity, row in sorted(records.items()):
         ciphertext = found[row["request_json"]] if identity in keyed else None
-        if ciphertext is not None and _is_from_another_run(row, ciphertext):
-            log.info("validation_receipt_left_out", execution_id=identity)
-            ciphertext = None
         entry = {"execution_id": identity, "status": _status(row, ciphertext, records)}
         if ciphertext is not None:
             entry.update(
@@ -165,15 +152,19 @@ def capture(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {"version": "1.0", "executions": entries}
 
 
-def prepare(section: Any, rows: list[dict[str, Any]]) -> list[tuple[str, str, bytes]]:
-    """Validate the entire section before publishing any destination ciphertext."""
+def prepare(section: Any, rows: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
+    """Validate the entire section, and tell which records are to get their answer from it.
+
+    Each execution that still waits for its answer comes with what its record has once
+    the answer is there.
+    """
     records = _rows(rows)
     if not isinstance(section, dict) or set(section) != {"version", "executions"}:
         raise ValueError("Validation receipt archive section is missing or malformed")
     entries = section["executions"]
     if section["version"] != "1.0" or not isinstance(entries, list):
         raise ValueError("Unsupported validation receipt archive")
-    pending = []
+    answers = {}
     seen = set()
     for entry in entries:
         if not isinstance(entry, dict):
@@ -196,29 +187,19 @@ def prepare(section: Any, rows: list[dict[str, Any]]) -> list[tuple[str, str, by
                 raise ValueError("Validation receipt archive key is unavailable")
         if set(entry) != fields or entry.get("status") != _status(row, ciphertext, records):
             raise ValueError("Validation receipt archive status differs")
-        if ciphertext is not None:
-            pending.append((row["request_json"], row["recovery_key"], ciphertext))
+        if ciphertext is not None and _waits_for_its_answer(row):
+            value = validation_receipts.decode(row["request_json"], row["recovery_key"], ciphertext)
+            answers[identity] = {
+                "state": "recorded",
+                "result_json": canonical(value),
+                "usage_json": canonical(value["usage"]),
+            }
     if seen != set(records):
         raise ValueError("Validation receipt archive execution inventory differs")
-    return pending
+    return answers
 
 
-def publish(pending: list[tuple[str, str, bytes]], unowned: Set[str]) -> None:
-    """Publish before the database transaction; interrupted imports remain replayable.
-
-    A receipt that is here stays, unless its request is in ``unowned``: without a record
-    there is no key to read it with.
-    """
-    here = validation_receipts.capture_many(request for request, _key, _ciphertext in pending)
-    for request, key, ciphertext in pending:
-        if here[request] not in (None, ciphertext):
-            if request not in unowned:
-                continue
-            validation_receipts.discard(request)
-        validation_receipts.restore(request, key, ciphertext)
-
-
-def prepare_payload(payload: dict[str, Any]) -> list[tuple[str, str, bytes]]:
+def prepare_payload(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
     """Apply the receipt format contract at both public validation and restore."""
     if payload.get("version") in {"2.3", "2.4"}:
         tables = payload.get("tables")
@@ -279,4 +260,4 @@ def prepare_payload(payload: dict[str, Any]) -> list[tuple[str, str, bytes]]:
         row.get("origin_execution_id") is not None for row in integrity.get("derivations", [])
     ):
         raise ValueError("Derived execution origins require the validation receipt archive")
-    return []
+    return {}

@@ -831,7 +831,7 @@ are not summarized again.
 A finished validation can exist only as an encrypted receipt, outside the database, when the
 database could not store its result. A backup carries those receipts (content format 2.3 and later),
 so a restore on a new server needs neither the old volume or bucket nor another call to the model
-provider. They land in whichever store the new server uses, a volume or S3.
+provider. The restore saves what they hold in the database.
 
 ::: warning Treat a backup as a secret
 
@@ -845,10 +845,11 @@ it encrypted.
   answered, and what it cost, may stay unknown. A restore does not run it again.
 - **A backup fails when a validation finishes or is purged while it reads the receipts.** Make the
   backup again.
-- **Receipts are written before the content.** If the content then fails, receipts can remain that
-  nothing refers to. Keep the archive and the receipt volume or bucket, resolve the reported
-  conflict, and run the same import again. An import never replaces a receipt that differs, and
-  never restores a key that was erased on the server.
+- **A restore writes no receipts.** It deletes one that is on the server only once its execution has
+  an answer or has ended, or if its key is gone. A key that was erased on the server never comes
+  back.
+- **An answer that waits on the server outlives a restore.** If the same validation failed or never
+  finished in the backup, the server's own run stays.
 
 ## Upgrading From 1.4.9 or Earlier
 

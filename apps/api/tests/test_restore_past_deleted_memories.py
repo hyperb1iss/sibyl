@@ -5,6 +5,7 @@ records. Once the memory is gone they come back without what they say, and must
 not keep the rest of the backup from coming back.
 """
 
+import base64
 import hashlib
 import json
 from datetime import UTC, datetime
@@ -241,18 +242,25 @@ async def test_what_was_left_undone_in_a_restored_backup_is_finished_by_a_newer_
 
 
 async def test_a_receipt_stays_out_if_the_server_ran_the_same_validation(store, open_store):
-    """Each run has its own key, and a receipt that the row's key can't open spoils a backup."""
+    """A backup of an earlier version, which also has receipts of what is in the record."""
     org = str(uuid4())
     source = await memory(org, "owner", "Deploys need two approvals.")
     before = await content_archive.export_content_archive_payload(org)
     execution = await validated(store, org, [source])
     row = (await records(store, "memory_validation_executions"))[execution]
-    result = json.loads(row["result_json"])
     # The server stopped between the two places that an answer is kept in.
-    validation_receipts.retain(row["request_json"], row["recovery_key"], result)
+    validation_receipts.retain(
+        row["request_json"], row["recovery_key"], json.loads(row["result_json"])
+    )
+    receipt = validation_receipts.capture(row["request_json"])
     archive = await content_archive.export_content_archive_payload(org)
-    entries = archive["validation_receipts"]["executions"]
-    assert [entry["status"] for entry in entries] == ["journal"]
+    [entry] = archive["validation_receipts"]["executions"]
+    assert entry["status"] == "database"
+    entry |= {
+        "status": "journal",
+        "ciphertext": base64.b64encode(receipt).decode(),
+        "sha256": hashlib.sha256(receipt).hexdigest(),
+    }
     validation_receipts.discard(row["request_json"])
 
     server = await open_store()
@@ -361,7 +369,7 @@ async def test_a_restore_that_stops_keeps_the_answer_until_its_record_is_there(
     module, step = (
         (source_archive_store, "apply_source_restore")
         if stopped == "before the records"
-        else (content_archive, "_drop_receipts_of_other_runs")
+        else (content_archive, "_drop_unused_receipts")
     )
 
     with monkeypatch.context() as patched:

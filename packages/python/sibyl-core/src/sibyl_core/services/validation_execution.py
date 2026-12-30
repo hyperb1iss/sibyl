@@ -333,6 +333,11 @@ class ValidationExecution:
         row = await self.load()
         if not self._matches_request(row) or row is None or not row.get("recovery_key"):
             return False
+        if row["state"] != "running":
+            # The record has its outcome, and what is left here can be of a run that a
+            # restore overtook. This record's key doesn't open that.
+            await asyncio.to_thread(validation_receipts.discard, row["request_json"])
+            return False
         value = await asyncio.to_thread(
             validation_receipts.read, row["request_json"], row["recovery_key"]
         )

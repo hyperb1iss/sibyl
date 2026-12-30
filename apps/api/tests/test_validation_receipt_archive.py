@@ -1,4 +1,4 @@
-"""Logical content restores preserve completed ciphertext independently of the old volume."""
+"""Logical content restores bring completed answers back without the old volume."""
 
 import copy
 import json
@@ -48,7 +48,6 @@ async def test_content_archive_recovers_without_original_volume(history, monkeyp
     archive = await content_archive.export_content_archive_payload("org")
     section = archive["validation_receipts"]
     assert section["executions"][0]["status"] == "journal"
-    ciphertext = next((tmp_path / "old-volume").glob("*.receipt")).read_bytes()
     (tmp_path / "old-volume").rename(tmp_path / "unavailable-old-volume")
     monkeypatch.setattr(settings, "validation_receipt_dir", str(tmp_path / "new-volume"))
     destination = SurrealContentClient(url="memory://")
@@ -65,9 +64,9 @@ async def test_content_archive_recovers_without_original_volume(history, monkeyp
     try:
         restored = await content_archive.restore_content_archive_payload(archive, clean=True)
         assert restored.success, restored.errors
-        assert next((tmp_path / "new-volume").glob("*.receipt")).read_bytes() == ciphertext
         fresh = ValidationExecution(execution.id, "org", "owner")
         row = await fresh.load()
+        assert row["state"] == "recorded"
         forbidden = AsyncMock(side_effect=AssertionError("provider dispatch forbidden"))
         result = await run_validation_stage(
             execution=fresh,
@@ -147,27 +146,6 @@ async def test_receipt_tamper_rejected_before_writes(history, monkeypatch, mutat
     with pytest.raises(ValueError):
         await content_archive.restore_content_archive_payload(archive, clean=True)
     assert await client.execute_query("SELECT * FROM memory_validation_executions;") == before
-
-
-async def test_interrupted_publication_can_resume_exact_import(history, monkeypatch, tmp_path):
-    _client, execution = history
-    await retain_completed(execution, monkeypatch)
-    archive = await content_archive.export_content_archive_payload("org")
-    monkeypatch.setattr(settings, "validation_receipt_dir", str(tmp_path / "interrupted-volume"))
-    publish = validation_receipt_archive.publish
-
-    def interrupted(pending, replaced):
-        publish(pending, replaced)
-        raise OSError("after durable publication")
-
-    monkeypatch.setattr(validation_receipt_archive, "publish", interrupted)
-    failed = await content_archive.restore_content_archive_payload(archive, clean=True)
-    assert not failed.success
-    retained = next((tmp_path / "interrupted-volume").glob("*.receipt")).read_bytes()
-    monkeypatch.setattr(validation_receipt_archive, "publish", publish)
-    restored = await content_archive.restore_content_archive_payload(archive, clean=True)
-    assert restored.success, restored.errors
-    assert next((tmp_path / "interrupted-volume").glob("*.receipt")).read_bytes() == retained
 
 
 async def test_purged_destination_never_recovers_archived_receipt(history, monkeypatch, tmp_path):
@@ -353,20 +331,20 @@ async def test_scoped_capture_ignores_foreign_journal_files(history, monkeypatch
     assert [entry["execution_id"] for entry in entries] == [execution.id]
 
 
-async def test_conflicting_destination_ciphertext_is_not_replaced(history, monkeypatch, tmp_path):
+async def test_the_same_answer_waits_here_and_in_the_backup(history, monkeypatch):
     _client, execution = history
     await retain_completed(execution, monkeypatch)
     archive = await content_archive.export_content_archive_payload("org")
-    row = await execution.load()
-    monkeypatch.setattr(settings, "validation_receipt_dir", str(tmp_path / "conflicting-volume"))
-    # The server's own answer, which it hasn't written into its record yet.
-    validation_receipts.retain(row["request_json"], row["recovery_key"], {"private": "conflict"})
-    path = next((tmp_path / "conflicting-volume").glob("*.receipt"))
-    before = path.read_bytes()
+    request = (await execution.load())["request_json"]
+    assert validation_receipts.capture(request) is not None
+
     restored = await content_archive.restore_content_archive_payload(archive, clean=True)
+
     assert restored.success, restored.errors
-    assert path.read_bytes() == before
-    assert (await execution.load())["state"] == "running"
+    row = await execution.load()
+    assert row["state"] == "recorded"
+    assert json.loads(row["usage_json"]) == completed_result().usage.model_dump(mode="json")
+    assert validation_receipts.capture(request) is None
 
 
 async def test_current_receipt_format_preserves_structured_row_rejection(history):

@@ -19,7 +19,6 @@ from sibyl_core.backends.s3_receipt_store import (
     parse_s3_receipt_url,
 )
 from sibyl_core.config import settings
-from sibyl_core.migrate import validation_receipt_archive
 from sibyl_core.services import validation_execution as execution_module
 from sibyl_core.services import validation_receipts as receipts
 from sibyl_core.services.validation_execution import ValidationExecution
@@ -177,9 +176,6 @@ def test_receipt_is_encrypted_written_once_and_never_overwritten(bucket):
     puts = len(bucket.puts)
     receipts.retain(request, key, {"private": "known completed evidence"})
     assert len(bucket.puts) == puts, "an existing identical receipt needs no write"
-    receipts.restore(request, key, stored)
-    assert bucket.puts[-1] == (_key(request)[1], "*")
-    assert bucket.objects[_key(request)] == stored, "a 412 must leave the first bytes in place"
     with pytest.raises(ValueError, match="differs"):
         receipts.retain(request, key, {"private": "different"})
     assert bucket.objects[_key(request)] == stored
@@ -220,33 +216,6 @@ def test_read_authenticates_against_the_exact_request(bucket):
     with pytest.raises(InvalidToken):
         receipts.read(request, Fernet.generate_key().decode())
     assert receipts.read(canonical({"org": "org", "principal": "nobody"}), key) is None
-
-
-def test_restore_publishes_archive_bytes_without_replacing_history(bucket):
-    request = canonical({"org": "org", "principal": "owner"})
-    key = Fernet.generate_key().decode()
-    envelope = canonical({"request": request, "result": {"usage": {"requests": 1}}}).encode()
-    archived = Fernet(key.encode()).encrypt(envelope)
-    for _ in range(2):
-        validation_receipt_archive.publish([(request, key, archived)], set())
-        assert receipts.capture(request) == archived
-
-    # Same plaintext, fresh Fernet token: different bytes are of another history.
-    other_run = Fernet(key.encode()).encrypt(envelope)
-    with pytest.raises(ValueError, match="conflicts with local history"):
-        receipts.restore(request, key, other_run)
-    validation_receipt_archive.publish([(request, key, other_run)], set())
-    assert receipts.capture(request) == archived
-
-    # Unless it belongs to no record.
-    validation_receipt_archive.publish([(request, key, other_run)], {request})
-    assert receipts.capture(request) == other_run
-
-    forged = Fernet(Fernet.generate_key()).encrypt(envelope)
-    other = canonical({"org": "org", "principal": "fresh"})
-    with pytest.raises(InvalidToken):
-        receipts.restore(other, key, forged)
-    assert receipts.capture(other) is None
 
 
 def test_discard_removes_only_the_named_receipt(bucket):

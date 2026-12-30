@@ -295,7 +295,7 @@ async def test_progress_archive_history_and_exact_roundtrip(historical):
     }
     # Input ordering must not require the prior row to precede the child.
     section = capture([child, prior])
-    assert prepare(section, [child, prior]) == []
+    assert prepare(section, [child, prior]) == {}
     for mutation in ("missing", "purged", "changed"):
         broken = copy.deepcopy(prior)
         if mutation == "purged":
