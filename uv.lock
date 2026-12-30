@@ -3754,6 +3754,7 @@ dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
     { name = "sibyl-dev" },
+    { name = "surrealdb-embedded" },
     { name = "ty" },
 ]
 
@@ -3796,6 +3797,7 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff" },
     { name = "sibyl-dev", editable = "apps/cli" },
+    { name = "surrealdb-embedded", specifier = "==3.0.0" },
     { name = "ty", specifier = ">=1.5.0,<2" },
 ]
 
@@ -3900,6 +3902,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/20/2e/1d02a9c1d6cbeea1dae079320c7baaf89c0d465b204eaeb5fe8a543ee53a/surrealdb-2.0.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:d5dd4df823b407f58077a9dddc4f4bff938e365d091df56d2fe4108e980f8b87", size = 5967299, upload-time = "2026-04-23T17:21:42.441Z" },
     { url = "https://files.pythonhosted.org/packages/1d/a4/d1259c9437e12bbe8e54416f610b9a4300791e655d8784e51c087394cce8/surrealdb-2.0.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:e7163637c813e2e6daec7660c4d83462509c1c77ecb4086bdb3766af6fdfb571", size = 5941482, upload-time = "2026-04-23T17:21:44.714Z" },
     { url = "https://files.pythonhosted.org/packages/3c/6b/522f48258c2f1cefacfe55cb772e14e1c28b4973f63ba5baffc4998e9cc9/surrealdb-2.0.0-cp39-abi3-win_amd64.whl", hash = "sha256:ba43f1156b2a6d00e8e595764505156db2f7fd5d023e189c59e9673fa9949fe8", size = 5068184, upload-time = "2026-04-23T17:21:46.371Z" },
+]
+
+[[package]]
+name = "surrealdb-embedded"
+version = "3.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/73/f1/13726f06f92cde5f3fb42857d55505a173a5519c12a68aac36242476d658/surrealdb_embedded-3.0.0.tar.gz", hash = "sha256:af2bd8adb84601d166683660e3d895a2c69ef9f512bcd69cf6e5fb6f91f66631", size = 40775, upload-time = "2026-11-04T15:46:02.537Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/62/9c/51b8aeaa40d0d7d7d16305b20754d04b84e470c2d39652c6570414cd09d5/surrealdb_embedded-3.0.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:db98601f554d312cf1012b0f1bfc1948193fd32ea17973be2c49a946db7273b8", size = 13230480, upload-time = "2026-11-04T15:45:41.515Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/d9/8eee66463d72c1ba0c959a0f6ce722f8121b4723e8307928a1586e98f740/surrealdb_embedded-3.0.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:2175bec5bbf219a13209356d84080833b0c040b268d49c523ab9178b5029cbef", size = 11866915, upload-time = "2026-11-04T15:45:44.672Z" },
+    { url = "https://files.pythonhosted.org/packages/96/c1/ca118456fb5613004492f13574f359af5b79862fc6a08120ce12b495f40b/surrealdb_embedded-3.0.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:f71c341b32033e9580d1fc589acee8c031b52693ddfb0a370df1c1d56c015e70", size = 14372585, upload-time = "2026-11-04T15:45:47.384Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/7b/1816b153d54648a631e8b8136727c6ec9660d90cf9e7fc0989dfe7f1fbf9/surrealdb_embedded-3.0.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5011d7e9179a27b21e0a82da43a761d61a94daf35f91192a9dd8c772381a6f14", size = 14629757, upload-time = "2026-11-04T15:45:50.498Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/3e/531f81e90569dcecbf41d78ae460d36c0cd7adc5913f7e43f872b0ecb405/surrealdb_embedded-3.0.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:36d86cb113d1ad8e548a2bad207ed5b104c1299f6b486409d057e0933000e9da", size = 14557816, upload-time = "2026-11-04T15:45:53.819Z" },
+    { url = "https://files.pythonhosted.org/packages/3f/fd/703363599f646cadbe5780b2abcd3c6f4d5041f09796e53a75af8afaa470/surrealdb_embedded-3.0.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:54291a4de6782e060b7d2cb7089f9f31a15d8a68130bd44470b5e90630bf7a9b", size = 14908747, upload-time = "2026-11-04T15:45:57.375Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/74/844975bd55a370ce53a3f5c2a66c42da9b388778b84aa84b30282070e8ea/surrealdb_embedded-3.0.0-cp39-abi3-win_amd64.whl", hash = "sha256:ddd3702b24907e5a709016de4874b1f9d0946a3282520528dc199730c9fb7714", size = 12880587, upload-time = "2026-11-04T15:46:00.57Z" },
 ]
 
 [[package]]
