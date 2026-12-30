@@ -13,7 +13,7 @@ from pathlib import Path
 import structlog
 import tomli_w
 
-from sibyl_core.backends.surreal.url_schemes import is_file_backed_surreal_url
+from sibyl_core.backends.surreal.url_schemes import embedded_folder
 
 log = structlog.get_logger()
 
@@ -44,10 +44,10 @@ def embedded_store_lock(url: str) -> Generator[Path | None]:
     writes fail from then on until it is started again. So a server and a
     migration both take this first. A database behind a server needs no lock.
     """
-    if not is_file_backed_surreal_url(url):
+    folder = embedded_folder(url)
+    if folder is None:
         yield None
         return
-    folder = Path(url.partition("://")[2].partition("?")[0]).expanduser()
     folder.mkdir(parents=True, exist_ok=True)
     # The folder itself is locked, so that there is no file to clean up and
     # everybody who can open the database finds the same lock.

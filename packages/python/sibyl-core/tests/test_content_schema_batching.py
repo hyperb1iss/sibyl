@@ -1,4 +1,8 @@
-"""Content definition batches preserve checked migration boundaries."""
+"""Content definition batches preserve checked migration boundaries.
+
+On a server from the 3.x line and on a database that has something in it. For a new one see
+`test_new_database.py`.
+"""
 
 from unittest.mock import AsyncMock
 
@@ -9,7 +13,8 @@ from sibyl_core.backends.surreal.schema_version import SchemaMigration, get_sche
 
 
 @pytest.fixture
-async def client():
+async def client(monkeypatch):
+    monkeypatch.setattr(content_schema, "settle_database_indexes", AsyncMock(return_value=None))
     connection = SurrealContentClient(url="memory://")
     try:
         yield connection

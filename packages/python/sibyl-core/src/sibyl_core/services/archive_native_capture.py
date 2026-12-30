@@ -20,9 +20,7 @@ from surrealdb import RecordID
 from surrealdb.cbor import CBORSimpleValue
 from surrealdb.data.types.datetime import Datetime
 
-from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.backends.surreal.schema_version import SurrealExecute
-from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.migrate.archive_native_values import (
     PreparedArchiveNativeValue,
     archive_native_value_parameters,
@@ -76,22 +74,22 @@ RETURN {
         });
         RETURN IF $folded = NONE THEN {kind: 'none'}
         ELSE IF $folded = NULL THEN {kind: 'null'}
-        ELSE IF type::is::bool($folded) THEN {kind: 'bool', value: $folded}
-        ELSE IF type::is::int($folded) THEN {kind: 'int', value: $folded}
-        ELSE IF type::is::float($folded) THEN {kind: 'float', value: $folded}
-        ELSE IF type::is::string($folded) THEN {
+        ELSE IF type::is_bool($folded) THEN {kind: 'bool', value: $folded}
+        ELSE IF type::is_int($folded) THEN {kind: 'int', value: $folded}
+        ELSE IF type::is_float($folded) THEN {kind: 'float', value: $folded}
+        ELSE IF type::is_string($folded) THEN {
             kind: 'string', text_base64: encoding::base64::encode(<bytes>$folded)
         }
-        ELSE IF type::is::datetime($folded) THEN {kind: 'datetime', text: type::string($folded)}
-        ELSE IF type::is::uuid($folded) THEN {kind: 'uuid', text: type::string($folded)}
-        ELSE IF type::is::record($folded) THEN {
+        ELSE IF type::is_datetime($folded) THEN {kind: 'datetime', text: type::string($folded)}
+        ELSE IF type::is_uuid($folded) THEN {kind: 'uuid', text: type::string($folded)}
+        ELSE IF type::is_record($folded) THEN {
             kind: 'record', table_base64: encoding::base64::encode(<bytes>record::tb($folded))
         }
-        ELSE IF type::is::object($folded) THEN {
+        ELSE IF type::is_object($folded) THEN {
             kind: 'object', keys_base64: object::keys($folded).map(|$key|
                 encoding::base64::encode(<bytes>$key))
         }
-        ELSE IF type::is::array($folded) THEN {kind: 'array', length: array::len($folded)}
+        ELSE IF type::is_array($folded) THEN {kind: 'array', length: array::len($folded)}
         ELSE { THROW 'Unsupported native value in operator archive'; } END;
     });
     RETURN {fingerprint: $fingerprint, descriptors: $descriptors};
@@ -118,22 +116,12 @@ _DATE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z\Z")
 
 
 # A server closure reads $rows from the block around it. Pairing the rows with
-# every request there would hit its 1 MiB limit on array::combine. An embedded
-# closure sees only its own arguments, so there the rows travel with each request.
+# every request there would hit its 1 MiB limit on array::combine.
 _EACH_REQUEST = "$requests.map(|$request| {"
-_EACH_REQUEST_EMBEDDED = """array::combine($requests, [{ rows: $rows }]).map(|$pair| {
-        LET $request = $pair[0];
-        LET $rows = $pair[1].rows;"""
 
 
 def _sql(query: str, url: str) -> str:
-    embedded = is_embedded_surreal_url(url)
-    query = query.replace("__EACH_REQUEST__", _EACH_REQUEST_EMBEDDED if embedded else _EACH_REQUEST)
-    query = render_surreal_compatible_sql(query, url=url)
-    if not embedded:
-        for kind in ("bool", "float", "uuid", "record"):
-            query = query.replace("type::is::" + kind, "type::is_" + kind)
-    return query
+    return query.replace("__EACH_REQUEST__", _EACH_REQUEST)
 
 
 def _object(value: object, fields: set[str]) -> dict[str, Any]:

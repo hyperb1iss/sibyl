@@ -7,8 +7,10 @@ import plistlib
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
+from typing import IO
 
 import pytest
+from rich.console import Console
 from typer.testing import CliRunner
 
 from sibyl_cli import host
@@ -25,8 +27,9 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     """The commands started in the background; none keeps running."""
     commands: list[list[str]] = []
 
-    def popen(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+    def popen(cmd: list[str], *, stdout: IO[bytes], **_kwargs: object) -> SimpleNamespace:
         commands.append(cmd)
+        stdout.write(b"What sibyld is doing.\n")
         return SimpleNamespace(pid=4242, poll=lambda: None)
 
     monkeypatch.setattr(host.subprocess, "Popen", popen)
@@ -62,12 +65,13 @@ def test_serve_in_the_background_records_what_it_started(started: list[list[str]
     assert host.SIBYLD_PID_FILE.read_text() == "4242\n"
     assert "sibyl setup http://localhost:4444" in " ".join(result.output.split())
     assert "doesn't answer yet" not in result.output
+    assert "What sibyld is doing." not in result.output
 
 
 def test_a_background_server_that_takes_longer_keeps_running(
     started: list[list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After an upgrade it can build search indexes before it answers."""
+    """After an upgrade it can convert its database before it answers."""
     monkeypatch.setattr(host, "_listens", lambda _host, _port: False)
     monkeypatch.setattr(host, "START_TIMEOUT_SECONDS", 0)
 
@@ -75,8 +79,31 @@ def test_a_background_server_that_takes_longer_keeps_running(
 
     assert result.exit_code == 0, result.output
     assert "It doesn't answer yet." in result.output
+    assert "What sibyld is doing." in result.output
     assert "".join(str(host.SIBYLD_LOG_FILE).split()) in "".join(result.output.split())
     assert host.SIBYLD_PID_FILE.read_text() == "4242\n"
+
+
+@pytest.mark.parametrize("ended", [None, 1], ids=["waits", "stopped"])
+def test_the_log_is_shown_as_it_is(
+    started: list[list[str]], monkeypatch: pytest.MonkeyPatch, ended: int | None
+) -> None:
+    """It can name an address to copy, and a folder that looks like markup."""
+    said = f"Download https://example.com/{'a' * 90}/old.whl and put it into /srv/[data]/sibyl."
+
+    def popen(cmd: list[str], *, stdout: IO[bytes], **_kwargs: object) -> SimpleNamespace:
+        stdout.write(f"{said}\n".encode())
+        return SimpleNamespace(pid=4242, poll=lambda: ended)
+
+    monkeypatch.setattr(host.subprocess, "Popen", popen)
+    monkeypatch.setattr(host, "_listens", lambda _host, _port: False)
+    monkeypatch.setattr(host, "START_TIMEOUT_SECONDS", 0)
+    monkeypatch.setattr(host, "console", Console(width=80))
+
+    result = CliRunner().invoke(app, ["serve", "--background"])
+
+    assert result.exit_code == (ended or 0)
+    assert said in result.output.splitlines()
 
 
 def test_a_second_background_server_is_refused(

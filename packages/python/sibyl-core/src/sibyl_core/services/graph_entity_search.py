@@ -560,10 +560,6 @@ class _EntitySearchManager:
                     typed_yield=len(found),
                     candidate_limit=candidate_limit,
                 )
-            # The embedded engine finds nothing when a vector walk has an OR in its
-            # condition, so there the rows are narrowed after the walk.
-            embedded = getattr(self._client, "is_embedded", False)
-            narrowed = "true" if embedded else rows.where
             found = normalize_records(
                 await self._client.execute_query(
                     "SELECT *"
@@ -578,10 +574,9 @@ class _EntitySearchManager:
                     + type_clause
                     + f"""
                           AND {_stamp_in_query_space(admit_unstamped=readiness.admit_unstamped)}
-                          AND {narrowed}
+                          AND {rows.where}
                           AND name_embedding <|{candidate_limit}, {knn_effort}|> $query_embedding
                     )
-                    WHERE {rows.where}
                     ORDER BY score DESC, created_at DESC, uuid DESC
                     LIMIT $limit;
                     """,

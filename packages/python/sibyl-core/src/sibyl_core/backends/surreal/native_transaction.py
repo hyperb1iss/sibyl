@@ -20,7 +20,6 @@ from uuid import UUID
 from surrealdb.connections.async_ws import AsyncWsSurrealConnection
 from surrealdb.errors import ServerError
 
-from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
 from sibyl_core.backends.surreal.dedicated_client import _checked_query_result
 from sibyl_core.backends.surreal.native_cleanup import (
     NativeOwnedSocket,
@@ -28,6 +27,7 @@ from sibyl_core.backends.surreal.native_cleanup import (
     cleanup_owned_native_connection,
     normalize_cancel_ack_timeout_seconds,
 )
+from sibyl_core.backends.surreal.sdk import CONNECTION_OPTIONS, adapt_sdk
 
 if TYPE_CHECKING:
     from surrealdb.types import Value
@@ -451,8 +451,8 @@ async def open_native_transaction(
     transaction = NativeTransaction(binding, cancel_ack_timeout_seconds=grace)
     primary: BaseException | None = None
     try:
-        install_compact_cbor()
-        client = AsyncWsSurrealConnection(binding.endpoint)
+        adapt_sdk()
+        client = AsyncWsSurrealConnection(binding.endpoint, **CONNECTION_OPTIONS)
         transaction._client = client
         try:
             await client.connect()

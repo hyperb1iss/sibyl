@@ -11,6 +11,7 @@ from pydantic import TypeAdapter
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.id_lookups import RAW_CAPTURE_STATE_FOR_KEY
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
+from sibyl_core.backends.surreal.value_digests import recorded_digests
 from sibyl_core.memory_pipeline.observations import evidence_hash
 from sibyl_core.models.reflection import ReflectionCandidate
 from sibyl_core.services import content_client
@@ -299,12 +300,12 @@ async def insert_dream_candidate(
             IF $expected != NONE {
                 IF $existing = NONE { THROW 'Dream candidate was purged'; };
                 LET $memory = $existing;
-                IF """.replace(
+                IF $expected.stored NOT IN """.replace(
                 "__SOURCE_WRITE_WITNESS__",
                 "LET $source_states_to_fence=[$state];" + SOURCE_STATE_WRITE_WITNESS,
             )
-            + fingerprint
-            + """ != $expected.stored {
+            + recorded_digests(_IMMUTABLE_CANDIDATE)
+            + """ {
                     THROW 'Dream candidate immutable result changed';
                 };
                 IF $expected.request != $request_fingerprint {

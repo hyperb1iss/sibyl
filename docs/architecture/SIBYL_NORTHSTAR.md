@@ -746,14 +746,14 @@ First large-corpus gate:
 
 ### W5. SurrealDB SDK and Runtime Hardening
 
-Status: SDK 2.0 compatibility slice landed. The lockfile now resolves `surrealdb` 2.0.0, the default
-local/CI server image is pinned to `surrealdb/surrealdb:v4.0.1` (SurrealKV storage; SDK 2 reaches it
-through the compact CBOR encoding for datetimes and durations), and the core/API/CLI Surreal
-contract tests pass against it.
+Status: SDK 3.0 compatibility slice landed. The lockfile now resolves `surrealdb` 3.0.0, whose
+embedded engine is SurrealDB 4.0. The default local/CI server image is pinned to
+`surrealdb/surrealdb:v4.0.1` (SurrealKV storage), and the core/API/CLI Surreal contract tests pass
+against it.
 
 Runtime gates:
 
-- test SDK 2.0 against current driver behavior
+- test each new SDK version against current driver behavior
 - validate `signin`, `authenticate`, result shapes, and reconnect behavior
 - keep WebSocket concurrency protected until a focused regression test proves safe relaxation
 - keep embedded mode out of multi-process dev and production
@@ -942,7 +942,6 @@ The northstar is reached when:
 - What synthesis outputs matter first after reflection proves itself: architecture docs, onboarding,
   release notes, research briefs, household briefings, or audit packets?
 - When is SurrealDB Cloud ready enough for managed multi-user deployments?
-- Does SDK 2.0 expose any breaking result-shape changes that affect the driver?
 - What is the measured recall/latency profile for filtered HNSW queries under Sibyl-sized data?
 - Should graph neighborhoods use communities, clusters, typed traversals, recency windows, or a new
   Sibyl-specific signal?

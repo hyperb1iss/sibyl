@@ -117,8 +117,7 @@ async def test_the_walk_through_the_vector_index_finds_them_by_itself(
 ) -> None:
     """The exact read after it is slow, so it isn't what a search should depend on."""
     monkeypatch.setattr(lanes, "_vector_walk_exhausted", AsyncMock(return_value=True))
-    # The embedded engine can't narrow during the walk, so there only a few others fit in.
-    await _crowd(graph, 3 if graph.is_embedded else CROWD)
+    await _crowd(graph)
 
     found = await lanes._vector_search(query=ASKED, entity_types=None, limit=5, rows=HERS)
 

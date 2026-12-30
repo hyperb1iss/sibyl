@@ -7,6 +7,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
+from sibyl_core.backends.surreal.value_digests import recorded_digests
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind, SourceObservation
 from sibyl_core.models.reflection import ReflectionCandidate, claim_records_from_metadata
 from sibyl_core.services.bookkeeping import EDITED_CAPTURE_FIELDS
@@ -123,9 +124,9 @@ async def _published_checkpoint_fingerprints(
         "RETURN { LET $memory=(SELECT * FROM raw_captures WHERE organization_id=$org AND uuid=$candidate_id)[0];"
         "IF $memory.metadata.reflection_findings != $findings { THROW 'Publication finding changed'; };"
         "LET $original_findings=array::slice($findings,0,array::len($findings)-1);"
-        "LET $present=crypto::sha256(type::string(" + projection + "));"
+        "LET $present=" + recorded_digests(projection) + ";"
         "LET $original_findings=IF array::len($findings)=1 { NONE } ELSE { $original_findings };"
-        "RETURN {fingerprints:[$present,crypto::sha256(type::string(" + projection + "))]}; };",
+        "RETURN {fingerprints:array::concat($present," + recorded_digests(projection) + ")}; };",
         org=memory.organization_id,
         candidate_id=memory.id,
         findings=findings,
@@ -194,9 +195,7 @@ async def prepare_stored_reflection(
     checkpoints = await execute_query(
         "RETURN { LET $memory=(SELECT * FROM raw_captures WHERE organization_id=$org AND uuid=$candidate_id)[0];"
         "LET $stage=(SELECT * FROM dream_source_checkpoints WHERE organization_id=$org AND candidate_fingerprints[$candidate_id] != NONE);"
-        "RETURN {stages:$stage, fingerprint:crypto::sha256(type::string("
-        + _IMMUTABLE_CANDIDATE
-        + "))}; };",
+        "RETURN {stages:$stage, fingerprints:" + recorded_digests(_IMMUTABLE_CANDIDATE) + "}; };",
         org=organization_id,
         candidate_id=parent_id,
     )
@@ -231,11 +230,12 @@ async def prepare_stored_reflection(
         if len(checkpoints[0]["stages"]) != 1:
             raise SourceUnavailableError()
         stage = checkpoints[0]["stages"][0]
-        if stage["candidate_fingerprints"][parent_id]["stored"] != checkpoints[0]["fingerprint"]:
+        recorded = stage["candidate_fingerprints"][parent_id]["stored"]
+        if recorded not in checkpoints[0]["fingerprints"]:
             if not publication or memory.review_state != "promoted" or derivation is None:
                 raise SourceUnavailableError()
             fingerprints = await _published_checkpoint_fingerprints(memory, derivation, read=read)
-            if stage["candidate_fingerprints"][parent_id]["stored"] not in fingerprints:
+            if recorded not in fingerprints:
                 raise SourceUnavailableError()
         import json
 

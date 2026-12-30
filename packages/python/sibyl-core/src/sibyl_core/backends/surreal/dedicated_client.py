@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 from uuid import UUID, uuid4
 
-import anyio
 import structlog
 
 from sibyl_core.backends.surreal.connection import (
@@ -29,6 +28,7 @@ from sibyl_core.backends.surreal.connection import (
     detach_url_secrets,
     withhold_url_secrets_in_envelope,
 )
+from sibyl_core.backends.surreal.embedded_files import ready_folder
 from sibyl_core.backends.surreal.observability import (
     elapsed_ms,
     log_query,
@@ -37,17 +37,16 @@ from sibyl_core.backends.surreal.observability import (
 from sibyl_core.backends.surreal.protocols import QueryParams, SurrealClient
 from sibyl_core.backends.surreal.query_guard import check_native_query_request
 from sibyl_core.backends.surreal.url_schemes import (
+    embedded_folder,
     is_embedded_surreal_url,
     is_file_backed_surreal_url,
     is_websocket_surreal_url,
     safe_error_detail,
-    split_surreal_url,
     surreal_engine_url,
     surreal_url_scheme,
 )
 
 if TYPE_CHECKING:
-    from surrealdb._surrealdb_ext import AsyncEmbeddedDB
     from surrealdb.connections.async_ws import AsyncWsSurrealConnection
     from surrealdb.request_message.message import RequestMessage
     from surrealdb.types import Value
@@ -71,9 +70,6 @@ _DEFAULT_POOL_SIZE = 4
 # for a keepalive or proxy to have silently closed it is probed first, so the
 # write itself is never the statement that discovers the dead socket.
 _WRITE_PREFLIGHT_IDLE_SECONDS = 5.0
-# How long an embedded query may still run after its caller was cancelled, so
-# that one which never ends can't keep the process from stopping.
-_CANCELLED_QUERY_SECONDS = 60.0
 
 
 def _connect_timeout_seconds(url: str) -> float | None:
@@ -100,11 +96,8 @@ def _shares_embedded_engine(url: str) -> bool:
 def _embedded_engine_key(url: str) -> str:
     # Spellings of one directory (a symlinked /tmp, a trailing slash) must map
     # to one engine, or the registry would open the same files twice.
-    parts = split_surreal_url(url)
-    if parts is None or not parts[1] or "?" in parts[1]:
-        return url
-    scheme, location = parts
-    return f"{scheme}://{os.path.realpath(os.path.expanduser(location))}"
+    folder = embedded_folder(url)
+    return url if folder is None else os.path.realpath(folder)
 
 
 def _surreal_ident(name: str) -> str:
@@ -116,73 +109,13 @@ class _ConnectableSurrealClient(SurrealClient, Protocol):
     async def connect(self) -> None: ...
 
 
-class _FinishingEngine:
-    """The SDK's handle on an embedded engine, with queries that run to their end.
-
-    The SDK drops a query with the task that waits for it. A write that is
-    dropped half done leaves the vector index in memory broken, and the engine
-    aborts the process at one of the next writes.
-
-    The wait is here, around the engine's own future, because the end of an
-    event loop cancels every task: one that wrapped the query would go too.
-    """
-
-    def __init__(self, engine: AsyncEmbeddedDB) -> None:
-        self._engine = engine
-        self.connect = engine.connect
-        self.close = engine.close
-
-    async def execute(self, request: bytes) -> bytes:
-        answer = asyncio.ensure_future(self._engine.execute(request))
-        try:
-            await asyncio.wait({answer})
-        except asyncio.CancelledError as exc:
-            cancellation = exc
-        else:
-            return answer.result()
-        limit = asyncio.get_running_loop().call_later(_CANCELLED_QUERY_SECONDS, answer.cancel)
-        # A cancelled anyio scope repeats itself on every turn of the loop. The
-        # shield keeps it out, so a later cancellation comes from somebody else.
-        # That one is raised: a scope would stop its own, and the caller goes on.
-        with anyio.CancelScope(shield=True):
-            while not answer.done():
-                try:
-                    await asyncio.wait({answer})
-                except asyncio.CancelledError as exc:
-                    cancellation = exc
-        limit.cancel()
-        if answer.cancelled():
-            log.warning("surreal_cancelled_query_given_up", after_seconds=_CANCELLED_QUERY_SECONDS)
-        # Nobody reads this answer any more, so an error in it goes along.
-        raise cancellation from _error_in(answer)
-
-
-def _error_in(answer: asyncio.Future[bytes]) -> Exception | None:
-    """The error of a finished query, which the engine reports in its answer."""
-    from surrealdb.data.cbor import decode
-
-    if answer.cancelled():
-        return None
-    try:
-        response = decode(answer.result())
-        # A sign-in or a USE has neither: only a query answers with a list.
-        if response.get("error") or isinstance(response.get("result"), list):
-            _checked_query_result(response)
-    except Exception as error:
-        return error
-    return None
-
-
 def _new_sdk_client(url: str) -> SurrealClient:
-    from surrealdb import AsyncEmbeddedSurrealConnection, AsyncSurreal
+    from surrealdb import AsyncSurreal
 
-    from sibyl_core.backends.surreal.compact_cbor import install_compact_cbor
+    from sibyl_core.backends.surreal.sdk import CONNECTION_OPTIONS, adapt_sdk
 
-    install_compact_cbor()
-    client = AsyncSurreal(url)
-    if isinstance(client, AsyncEmbeddedSurrealConnection):
-        client._db = cast("AsyncEmbeddedDB", _FinishingEngine(client._db))
-    return cast(SurrealClient, client)
+    adapt_sdk()
+    return cast(SurrealClient, AsyncSurreal(url, **CONNECTION_OPTIONS))
 
 
 class _SharedEmbeddedEngine:
@@ -285,21 +218,21 @@ class _ReadOnlyBegin:
     waits, up to a minute, for each writer older than itself. A backup's
     snapshot would hold back every DEFINE INDEX meanwhile, an organization's
     first graph bootstrap included. The options object makes the transaction a
-    reader over the current state. SDK 2.0.0's ``begin`` sends no params, so
+    reader over the current state. The SDK's ``begin`` sends no params, so
     this builds the request itself. SurrealDB 3.x reads a ``begin`` without
     looking at its params and never holds an index build back.
     """
 
-    __slots__ = ("WS_CBOR_DESCRIPTOR", "id")
+    __slots__ = ("id", "method")
 
     def __init__(self) -> None:
+        self.id = str(uuid4())
+
+    def encoded(self, *, v2: bool = False) -> bytes:
         from surrealdb.data.cbor import encode
 
-        self.id = str(uuid4())
-        # The SDK's send loop reads only these two attributes of a request.
-        self.WS_CBOR_DESCRIPTOR = encode(
-            {"id": self.id, "method": "begin", "params": [{"read_only": True}]}
-        )
+        request = {"id": self.id, "method": "begin", "params": [{"read_only": True}]}
+        return encode(request, v2=v2)
 
 
 async def _begin_read_only(client: AsyncWsSurrealConnection) -> UUID:
@@ -440,22 +373,16 @@ def _checked_query_result(response: object, *, all_results: bool = False) -> obj
     return statements[0]["result"]
 
 
-# A commit that lost a race says so in two wordings. A SurrealDB 3.x server
-# reports "Transaction conflict: <reason>. This transaction can be retried";
-# the engine the Python SDK embeds (surrealdb-core 2.3) reports "Failed to
-# commit transaction due to a read or write conflict. This transaction can be
-# retried". Both markers require the retry suffix, so an error that merely
-# mentions a conflict is never replayed.
-_TRANSACTION_CONFLICT_MARKERS = ("transaction conflict", "read or write conflict")
-_TRANSACTION_RETRY_MARKER = "can be retried"
+# A server and the embedded engine report a commit that lost a race as
+# "Transaction conflict: <reason>. This transaction can be retried". Both parts
+# are asked for, so an error that merely mentions a conflict is never replayed.
+_TRANSACTION_CONFLICT_MARKERS = ("transaction conflict", "can be retried")
 
 
 def is_retryable_transaction_conflict(exc: BaseException | str) -> bool:
     """Whether SurrealDB rejected a commit only because another commit won."""
     message = str(exc).lower()
-    return _TRANSACTION_RETRY_MARKER in message and any(
-        marker in message for marker in _TRANSACTION_CONFLICT_MARKERS
-    )
+    return all(marker in message for marker in _TRANSACTION_CONFLICT_MARKERS)
 
 
 def _can_replay_query(query: str, response: object = None) -> bool:
@@ -572,13 +499,22 @@ class _PooledConnection:
         """Whether this slot currently holds a socket (or an embedded session)."""
         return self._client is not None
 
+    def _lost_its_socket(self) -> bool:
+        # The SDK would open another one for the next request, but not sign in on it.
+        return (
+            is_websocket_surreal_url(self._url)
+            and getattr(self._client, "status", "") == "disconnected"
+        )
+
     async def connect(self, *, attempt: int = 1) -> SurrealClient:
-        if self._client is not None:
+        if self._client is not None and not self._lost_its_socket():
             return self._client
 
         async with self._connect_lock:
             if self._client is not None:
-                return self._client
+                if not self._lost_its_socket():
+                    return self._client
+                await self._close_locked()
 
             if _shares_embedded_engine(self._url):
                 return await self._connect_shared_embedded()
@@ -675,6 +611,8 @@ class _PooledConnection:
         return failure
 
     async def _connect_shared_embedded(self) -> SurrealClient:
+        if folder := embedded_folder(self._url):
+            ready_folder(folder.parent)
         started_at = query_start()
         connect_failure: SurrealConnectError | None = None
         try:
@@ -689,8 +627,14 @@ class _PooledConnection:
         return session
 
     async def _handshake(self, client: SurrealClient) -> None:
-        await self._authenticate(client)
-        await client.use(self._namespace, self._database)
+        from surrealdb.errors import TransportTimeoutError
+
+        try:
+            await self._authenticate(client)
+            await client.use(self._namespace, self._database)
+        except TransportTimeoutError as exc:
+            # The SDK stops waiting for the socket after 10 seconds, whatever the budget is.
+            raise TimeoutError from exc
 
     async def _authenticate(self, client: SurrealClient) -> None:
         if self._requires_auth():
@@ -747,22 +691,11 @@ class DedicatedSurrealClient:
         self._namespace = namespace
         self._database = database
         self._client_kind = client_kind
-        # Embedded URLs are hard-clamped to one connection regardless of any
-        # configured pool size, and this is a correctness boundary. The engine
-        # the Python SDK embeds (surrealdb-core 2.3) misses write-write
-        # conflicts, even inside BEGIN/COMMIT: two queries in flight can both
-        # commit a read-modify-write from the same stale read. The clamp keeps
-        # this client to one query in flight. It does not make a namespace
-        # single-writer: that comes from the builders handing out one shared
-        # client per namespace (auth, content, and the per-org graph LRU), and
-        # two clients on one namespace still lose updates even at one
-        # connection each. The compare-and-set fences in dream checkpoints,
-        # source states, revisions, schema leases, and write witnesses depend
-        # on both. Sites that build a second client on a namespace are tracked
-        # in Sibyl task 192bf5f7. (In-memory stores also hand every connection
-        # a fresh store, so a pool there would fragment it.)
-        # packages/python/sibyl-core/tests/test_embedded_shared_engine.py
-        # enforces the clamp and pins the lost updates with a strict xfail.
+        # An embedded URL gets one connection, whatever pool size is configured. In memory,
+        # every connection has a store of its own. For files, the limit is from the engine of
+        # SDK 2.0, which missed write conflicts. The one of SDK 3.0 finds them, but the
+        # compare-and-set fences in dream checkpoints, source states, revisions, schema leases
+        # and write witnesses have only run with one query at a time per namespace.
         if is_embedded_surreal_url(url):
             self._pool_size = 1
         else:

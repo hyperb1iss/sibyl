@@ -19,7 +19,6 @@ from sibyl_core.auth.memory_policy import (
     memory_row_only_reader,
     memory_row_scope_metadata,
 )
-from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.memory_pipeline.audit import decode_audit_metadata, encode_audit_metadata
 from sibyl_core.memory_pipeline.lifecycle import PENDING_KEYS
 from sibyl_core.memory_pipeline.quality import (
@@ -56,26 +55,24 @@ log = structlog.get_logger()
 # Only Python int/float weights are validated; other values decode as 1.
 _RELATIONSHIP_WEIGHT_PREDICATE = """
 AND NOT (
-    NOT(type::is::none(attributes.weight))
-    AND (type::is::int(attributes.weight) OR type::is::float(attributes.weight))
+    NOT(type::is_none(attributes.weight))
+    AND (type::is_int(attributes.weight) OR type::is_float(attributes.weight))
     AND NOT (attributes.weight >= 0 AND attributes.weight != $nan_relationship_weight)
 )
 AND NOT (
-    type::is::none(attributes.weight) AND type::is::object(attributes.metadata)
-    AND (type::is::int(attributes.metadata.weight) OR type::is::float(attributes.metadata.weight))
+    type::is_none(attributes.weight) AND type::is_object(attributes.metadata)
+    AND (type::is_int(attributes.metadata.weight) OR type::is_float(attributes.metadata.weight))
     AND NOT (attributes.metadata.weight >= 0 AND attributes.metadata.weight != $nan_relationship_weight)
 )
 AND NOT (
-    type::is::none(attributes.weight) AND type::is::string(attributes.metadata)
+    type::is_none(attributes.weight) AND type::is_string(attributes.metadata)
     AND attributes.metadata NOT IN $readable_relationship_metadata
 )
 """
 
 
 def _relationship_read_sql(client: SurrealGraphClient, sql: str) -> str:
-    if is_embedded_surreal_url(client._url):
-        return sql
-    return sql.replace("type::is::", "type::is_")
+    return sql
 
 
 def relationship_weight_predicate(client: SurrealGraphClient) -> str:
@@ -766,8 +763,8 @@ async def readable_legacy_relationship_metadata(
             SELECT attributes.metadata AS metadata
             FROM relates_to
             WHERE {predicate}
-              AND type::is::none(attributes.weight)
-              AND type::is::string(attributes.metadata)
+              AND type::is_none(attributes.weight)
+              AND type::is_string(attributes.metadata)
             GROUP BY metadata;
             """,
             ),

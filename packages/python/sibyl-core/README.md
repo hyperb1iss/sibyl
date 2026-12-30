@@ -75,8 +75,7 @@ for entity, score in results:
 ```
 
 The client is a pool of connections, so queries for one organization can run at the same time. The
-built-in database (a `surrealkv://` or `memory://` URL) gets a single connection, because it does
-not detect two writes that conflict.
+built-in database (a `surrealkv://` or `memory://` URL) gets a single connection.
 
 ### Task Workflow
 

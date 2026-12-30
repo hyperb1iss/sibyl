@@ -123,7 +123,7 @@ async def test_uuid_lookups_split_at_the_planner_union_cap(
 
 
 def test_content_migration_rebuilds_the_raw_capture_uuid_index() -> None:
-    migrations = {item.version: item for item in _content_schema_migrations(url="")}
+    migrations = {item.version: item for item in _content_schema_migrations()}
     assert CONTENT_SCHEMA_CURRENT_VERSION >= 54
     assert migrations[54].statements == (RAW_CAPTURE_UUID_INDEX_REBUILD,)
     assert re.fullmatch(

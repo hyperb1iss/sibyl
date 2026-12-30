@@ -24,7 +24,6 @@ from sibyl_core.backends.surreal.content_schema import (
 from sibyl_core.backends.surreal.schema import (
     ANALYZER_DEFINITIONS,
     NODE_DEFINITIONS,
-    render_fulltext_compatible_sql,
 )
 from sibyl_core.pytest_stores import ask
 from sibyl_core.query_anchors import (
@@ -142,7 +141,7 @@ async def test_a_query_finds_the_document_that_spells_the_word_differently() -> 
     index = (
         "DEFINE INDEX idx_note_body ON note FIELDS body FULLTEXT ANALYZER content_analyzer BM25;"
     )
-    await ask(db, render_fulltext_compatible_sql(index, url="memory://"))
+    await ask(db, index)
     await ask(
         db, "CREATE note:standup SET body = 'I attended three standup meetings about pricing';"
     )

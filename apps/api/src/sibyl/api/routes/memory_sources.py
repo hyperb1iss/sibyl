@@ -26,7 +26,6 @@ from sibyl.api.schemas import (
     MemorySourceInspectResponse,
     SourceImportStatusResponse,
 )
-from sibyl.api.stored_text import readable_body
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
 from sibyl.services.memory_correction_disclosure import filter_correction_disclosure
@@ -371,7 +370,7 @@ async def preview_memory_correction_route(
 @router.post(
     "/inspect/{source_id:path}/corrections",
     response_model=MemoryCorrectionResponse,
-    dependencies=[Depends(require_org_role(*_WRITE_ROLES)), Depends(readable_body)],
+    dependencies=[Depends(require_org_role(*_WRITE_ROLES))],
 )
 @handle_workflow_errors("apply_memory_correction", id_param="source_id")
 @serialize_idempotent_request

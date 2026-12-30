@@ -256,12 +256,12 @@ sibyl logs tail -n 500 | grep -E "raw_memory_embedding_failed|graph_embedding_fa
 Correct the key in the web app, or in the [server's settings](./environment.md#embeddings) and
 restart. Sibyl then adds the missing vectors by itself, within about an hour.
 
-### Search Misses Entries That Are There, or Saving Fails
+### `sibyl serve` Doesn't Answer After an Upgrade
 
-If the server's log has `embedded_search_incomplete`, an earlier version damaged the search indexes.
-Search then misses entries, and saving or changing one can fail with a server error.
-[Build the indexes again](./storage.md#repair-the-search-indexes) with the command from that line.
-It repairs both. Only an embedded database, such as the one of `sibyl serve`, can need this.
+The first start after Sibyl 1.10.0 or an earlier version converts the database, and the server
+answers when that is done. If it can't, for example without a network, it says why and what to do.
+`sibyl serve --background` shows the last lines of the log when the server doesn't answer within a
+minute. See [The First Start After an Upgrade](./storage.md#first-start).
 
 ### A Revised Memory Is Not Found
 

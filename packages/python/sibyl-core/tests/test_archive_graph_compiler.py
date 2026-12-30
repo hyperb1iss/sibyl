@@ -21,7 +21,6 @@ from sibyl_core.backends.surreal.schema import (
     EDGE_DEFINITIONS,
     NODE_DEFINITIONS,
     _graph_schema_migrations,
-    render_surreal_compatible_sql,
 )
 from sibyl_core.backends.surreal.schema_version import apply_schema_migrations
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
@@ -49,7 +48,7 @@ from sibyl_core.services.archive_phase_store import (
     prepare_archive_phase_transaction,
     read_archive_phase_receipt,
 )
-from sibyl_core.services.graph_entity_store import _ENTITY_BULK_UPSERT_QUERY, _entity_record
+from sibyl_core.services.graph_entity_store import ENTITY_UPSERT, _entity_record
 from sibyl_core.services.graph_records import entity_from_surreal_row, relationship_from_surreal_row
 from tests import test_personal_archive_candidates as fixtures
 
@@ -164,13 +163,13 @@ def prepared(parsed, plan):
     return prepare_archive_records(parsed, plan, run_id=str(uuid4()), artifact_id=str(uuid4()))
 
 
-def phase(value, *, url="memory://", token=None, key=None, revision=0):
+def phase(value, *, token=None, key=None, revision=0):
     key = key or ArchivePhaseKey(
         binding=value.binding, store="graph", action="apply", batch_sequence=0
     )
     token = token or str(uuid4())
     tx = prepare_archive_graph_apply(
-        prepared=value, key=key, url=url, expected_revision=revision, expected_token=token
+        prepared=value, key=key, expected_revision=revision, expected_token=token
     )
     return key, token, tx
 
@@ -345,11 +344,7 @@ async def native():
     writer = client if is_embedded_surreal_url(url) else SurrealContentClient(**options)
     trace = []
     try:
-        await client.execute_query(
-            render_surreal_compatible_sql(
-                ANALYZER_DEFINITIONS + NODE_DEFINITIONS + EDGE_DEFINITIONS, url=url
-            )
-        )
+        await client.execute_query(ANALYZER_DEFINITIONS + NODE_DEFINITIONS + EDGE_DEFINITIONS)
         await apply_schema_migrations(
             client.execute_query, _graph_schema_migrations(url=url), name="graph"
         )
@@ -426,7 +421,7 @@ def witness(identity, snapshot, *, edge=False):
 async def existing(native, tmp_path, *, scheme=None):
     parsed, plan = inputs(tmp_path)
     initial = prepared(parsed, plan)
-    key, token, tx = phase(initial, url=native.url)
+    key, token, tx = phase(initial)
     await native.client.execute_query(tx.query, **tx.parameters)
     assert (
         len(
@@ -488,7 +483,7 @@ async def test_graph_compiler_native_exact_create_nulls_dates_weight_and_physica
     payload = {'odd"key; COMMIT TRANSACTION;': "NULL; BEGIN TRANSACTION; $x"}
     parsed, plan = inputs(tmp_path, metadata=payload, edge_metadata={"literal_date": _TIMESTAMP})
     value = prepared(parsed, plan)
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     await native.client.execute_query(tx.query, **tx.parameters)
     receipt = await read_archive_phase_receipt(native.client.execute_query, key=key, token=token)
     assert len(receipt.introduced) == 3
@@ -544,7 +539,7 @@ async def test_graph_import_keeps_what_only_the_copy_in_an_edge_says(native, tmp
     copy = encode({"weight": 0.4, "note": "kept"})
     parsed, plan = inputs(tmp_path, edge_metadata={"metadata": copy}, edge_weight=1)
     value = prepared(parsed, plan)
-    _, _, tx = phase(value, url=native.url)
+    _, _, tx = phase(value)
     await native.client.execute_query(tx.query, **tx.parameters)
     [edge] = [row for row in plan.rows if row.kind is ArchiveKind.GRAPH_RELATIONSHIP]
     stored = await cut(native.client, plan.organization_id, edge.destination_id, kind=edge.kind)
@@ -560,7 +555,7 @@ async def test_graph_compiler_native_skips_retain_full_native_rows(native, tmp_p
         await cut(native.client, plan.organization_id, item.row.destination_id, kind=item.row.kind)
         for item in graph_rows(value)
     ]
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     await native.client.execute_query(tx.query, **tx.parameters)
     receipt = await read_archive_phase_receipt(native.client.execute_query, key=key, token=token)
     after = [
@@ -582,7 +577,7 @@ async def test_graph_compiler_native_skips_retain_full_native_rows(native, tmp_p
 async def test_graph_compiler_native_quarantine_only_counts_graph_rows(native, tmp_path):
     parsed, plan = inputs(tmp_path, protected=True)
     value = prepared(parsed, plan)
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     assert all(
         x["disposition"] == "quarantined" and x["destination_id"] is None
         for x in tx.parameters["archive_graph_candidates"]
@@ -668,7 +663,7 @@ async def test_graph_compiler_native_stale_cut_leaves_no_phase_effect(native, tm
     _, plan, value = await existing(native, tmp_path)
     node = next(x.row for x in graph_rows(value) if x.row.kind is ArchiveKind.GRAPH_ENTITY)
     edge = next(x.row for x in graph_rows(value) if x.row.kind is ArchiveKind.GRAPH_RELATIONSHIP)
-    key, _token, tx = phase(value, url=native.url)
+    key, _token, tx = phase(value)
     org, identity = plan.organization_id, node.destination_id
     if mutation == "node_body":
         await native.client.execute_query(
@@ -748,7 +743,7 @@ async def test_graph_compiler_native_conflict_association_scheme_is_exact(native
         native, parsed, plan, disposition=ArchiveDisposition.CONFLICTED, scheme=scheme
     )
     before = await cut(native.client, plan.organization_id, identity, scheme=scheme)
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     await native.client.execute_query(
         "UPDATE memory_derivations SET validation_write_witness=type::string(rand::uuid()) WHERE organization_id=$org AND target_id=$id;",
         org=plan.organization_id,
@@ -784,7 +779,7 @@ async def test_graph_compiler_native_all_checked_cuts_precede_mixed_batch_create
         plan, {new.original_id: {"disposition": ArchiveDisposition.QUARANTINED}}
     )
     initial = prepared(parsed, initial_plan)
-    initial_tx = phase(initial, url=native.url)[2]
+    initial_tx = phase(initial)[2]
     await native.client.execute_query(initial_tx.query, **initial_tx.parameters)
     changes = {}
     for row in plan.rows:
@@ -811,7 +806,7 @@ async def test_graph_compiler_native_all_checked_cuts_precede_mixed_batch_create
             "witnesses": tuple(witnesses),
         }
     mixed = prepared(parsed, change_rows(plan, changes))
-    _, _, tx = phase(mixed, url=native.url)
+    _, _, tx = phase(mixed)
     edge = next(row for row in plan.rows if row.kind is ArchiveKind.GRAPH_RELATIONSHIP)
     await native.client.execute_query(
         "UPDATE relates_to SET attributes.changed_after_check=true WHERE uuid=$id;",
@@ -837,14 +832,14 @@ async def test_graph_compiler_native_new_identity_requires_complete_native_absen
     value = prepared(parsed, plan)
     item = graph_rows(value)[0]
     identity = item.row.destination_id
-    _, _, tx = phase(value, url=native.url)
+    _, _, tx = phase(value)
     if history == "foreign_uuid":
         entity = Entity.model_validate(item.body)
         await native.client.execute_query(
             "CREATE entity CONTENT $record;", record=_entity_record(entity, group_id=str(uuid4()))
         )
     else:
-        initial_key, initial_token, initial = phase(value, url=native.url)
+        initial_key, initial_token, initial = phase(value)
         await native.client.execute_query(initial.query, **initial.parameters)
         if history == "retained_tombstone":
             await native.client.execute_query("DELETE entity WHERE uuid=$id;", id=identity)
@@ -854,7 +849,6 @@ async def test_graph_compiler_native_new_identity_requires_complete_native_absen
             )
             rollback = prepare_archive_phase_transaction(
                 key=initial_key.model_copy(update={"action": "rollback"}),
-                url=native.url,
                 expected_revision=1,
                 expected_token=initial_token,
                 rollback_token=str(uuid4()),
@@ -870,7 +864,7 @@ async def test_graph_compiler_native_new_identity_requires_complete_native_absen
                 id=identity,
             )
         value = prepared(parsed, plan)
-        _, _, tx = phase(value, url=native.url)
+        _, _, tx = phase(value)
     with pytest.raises(
         SurrealError, match=r"witness changed|not absent|retired|introduced|already exists"
     ):
@@ -952,7 +946,7 @@ async def test_graph_compiler_native_actual_competing_transactions(
     edge = next(x for x in graph_rows(initial) if x.row.kind is ArchiveKind.GRAPH_RELATIONSHIP)
     org, identity = plan.organization_id, node.row.destination_id
     if mutation not in {"first_create", "same_admission"}:
-        installed = phase(initial, url=native.url)[2]
+        installed = phase(initial)[2]
         await native.client.execute_query(installed.query, **installed.parameters)
     other = str(uuid4())
     association = {}
@@ -987,7 +981,7 @@ async def test_graph_compiler_native_actual_competing_transactions(
             if mutation.startswith(("association", "rebind"))
             else ArchiveDisposition.SKIPPED,
         )
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     operations = {
         "node_delete": "DELETE entity WHERE uuid=$id;",
         "edge_edit": "UPDATE relates_to SET attributes.canonical_race=type::string(rand::uuid()) WHERE uuid=$edge;",
@@ -1008,11 +1002,7 @@ async def test_graph_compiler_native_actual_competing_transactions(
         entity = entity_from_surreal_row(actual).model_copy(
             update={"summary": "canonical ordinary writer race"}
         )
-        operation = (
-            "BEGIN TRANSACTION;"
-            + render_surreal_compatible_sql(_ENTITY_BULK_UPSERT_QUERY, url=native.url)
-            + "COMMIT TRANSACTION;"
-        )
+        operation = "BEGIN TRANSACTION;" + ENTITY_UPSERT + "COMMIT TRANSACTION;"
         params = {"rows": [_entity_record(entity, group_id=org)]}
     else:
         operation = "BEGIN TRANSACTION;" + operations[mutation] + "COMMIT TRANSACTION;"
@@ -1136,7 +1126,7 @@ async def test_graph_compiler_native_bodyless_anchor_aliases_count_logically_gua
 ):
     parsed, plan = inputs(tmp_path / "existing", count=1)
     installed = prepared(parsed, plan)
-    tx = phase(installed, url=native.url)[2]
+    tx = phase(installed)[2]
     await native.client.execute_query(tx.query, **tx.parameters)
     destination = graph_rows(installed)[0].row.destination_id
     await native.client.execute_query(
@@ -1173,7 +1163,7 @@ async def test_graph_compiler_native_bodyless_anchor_aliases_count_logically_gua
     )
     value = prepared(archive, aliases)
     assert len(graph_rows(value)) == 2 and all(item.body is None for item in graph_rows(value))
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     assert len(tx.parameters["archive_graph_guards"]) == 1
     await native.client.execute_query(tx.query, **tx.parameters)
     receipt = await read_archive_phase_receipt(native.client.execute_query, key=key, token=token)
@@ -1188,7 +1178,7 @@ async def test_graph_compiler_native_bodyless_anchor_aliases_count_logically_gua
         },
     )
     with pytest.raises(ValueError, match=r"witnesses disagree|consistent mapped anchors"):
-        phase(prepared(archive, divergent), url=native.url)
+        phase(prepared(archive, divergent))
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -1197,10 +1187,10 @@ async def test_graph_compiler_native_neutral_lifecycle_and_nested_json_roundtrip
         tmp_path, metadata={"lifecycle_flags": ["helpful"], "metadata": {}, "episodes": []}
     )
     initial = prepared(parsed, plan)
-    tx = phase(initial, url=native.url)[2]
+    tx = phase(initial)[2]
     await native.client.execute_query(tx.query, **tx.parameters)
     _, value = await checked_after(native, parsed, plan)
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     await native.client.execute_query(tx.query, **tx.parameters)
     assert (
         sum(
@@ -1218,7 +1208,7 @@ async def test_graph_compiler_native_tombstone_conflict_retains_ledger_without_a
     native, tmp_path
 ):
     parsed, plan = inputs(tmp_path, count=1)
-    tx = phase(prepared(parsed, plan), url=native.url)[2]
+    tx = phase(prepared(parsed, plan))[2]
     await native.client.execute_query(tx.query, **tx.parameters)
     identity = next(row.destination_id for row in plan.rows if row.kind is ArchiveKind.GRAPH_ENTITY)
     await native.client.execute_query("DELETE entity WHERE uuid=$id;", id=identity)
@@ -1227,7 +1217,7 @@ async def test_graph_compiler_native_tombstone_conflict_retains_ledger_without_a
     )
     before = await cut(native.client, plan.organization_id, identity)
     assert before["row"] is None and before["state"]["deleted"] is True
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     await native.client.execute_query(tx.query, **tx.parameters)
     receipt = await read_archive_phase_receipt(native.client.execute_query, key=key, token=token)
     assert sum(item.conflicted for item in receipt.counts) == 1 and not receipt.introduced

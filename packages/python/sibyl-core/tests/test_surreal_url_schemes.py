@@ -84,10 +84,12 @@ def test_every_scheme_gets_one_consistent_treatment(scheme: Scheme) -> None:
 
     client = DedicatedSurrealClient(url=url, namespace="org_scheme", database="graph", pool_size=8)
     # The client hands the SDK a lowercase scheme and keeps the rest verbatim.
-    # Every store in files is opened with versions, however its URL is written.
+    # Every store in files is opened the same way, however its URL is written.
     scheme_part, _, rest = url.partition("://")
-    engine_scheme = "surrealkv+versioned" if scheme.file_backed else scheme_part.lower()
-    assert client._url == f"{engine_scheme}://{rest}"
+    if scheme.file_backed:
+        assert client._url == f"surrealkv://{rest}/surrealdb-4?{url_schemes.ENGINE_OPTIONS}"
+    else:
+        assert client._url == f"{scheme_part.lower()}://{rest}"
     assert client._pool[0]._url == client._url
     # Embedded engines hold one connection and never sign in; servers get the
     # configured pool and authenticate.
@@ -323,7 +325,7 @@ def test_secrets_are_caught_anywhere_in_the_exception_chain() -> None:
     "message",
     [
         "Database record `entity:one` already exists",
-        "Failed to commit transaction due to a read or write conflict. This transaction can be retried",
+        "Transaction conflict: Transaction write conflict. This transaction can be retried",
         "503 at /rpc",  # endpoint segments are not secret
         "host:8443",  # a clean host and port are not secret
     ],

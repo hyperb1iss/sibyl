@@ -20,7 +20,6 @@ from sibyl_core.auth.memory_policy import (
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.in_clumps import clumped
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
-from sibyl_core.backends.surreal.vector_upserts import rows_and_vectors
 from sibyl_core.config import settings
 from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.embeddings.providers import (
@@ -84,10 +83,7 @@ _RAW_LEGACY_SHARED_GUARD = (
     " AND organization_id = $organizations[uuid] AND memory_scope = 'shared'"
 )
 
-_RAW_STORED_UUIDS = "SELECT VALUE uuid FROM raw_captures WHERE uuid IN $ids"
-
-_RAW_MEMORY_BULK_UPSERT_QUERY = (
-    """
+_RAW_MEMORY_BULK_UPSERT_QUERY = """
 RETURN {
 LET $foreign = __RAW_FOREIGN__;
 IF array::len($foreign) > 0 {
@@ -99,10 +95,7 @@ LET $new_shared = $rows.filter(|$row| $row.memory_scope = 'shared'
 IF array::len($new_shared) > 0 {
     THROW 'shared memory scope is retired; use a verified team scope';
 };
-LET $stored = __RAW_STORED__;
-"""
-    + rows_and_vectors("embedding")
-    + """LET $saved = (INSERT INTO raw_captures $placed ON DUPLICATE KEY UPDATE
+LET $saved = (INSERT INTO raw_captures $rows ON DUPLICATE KEY UPDATE
     uuid = $input.uuid,
     organization_id = $input.organization_id,
     source_id = $input.source_id,
@@ -117,7 +110,7 @@ LET $stored = __RAW_STORED__;
     raw_content = $input.raw_content,
     entity_type = $input.entity_type,
     tags = $input.tags,
-    embedding = $vectors[$input.uuid],
+    embedding = $input.embedding,
     metadata = $input.metadata,
     metadata.last_recalled_at = $input.last_recalled_at ?? last_recalled_at,
     metadata.last_used_at = $input.last_used_at ?? last_used_at,
@@ -140,7 +133,6 @@ LET $stored = __RAW_STORED__;
 RETURN $saved;
 };
 """
-)
 # The whole write is one RETURN block statement, like save_raw_memory below,
 # rather than a BEGIN/COMMIT transaction. A statement runs in its own
 # transaction, so the guards, the insert and the derivation splice are still
@@ -180,11 +172,8 @@ async def replace_raw_memory_records_bulk(
             raise RuntimeError(f"raw_captures record {uuid} requires organization_id")
     foreign, id_clumps = clumped(_RAW_FOREIGN_GUARD, "ids", identities)
     legacy_shared, _ = clumped(_RAW_LEGACY_SHARED_GUARD, "ids", identities)
-    stored_uuids, _ = clumped(_RAW_STORED_UUIDS, "ids", identities)
-    query = (
-        _RAW_MEMORY_BULK_UPSERT_QUERY.replace("__RAW_FOREIGN__", foreign)
-        .replace("__RAW_LEGACY_SHARED__", legacy_shared)
-        .replace("__RAW_STORED__", stored_uuids)
+    query = _RAW_MEMORY_BULK_UPSERT_QUERY.replace("__RAW_FOREIGN__", foreign).replace(
+        "__RAW_LEGACY_SHARED__", legacy_shared
     )
     protected_targets = {derivation["target_id"] for derivation in derivations}
     if derivations:

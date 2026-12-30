@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -8,6 +10,7 @@ import pytest
 
 from sibyl.api.event_types import WSEvent
 from sibyl.jobs import raw_changefeed
+from sibyl_core.backends.surreal import SurrealContentClient
 
 
 def rpc_error_envelope(message: str) -> dict[str, object]:
@@ -651,3 +654,47 @@ async def test_carry_is_capped_and_the_overflow_is_recorded(
     assert result["dropped_raw_memory_count"] == 3
     metadata = client.updated_records[0]["metadata"]
     assert metadata["dropped_raw_memory_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_an_embedded_database_is_read_on_from_the_saved_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The engine of releases up to 1.10.0 returned nothing after the first poll."""
+    client = SurrealContentClient(
+        url=f"surrealkv://{tmp_path / 'store'}", namespace="content", database="content"
+    )
+
+    async def capture(*names: str) -> None:
+        for name in names:
+            await client.execute_query(
+                "CREATE raw_captures CONTENT $record;",
+                record={"uuid": name, "organization_id": "org"},
+            )
+
+    async def changed() -> list[list[str]]:
+        polled = await raw_changefeed.poll_all_raw_capture_changefeeds({}, limit=100)
+        return [result["changed_raw_memory_ids"] for result in polled["results"]]
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[SurrealContentClient]:
+        yield client
+
+    monkeypatch.setattr(raw_changefeed, "surreal_content_client", session)
+    monkeypatch.setattr(
+        raw_changefeed.job_queue, "enqueue_raw_promotion", AsyncMock(return_value="job")
+    )
+    monkeypatch.setattr("sibyl.api.pubsub.publish_event", AsyncMock())
+    try:
+        await client.execute_query_batch(
+            "DEFINE TABLE raw_captures SCHEMALESS CHANGEFEED 1h; "
+            "DEFINE TABLE content_changefeed_cursors SCHEMALESS;"
+        )
+        await capture("raw-0", "raw-1")
+        polls = [await changed(), await changed()]
+        await capture("raw-2")
+        polls += [await changed(), await changed()]
+    finally:
+        await client.close()
+
+    assert polls == [[["raw-0", "raw-1"]], [], [["raw-2"]], []]

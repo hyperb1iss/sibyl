@@ -79,10 +79,7 @@ from sibyl_core.backends.surreal.schema import (
     RELATION_EDGE_CLEANUP_DEFINITIONS,
     RELATION_ENDPOINT_BACKFILL_DEFINITIONS,
     RELATION_ENDPOINT_SCHEMA_DEFINITIONS,
-    _graph_schema_migrations,
     bootstrap_schema,
-    render_fulltext_compatible_sql,
-    render_surreal_compatible_sql,
 )
 from sibyl_core.backends.surreal.schema_helpers import split_statements
 from sibyl_core.backends.surreal.schema_version import (
@@ -276,7 +273,7 @@ def test_runtime_schemafull_tables_pair_define_with_alter() -> None:
             CONTENT_SCHEMA_DEFINITIONS,
             *(
                 statement + ";"
-                for migration in _content_schema_migrations(url="memory://")
+                for migration in _content_schema_migrations()
                 for statement in migration.statements
             ),
         )
@@ -406,12 +403,12 @@ def test_auth_and_content_schema_include_deletion_lifecycle_fields() -> None:
 def test_content_table_permissions_are_versioned() -> None:
     migration_sql = "\n".join(
         statement
-        for migration in _content_schema_migrations(url="memory://")
+        for migration in _content_schema_migrations()
         for statement in migration.statements
     )
 
     assert "content_table_permissions" in [
-        migration.name for migration in _content_schema_migrations(url="memory://")
+        migration.name for migration in _content_schema_migrations()
     ]
     for table in CONTENT_TABLES:
         assert f"ALTER TABLE IF EXISTS {table} PERMISSIONS" in (
@@ -429,7 +426,7 @@ def test_content_table_permissions_are_versioned() -> None:
 
 
 def test_content_review_state_deferred_is_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -442,7 +439,7 @@ def test_content_review_state_deferred_is_versioned() -> None:
 
 
 def test_content_raw_capture_ingestion_fields_are_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -460,7 +457,7 @@ def test_content_raw_capture_ingestion_fields_are_versioned() -> None:
 
 
 def test_content_lineage_relation_tables_are_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -496,7 +493,7 @@ def test_content_lineage_relation_tables_are_versioned() -> None:
 
 
 def test_content_entity_anchors_are_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -510,7 +507,7 @@ def test_content_entity_anchors_are_versioned() -> None:
 
 
 def test_content_backup_legacy_include_cleanup_is_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -532,7 +529,7 @@ def test_content_backup_legacy_include_cleanup_is_versioned() -> None:
 
 
 def test_content_lookup_indexes_are_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -551,7 +548,7 @@ def test_content_lookup_indexes_are_versioned() -> None:
 
 
 def test_content_usage_signals_are_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -588,7 +585,7 @@ def test_content_usage_signals_are_versioned() -> None:
 
 
 def test_content_source_import_receipt_arrays_are_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -606,7 +603,7 @@ def test_content_source_import_receipt_arrays_are_versioned() -> None:
 
 
 def test_content_raw_capture_lookup_indexes_are_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -623,7 +620,7 @@ def test_content_raw_capture_lookup_indexes_are_versioned() -> None:
 
 
 def test_content_lifecycle_review_split_is_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration = next(item for item in migrations if item.name == "content_lifecycle_review_split")
     migration_sql = "\n".join(migration.statements)
 
@@ -643,13 +640,13 @@ def test_content_lifecycle_review_split_is_versioned() -> None:
 
 
 def test_content_memory_quality_metadata_is_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration = next(item for item in migrations if item.name == "content_memory_quality_metadata")
     migration_sql = "\n".join(migration.statements)
 
     assert CONTENT_SCHEMA_CURRENT_VERSION >= 20
-    assert "type::is::number(metadata.retention_importance)" in migration_sql
-    assert "type::is::number(metadata.promotion_confidence)" in migration_sql
+    assert "type::is_number(metadata.retention_importance)" in migration_sql
+    assert "type::is_number(metadata.promotion_confidence)" in migration_sql
     assert "metadata.memory_importance = metadata.importance" in migration_sql
     assert "metadata.reflection_confidence = metadata.confidence" in migration_sql
     assert CONTENT_MEMORY_QUALITY_METADATA_MIGRATION_DEFINITIONS.strip().splitlines()[0] in (
@@ -657,17 +654,8 @@ def test_content_memory_quality_metadata_is_versioned() -> None:
     )
 
 
-def test_content_memory_quality_metadata_renders_server_type_predicates() -> None:
-    migrations = _content_schema_migrations(url="ws://localhost:8000/rpc")
-    migration = next(item for item in migrations if item.name == "content_memory_quality_metadata")
-    migration_sql = "\n".join(migration.statements)
-
-    assert "type::is_number(metadata.retention_importance)" in migration_sql
-    assert "type::is::number(metadata.retention_importance)" not in migration_sql
-
-
 def test_content_raw_capture_revision_is_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration = next(item for item in migrations if item.name == "content_raw_capture_revision")
     migration_sql = "\n".join(migration.statements)
 
@@ -680,7 +668,7 @@ def test_content_raw_capture_revision_is_versioned() -> None:
 
 
 def test_content_source_import_revision_is_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration = next(item for item in migrations if item.name == "content_source_import_revision")
     migration_sql = "\n".join(migration.statements)
 
@@ -700,7 +688,7 @@ def test_content_source_import_revision_is_versioned() -> None:
 
 
 def test_content_raw_capture_required_fields_have_terminal_repair() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration = next(
         item for item in migrations if item.name == "content_raw_capture_required_field_repair"
     )
@@ -719,7 +707,7 @@ def test_content_raw_capture_required_fields_have_terminal_repair() -> None:
 
 
 def test_raw_capture_changefeed_cursor_is_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -745,7 +733,7 @@ def test_raw_capture_changefeed_cursor_is_versioned() -> None:
 
 
 def test_content_highlight_snippets_and_code_analyzer_are_versioned() -> None:
-    migrations = _content_schema_migrations(url="memory://")
+    migrations = _content_schema_migrations()
     migration_sql = "\n".join(
         statement for migration in migrations for statement in migration.statements
     )
@@ -777,8 +765,7 @@ def test_content_highlight_snippets_and_code_analyzer_are_versioned() -> None:
             and statement.endswith("CONCURRENTLY;")
             for statement in split_statements(CONTENT_HIGHLIGHT_SNIPPET_MIGRATION_DEFINITIONS)
         )
-    assert "SEARCH ANALYZER code_analyzer BM25 HIGHLIGHTS" in migration_sql
-    assert "FULLTEXT ANALYZER" not in migration_sql
+    assert "FULLTEXT ANALYZER code_analyzer BM25 HIGHLIGHTS" in migration_sql
 
 
 @pytest.mark.asyncio
@@ -896,31 +883,22 @@ async def test_auth_permissions_filter_record_users_by_org() -> None:
     assert hidden_keys == []
 
 
-@pytest.mark.parametrize(
-    "url",
-    (
-        "memory://",
-        "mem://",
-        "surrealkv:///tmp/sibyl",
-        "surrealkv+versioned:///tmp/sibyl",
-        "file:///tmp/sibyl",
-    ),
-)
-def test_fulltext_indexes_render_with_embedded_search_syntax(url: str) -> None:
-    rendered = render_fulltext_compatible_sql(CONTENT_SCHEMA_DEFINITIONS, url=url)
-
-    assert "SEARCH ANALYZER" in rendered
-    assert "FULLTEXT ANALYZER" not in rendered
-    assert "SEARCH ANALYZER title_analyzer BM25 HIGHLIGHTS" in rendered
-
-
-def test_fulltext_indexes_keep_remote_server_syntax() -> None:
-    rendered = render_fulltext_compatible_sql(
-        CONTENT_SCHEMA_DEFINITIONS, url="ws://surrealdb:8000/rpc"
+def test_the_schema_is_spelled_as_the_engines_want_it() -> None:
+    """Embedded or behind a server, SurrealDB 4 knows neither of the earlier spellings."""
+    schema = "\n".join(
+        statement
+        for migration in (
+            *AUTH_SCHEMA_MIGRATIONS,
+            *_content_schema_migrations(),
+            *GRAPH_SCHEMA_MIGRATIONS,
+        )
+        for statement in migration.statements
     )
 
-    assert "FULLTEXT ANALYZER" in rendered
-    assert "SEARCH ANALYZER" not in rendered
+    assert "FULLTEXT ANALYZER title_analyzer BM25 HIGHLIGHTS" in schema
+    assert "type::is_string(updated_at)" in schema
+    assert "SEARCH ANALYZER" not in schema
+    assert "::is::" not in schema
 
 
 def test_entity_fulltext_uses_top_level_description_and_content_indexes() -> None:
@@ -1020,8 +998,8 @@ def test_entity_updated_at_datetime_migration_is_versioned() -> None:
         for statement in migration_statements
     )
     assert "type::datetime(updated_at)" in ENTITY_UPDATED_AT_DATETIME_MIGRATION_DEFINITIONS
-    assert "string::is::datetime(updated_at)" in ENTITY_UPDATED_AT_DATETIME_MIGRATION_DEFINITIONS
-    assert "!type::is::datetime(updated_at)" in ENTITY_UPDATED_AT_DATETIME_MIGRATION_DEFINITIONS
+    assert "string::is_datetime(updated_at)" in ENTITY_UPDATED_AT_DATETIME_MIGRATION_DEFINITIONS
+    assert "!type::is_datetime(updated_at)" in ENTITY_UPDATED_AT_DATETIME_MIGRATION_DEFINITIONS
     assert "DEFINE INDEX OVERWRITE idx_entity_group_updated" in (
         ENTITY_UPDATED_AT_DATETIME_MIGRATION_DEFINITIONS
     )
@@ -1044,51 +1022,6 @@ def test_graph_terminal_schema_repair_reconciles_updated_at_and_required_fields(
         assert f"DEFINE FIELD OVERWRITE {field} ON entity TYPE option<int>" in migration_sql
         assert f"DEFINE FIELD OVERWRITE {field} ON entity TYPE int" in migration_sql
     assert ENTITY_SCHEMA_DRIFT_REPAIR_DEFINITIONS.strip().splitlines()[0] in migration_sql
-
-
-def test_graph_schema_renders_flat_type_predicates_for_server_runtime() -> None:
-    rendered = render_surreal_compatible_sql(
-        ENTITY_UPDATED_AT_DATETIME_MIGRATION_DEFINITIONS,
-        url="ws://localhost:8000/rpc",
-    )
-
-    assert "type::is_string(updated_at)" in rendered
-    assert "string::is_datetime(updated_at)" in rendered
-    assert "!type::is_datetime(updated_at)" in rendered
-
-
-@pytest.mark.parametrize(
-    "url",
-    (
-        "memory://",
-        "mem://",
-        "surrealkv:///tmp/sibyl",
-        "surrealkv+versioned:///tmp/sibyl",
-        "file:///tmp/sibyl",
-    ),
-)
-def test_graph_schema_keeps_legacy_type_predicates_for_embedded_runtime(url: str) -> None:
-    rendered = render_surreal_compatible_sql(
-        ENTITY_UPDATED_AT_DATETIME_MIGRATION_DEFINITIONS,
-        url=url,
-    )
-
-    assert "type::is::string(updated_at)" in rendered
-    assert "string::is::datetime(updated_at)" in rendered
-    assert "!type::is::datetime(updated_at)" in rendered
-
-
-def test_graph_schema_migrations_render_runtime_compatible_statements() -> None:
-    migration_sql = "\n".join(
-        statement
-        for migration in _graph_schema_migrations(url="ws://localhost:8000/rpc")
-        for statement in migration.statements
-    )
-
-    assert "type::is_string(updated_at)" in migration_sql
-    assert "type::is::string(updated_at)" not in migration_sql
-    assert "type::is_number(attributes.retention_importance)" in migration_sql
-    assert "type::is::number(attributes.retention_importance)" not in migration_sql
 
 
 def test_graph_index_prune_removes_constant_namespace_prefixes() -> None:
@@ -1263,7 +1196,7 @@ def test_relation_created_at_cursor_repair_is_versioned() -> None:
         )
         assert f"UPDATE {relation} SET created_at = time::now()" in migration_sql
         assert f"DEFINE FIELD OVERWRITE created_at ON {relation} TYPE datetime" in migration_sql
-    assert "string::is::datetime(created_at)" in RELATION_CREATED_AT_CURSOR_MIGRATION_DEFINITIONS
+    assert "string::is_datetime(created_at)" in RELATION_CREATED_AT_CURSOR_MIGRATION_DEFINITIONS
 
 
 def test_graph_entity_actor_attribution_fields_are_versioned() -> None:
@@ -1278,11 +1211,11 @@ def test_graph_entity_actor_attribution_fields_are_versioned() -> None:
     assert "UPDATE entity SET created_by = attributes.created_by" in (
         ENTITY_ACTOR_ATTRIBUTION_DEFINITIONS
     )
-    assert "type::is::string(attributes.created_by)" in (ENTITY_ACTOR_ATTRIBUTION_DEFINITIONS)
+    assert "type::is_string(attributes.created_by)" in (ENTITY_ACTOR_ATTRIBUTION_DEFINITIONS)
     assert "UPDATE entity SET modified_by = attributes.modified_by" in (
         ENTITY_ACTOR_ATTRIBUTION_DEFINITIONS
     )
-    assert "type::is::string(attributes.modified_by)" in (ENTITY_ACTOR_ATTRIBUTION_DEFINITIONS)
+    assert "type::is_string(attributes.modified_by)" in (ENTITY_ACTOR_ATTRIBUTION_DEFINITIONS)
     assert "entity_actor_attribution" in [migration.name for migration in GRAPH_SCHEMA_MIGRATIONS]
     assert ENTITY_ACTOR_ATTRIBUTION_DEFINITIONS.strip().splitlines()[0] in migration_sql
 
@@ -1331,8 +1264,8 @@ def test_graph_memory_quality_metadata_is_versioned() -> None:
     migration_sql = "\n".join(migration.statements)
 
     assert GRAPH_SCHEMA_CURRENT_VERSION >= 11
-    assert "type::is::number(attributes.retention_importance)" in migration_sql
-    assert "type::is::number(attributes.promotion_confidence)" in migration_sql
+    assert "type::is_number(attributes.retention_importance)" in migration_sql
+    assert "type::is_number(attributes.promotion_confidence)" in migration_sql
     assert "attributes.memory_importance = attributes.importance" in migration_sql
     assert "attributes.projection_confidence = attributes.confidence" in migration_sql
     assert "UPDATE relates_to SET" in migration_sql
@@ -1660,7 +1593,7 @@ async def test_content_bootstrap_adds_artifacts_and_continuity_from_v62() -> Non
     await bootstrap_content_schema(client)  # type: ignore[arg-type]
 
     assert client.schema_version == CONTENT_SCHEMA_CURRENT_VERSION
-    migration = next(m for m in _content_schema_migrations(url="") if m.version == 63)
+    migration = next(m for m in _content_schema_migrations() if m.version == 63)
     for table in ("artifact_revisions", "continuity_subjects"):
         assert table in CONTENT_TABLES
         definition = f"DEFINE TABLE IF NOT EXISTS {table} SCHEMAFULL;"
@@ -1746,7 +1679,7 @@ def test_usage_signal_migration_pairs_define_with_alter() -> None:
 def test_schemafull_repair_migrations_cover_every_table() -> None:
     repair = next(
         migration
-        for migration in _content_schema_migrations(url="memory://")
+        for migration in _content_schema_migrations()
         if migration.name == "content_schemafull_repair"
     )
 

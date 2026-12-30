@@ -26,7 +26,6 @@ from sibyl.api.schemas import (
     EntityBulkCreateRequest,
     EntityBulkCreateResponse,
 )
-from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import may_change_row, verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import (
@@ -316,7 +315,7 @@ async def _own_ids(
     "/bulk",
     response_model=EntityBulkCreateResponse,
     status_code=201,
-    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)],
+    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES))],
 )
 async def create_entities_bulk(
     batch: EntityBulkCreateRequest,

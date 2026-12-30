@@ -11,13 +11,13 @@ This page moves the data of a server from SurrealDB 3.x to 4.0, the release Siby
 **The conversion is one-way:** 3.x cannot open the data afterwards, so you take a copy first. Read
 [What Happens](#what-happens) and [The Steps](#the-steps), then follow the section for your server:
 
-| Your server                                         | Follow                                                                   |
-| --------------------------------------------------- | ------------------------------------------------------------------------ |
-| Started with `sibyl up`                             | [A Server From `sibyl up`](#cli-runtimes): two commands                  |
-| Kubernetes with the Helm chart                      | [Helm](#helm)                                                            |
-| One host, set up with Ansible                       | [Ansible](#ansible)                                                      |
-| A Compose file, or a source checkout                | [Compose](#compose)                                                      |
-| `sibyl serve`, or your own `SIBYL_SURREAL_DATA_DIR` | Nothing: the [engine inside Sibyl](./storage.md#embedded) did not change |
+| Your server                                         | Follow                                                                     |
+| --------------------------------------------------- | -------------------------------------------------------------------------- |
+| Started with `sibyl up`                             | [A Server From `sibyl up`](#cli-runtimes): two commands                    |
+| Kubernetes with the Helm chart                      | [Helm](#helm)                                                              |
+| One host, set up with Ansible                       | [Ansible](#ansible)                                                        |
+| A Compose file, or a source checkout                | [Compose](#compose)                                                        |
+| `sibyl serve`, or your own `SIBYL_SURREAL_DATA_DIR` | Nothing on this page: Sibyl [converts its files](./storage.md#first-start) |
 
 ## What Happens
 

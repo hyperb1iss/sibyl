@@ -124,7 +124,7 @@ class Connection:
 def fixture(monkeypatch):
     made = []
 
-    def factory(endpoint):
+    def factory(endpoint, **_options):
         conn = Connection(endpoint)
         made.append(conn)
         return conn
@@ -471,7 +471,7 @@ async def test_native_transaction_inflight_commit_rejects_and_teardown_drains(fi
 async def test_native_transaction_startup_failure_closes_owned_socket(fixture, monkeypatch, stage):
     made, _, authorize, credentials = fixture
 
-    def factory(endpoint):
+    def factory(endpoint, **_options):
         conn = Connection(endpoint)
 
         if stage == "partial-connect":

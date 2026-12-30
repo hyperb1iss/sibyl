@@ -49,7 +49,7 @@ from sibyl_core.backends.surreal.embedded_files import (
     is_to_convert,
     note_conversion,
 )
-from sibyl_core.backends.surreal.embedded_indexes import (
+from sibyl_core.backends.surreal.half_saved_edits import (
     bring_rows_and_ledgers_together,
     rows_are_half_saved,
 )
@@ -412,12 +412,7 @@ def _finish_rows(ask: Ask, use: str, say: Callable[[str], None]) -> None:
     """Finish the edits that Sibyl 1.9.0 and earlier saved only in part."""
 
     async def read(statement: str, /, **values: object) -> object:
-        try:
-            return ask(f"{use} {statement}", **values)
-        except RuntimeError as exc:
-            if "does not exist" in str(exc):
-                return []  # Each kind of row is in one kind of database.
-            raise
+        return ask(f"{use} {statement}", **values)
 
     # In a thread of its own, because the caller can have a loop that runs.
     with ThreadPoolExecutor(1) as thread:

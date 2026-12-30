@@ -83,7 +83,6 @@ from sibyl.api.schemas.net import (
     NetThreadsResponse,
     NetWatcher,
 )
-from sibyl.api.stored_text import readable_body
 from sibyl.auth.authorization import verify_entity_project_access
 from sibyl.auth.context import AuthContext
 from sibyl.auth.dependencies import get_auth_context, get_current_organization, require_org_role
@@ -598,7 +597,6 @@ async def deliver_net_message(
     response_model=NetMessageCreateResponse,
     dependencies=[
         Depends(require_org_role(*contracts.WRITE_ROLES)),
-        Depends(readable_body),
     ],
 )
 @serialize_idempotent_request

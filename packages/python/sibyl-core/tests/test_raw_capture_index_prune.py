@@ -47,7 +47,7 @@ KEPT = (
 
 def test_migration_56_prunes_dead_indexes_and_reasserts_lineage() -> None:
     assert CONTENT_SCHEMA_CURRENT_VERSION >= 56
-    migration = {item.version: item for item in _content_schema_migrations(url="")}[56]
+    migration = {item.version: item for item in _content_schema_migrations()}[56]
     assert migration.name == "content_raw_capture_index_prune"
     removed = []
     for statement in migration.statements[:-1]:

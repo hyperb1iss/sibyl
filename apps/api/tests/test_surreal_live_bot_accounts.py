@@ -42,7 +42,6 @@ from sibyl_core.backends.surreal.auth_schema import (
     AUTH_SCHEMA_NAME,
 )
 from sibyl_core.backends.surreal.records import normalize_records, utcnow
-from sibyl_core.backends.surreal.schema import render_surreal_compatible_sql
 from sibyl_core.backends.surreal.schema_version import (
     apply_schema_migrations,
     get_schema_version,
@@ -675,9 +674,7 @@ async def test_live_migration_12_marks_every_existing_user_a_person() -> None:
     )
 
     async def execute(statement: str, **params: object) -> object:
-        return await client.execute_query(
-            render_surreal_compatible_sql(statement, url=_live_surreal_url()), **params
-        )
+        return await client.execute_query(statement, **params)
 
     try:
         await pin_schema_compatibility_level(client.execute_query, client.execute_query)

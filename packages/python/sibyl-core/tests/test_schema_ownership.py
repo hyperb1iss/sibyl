@@ -1,11 +1,14 @@
 """Schema ownership rejects stale mutations without changing query result shape."""
 
 import asyncio
+from time import monotonic
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from structlog.testing import capture_logs
 
+from sibyl_core.backends.surreal import schema, schema_ownership
 from sibyl_core.backends.surreal.schema_ownership import (
     SchemaOwnership,
     SchemaOwnershipLost,
@@ -119,13 +122,17 @@ async def test_index_wait_stops_after_ownership_loss(client, monkeypatch):
     assert polls == 1
 
 
-async def test_configured_lease_duration_applies_to_claim_and_renewal(client):
+async def test_configured_lease_duration_applies_to_claim_and_renewal(client, monkeypatch):
     owner = await try_acquire_schema_ownership(client.execute_query, lease_seconds=120)
     assert owner is not None
     long_deadline = "SELECT VALUE deadline > time::now() + 100s FROM schema_lease:graph;"
     assert await owner.read(long_deadline) == [True]
     await client.execute_query("UPDATE schema_lease:graph SET deadline = time::now() + 1s;")
     await owner.mutate("CREATE lease_duration_probe:one;")
+    # A renewal is a commit of its own, so a mutation renews when a third of the time is over.
+    assert await owner.read(long_deadline) == [False]
+    monkeypatch.setattr(schema_ownership, "monotonic", lambda: monotonic() + 41)
+    await owner.mutate("CREATE lease_duration_probe:two;")
     assert await owner.read(long_deadline) == [True]
     await client.execute_query("UPDATE schema_lease:graph SET deadline = time::now() + 1s;")
     await owner.heartbeat()
@@ -272,3 +279,60 @@ async def test_embedded_read_reports_takeover_and_preserves_successor(client):
     with pytest.raises(SchemaOwnershipLost):
         await owner.mutate("CREATE protected:stale;")
     await successor.release()
+
+
+def _waits(said) -> list:
+    return [entry for entry in said if "already being set up" in entry["event"]]
+
+
+async def _left_by_another_process(client, seconds: int) -> None:
+    """A lease, as of a process that was killed before it could release it."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(schema_ownership, "_THIS_PROCESS", uuid4().hex)
+        gone = await try_acquire_schema_ownership(client.execute_query, lease_seconds=seconds)
+    assert gone is not None
+
+
+async def test_a_lease_that_a_stopped_process_left_in_files_is_taken_over(tmp_path):
+    """The engine lets one process at a time open the files, so there is nobody to wait for."""
+    client = SurrealGraphClient(group_id=uuid4().hex, url=f"surrealkv://{tmp_path}/store")
+    try:
+        await _left_by_another_process(client, 60)
+        with capture_logs() as said:
+            async with asyncio.timeout(20), schema.hold_schema_ownership(client) as ownership:
+                await ownership.mutate("CREATE protected:mine;")
+                # Whoever else is in this process has to wait.
+                assert (
+                    await try_acquire_schema_ownership(client.execute_query, only_process=True)
+                    is None
+                )
+        assert _waits(said) == []
+    finally:
+        await client.close()
+
+
+async def test_whoever_waits_for_a_lease_says_so_once(client):
+    """On a server, another process can be at work. It is waited for until its lease ends."""
+    await _left_by_another_process(client, 2)
+
+    with capture_logs() as said:
+        async with schema.hold_schema_ownership(client) as ownership:
+            assert await ownership.read("RETURN 1;") == 1
+
+    [told] = _waits(said)
+    assert told["lease_ends_in_seconds"] in {0, 1}
+
+
+async def test_the_table_of_leases_appears_whole(client):
+    """Whoever finds half of it takes a lease without the fields that its fence compares."""
+    asked: list[str] = []
+
+    async def execute(query: str, **params):
+        asked.append(query)
+        return await client.execute_query(query, **params)
+
+    assert await try_acquire_schema_ownership(execute) is not None
+
+    [defines] = [query for query in asked if "DEFINE" in query]
+    assert defines.startswith("BEGIN TRANSACTION;")
+    assert defines.endswith("COMMIT TRANSACTION;")

@@ -9,7 +9,6 @@ from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, TextContent, Tool
 from pydantic_core import to_json
 
-from sibyl.api.stored_text import refuse_unreadable_text
 from sibyl.auth.memory_targets import RelatedTargetNotFoundError, ReplacementRefusedError
 from sibyl.locks import LockAcquisitionError
 from sibyl.mcp_tools.contracts import ToolRefusedError
@@ -189,13 +188,11 @@ class SibylMCPServer(MCPServer):
                 raise ToolRefusedError(
                     f"Nothing was done, because `{name}` has no parameter {unheard[0]}"
                 )
-            if tool is not None and name in _STORES_TEXT:
+            if tool is not None and _saves(name, arguments):
                 # Some clients send an object as JSON in a string. The tool gets
                 # the object, so that is what is checked.
                 sent = tool.fn_metadata.pre_parse_json(arguments)
-                if _saves(name, arguments):
-                    _refuse_readers_in_metadata(name, sent.get("metadata"))
-                refuse_unreadable_text(sent)
+                _refuse_readers_in_metadata(name, sent.get("metadata"))
             result = await super().call_tool(name, arguments, context)
             outcome = _outcome(result)
             if tool is None:

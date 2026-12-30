@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from sibyl.cli.main import app
 from sibyl.jobs.worker import WorkerSettings
+from sibyl_core.backends.surreal.url_schemes import surreal_engine_url
 
 runner = CliRunner()
 cli_main = import_module("sibyl.cli.main")
@@ -200,7 +201,7 @@ def test_embedded_graph_clients_open_the_daemon_store(
 
     data_dir = cli_main._configure_embedded_environment(tmp_path / "surreal")
 
-    expected = f"surrealkv+versioned://{data_dir}"
+    expected = surreal_engine_url(f"surrealkv://{data_dir}")
     assert graph_client._new_graph_client("org-1")._url == expected
     assert auth.build_surreal_auth_client()._url == expected
 

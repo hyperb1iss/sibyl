@@ -22,7 +22,6 @@ from tests.test_retrieval_projectless_rows import (
     _EMBEDDING,
     PROJECT_P,
     PROJECT_Q,
-    _mark_embedded_vector_gap,
     _plan,
 )
 from tests.test_retrieval_projectless_rows import graph as graph
@@ -67,9 +66,8 @@ async def _lane(graph: SurrealGraphClient, lane: str, limit: int) -> list[str]:
 
 @pytest.mark.parametrize("lane", LANES)
 async def test_copies_of_a_name_take_no_place_from_a_memory(
-    request: pytest.FixtureRequest, graph: SurrealGraphClient, lane: str
+    graph: SurrealGraphClient, lane: str
 ) -> None:
-    _mark_embedded_vector_gap(request, graph, lane)
     copies = [f"copy-{number}" for number in range(6)]
     for number, copy in enumerate(copies):
         project = (PROJECT_P, PROJECT_Q)[number % 2]
@@ -91,12 +89,10 @@ async def test_copies_of_a_name_take_no_place_from_a_memory(
 
 @pytest.mark.parametrize("lane", LANES)
 async def test_different_names_are_read_once(
-    request: pytest.FixtureRequest,
     graph: SurrealGraphClient,
     lane: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _mark_embedded_vector_gap(request, graph, lane)
     for name in ("Walrus", "Walrus tusk", "Walrus pup"):
         await _write(graph, name, name, drawn=True)
     await _write(graph, "decision", "Choice", drawn=False)

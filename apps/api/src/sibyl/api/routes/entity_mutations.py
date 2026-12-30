@@ -44,7 +44,6 @@ from sibyl.api.schemas import (
     EntityResponse,
     EntityUpdate,
 )
-from sibyl.api.stored_text import readable_body
 from sibyl.api.websocket import broadcast_event
 from sibyl.auth.authorization import may_change_row, role_to_retire
 from sibyl.auth.context import AuthContext
@@ -319,7 +318,7 @@ async def _write_capture_backed_entity(
     "",
     response_model=EntityResponse,
     status_code=201,
-    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)],
+    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES))],
 )
 @handle_workflow_errors("create_entity")
 @serialize_idempotent_request
@@ -979,7 +978,7 @@ async def _was_just_changed(runtime: Any, group_id: str, stored: Entity, memory_
 @router.patch(
     "/{entity_id}",
     response_model=EntityResponse,
-    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES)), Depends(readable_body)],
+    dependencies=[Depends(require_org_role(*contracts.WRITE_ROLES))],
 )
 async def update_entity(
     entity_id: str,

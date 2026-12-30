@@ -350,7 +350,7 @@ kubectl scale deployment -n sibyl -l app.kubernetes.io/name=sibyl --replicas=1
 sibyl down    # or stop the service that you installed
 cp -R ~/.sibyl/data/surreal ~/sibyl-before-upgrade    # delete it when all is well
 uv tool install --upgrade sibyld
-SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld db rebuild-search
+sibyl serve    # converts the database; press Ctrl+C when the server runs
 SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld migrate scope-backfill
 SIBYL_SURREAL_DATA_DIR=~/.sibyl/data/surreal sibyld migrate scope-backfill --apply
 sibyl serve --background

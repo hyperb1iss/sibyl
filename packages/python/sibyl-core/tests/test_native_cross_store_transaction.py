@@ -34,7 +34,6 @@ from sibyl_core.backends.surreal.schema import (
     EDGE_DEFINITIONS,
     NODE_DEFINITIONS,
     _graph_schema_migrations,
-    render_surreal_compatible_sql,
 )
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
 from sibyl_core.backends.surreal.schema_version import apply_schema_migrations
@@ -242,19 +241,15 @@ async def native(request, tmp_path):
     )
     try:
         await apply_schema_migrations(
-            content.execute_query, _content_schema_migrations(url=URL), name="content"
+            content.execute_query, _content_schema_migrations(), name="content"
         )
-        await graph.execute_query(
-            render_surreal_compatible_sql(
-                ANALYZER_DEFINITIONS + NODE_DEFINITIONS + EDGE_DEFINITIONS, url=URL
-            )
-        )
+        await graph.execute_query(ANALYZER_DEFINITIONS + NODE_DEFINITIONS + EDGE_DEFINITIONS)
         await apply_schema_migrations(
             graph.execute_query, _graph_schema_migrations(url=URL), name="graph"
         )
         parsed, plan = raw_fixture.inputs(tmp_path, count=2)
         value = raw_fixture.prepared(parsed, plan)
-        apply_key, apply_token, tx = raw_fixture.phase(value, url=URL)
+        apply_key, apply_token, tx = raw_fixture.phase(value)
         result = await content.execute_query(tx.query, **tx.parameters)
         n.org, n.principal = plan.organization_id, plan.actor_id
         n.apply_key, n.apply_token = apply_key, apply_token
@@ -379,7 +374,6 @@ async def retire(n, a, *, index=0, mode="soft"):
         )
         tx = prepare_archive_phase_transaction(
             key=rollback_key,
-            url=URL,
             expected_revision=1,
             expected_token=n.apply_token,
             rollback_token=str(uuid4()),
@@ -663,11 +657,7 @@ async def test_native_cross_store_transaction_explicit_two_org_routing(native):
         pool_size=1,
     )
     try:
-        await second.execute_query(
-            render_surreal_compatible_sql(
-                ANALYZER_DEFINITIONS + NODE_DEFINITIONS + EDGE_DEFINITIONS, url=URL
-            )
-        )
+        await second.execute_query(ANALYZER_DEFINITIONS + NODE_DEFINITIONS + EDGE_DEFINITIONS)
         await apply_schema_migrations(
             second.execute_query, _graph_schema_migrations(url=URL), name="graph"
         )

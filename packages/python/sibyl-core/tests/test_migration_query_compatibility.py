@@ -1,16 +1,13 @@
-"""Migration statements render for the target backend."""
+"""The migration that keeps the checkpoint of an older content store."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
 from sibyl_core.backends.surreal import content_schema
 
 
-@pytest.mark.parametrize("url", ["memory://", "ws://127.0.0.1:33333/rpc"])
-async def test_content_bootstrap_renders_checkpoint_migration(url, monkeypatch):
-    client = SimpleNamespace(_url=url, execute_query=AsyncMock())
+async def test_content_bootstrap_has_the_checkpoint_migration(monkeypatch):
+    client = SimpleNamespace(_url="memory://", execute_query=AsyncMock())
     apply = AsyncMock()
     monkeypatch.setattr(content_schema, "_assert_content_migrations_safe", AsyncMock())
     monkeypatch.setattr(content_schema, "apply_schema_migrations", apply)
@@ -27,11 +24,3 @@ async def test_content_bootstrap_renders_checkpoint_migration(url, monkeypatch):
     assert "FOR $row IN $checkpoint_rows {" in backfill
     assert "LET $capture_id = $row.id;" in backfill
     assert "UPDATE $capture_id MERGE" in backfill
-    if url == "memory://":
-        assert definition == content_schema.CONTENT_LEGACY_CONTENT_CHECKPOINT_DEFINITIONS
-        assert backfill == content_schema.CONTENT_LEGACY_CONTENT_CHECKPOINT_BACKFILL
-    else:
-        for predicate in ("array", "object", "int"):
-            assert f"type::is_{predicate}(" in definition
-        assert "type::is_object(" in backfill
-        assert "type::is::" not in definition + backfill

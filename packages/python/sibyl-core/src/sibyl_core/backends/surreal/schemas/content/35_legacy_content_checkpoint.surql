@@ -2,10 +2,10 @@
 DEFINE FIELD OVERWRITE legacy_content_checkpoint ON raw_captures TYPE option<object> FLEXIBLE VALUE {
     LET $fields = $input.metadata ?? metadata ?? {};
     LET $history = $fields.correction_history ?? [];
-    IF type::is::array($history) = false {
+    IF type::is_array($history) = false {
         THROW 'correction_history must be an array';
     };
-    LET $legacy = $history.filter(|$entry| type::is::object($entry)
+    LET $legacy = $history.filter(|$entry| type::is_object($entry)
         AND string::lowercase(string::trim(type::string($entry.action ?? ''))) = 'revise'
         AND $entry.prior_revision = NONE);
     LET $clock = revision ?? 1;
@@ -17,7 +17,7 @@ DEFINE FIELD OVERWRITE legacy_content_checkpoint ON raw_captures TYPE option<obj
         THROW 'legacy correction history cannot be replaced or removed';
     };
     IF $before = NONE AND $value != NONE AND $value.entries = $legacy
-        AND type::is::int($value.observed_revision)
+        AND type::is_int($value.observed_revision)
         AND $value.observed_revision >= 0 AND $value.observed_revision <= $clock
         AND (array::len($legacy) = 0 OR $value.observed_revision > 0) {
         RETURN $value;

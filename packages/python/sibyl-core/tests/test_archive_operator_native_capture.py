@@ -182,7 +182,7 @@ async def test_operator_root_complete_snapshot_fidelity_catalog_and_qualified_id
             await asyncio.gather(writer_task, return_exceptions=True)
     native = archive_native_value_parameters(captured.native)
     graph, content, auth = native["scopes"]
-    assert sum(len(scope["tables"]) for scope in native["scopes"]) == 80
+    assert sum(len(scope["tables"]) for scope in native["scopes"]) == 82
     assert graph["namespace"] != content["namespace"]
     graph_row = next(table for table in graph["tables"] if table["name"] == "entity")["rows"][0]
     content_row = next(table for table in content["tables"] if table["name"] == "entity")["rows"][0]
@@ -326,6 +326,8 @@ async def test_operator_root_empty_present_optional_diagnostics(native_operator)
     for client in clients[1:]:
         for definition in _LEASE_DEFINITIONS:
             await client.execute_query(definition)
+        # The setup of a new database leaves a record of who did it.
+        await client.execute_query("DELETE schema_lease;")
 
     async def authorize():
         return authorization

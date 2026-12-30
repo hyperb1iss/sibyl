@@ -8,6 +8,7 @@ from typing import Any, ClassVar, cast
 from unittest.mock import AsyncMock
 
 import pytest
+from surrealdb.errors import ConnectionUnavailableError
 
 import sibyl_core.services.graph as graph_module
 import sibyl_core.services.graph_client as graph_client_module
@@ -23,7 +24,6 @@ from sibyl_core.backends.surreal.schema import (
     EMBEDDING_DIM,
     NODE_DEFINITIONS,
     bootstrap_schema,
-    render_fulltext_compatible_sql,
 )
 from sibyl_core.backends.surreal.schema_version import (
     GRAPH_SCHEMA_CURRENT_VERSION,
@@ -80,7 +80,7 @@ class _EmbeddingWriteClient:
         self.calls.append((query, params))
         if "SELECT id AS record_id FROM entity" in query:
             return [{"record_id": f"entity:{params['uuid']}"}]
-        if "INSERT INTO entity $placed ON DUPLICATE KEY UPDATE" in query:
+        if "INSERT INTO entity $rows ON DUPLICATE KEY UPDATE" in query:
             rows = cast("list[dict[str, object]]", params["rows"])
             return [{"uuid": row["uuid"], "name_embedding": row["name_embedding"]} for row in rows]
         if "WHERE group_id = $group_id AND uuid IN $uuids" in query:
@@ -718,7 +718,7 @@ async def test_graph_client_uses_configured_pool_size(
 
 
 @pytest.mark.asyncio
-async def test_replace_entity_retries_transient_surreal_query_id_keyerror(
+async def test_replace_entity_runs_again_on_a_connection_that_was_lost(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = _TransientEntityWriteClient()
@@ -800,7 +800,7 @@ class _TransientEntityWriteClient:
     async def execute_query(self, query: str, **params: object) -> list[dict[str, object]]:
         self.calls += 1
         if self.calls == 1:
-            raise KeyError("c4ae8fd2-a34d-4f8f-8225-1fd0f7a91cf6")
+            raise ConnectionUnavailableError("WebSocket connection closed")
         rows = cast("list[dict[str, object]]", params["rows"])
         return [{"uuid": rows[0]["uuid"], "name": rows[0]["name"]}]
 
@@ -988,7 +988,7 @@ async def test_native_entity_manager_generates_embeddings_with_native_provider()
 
     assert created_id == "entity_embed"
     write_query, write_params = client.calls[0]
-    assert "INSERT INTO entity $placed ON DUPLICATE KEY UPDATE" in write_query
+    assert "INSERT INTO entity $rows ON DUPLICATE KEY UPDATE" in write_query
     assert "created_by = created_by ?? $input.created_by" in write_query
     assert "modified_by = $input.modified_by ?? modified_by" in write_query
     rows = cast("list[dict[str, object]]", write_params["rows"])
@@ -1819,7 +1819,7 @@ async def test_native_entity_manager_bulk_generates_embeddings_in_batches() -> N
     write_calls = [
         params
         for query, params in client.calls
-        if "INSERT INTO entity $placed ON DUPLICATE KEY UPDATE" in query
+        if "INSERT INTO entity $rows ON DUPLICATE KEY UPDATE" in query
     ]
     assert len(write_calls) == 1
     rows = cast("list[dict[str, object]]", write_calls[0]["rows"])
@@ -1853,7 +1853,7 @@ async def test_native_entity_manager_bulk_writes_without_embedding_on_provider_f
     write_calls = [
         params
         for query, params in client.calls
-        if "INSERT INTO entity $placed ON DUPLICATE KEY UPDATE" in query
+        if "INSERT INTO entity $rows ON DUPLICATE KEY UPDATE" in query
     ]
     rows = cast("list[dict[str, object]]", write_calls[0]["rows"])
     assert rows[0]["uuid"] == "entity_embed_failure"
@@ -3035,10 +3035,7 @@ async def test_graph_migration_normalizes_legacy_updated_at_values() -> None:
             "",
         )
         await client.execute_query(
-            render_fulltext_compatible_sql(
-                ANALYZER_DEFINITIONS + "\n" + legacy_definitions + "\n" + EDGE_DEFINITIONS,
-                url="memory://",
-            )
+            ANALYZER_DEFINITIONS + "\n" + legacy_definitions + "\n" + EDGE_DEFINITIONS
         )
         await client.execute_query(
             """
@@ -3150,10 +3147,7 @@ async def test_graph_migration_backfills_missing_relation_cursors() -> None:
             "DEFINE FIELD IF NOT EXISTS created_at ON relates_to TYPE option<datetime>;",
         )
         await client.execute_query(
-            render_fulltext_compatible_sql(
-                ANALYZER_DEFINITIONS + "\n" + NODE_DEFINITIONS + "\n" + legacy_edges,
-                url="memory://",
-            )
+            ANALYZER_DEFINITIONS + "\n" + NODE_DEFINITIONS + "\n" + legacy_edges
         )
         manager = EntityManager(client, group_id=client.group_id)
         for entity_id in ("legacy-survivor", "legacy-retired"):
@@ -3324,12 +3318,7 @@ async def test_graph_bootstrap_backfills_unversioned_legacy_required_fields() ->
 async def test_graph_migration_rejects_invalid_entity_type_values() -> None:
     client = SurrealGraphClient(group_id="org-native-entity-type-migration", url="memory://")
     try:
-        await client.execute_query(
-            render_fulltext_compatible_sql(
-                ANALYZER_DEFINITIONS + "\n" + NODE_DEFINITIONS,
-                url="memory://",
-            )
-        )
+        await client.execute_query(ANALYZER_DEFINITIONS + "\n" + NODE_DEFINITIONS)
         await client.execute_query(
             """
             CREATE entity:bad_type SET

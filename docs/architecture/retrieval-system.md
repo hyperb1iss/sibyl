@@ -72,7 +72,7 @@ If you change this code, keep these rules in mind:
   the shared namespaces.
 - **Each organization has its own connection pool,** from `get_surreal_graph_client(group_id)`.
   Queries within one organization run concurrently. An embedded database is limited to one
-  connection, because the embedded engine does not detect conflicting writes.
+  connection.
 
 ### What a Saved Memory Becomes
 

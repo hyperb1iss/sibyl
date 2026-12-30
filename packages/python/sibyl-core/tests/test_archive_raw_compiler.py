@@ -115,13 +115,13 @@ def prepared(parsed, plan):
     return prepare_archive_records(parsed, plan, run_id=str(uuid4()), artifact_id=str(uuid4()))
 
 
-def phase(value, *, token=None, url="memory://", key=None, revision=0):
+def phase(value, *, token=None, key=None, revision=0):
     key = key or ArchivePhaseKey(
         binding=value.binding, store="content", action="apply", batch_sequence=0
     )
     token = token or str(uuid4())
     tx = prepare_archive_raw_apply(
-        prepared=value, key=key, url=url, expected_revision=revision, expected_token=token
+        prepared=value, key=key, expected_revision=revision, expected_token=token
     )
     return key, token, tx
 
@@ -307,7 +307,7 @@ async def native():
     trace = []
     try:
         await apply_schema_migrations(
-            client.execute_query, _content_schema_migrations(url=url), name="content"
+            client.execute_query, _content_schema_migrations(), name="content"
         )
         for role, connection in [("phase", client), ("canonical_writer", writer)]:
             if connection is client and role != "phase":
@@ -417,7 +417,7 @@ async def test_raw_compiler_native_mixed_actual_outcomes_and_nanosecond_metadata
         before[row.destination_id] = cut
         changes[row.original_id] = {"disposition": disposition, "witnesses": (witness(row, cut),)}
     value = prepared(parsed, change_rows(plan, changes))
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     await native.client.execute_query(tx.query, **tx.parameters)
     receipt = await read_archive_phase_receipt(native.client.execute_query, key=key, token=token)
     assert receipt is not None
@@ -460,7 +460,7 @@ async def test_raw_compiler_native_mixed_actual_outcomes_and_nanosecond_metadata
 async def test_raw_compiler_native_all_quarantined_is_metadata_only(native, tmp_path):
     parsed, plan = inputs(tmp_path, count=2, protected=(0, 1))
     value = prepared(parsed, plan)
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     await native.client.execute_query(tx.query, **tx.parameters)
     receipt = await read_archive_phase_receipt(native.client.execute_query, key=key, token=token)
     assert receipt.counts[0].quarantined == 2 and not receipt.introduced
@@ -526,7 +526,7 @@ async def publish(client, org, identity):
 async def test_raw_compiler_native_stale_guard_rolls_back(native, tmp_path, mutation):
     _, plan, value, before = await existing_plan(native, tmp_path)
     identity = raw_rows(value)[0].row.destination_id
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     if mutation in {"body", "one_ns_metadata", "clock", "protection"}:
         fields = {
             "body": "raw_content='changed'",
@@ -588,7 +588,7 @@ async def test_raw_compiler_native_full_association_guard_and_state_bookkeeping(
     first_path.mkdir()
     second_path.mkdir()
     _, plan, value, before = await existing_plan(native, first_path)
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     await native.client.execute_query(
         "UPDATE source_states SET validation_write_witness=type::string(rand::uuid()) WHERE organization_id=$org AND source_id=$id;",
         org=plan.organization_id,
@@ -605,7 +605,7 @@ async def test_raw_compiler_native_full_association_guard_and_state_bookkeeping(
     _, plan, value, before = await existing_plan(
         native, second_path, association=True, disposition=ArchiveDisposition.CONFLICTED
     )
-    _, _, tx = phase(value, url=native.url)
+    _, _, tx = phase(value)
     identity = raw_rows(value)[0].row.destination_id
     await native.client.execute_query(
         "UPDATE memory_derivations SET active=false WHERE organization_id=$org AND target_kind='raw_capture' AND target_id=$id;",
@@ -628,7 +628,7 @@ async def test_raw_compiler_native_create_absence_includes_history_and_global_uu
     parsed, plan = inputs(tmp_path)
     value = prepared(parsed, plan)
     identity = raw_rows(value)[0].row.destination_id
-    _, _, tx = phase(value, url=native.url)
+    _, _, tx = phase(value)
     if history == "foreign_org":
         item = raw_rows(value)[0]
         record = raw_memory_record(
@@ -731,7 +731,7 @@ async def test_raw_compiler_native_actual_commit_overlap(native, tmp_path, winne
         plan, {row.original_id: {"disposition": disposition, "witnesses": (witness(row, before),)}}
     )
     value = prepared(parsed, plan)
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     start = len(native.trace)
     if mutation in {"source_edit", "source_create", "unrelated"}:
         if mutation == "source_create":
@@ -874,7 +874,7 @@ async def test_raw_compiler_native_user_nulls_and_query_shaped_data_remain_exact
     value = prepared(parsed, plan)
     item = raw_rows(value)[0]
     assert item.body["metadata"]["user_nulls"] == nulls
-    key, token, tx = phase(value, url=native.url)
+    key, token, tx = phase(value)
     await native.client.execute_query(tx.query, **tx.parameters)
     cut = await snapshot(native.client, plan.organization_id, item.row.destination_id)
     assert cut["row"]["metadata"]["user_nulls"] == nulls
@@ -917,7 +917,7 @@ def test_raw_compiler_pure_phase_admission_shape_is_strict(tmp_path, field, valu
     )
     options = {"expected_revision": 0, "expected_token": str(uuid4()), field: value}
     with pytest.raises(ValueError):
-        prepare_archive_raw_apply(prepared=records, key=key, url="memory://", **options)
+        prepare_archive_raw_apply(prepared=records, key=key, **options)
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -926,9 +926,9 @@ async def test_raw_compiler_native_quarantine_batch_cannot_relabel_or_double_cou
 ):
     parsed, plan = inputs(tmp_path, protected=(0,))
     value = prepared(parsed, plan)
-    key, token, first = phase(value, url=native.url)
+    key, token, first = phase(value)
     await native.client.execute_query(first.query, **first.parameters)
-    _, _, second = phase(value, url=native.url, key=key, token=token, revision=1)
+    _, _, second = phase(value, key=key, token=token, revision=1)
     with pytest.raises(SurrealError, match=r"already exists|index"):
         await native.client.execute_query(second.query, **second.parameters)
     receipt = await read_archive_phase_receipt(native.client.execute_query, key=key, token=token)
@@ -949,14 +949,13 @@ async def test_raw_compiler_native_prior_retirement_still_denies_create_with_mis
 ):
     parsed, plan = inputs(tmp_path)
     value = prepared(parsed, plan)
-    key, token, apply = phase(value, url=native.url)
+    key, token, apply = phase(value)
     await native.client.execute_query(apply.query, **apply.parameters)
     receipt = await read_archive_phase_receipt(native.client.execute_query, key=key, token=token)
     identity = receipt.introduced[0].destination_id
     rollback_key = key.model_copy(update={"action": "rollback"})
     rollback = prepare_archive_phase_transaction(
         key=rollback_key,
-        url=native.url,
         expected_revision=1,
         expected_token=token,
         rollback_token=str(uuid4()),
@@ -982,7 +981,7 @@ async def test_raw_compiler_native_prior_retirement_still_denies_create_with_mis
         identity=identity,
     )
     new_run = prepared(parsed, plan)
-    _, _, create = phase(new_run, url=native.url)
+    _, _, create = phase(new_run)
     with pytest.raises(SurrealError, match="not absent"):
         await native.client.execute_query(create.query, **create.parameters)
     await no_receipt(native, new_run)

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import time
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from structlog.testing import capture_logs
+from surrealdb.errors import TransportTimeoutError
 
 from sibyl_core.backends.surreal.connection import SurrealConnectTimeout
 from sibyl_core.backends.surreal.dedicated_client import (
@@ -78,6 +81,28 @@ async def test_stalled_handshake_raises_connect_timeout_not_query_timeout(
     assert failure.value.timeout_seconds == pytest.approx(short_connect_budget)
     assert failure.value.url_scheme == "ws"
     assert elapsed < short_connect_budget * 10
+    assert clients[0].closed is True
+
+
+@pytest.mark.asyncio
+async def test_the_time_limit_of_the_sdk_counts_as_a_connect_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The SDK waits 10 seconds for the socket, also when the budget is larger."""
+    clients = _install_stalled_handshake(monkeypatch)
+
+    async def gives_up(self: object, namespace: str, database: str) -> None:
+        raise TransportTimeoutError("no socket after 10 seconds")
+
+    client = _remote_client()
+    with monkeypatch.context() as patch:
+        patch.setattr(core_config, "surreal_connect_timeout_seconds", 60)
+        fake = importlib.import_module("surrealdb").AsyncSurreal
+        patch.setattr(fake, "signin", AsyncMock())
+        patch.setattr(fake, "use", gives_up)
+        with pytest.raises(SurrealConnectTimeout):
+            await client.connect()
+
     assert clients[0].closed is True
 
 

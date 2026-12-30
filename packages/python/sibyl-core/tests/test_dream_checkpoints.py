@@ -1,25 +1,39 @@
 """Observation checkpoints survive restart without consuming unseen corrections."""
 
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.content_schema import bootstrap_content_schema
 from sibyl_core.backends.surreal.records import normalize_records
+from sibyl_core.backends.surreal.value_digests import recorded_digests
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
+from sibyl_core.models.reflection import ReflectionFinding
 from sibyl_core.services import content_client
-from sibyl_core.services.content_raw_persistence import remember_raw_memory, save_raw_memory
+from sibyl_core.services.content_raw_persistence import (
+    get_raw_memory,
+    remember_raw_memory,
+    save_raw_memory,
+)
 from sibyl_core.services.content_raw_recall import list_reflection_dream_source_memories
 from sibyl_core.services.dream_checkpoints import (
+    _IMMUTABLE_CANDIDATE,
     CheckpointReflectionExtractor,
     DreamCandidateWrite,
     DreamSourceWork,
     complete_dream_stage,
     load_dream_stage,
 )
+from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.reflection import ReflectionExtractionRequest
+from sibyl_core.services.reflection_validation import (
+    _published_checkpoint_fingerprints,
+    prepare_stored_reflection,
+)
+from sibyl_core.services.source_observations import SourceUnavailableError
 from sibyl_core.services.source_state_store import RawSourceSnapshot, load_source_snapshot
 
 
@@ -141,6 +155,96 @@ async def test_dream_candidate_replay_preserves_one_row_and_fails_on_tamper(stor
     )
     with pytest.raises(Exception, match="immutable result changed"):
         await remember_raw_memory(**kwargs)
+
+
+async def test_a_candidate_from_before_the_engine_changed_is_replayed_and_reviewed(store):
+    """Its digest covers line breaks as the embedded engine of 1.10.0 wrote them."""
+    memory = await source()
+    observed = await work(store, memory)
+    await CheckpointReflectionExtractor(observed).extract(request(memory))
+    kwargs = dict(
+        organization_id=memory.organization_id,
+        principal_id=memory.principal_id,
+        source_id=memory.id,
+        raw_content="First line\n\tindented second line",
+        title="Advice",
+        capture_surface="reflection_candidate",
+        embedding_provider=None,
+        source_memories=[memory],
+        dream_write=DreamCandidateWrite(observed, 0),
+    )
+    first = await remember_raw_memory(**kwargs)
+    resolver = AsyncMock(return_value=SourceReadAuthority("owner"))
+    today = await _recorded(store, first.id)
+    _, earlier = normalize_records(
+        await store.execute_query(
+            "RETURN { LET $memory=(SELECT * FROM raw_captures WHERE uuid=$id)[0];"
+            "RETURN [{digest:" + recorded_digests(_IMMUTABLE_CANDIDATE) + "}]; };",
+            id=first.id,
+        )
+    )[0]["digest"]
+    assert earlier != today
+    await _record(store, first.id, earlier)
+    assert (await remember_raw_memory(**kwargs)).id == first.id
+    prepared = await prepare_stored_reflection("dream-org", "owner", first.id, resolver)
+    assert prepared.memory.id == first.id
+    assert earlier in await _published_fingerprints(first, observed)
+    await store.execute_query(
+        "UPDATE raw_captures SET raw_content='First line', revision += 1 WHERE uuid=$uuid;",
+        uuid=first.id,
+    )
+    assert earlier not in await _published_fingerprints(first, observed)
+    with pytest.raises(Exception, match="immutable result changed"):
+        await remember_raw_memory(**kwargs)
+    with pytest.raises(SourceUnavailableError):
+        await prepare_stored_reflection("dream-org", "owner", first.id, resolver)
+
+
+async def _published_fingerprints(candidate, observed):
+    """What a published candidate is compared with. A publication leaves its finding on it."""
+    current = await get_raw_memory(
+        organization_id=candidate.organization_id, memory_id=candidate.id
+    )
+    finding = ReflectionFinding(
+        kind="promotion",
+        target_source_id=candidate.id,
+        reason="accepted_reflection_candidate",
+        action="promote",
+        lifecycle_state="active",
+        source_ids=[observed.snapshot.memory.id],
+        related_source_ids=["lesson"],
+        metadata={"promoted_entity_id": "lesson"},
+    )
+    metadata = {
+        **current.metadata,
+        "reflection_findings": [finding.to_dict()],
+        "promoted_entity_id": "lesson",
+    }
+    published = await save_raw_memory(
+        replace(current, metadata=metadata), expected_revision=current.revision
+    )
+    return await _published_checkpoint_fingerprints(
+        published,
+        {
+            "validation_entity_id": "lesson",
+            "validation_binding_json": "{}",
+            "observations": [asdict(observed.snapshot.observation)],
+        },
+    )
+
+
+async def _recorded(store, candidate_id):
+    rows = normalize_records(await store.execute_query("SELECT * FROM dream_source_checkpoints;"))
+    return rows[0]["candidate_fingerprints"][candidate_id]["stored"]
+
+
+async def _record(store, candidate_id, digest):
+    await store.execute_query(
+        "UPDATE dream_source_checkpoints SET candidate_fingerprints[$id].stored = $digest;",
+        id=candidate_id,
+        digest=digest,
+    )
+    assert await _recorded(store, candidate_id) == digest
 
 
 async def test_dream_keyset_pages_past_completed_and_hidden_rows(store):

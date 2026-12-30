@@ -14,7 +14,6 @@ from uuid import UUID
 
 from sibyl_core.auth.memory_policy import MEMORY_PROVENANCE_METADATA_KEYS
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
-from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.memory_pipeline.lifecycle import graph_metadata_recallable
 from sibyl_core.memory_pipeline.source_lifecycle import declared_source_ids
 from sibyl_core.migrate.archive_phase_receipts import ArchiveCreatedIdentity, ArchivePhaseKey
@@ -97,10 +96,10 @@ LET $archive_graph_cut = array::combine($archive_graph_guards, [{
         $guard.witness[0] ?? NULL, $guard.witness[1] ?? NULL, $guard.witness[2] ?? NULL
     ] { THROW 'Archive graph checked witness changed'; };
     IF $guard.kind = 'graph_entity' AND $guard.witness[1] != NONE {
-        IF $state = NONE OR !type::is::string($state.incarnation)
-            OR string::len($state.incarnation) = 0 OR !type::is::int($state.generation)
-            OR $state.generation < 1 OR !type::is::int($state.revision)
-            OR $state.revision < 0 OR !type::is::bool($state.deleted)
+        IF $state = NONE OR !type::is_string($state.incarnation)
+            OR string::len($state.incarnation) = 0 OR !type::is_int($state.generation)
+            OR $state.generation < 1 OR !type::is_int($state.revision)
+            OR $state.revision < 0 OR !type::is_bool($state.deleted)
             OR ($row != NONE AND $state.revision != $row.revision)
             OR ($row = NONE AND !$state.deleted) {
             THROW 'Archive graph retained source state is invalid';
@@ -116,7 +115,7 @@ FOR $cut IN $archive_graph_cut {
     IF $guard.ordinary AND $cut.row != NONE {
         LET $row = $cut.row;
         LET $metadata = $row.attributes;
-        IF !type::is::object($metadata) OR $row.derivation_required = true
+        IF !type::is_object($metadata) OR $row.derivation_required = true
             OR $row.operational_derivation_required = true
             OR $row.operational_source_binding != NONE OR $row.deleted_at != NONE {
             THROW 'Archive graph retained row is protected';
@@ -146,11 +145,11 @@ FOR $cut IN $archive_graph_cut {
         };
         LET $sources = $metadata.raw_source_ids ?? NULL;
         IF $sources != NULL {
-            IF type::is::string($sources) {
+            IF type::is_string($sources) {
                 IF string::trim($sources) != '' { THROW 'Archive graph retained raw sources are unsupported'; };
-            } ELSE IF type::is::array($sources) {
+            } ELSE IF type::is_array($sources) {
                 FOR $source IN $sources {
-                    IF !type::is::string($source) OR string::trim($source) != '' {
+                    IF !type::is_string($source) OR string::trim($source) != '' {
                         THROW 'Archive graph retained raw sources are unsupported';
                     };
                 };
@@ -172,8 +171,8 @@ FOR $cut IN $archive_graph_cut {
                 IN ['archived', 'contested', 'deleted', 'superseded'] {
             THROW 'Archive graph retained row is excluded';
         };
-        LET $flags = IF type::is::string($metadata.lifecycle_flags) THEN
-            [$metadata.lifecycle_flags] ELSE IF type::is::array($metadata.lifecycle_flags)
+        LET $flags = IF type::is_string($metadata.lifecycle_flags) THEN
+            [$metadata.lifecycle_flags] ELSE IF type::is_array($metadata.lifecycle_flags)
             THEN $metadata.lifecycle_flags ELSE [] END;
         FOR $flag IN $flags {
             IF string::lowercase(string::trim(type::string($flag ?? '')))
@@ -471,7 +470,6 @@ def prepare_archive_graph_apply(
     *,
     prepared: PreparedArchiveRecords,
     key: ArchivePhaseKey,
-    url: str,
     expected_revision: int,
     expected_token: str,
 ) -> PreparedArchivePhaseTransaction:
@@ -648,7 +646,6 @@ def prepare_archive_graph_apply(
         guards["entity:" + identity]["anchor_type"] = anchor_type
     return prepare_archive_phase_transaction(
         key=key,
-        url=url,
         expected_revision=expected_revision,
         expected_token=expected_token,
         writer_statements="LET $archive_graph_attributes = ["
@@ -657,11 +654,7 @@ def prepare_archive_graph_apply(
         + "LET $archive_graph_dates = ["
         + ", ".join(dates)
         + "];\n"
-        + (
-            _CUT
-            if is_embedded_surreal_url(url)
-            else _CUT.replace("type::is::bool", "type::is_bool")
-        )
+        + _CUT
         + _ORDINARY
         + _FENCES
         + _CREATES,

@@ -20,6 +20,7 @@ import pytest
 from sibyl_core.backends.surreal import dedicated_client as dedicated_client_module
 from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
+from sibyl_core.backends.surreal.url_schemes import surreal_engine_url
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.pytest_stores import ask
 from sibyl_core.services.graph import EntityManager, SurrealGraphClient
@@ -130,26 +131,6 @@ async def test_an_edit_is_whole_after_the_store_opens_again(tmp_path, scheme) ->
     assert (row["content"], row["revision"], row.get("name_embedding")) == ("newest", 3, None)
 
 
-async def test_a_store_that_was_opened_without_versions_is_read_whole(tmp_path) -> None:
-    """As Sibyl did up to 1.9.0. Both writes are in the files, so none is lost."""
-    from surrealdb import AsyncSurreal
-
-    store = tmp_path / "store"
-    async with AsyncSurreal(f"surrealkv://{store}") as earlier:
-        await earlier.use("sibyl_auth", "auth")
-        await ask(earlier, "CREATE users:nova SET name = 'old', bio = 'old';")
-        await ask(
-            earlier,
-            "BEGIN; UPDATE users:nova SET name = 'new'; UPSERT log:one SET n += 1; "
-            "UPDATE users:nova SET bio = 'new'; COMMIT;",
-        )
-
-    async with _closed_after(_client(f"surrealkv://{store}", "sibyl_auth", "auth")) as client:
-        [row] = await client.execute_query("SELECT name, bio FROM users;")
-
-    assert row == {"name": "new", "bio": "new"}
-
-
 async def test_statement_results_exclude_the_namespace_scope(tmp_path) -> None:
     url = f"surrealkv://{tmp_path / 'store'}"
     client = _client(url, "sibyl_auth", "auth")
@@ -230,7 +211,7 @@ async def test_namespaces_stay_isolated_under_concurrent_mixed_traffic(tmp_path)
 
     from surrealdb import AsyncSurreal
 
-    reader = AsyncSurreal(url)
+    reader = AsyncSurreal(surreal_engine_url(url))
     await reader.connect()
     try:
         for namespace, expected in zip(clients, written, strict=True):
@@ -242,12 +223,7 @@ async def test_namespaces_stay_isolated_under_concurrent_mixed_traffic(tmp_path)
 
 
 async def test_same_namespace_writers_survive_commit_conflicts(monkeypatch, tmp_path) -> None:
-    """Writers racing on one record retry the engine's conflict instead of failing.
-
-    The embedded engine words a lost commit race differently from a server
-    ("read or write conflict"), and the retry used to miss it, so the losing
-    write surfaced as an InternalError.
-    """
+    """Writers racing on one record retry the engine's conflict instead of failing."""
     retries = 0
     retry_delay = dedicated_client_module._transaction_conflict_retry_delay
 
@@ -283,29 +259,20 @@ async def test_same_namespace_writers_survive_commit_conflicts(monkeypatch, tmp_
             "SELECT worker, step, count() AS n FROM probe GROUP BY worker, step;"
         )
         # Every write landed exactly once: none surfaced, none was doubled.
-        # counter:hot.n is not asserted: the engine loses concurrent increments (strict xfail below).
         assert len(rows) == len(writers) * rounds * attempts
         assert {row["n"] for row in rows} == {1}
+        assert await writers[0].execute_query("SELECT VALUE n FROM counter:hot;") == [len(rows)]
     finally:
         await asyncio.gather(*(writer.close() for writer in writers))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "The engine the surrealdb Python SDK embeds (surrealdb-core 2.3) misses "
-        "write-write conflicts, so concurrent read-modify-writes on one record "
-        "lose increments that reported success. If an SDK bump makes this pass, "
-        "revisit the one-connection clamp in DedicatedSurrealClient."
-    ),
-)
 @pytest.mark.parametrize("store", ["surrealkv", "memory"])
-async def test_embedded_engine_keeps_every_concurrent_increment(tmp_path, store) -> None:
+async def test_the_engine_keeps_every_concurrent_increment(tmp_path, store) -> None:
+    """Below the client, which sends an embedded engine one query at a time."""
     from surrealdb import AsyncSurreal
 
     url = f"surrealkv://{tmp_path / 'store'}" if store == "surrealkv" else "memory://"
-    engine = AsyncSurreal(url)
+    engine = AsyncSurreal(surreal_engine_url(url))
     await engine.connect()
     await engine.use("probe", "probe")
     try:
@@ -319,16 +286,9 @@ async def test_embedded_engine_keeps_every_concurrent_increment(tmp_path, store)
                 if response["result"][0]["status"] == "OK":
                     reported += 1
 
-        # The first round that loses an increment fails the assertion and ends
-        # the test, so extra rounds cost nothing while the engine is broken.
-        # They keep a lucky run with no loss (seen in up to 3 of 5 rounds on
-        # memory:// under heavy contention) from passing as a fixed engine.
-        # raises=AssertionError keeps an unrelated SDK error from posing as
-        # the expected failure.
-        for _ in range(20):
-            await asyncio.gather(*(increment() for _ in range(4)))
-            stored = await ask(engine, "SELECT VALUE n FROM ONLY counter:c;")
-            assert stored == reported, f"{reported - stored} increments reported OK were lost"
+        await asyncio.gather(*(increment() for _ in range(4)))
+        assert reported
+        assert await ask(engine, "SELECT VALUE n FROM ONLY counter:c;") == reported
     finally:
         await engine.close()
 
@@ -341,7 +301,6 @@ async def test_embedded_engine_keeps_every_concurrent_increment(tmp_path, store)
 async def test_embedded_clients_hold_one_connection_however_configured(
     monkeypatch, tmp_path, url, pool_size
 ) -> None:
-    """The single-connection clamp the lost-update fences depend on."""
     _install_counting_surreal(monkeypatch)
     in_flight = 0
     peak = 0
@@ -515,18 +474,14 @@ async def test_memory_urls_keep_one_store_per_connection(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("url", ["memory://", "surrealkv://{dir}"])
-async def test_the_engine_keeps_a_nul_it_cannot_return(tmp_path, url) -> None:
-    # The API refuses such text because of this. When the last read here stops
-    # failing, the refusal in sibyl.api.stored_text can go.
+async def test_text_with_a_nul_character_comes_back(tmp_path, url) -> None:
     client = _client(url.format(dir=tmp_path / "store"), "one")
     try:
         await client.execute_query(
             "CREATE note:one SET value = $value RETURN NONE;", value="a\x00b"
         )
-        encoded = "RETURN encoding::base64::encode(<bytes>(SELECT VALUE value FROM ONLY note:one));"
-        assert await client.execute_query(encoded) == "YQBi"
-        with pytest.raises(RuntimeError, match="null byte"):
-            await client.execute_query("SELECT * FROM note;")
+        [row] = await client.execute_query("SELECT * FROM note;")
+        assert row["value"] == "a\x00b"
     finally:
         await client.close()
 

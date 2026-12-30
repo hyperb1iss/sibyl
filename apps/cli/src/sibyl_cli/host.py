@@ -209,15 +209,18 @@ def start_in_background(command: list[str], host: str, port: int) -> None:
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     while process.poll() is None and not _listens(host, port) and time.monotonic() < deadline:
         time.sleep(0.2)
+    said = SIBYLD_LOG_FILE.read_bytes()[logged_before:].decode(errors="replace")
+    said = "\n".join(said.splitlines()[-10:])
     if process.poll() is not None:
         SIBYLD_PID_FILE.unlink(missing_ok=True)
-        said = SIBYLD_LOG_FILE.read_bytes()[logged_before:].decode(errors="replace")
         error("sibyld stopped while it was starting:")
-        console.print("\n".join(said.splitlines()[-10:]), markup=False, highlight=False)
+        console.print(said, markup=False, highlight=False, soft_wrap=True)
         raise typer.Exit(1)
     success(f"Started sibyld as pid {process.pid}")
     if not _listens(host, port):
         notice("It doesn't answer yet. The first start after an upgrade can take minutes.")
+        # A server that needs somebody's help says so here, and waits.
+        console.print(said, markup=False, highlight=False, soft_wrap=True)
     console.print(f"  [{NEON_CYAN}]Logs:[/{NEON_CYAN}] {SIBYLD_LOG_FILE}")
 
 

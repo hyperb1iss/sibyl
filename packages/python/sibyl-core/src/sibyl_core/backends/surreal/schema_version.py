@@ -174,7 +174,6 @@ async def apply_schema_migrations(
     scope: str = "schema_migration",
     ownership: SchemaOwnership | None = None,
     batch_execute: Callable[[str], Awaitable[object]] | None = None,
-    index_engine: int | None = None,
 ) -> list[SchemaMigration]:
     mutate = ownership.mutate if ownership is not None else execute_query
     await ensure_schema_version_table(
@@ -206,7 +205,6 @@ async def apply_schema_migrations(
             version=migration.version,
             migrations=migration_history,
             name=name,
-            index_engine=index_engine,
         )
     return applied
 

@@ -23,7 +23,6 @@ from sibyl_core.backends.surreal.schema import (
     ENTITY_VECTOR_SPACE_INDEX_DEFINITIONS,
     NODE_DEFINITIONS,
     _graph_schema_migrations,
-    render_surreal_compatible_sql,
 )
 from sibyl_core.backends.surreal.schema_version import (
     GRAPH_SCHEMA_CURRENT_VERSION,
@@ -826,7 +825,7 @@ async def test_entity_vector_space_index_registered_upgrade_retains_sources(
             ),
             EDGE_DEFINITIONS,
         ):
-            await historical.execute_query(render_surreal_compatible_sql(block, url=client._url))
+            await historical.execute_query(block)
         old = tuple(migration for migration in migrations if migration.version <= 33)
         await apply_schema_migrations(historical.execute_query, old, name="graph")
         assert await get_schema_version(historical.execute_query, name="graph") == 33
@@ -1551,7 +1550,7 @@ async def test_entity_typed_vector_space_index_upgrade_retains_sources_and_assoc
             NODE_DEFINITIONS.replace(ENTITY_TYPED_VECTOR_SPACE_INDEX_DEFINITIONS, ""),
             EDGE_DEFINITIONS,
         ):
-            await historical.execute_query(render_surreal_compatible_sql(block, url=client._url))
+            await historical.execute_query(block)
         old = tuple(migration for migration in migrations if migration.version <= 34)
         await apply_schema_migrations(historical.execute_query, old, name="graph")
         assert await get_schema_version(historical.execute_query, name="graph") == 34

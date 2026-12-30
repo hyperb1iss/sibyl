@@ -117,11 +117,14 @@ def _open_with_tables(
     execute = client._execute
 
     async def execute_with_tables(query: str, **options: Any) -> object:
-        # Whoever prepares the schema asks for its version, looks at the
-        # database and defines the real tables.
+        # Whoever prepares the schema asks for its version, then takes the lease on
+        # it or looks at the database, and defines the real tables.
         if "schema_version" not in query:
             client._execute = execute
-            if not query.lstrip().startswith(("INFO FOR DB", "DEFINE", "REMOVE")) and wanted():
+            prepares = "schema_lease" in query or query.lstrip().startswith(
+                ("INFO FOR DB", "DEFINE", "REMOVE")
+            )
+            if not prepares and wanted():
                 await client.execute_query(define)
         return await execute(query, **options)
 

@@ -17,7 +17,7 @@ from sibyl_core.backends.surreal.schema_version import GRAPH_SCHEMA_CURRENT_VERS
 
 
 def test_content_migration_versions_are_contiguous() -> None:
-    versions = [migration.version for migration in _content_schema_migrations(url="")]
+    versions = [migration.version for migration in _content_schema_migrations()]
     assert versions == list(range(versions[0], CONTENT_SCHEMA_CURRENT_VERSION + 1))
 
 
