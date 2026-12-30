@@ -3,7 +3,7 @@
 sibyl_dir: /opt/sibyl
 
 # ghcr.io/hyperb1iss/sibyl-api and sibyl-web image tag to run.
-sibyl_version: "1.10.0"
+sibyl_version: "1.11.0"
 
 # The role stops when the server runs a newer Sibyl than sibyl_version. Set true
 # for one run to go back on purpose, together with a backup from that version.
