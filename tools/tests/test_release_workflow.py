@@ -532,7 +532,7 @@ def test_rc_gate_shards_together_run_every_test() -> None:
         if "shard" not in part:
             assert arguments == "", part
             continue
-        assert arguments == '-p sibyl_core.pytest_shard --shard "$SHARD"', part
+        assert arguments == '-p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL', part
         (target,) = _moon_targets(part["command"])
         assert part["part"] == f"{target.partition(':')[0]} {part['shard']}"
         shards.setdefault(target, []).append(part["shard"])
@@ -552,7 +552,9 @@ def test_rc_gate_forces_every_part_on_the_ref_its_caller_names() -> None:
     assert all(" --force" in part["command"] for part in _rc_gate_parts())
     assert not [step for step in job["steps"] if "cache@" in str(step.get("uses", ""))]
     assert steps["◇ Run ${{ matrix.part }}"]["run"] == "${{ matrix.command }}"
-    assert steps["◇ Run ${{ matrix.part }}"]["env"] == {"SHARD": "${{ matrix.shard }}"}
+    assert steps["◇ Run ${{ matrix.part }}"]["env"]["SHARD"] == "${{ matrix.shard }}"
+    # These say how the tests are spread over a runner, and leave none out.
+    assert job["env"] == {"PARALLEL": "-n logical --dist worksteal"}
     assert job["strategy"]["fail-fast"] is False
 
     assert steps["◆ Checkout"]["with"]["ref"] == "${{ inputs.ref }}"

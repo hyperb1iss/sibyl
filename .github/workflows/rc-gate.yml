@@ -33,6 +33,9 @@ jobs:
     # When a part comes near this limit, split it further instead of raising
     # the limit. The same part can take half as long again on a slow runner.
     timeout-minutes: 40
+    env:
+      # As in ci.yml, a test suite uses all four vCPUs of its runner.
+      PARALLEL: "-n logical --dist worksteal"
     strategy:
       # Every part reports, so one failure does not hide another.
       fail-fast: false
@@ -41,36 +44,42 @@ jobs:
         # The shard is an argument, not PYTEST_ADDOPTS, so that moon never
         # takes one part's result for another's.
         include:
-          - part: api 1/6
-            shard: 1/6
-            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
-          - part: api 2/6
-            shard: 2/6
-            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
-          - part: api 3/6
-            shard: 3/6
-            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
-          - part: api 4/6
-            shard: 4/6
-            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
-          - part: api 5/6
-            shard: 5/6
-            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
-          - part: api 6/6
-            shard: 6/6
-            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+          - part: api 1/8
+            shard: 1/8
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
+          - part: api 2/8
+            shard: 2/8
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
+          - part: api 3/8
+            shard: 3/8
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
+          - part: api 4/8
+            shard: 4/8
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
+          - part: api 5/8
+            shard: 5/8
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
+          - part: api 6/8
+            shard: 6/8
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
+          - part: api 7/8
+            shard: 7/8
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
+          - part: api 8/8
+            shard: 8/8
+            command: moon run api:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
           - part: core 1/4
             shard: 1/4
-            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
           - part: core 2/4
             shard: 2/4
-            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
           - part: core 3/4
             shard: 3/4
-            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
           - part: core 4/4
             shard: 4/4
-            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD"
+            command: moon run core:test --force -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL
           # The targets are listed here and not in a moon task, because Publish
           # may check out a tag that is older than this file.
           - part: everything else
@@ -123,5 +132,8 @@ jobs:
 
       - name: "◇ Run ${{ matrix.part }}"
         env:
+          # So that a part that the time limit ends still shows where it was.
+          MOON_OUTPUT_STYLE: stream
+          PYTHONUNBUFFERED: "1"
           SHARD: ${{ matrix.shard }}
         run: ${{ matrix.command }}
