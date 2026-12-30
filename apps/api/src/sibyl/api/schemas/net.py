@@ -112,6 +112,9 @@ class NetMessage(BaseModel):
     kind: NetMessageKindLabel
     body: str
     project_id: str | None = None
+    project_closed: bool = Field(
+        default=False, description="It is about a project you can't open, so `project_id` is null"
+    )
     author: NetAuthor
     api_key_id: str | None = None
     decision_memory_id: str | None = None
@@ -147,6 +150,9 @@ class NetThread(BaseModel):
     channel: str
     thread: str | None
     project_id: str | None
+    project_closed: bool = Field(
+        default=False, description="It is about a project you can't open, so `project_id` is null"
+    )
     message_count: int
     first_message_at: datetime | None
     last_message_at: datetime | None

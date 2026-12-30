@@ -507,6 +507,14 @@ def test_channels_and_threads_render_tables() -> None:
                 "reflection_error": None,
                 "reflection_pending": True,
             },
+            {
+                "channel": "#reviews",
+                "thread": "gh:acme/app#43",
+                "project_id": None,
+                "project_closed": True,
+                "message_count": 1,
+                "last_message_at": "2026-11-02T07:00:00+00:00",
+            },
         ]
     }
 
@@ -521,6 +529,7 @@ def test_channels_and_threads_render_tables() -> None:
     assert "distilled" in threads.stdout
     assert "pending" in threads.stdout
     assert "(no thread)" in threads.stdout
+    assert threads.stdout.count("not open") == 1
     client.list_net_threads.assert_awaited_with("#reviews")
     assert json.loads(threads_json.stdout) == client.list_net_threads.return_value
 

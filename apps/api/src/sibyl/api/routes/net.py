@@ -38,7 +38,7 @@ runs again on retry, so that decision can be remembered twice.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -62,6 +62,7 @@ from sibyl.api.routes import (
 )
 from sibyl.api.routes.task_notices import (
     TASK_THREAD_PREFIX,
+    closed_projects,
     thread_task_id,
     without_closed_notices,
 )
@@ -206,15 +207,21 @@ def _kind_label(kind: str) -> NetMessageKindLabel:
     return "event" if kind == "event" else "message"
 
 
-def net_message(record: NetMessageRecord, members: Mapping[str, AuthorName]) -> NetMessage:
+def net_message(
+    record: NetMessageRecord,
+    members: Mapping[str, AuthorName],
+    closed_projects: Container[str | None] = (),
+) -> NetMessage:
     member = members.get(record.author_user_id)
+    project_closed = record.project_id in closed_projects
     return NetMessage(
         id=record.id,
         channel=record.channel,
         thread=record.thread or None,
         kind=_kind_label(record.kind),
         body=record.body,
-        project_id=record.project_id,
+        project_id=None if project_closed else record.project_id,
+        project_closed=project_closed,
         author=NetAuthor(
             user_id=record.author_user_id,
             name=member.name if member is not None else None,
@@ -905,9 +912,12 @@ async def read_channels(
                 break
             await waiter.wait(waiter.recheck_in(now), remaining)
             page, authors = await read()
-    messages = await without_closed_notices(ctx, page.messages)
+    messages, closed = await asyncio.gather(
+        without_closed_notices(ctx, page.messages),
+        closed_projects(ctx, (record.project_id for record in page.messages)),
+    )
     return NetFeedResponse(
-        messages=[net_message(record, authors) for record in messages],
+        messages=[net_message(record, authors, closed) for record in messages],
         next_since=page.next_since.encode(),
         more=page.more,
     )
@@ -1060,12 +1070,14 @@ async def list_threads(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     normalized = await resolve_inbox(str(org.id), ctx, normalized)
     states = await list_net_threads(organization_id=str(org.id), channel=normalized)
+    closed = await closed_projects(ctx, (state.project_id for state in states))
     return NetThreadsResponse(
         threads=[
             NetThread(
                 channel=state.channel,
                 thread=state.thread or None,
-                project_id=state.project_id,
+                project_id=None if state.project_id in closed else state.project_id,
+                project_closed=state.project_id in closed,
                 message_count=state.message_count,
                 first_message_at=state.first_message_at,
                 last_message_at=state.last_message_at,

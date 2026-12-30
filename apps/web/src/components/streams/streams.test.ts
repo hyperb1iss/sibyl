@@ -79,6 +79,16 @@ describe('messagesInView', () => {
     ];
     expect(ids(messages, ['p1'])).toEqual(['m1', 'm2']);
   });
+
+  it('leaves out a conversation about a project that the reader cannot open', () => {
+    const messages = [
+      message('m1', 3, { project_closed: true }),
+      message('m2', 2),
+      message('m3', 1, { thread: null, project_closed: true }),
+    ];
+    expect(ids(messages, ['p1'])).toEqual([]);
+    expect(ids(messages)).toEqual(['m1', 'm2', 'm3']);
+  });
 });
 
 describe('streamsFrom', () => {

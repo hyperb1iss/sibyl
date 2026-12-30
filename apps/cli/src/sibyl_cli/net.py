@@ -938,7 +938,9 @@ def list_threads(
                 table.add_row(
                     escape(str(thread)) if thread else "[dim](no thread)[/dim]",
                     str(row.get("message_count") or 0),
-                    escape(str(row.get("project_id") or "")),
+                    "[dim](not open to you)[/dim]"
+                    if row.get("project_closed")
+                    else escape(str(row.get("project_id") or "")),
                     escape(_short_time(row.get("last_message_at"))),
                     _distilled(row),
                 )

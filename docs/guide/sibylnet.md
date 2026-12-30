@@ -364,6 +364,9 @@ The CLI is a thin client over these endpoints. Your server's `/api/docs` lists e
 | `POST /api/continuity/reasons`   | Record a reason                                                                                                                   |
 | `POST /api/continuity/settle`    | Settle a reason                                                                                                                   |
 
+A message or a thread about a project that you can't open has no `project_id`, and `project_closed`
+is true.
+
 - **Feed:** without `since` you get the newest `limit` messages, and `limit=0` returns only the end
   cursor. Messages younger than two seconds are held back, so that a reader's cursor never passes a
   write that is still being saved.
