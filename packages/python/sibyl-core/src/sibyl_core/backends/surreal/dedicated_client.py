@@ -213,8 +213,9 @@ async def _close_to_completion(client: SurrealClient) -> None:
 # The engine of SDK 3.0.0 can wait for itself on closing, for good, after a commit that lost
 # against another one: https://github.com/surrealdb/surrealkv/issues/547. Nothing is lost
 # then, because each commit is in the log on the disk before it is answered, and the next
-# start reads the log. A close that works writes at most 96 MB. This limit goes when the SDK
-# has an engine without that error.
+# start reads the log. That is also why a close that is only slow may be cut off: it writes
+# what is in memory and waits for a compaction, 4 seconds for 1.6 GB on a fast disk. This
+# limit goes when the SDK has an engine without that error.
 _ENGINE_CLOSE_SECONDS = 15.0
 
 
@@ -225,7 +226,7 @@ async def _close_engine(client: SurrealClient) -> None:
         closing.result()
         return
     closing.cancel()
-    # The files stay locked until this process ends.
+    # An engine that hangs keeps its files locked until this process ends.
     log.warning("surreal_embedded_close_abandoned", waited_seconds=_ENGINE_CLOSE_SECONDS)
 
 

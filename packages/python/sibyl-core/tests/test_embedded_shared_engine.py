@@ -453,8 +453,13 @@ async def test_an_engine_that_never_finishes_closing_does_not_hold_its_server(
     _install_counting_surreal(monkeypatch)
     import surrealdb
 
+    given_up = asyncio.Event()
+
     async def endless(self) -> None:
-        await asyncio.Event().wait()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            given_up.set()
 
     monkeypatch.setattr(surrealdb.AsyncSurreal, "close", endless)
     monkeypatch.setattr(dedicated_client_module, "_ENGINE_CLOSE_SECONDS", 0.05)
@@ -465,6 +470,7 @@ async def test_an_engine_that_never_finishes_closing_does_not_hold_its_server(
         await asyncio.wait_for(client.close(), 5)
 
     assert [line["event"] for line in logged] == ["surreal_embedded_close_abandoned"]
+    await asyncio.wait_for(given_up.wait(), 5)
     assert dedicated_client_module._shared_embedded_engines == {}
 
 
