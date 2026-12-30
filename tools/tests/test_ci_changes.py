@@ -417,14 +417,14 @@ def test_test_suites_use_independent_runners_and_miss_none() -> None:
     suites = job["strategy"]["matrix"]["include"]
     api = 'moon run api:test-cov -- -p sibyl_core.pytest_shard --shard "$SHARD" $PARALLEL'
     assert {(entry["suite"], entry.get("shard")): entry["command"] for entry in suites} == {
-        **{("api", f"{part}/5"): api for part in range(1, 6)},
+        **{("api", f"{part}/6"): api for part in range(1, 7)},
         ("cli", None): "moon run cli:test-cov",
         ("core", "1/2"): "moon run core:test-cov",
         ("core", "2/2"): "moon run core:test-cov",
         ("web", None): "moon run web:test-cov",
         ("eval", None): "moon run bench-gate && moon run bench-gate-test",
     }
-    assert len(suites) == 10  # noqa: PLR2004 - a duplicate entry would hide in the dict
+    assert len(suites) == 11  # noqa: PLR2004 - a duplicate entry would hide in the dict
     run = next(step for step in job["steps"] if step.get("name") == "Run test suite")
     assert run["run"] == "${{ matrix.command }}"
     assert run["env"] == {"SHARD": "${{ matrix.shard }}"}
