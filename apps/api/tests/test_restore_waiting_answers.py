@@ -6,6 +6,7 @@ backup and both ask the model the same.
 """
 
 from collections.abc import Awaitable, Callable
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -22,12 +23,14 @@ from tests.test_restore_past_deleted_memories import (
     memory,
     open_store as open_store,  # noqa: PLC0414
     records,
+    stops_after_the_records,
     store as store,  # noqa: PLC0414
     url as url,  # noqa: PLC0414
 )
 from tests.test_validation_receipt_archive import completed_result
 
 Ask = Callable[[], Awaitable[MemoryValidationResult]]
+THERE = ["failed", "stopped", "came too late", "its answer waits", "answered"]
 
 
 async def answers() -> MemoryValidationResult:
@@ -42,7 +45,9 @@ async def not_again() -> MemoryValidationResult:
     raise AssertionError("asked the model again")
 
 
-async def asked(server, org: str, source: str, ask: Ask, *, away: tuple[str, ...] = ()) -> str:
+async def asked(
+    server, org: str, source: str, ask: Ask, *, away: tuple[str, ...] = (), checks: Any = None
+) -> str:
     """The dream job has a memory validated. The database is ``away`` in these steps."""
     [state] = normalize_records(
         await server.execute_query(
@@ -71,7 +76,7 @@ async def asked(server, org: str, source: str, ask: Ask, *, away: tuple[str, ...
         source_ids=[source],
         request=request,
         policy="{}",
-        check_current=AsyncMock(),
+        check_current=AsyncMock(side_effect=checks),
         run=run,
     )
     return result["status"]
@@ -83,6 +88,9 @@ async def one_run(server, org: str, source: str, how: str) -> None:
     elif how == "its answer waits":
         with pytest.raises(OSError, match="away"):
             await asked(server, org, source, answers, away=("_finish", "reconcile_result"))
+    elif how == "came too late":
+        with pytest.raises(OSError, match="away"):
+            await asked(server, org, source, answers, checks=[None, OSError("away")])
     elif how == "failed":
         with pytest.raises(TimeoutError):
             await asked(server, org, source, no_answer)
@@ -124,7 +132,7 @@ async def two_servers(store, open_store):
 
 
 @pytest.mark.parametrize("clean", [False, True])
-@pytest.mark.parametrize("there", ["failed", "stopped", "its answer waits", "answered"])
+@pytest.mark.parametrize("there", THERE)
 async def test_an_answer_that_waits_here(two_servers, there, clean):
     server, org, source, archive = await two_servers(there)
     await one_run(server, org, source, "its answer waits")
@@ -146,7 +154,7 @@ async def test_an_answer_that_waits_in_the_backup(two_servers, here, clean):
     await the_answer_is_there(server, org, source)
 
 
-@pytest.mark.parametrize("there", ["failed", "stopped", "its answer waits", "answered"])
+@pytest.mark.parametrize("there", THERE)
 @pytest.mark.parametrize("moment", ["before the answer", "before the record"])
 async def test_a_restore_while_the_server_waits_for_the_model(
     two_servers, monkeypatch, there, moment
@@ -178,18 +186,19 @@ async def test_a_restore_while_the_server_waits_for_the_model(
     await the_answer_is_there(server, org, source)
 
 
-@pytest.mark.parametrize("there", ["failed", "stopped", "its answer waits", "answered"])
-async def test_a_run_that_starts_during_the_restore(two_servers, monkeypatch, there):
-    """The restore has decided by then what it writes."""
+@pytest.mark.parametrize("there", THERE)
+@pytest.mark.parametrize("before", ["plan_source_restore", "apply_source_restore"])
+async def test_a_run_that_starts_during_the_restore(two_servers, monkeypatch, there, before):
+    """The restore has read by then which validations the server has."""
     server, org, source, archive = await two_servers(there)
-    write = source_archive_store.apply_source_restore
+    step = getattr(source_archive_store, before)
 
     async def after_a_run(*args, **kwargs):
         await one_run(server, org, source, "its answer waits")
-        return await write(*args, **kwargs)
+        return await step(*args, **kwargs)
 
     with monkeypatch.context() as patched:
-        patched.setattr(source_archive_store, "apply_source_restore", after_a_run)
+        patched.setattr(source_archive_store, before, after_a_run)
         await restored(archive)
 
     await the_answer_is_there(server, org, source)
@@ -203,9 +212,7 @@ async def test_a_receipt_without_a_record_holds_nothing_up(two_servers, monkeypa
     await server.execute_query("DELETE memory_validation_executions;")
 
     with monkeypatch.context() as patched:
-        patched.setattr(
-            content_archive, "_drop_unused_receipts", AsyncMock(side_effect=OSError("stopped"))
-        )
+        patched.setattr(content_archive, "_drop_unused_receipts", stops_after_the_records())
         result = await content_archive.restore_content_archive_payload(archive)
     assert not result.success
 

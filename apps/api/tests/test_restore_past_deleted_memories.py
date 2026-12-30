@@ -353,6 +353,17 @@ async def test_a_receipt_goes_with_the_record_that_it_belongs_to(store, open_sto
     assert (await content_archive.restore_content_archive_payload(later)).success
 
 
+def stops_after_the_records():
+    """The clean-up of receipts, for a server that stops before the second one."""
+    first = content_archive._drop_unused_receipts
+    steps = iter([first, AsyncMock(side_effect=OSError("the server stopped"))])
+
+    async def clean_up(*args):
+        await next(steps)(*args)
+
+    return clean_up
+
+
 @pytest.mark.parametrize("stopped", ["before the records", "after the records"])
 async def test_a_restore_that_stops_keeps_the_answer_until_its_record_is_there(
     store, open_store, monkeypatch, stopped
@@ -366,14 +377,13 @@ async def test_a_restore_that_stops_keeps_the_answer_until_its_record_is_there(
     assert (await content_archive.restore_content_archive_payload(before)).success
     assert await validated(server, org, [source]) == execution
     here = await stopped_before_its_record(server, execution)
-    module, step = (
-        (source_archive_store, "apply_source_restore")
-        if stopped == "before the records"
-        else (content_archive, "_drop_unused_receipts")
-    )
 
     with monkeypatch.context() as patched:
-        patched.setattr(module, step, AsyncMock(side_effect=OSError("the server stopped")))
+        if stopped == "before the records":
+            stops = AsyncMock(side_effect=OSError("the server stopped"))
+            patched.setattr(source_archive_store, "apply_source_restore", stops)
+        else:
+            patched.setattr(content_archive, "_drop_unused_receipts", stops_after_the_records())
         result = await content_archive.restore_content_archive_payload(archive)
 
     assert not result.success

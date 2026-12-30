@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
@@ -381,8 +381,9 @@ def _grown(value: str) -> str:
 # more than a failure.
 _PROGRESS = {"running": 0, "recorded": 2, "fenced": 3, "returned": 4}
 _ENDED = 1
-# If another run got no answer, that says nothing about the one that is here.
-_FROM_ANY_RUN = [state for state, progress in _PROGRESS.items() if progress > _ENDED]
+# An answer that a job can use counts from any run. If another run has none, or got it
+# too late, that says nothing about the one that is here.
+_FROM_ANY_RUN = ["recorded", "returned"]
 
 
 # These records say what was done, and the server never forgets that. Between a
@@ -1083,35 +1084,21 @@ def _records_to_write(
     return written
 
 
-async def _drop_receipts_without_a_record(validations: Mapping[str, _Validation]) -> None:
-    """Drop the server's receipts for which only the archive has a record.
+async def _drop_unused_receipts(client, validations: Iterable[_Validation]) -> None:
+    """Drop the server's receipts that hold no answer for the records of these validations.
 
-    The keys are in the records, so nobody can read them, unless the archive's record is
-    of the same run. They go first: beside a record that waits for its answer, one that
-    can't be read looks damaged and holds up a backup.
-    """
-    from sibyl_core.services import validation_receipts
-
-    rows = [it.archived for it in validations.values() if it.here is None]
-    receipts = await asyncio.to_thread(
-        validation_receipts.capture_many, [row["request_json"] for row in rows]
-    )
-    await asyncio.to_thread(validation_receipt_archive.drop_unused_receipts, rows, receipts)
-
-
-async def _drop_unused_receipts(client, validations: Mapping[str, _Validation]) -> None:
-    """Drop the server's receipts that hold no answer for a record of these validations.
-
-    One of them can hold up a backup. This comes after the records are written, because
-    until then it can be the only answer that the server has.
+    One of them can hold up a backup. The keys are in the records, so if only the archive
+    has one, that decides.
     """
     from sibyl_core.backends.surreal.in_clumps import clumped
     from sibyl_core.services import validation_receipts
     from sibyl_core.services.source_archive_store import restore_batches
 
-    requests = {identity: it.archived["request_json"] for identity, it in validations.items()}
-    receipts = await asyncio.to_thread(validation_receipts.capture_many, requests.values())
-    held = [identity for identity, request in requests.items() if receipts[request] is not None]
+    records = {str(it.archived["uuid"]): it.archived for it in validations}
+    receipts = await asyncio.to_thread(
+        validation_receipts.capture_many, [row["request_json"] for row in records.values()]
+    )
+    held = [it for it, row in records.items() if receipts[row["request_json"]] is not None]
     for batch in restore_batches(held):
         lookup, parameters = clumped(
             "SELECT uuid, state, purged, request_json, recovery_key "
@@ -1119,8 +1106,13 @@ async def _drop_unused_receipts(client, validations: Mapping[str, _Validation]) 
             "executions",
             batch,
         )
-        rows = await client.execute_query(f"RETURN {lookup};", **parameters)
-        await asyncio.to_thread(validation_receipt_archive.drop_unused_receipts, rows, receipts)
+        found = await client.execute_query(f"RETURN {lookup};", **parameters)
+        here = {row["uuid"]: row for row in found}
+        await asyncio.to_thread(
+            validation_receipt_archive.drop_unused_receipts,
+            [here.get(it, records[it]) for it in batch],
+            receipts,
+        )
 
 
 async def _check_auxiliary_history(client, rows: list[_AuxiliaryRow], *, clean: bool) -> None:
@@ -2061,7 +2053,8 @@ async def _restore_content_sources_and_rows(
             for row in auxiliary_restores
             if row.table != "api_idempotency_records" or row.identity not in reused
         ]
-    await _drop_receipts_without_a_record(validations)
+    # Beside a record that comes without an answer, a receipt of another run looks damaged.
+    await _drop_unused_receipts(client, [it for it in validations.values() if it.here is None])
     # The auxiliary wipe goes first: deleting a raw capture also deletes the
     # relation edges that end at it, which would move a planned wipe page.
     # Then raw captures with their own clean deletes, then auxiliary rows in
@@ -2077,7 +2070,8 @@ async def _restore_content_sources_and_rows(
             await client.execute_query(
                 f"BEGIN TRANSACTION;\n{statements}\nCOMMIT TRANSACTION;", **parameters
             )
-        await _drop_unused_receipts(client, validations)
+        # Until here, the server's only answer could be in one of them.
+        await _drop_unused_receipts(client, validations.values())
         await _reconcile_restored_threads(client, auxiliary_restores)
         # The archive can be older than the way corrections work now, or have been
         # made while one was under way.
