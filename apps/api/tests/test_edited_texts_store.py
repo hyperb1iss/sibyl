@@ -665,8 +665,9 @@ async def test_a_name_quotes_the_entry_that_all_its_readers_can_open(
 async def test_every_name_is_drawn_again_when_many_edits_are_undone(
     ways: SimpleNamespace, write: Write, backup: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Two entries at a time, with more names between them than one change has drawn again."""
     monkeypatch.setattr(memory_lineage, "_NAMES_REDRAWN", 8)
-    monkeypatch.setattr(memory_lineage, "_ENTRIES_REDRAWN", 1, raising=False)
+    monkeypatch.setattr(memory_lineage, "_ENTRIES_REDRAWN", 2, raising=False)
     towns = ("Amber", "Birch", "Cedar", "Dahlia", "Ember", "Fjord")
     met = " ".join(f"We met {town} Traders." for town in towns)
     entries = [await write("ada", f"{uuid4().hex} {n}", met) for n in range(3)]

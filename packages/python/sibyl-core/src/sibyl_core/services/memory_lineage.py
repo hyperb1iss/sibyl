@@ -68,7 +68,7 @@ _PAGE_SIZE = 512
 # memories of each first. A memory has up to eight names, so only a change to
 # many memories at once can reach that.
 _NAMES_REDRAWN = 200
-# Few enough that their names stay within that.
+# A restore takes this many entries at a time, and up to that many names of each.
 _ENTRIES_REDRAWN = 10
 _MEMORIES_ASKED = 3
 
@@ -306,6 +306,7 @@ async def redraw_shared_names(
     left: Sequence[str],
     *,
     draw: Callable[[str, Sequence[Entity]], Awaitable[bool]] | None = None,
+    limit: int | None = None,
 ) -> bool:
     """Have the names that these entries leave behind drawn from other memories.
 
@@ -320,6 +321,7 @@ async def redraw_shared_names(
     is only logged and answered with False. The names come back with the next
     memory that says them, or when a correction asks again.
     """
+    limit = limit or _NAMES_REDRAWN
     try:
         await _delete_what_quotes_older_texts(client, organization_id, left)
         rows: list[dict[str, Any]] = []
@@ -332,10 +334,10 @@ async def redraw_shared_names(
                     "AND attributes.category = 'memory_projection' LIMIT $limit;",
                     group_id=organization_id,
                     left=batch,
-                    limit=_NAMES_REDRAWN,
+                    limit=limit,
                 )
             )
-        names = {name.id: name for name in entities_from_rows(rows[:_NAMES_REDRAWN])}
+        names = {name.id: name for name in entities_from_rows(rows[:limit])}
         if not names:
             return True
         links, clumps = clumped(
@@ -434,7 +436,9 @@ async def forget_undone_edits(runtime: GraphRuntime, restored: Sequence[str]) ->
         return not drawn.errors
 
     done = [
-        await redraw_shared_names(runtime.client, organization_id, group, draw=draw)
+        await redraw_shared_names(
+            runtime.client, organization_id, group, draw=draw, limit=_NAMES_REDRAWN * len(group)
+        )
         for group in batched(sorted(entries), _ENTRIES_REDRAWN, strict=False)
     ]
     if not all(done):
