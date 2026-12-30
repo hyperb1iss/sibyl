@@ -22,7 +22,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from sibyl.api.routes import net, tasks
 from sibyl.auth.context import AuthContext
-from sibyl.mcp_tools import context as mcp_context
+from sibyl.mcp_tools import context as mcp_context, management, memory as mcp_memory
 from sibyl.mcp_tools.policy import rest_context
 from sibyl.persistence.graph_runtime import get_task_graph_runtime
 from sibyl_core.services.net import MAX_BODY_CHARS
@@ -34,6 +34,7 @@ from tests.test_routes_net import (
     org as org,  # noqa: PLC0414
     post,
     settle,
+    stored_captures,
     stored_messages,
     token_for,
 )
@@ -345,8 +346,18 @@ async def test_handing_over_again_with_one_key_does_it_once(
 
 
 @pytest.mark.parametrize("action", ["assign_task", "unassign_task"])
+@pytest.mark.parametrize(
+    ("module", "step"),
+    [(tasks, "deliver_net_message"), (management, "complete_idempotency_record")],
+    ids=["before the message", "after the message"],
+)
 async def test_a_retry_sends_the_message_that_a_change_owes(
-    world: SimpleNamespace, use: Use, monkeypatch: pytest.MonkeyPatch, action: str
+    world: SimpleNamespace,
+    use: Use,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    module: object,
+    step: str,
 ) -> None:
     asked = {"to": "@grace"} if action == "assign_task" else {"assignee": "@grace"}
     if action == "unassign_task":
@@ -355,7 +366,7 @@ async def test_a_retry_sends_the_message_that_a_change_owes(
     same = {**asked, "idempotency_key": uuid4().hex}
     with monkeypatch.context() as patch:
         away = AsyncMock(side_effect=ConnectionError("the store is away"))
-        patch.setattr(tasks, "deliver_net_message", away)
+        patch.setattr(module, step, away)
         with pytest.raises(ToolError):
             await hand_over(use, "ada", world.task, action, **same)
     assert await assignees(world) == (["@grace"] if action == "assign_task" else [])
@@ -365,6 +376,30 @@ async def test_a_retry_sends_the_message_that_a_change_owes(
     assert again["data"]["changed"] is True
     assert "They got a message." in again["message"]
     assert len(await stored_messages(world)) == before + 1
+
+
+async def test_a_retry_finds_the_memory_that_an_earlier_run_saved(
+    world: SimpleNamespace, use: Use, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first run stored the memory and its entry, and only its receipt was lost."""
+    asked = {
+        "title": "Hinge",
+        "content": "The hinge of the gate is loose.",
+        "kind": "decision",
+        "project": world.shared,
+        "idempotency_key": uuid4().hex,
+    }
+    with monkeypatch.context() as patch:
+        away = AsyncMock(side_effect=ConnectionError("the store is away"))
+        patch.setattr(mcp_memory, "complete_idempotency_record", away)
+        with pytest.raises(ToolError):
+            await use("ada", "remember", **asked)
+    (memory,) = await stored_captures(world)
+
+    again = await use("ada", "remember", **asked)
+
+    assert again["raw_memory_id"] == memory["uuid"]
+    assert len(await stored_captures(world)) == 1
 
 
 async def test_whoever_cannot_open_the_task_is_not_told_of_it(

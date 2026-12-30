@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import replace
 from functools import partial
 from typing import Annotated, Any, cast
 from uuid import UUID
@@ -18,6 +17,7 @@ import sibyl.mcp_tools.policy as mcp_policy
 from sibyl.api.context_audit import log_reflection_audit
 from sibyl.api.idempotency import (
     complete_idempotency_record,
+    id_under,
     idempotency_record_pending,
     idempotency_request_hash,
     reserve_idempotency_record,
@@ -101,18 +101,22 @@ async def _claim_remember_idempotency(
     return None, replayed
 
 
-async def _raw_memory_of_unfinished_run(claim: ApiIdempotencyRecord | None) -> RawMemory | None:
-    """The raw memory an earlier run under this key saved before it broke off.
+async def _raw_memory_to_save(claim: ApiIdempotencyRecord | None) -> tuple[str, RawMemory | None]:
+    """The ID for the text of this call, and what an earlier run under its key saved there.
 
-    One that has run out since stays as it is, and the call saves its text again.
+    A memory that has run out since stays as it is, and the call saves its text again.
     """
-    raw_memory_id = claim.response_body.get("raw_memory_id") if claim else None
-    if claim is None or not raw_memory_id:
-        return None
-    memory = await get_raw_memory(
-        organization_id=str(claim.organization_id), memory_id=str(raw_memory_id)
-    )
-    return None if memory is None or capture_is_over(memory.metadata) else memory
+    number = 0
+    while True:
+        memory_id = id_under(claim, f"memory {number}")
+        if claim is None:
+            return memory_id, None
+        memory = await get_raw_memory(
+            organization_id=str(claim.organization_id), memory_id=memory_id
+        )
+        if memory is None or not capture_is_over(memory.metadata):
+            return memory_id, memory
+        number += 1
 
 
 def _bindings_to(raw_memory: RawMemory, text: str) -> dict[str, int]:
@@ -126,25 +130,6 @@ def _bindings_to(raw_memory: RawMemory, text: str) -> dict[str, int]:
     if raw_memory.raw_content.strip() == text:
         return bindings
     return dict.fromkeys(bindings, UNKNOWN_SOURCE_REVISION)
-
-
-async def _settle_remember_claim(claim: ApiIdempotencyRecord, payload: dict[str, Any]) -> None:
-    """Store the answer under its key, unless the graph write broke off.
-
-    An unfinished run leaves the claim open, so the same key runs again rather
-    than replaying the failure. The claim names the raw memory saved by then,
-    and the next run finishes that one instead of saving a second copy.
-    """
-    if payload.get("failure") != "unfinished":
-        await complete_idempotency_record(
-            claim, response_status_code=200, response_body=payload, content_session=None
-        )
-        return
-    noted = replace(claim, response_body={"raw_memory_id": payload.get("raw_memory_id")})
-    try:
-        await content_runtime.complete_api_idempotency_record(None, record=noted)
-    except Exception as exc:
-        log.warning("mcp_remember_progress_not_noted", error=str(exc))
 
 
 def _normalized_idempotency_key(idempotency_key: str | None) -> str | None:
@@ -322,9 +307,10 @@ async def _remember_mcp_memory(
         nonlocal raw_revision
         if request.source_id is None:
             raise ValueError("Memory capture source_id is required.")
-        raw_memory = await _raw_memory_of_unfinished_run(idempotency_claim)
+        memory_id, raw_memory = await _raw_memory_to_save(idempotency_claim)
         if raw_memory is None:
             raw_memory = await remember_raw_memory(
+                memory_id=memory_id,
                 organization_id=ctx.org_id,
                 principal_id=principal_id,
                 source_id=request.source_id,
@@ -431,8 +417,15 @@ async def _remember_mcp_memory(
         revision=raw_revision,
         affected_records=affected_records,
     )
-    if idempotency_claim is not None:
-        await _settle_remember_claim(idempotency_claim, payload)
+    # A run whose graph write broke off leaves the claim open, so that the same key
+    # finishes it and doesn't repeat the failure.
+    if idempotency_claim is not None and payload.get("failure") != "unfinished":
+        await complete_idempotency_record(
+            idempotency_claim,
+            response_status_code=200,
+            response_body=payload,
+            content_session=None,
+        )
     return payload
 
 

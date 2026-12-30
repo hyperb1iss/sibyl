@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -239,6 +239,7 @@ async def test_remember_raw_uses_current_org_and_principal() -> None:
         )
 
     remember.assert_awaited_once_with(
+        memory_id=ANY,
         organization_id=str(org.id),
         principal_id="user-123",
         source_id="source-1",
@@ -493,6 +494,7 @@ async def test_remember_raw_diary_sets_agent_metadata_and_surface() -> None:
         require_existing_project=True,
     )
     remember.assert_awaited_once_with(
+        memory_id=ANY,
         organization_id=str(org.id),
         principal_id="user-123",
         source_id="agent_diary:manual",

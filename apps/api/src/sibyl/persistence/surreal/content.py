@@ -2144,6 +2144,12 @@ async def save_raw_capture_record(
     *,
     capture: RawCaptureRecord,
 ) -> RawCaptureRecord:
+    """Save a new capture. One that is there stays, as it may have been corrected since."""
+    stored = await get_raw_capture(
+        _session, organization_id=capture.organization_id, capture_id=capture.id
+    )
+    if stored is not None:
+        return stored
     async with surreal_content_client() as client:
         record = await _replace_record(
             client,

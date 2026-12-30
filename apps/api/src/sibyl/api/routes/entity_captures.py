@@ -262,7 +262,7 @@ async def archive_raw_capture(
     tags: list[str],
     metadata: dict[str, object],
     project_id: str | None,
-    capture_id: UUID | None = None,
+    capture_id: UUID,
 ) -> None:
     """Persist the write-once capture sidecar.
 
@@ -273,9 +273,10 @@ async def archive_raw_capture(
     the sidecar where its writer will look for it; ``metadata`` has every
     server-owned key stripped and cannot supply it.
 
-    ``capture_id`` is the id a source capture claim already stamped onto the
-    raw memory (see ``claim_source_capture``), which is what folds the raw
-    row behind this sidecar in the review queue.
+    ``capture_id`` is the same in every run of a request, so a retry writes
+    the sidecar in place. If a source capture claim already stamped an id onto
+    the raw memory (see ``claim_source_capture``), it is that one, which is
+    what folds the raw row behind this sidecar in the review queue.
     """
     capture_surface_value = metadata.get("capture_surface")
     capture = RawCaptureRecord(
@@ -290,7 +291,7 @@ async def archive_raw_capture(
         metadata=metadata,
         capture_surface=str(capture_surface_value) if capture_surface_value else None,
         created_by_user_id=user_id,
-        **({"id": capture_id} if capture_id is not None else {}),
+        id=capture_id,
     )
     await save_raw_capture_record(session, capture=capture)
 

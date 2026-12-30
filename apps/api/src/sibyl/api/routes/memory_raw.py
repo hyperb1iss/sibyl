@@ -12,11 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from sibyl.api.errors import outcome_label, title_taken
 from sibyl.api.idempotency import (
+    id_to_save_under,
     mutation_receipt,
     release_refused_request,
     replay_idempotent_response,
     save_idempotent_response,
     serialize_idempotent_request,
+    took_over,
 )
 from sibyl.api.raw_capture_events import publish_raw_capture_changed
 from sibyl.api.routes import (
@@ -62,6 +64,7 @@ from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.services.surreal_content import (
     AGENT_DIARY_CAPTURE_SURFACE,
     RawMemoryRecallResult,
+    get_raw_memory,
     recall_raw_memory_with_sources as recall_raw_memory,
     remember_raw_memory,
 )
@@ -322,7 +325,14 @@ async def remember_raw(
                 "accessible_teams": teams,
                 "allowed_memory_scope_keys": ctx.api_key_memory_scope_keys,
             }
-        memory = await remember_raw_memory(
+        memory_id = id_to_save_under(http_request, "memory")
+        earlier = (
+            await get_raw_memory(organization_id=str(org.id), memory_id=memory_id)
+            if took_over(http_request)
+            else None
+        )
+        memory = earlier or await remember_raw_memory(
+            memory_id=memory_id,
             organization_id=str(org.id),
             principal_id=principal_id,
             source_id=source_id,
@@ -379,7 +389,7 @@ async def remember_raw(
             response=response,
             status_code=200,
             content_session=None,
-            repeatable=False,
+            repeatable=replay_interrupted is not False,
         )
         telemetry_registry().record_memory_operation(
             operation="remember_raw",

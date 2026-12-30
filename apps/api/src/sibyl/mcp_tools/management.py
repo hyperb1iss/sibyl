@@ -661,6 +661,8 @@ async def _manage_mcp_action(
     idempotency_payload = {"entity_id": entity_id, "data": dict(request_data)}
     principal_id = ctx.user_id or "unknown"
     idempotency_claim: ApiIdempotencyRecord | None = None
+    # `manage` keeps the receipt of its own key, so a route that gets this finds none.
+    request = SimpleNamespace(headers={})
     if idempotency_key is not None:
         record, claimed = await reserve_idempotency_record(
             organization_id=UUID(ctx.org_id),
@@ -690,7 +692,7 @@ async def _manage_mcp_action(
                     path=idempotency_path,
                     organization_id=ctx.org_id,
                 )
-                idempotency_claim = record
+                store_request_claim(request, record, taken_over=True)
             else:
                 replayed = cast("dict[str, Any]", deepcopy(record.response_body))
                 raw_response_data = replayed.get("data")
@@ -715,12 +717,9 @@ async def _manage_mcp_action(
                     )
                 return replayed
         else:
-            idempotency_claim = record
+            store_request_claim(request, record)
+        idempotency_claim = record
 
-    # `manage` keeps the receipt of its own key, so a route that gets this finds none.
-    request = SimpleNamespace(headers={})
-    if idempotency_claim is not None:
-        store_request_claim(request, idempotency_claim)
     full_data = request_data
     full_data["organization_id"] = ctx.org_id
     if ctx.user_id:

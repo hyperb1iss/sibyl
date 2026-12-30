@@ -47,10 +47,12 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from sibyl.api.idempotency import (
+    id_to_save_under,
     refusals_give_the_key_back,
     replay_idempotent_response,
     save_idempotent_response,
     serialize_idempotent_request,
+    took_over,
 )
 from sibyl.api.net_events import announce_net_message, net_wakeups
 from sibyl.api.net_reads import FeedQuestion, SharedFeedReads
@@ -115,15 +117,15 @@ from sibyl_core.services.net import (
     list_net_channels,
     list_net_threads,
     net_thread_project,
-    new_message_id,
     normalize_channel,
     normalize_label,
     normalize_thread,
     post_net_message,
     read_net_feed,
     recent_net_authors,
+    stored_net_message,
 )
-from sibyl_core.services.surreal_content import remember_raw_memory
+from sibyl_core.services.surreal_content import get_raw_memory, remember_raw_memory
 from sibyl_core.tools.helpers import _project_id_for_policy
 
 log = structlog.get_logger()
@@ -288,7 +290,8 @@ async def _remember_decision(
 
     Same default-scope resolution for the named project, same project, scope
     and memory-policy checks in the same order, same audit row and capture
-    event. Any refusal raises before anything is written.
+    event. Any refusal raises before anything is written. An interrupted run of
+    this request can have written it already, and then that one is it.
     """
     principal_id = _caller_id(ctx)
     project_id = request.project_id
@@ -325,8 +328,15 @@ async def _remember_decision(
     }
     if project_id:
         metadata["project_id"] = project_id
+    memory_id = id_to_save_under(http_request, "memory")
+    earlier = (
+        await get_raw_memory(organization_id=str(org.id), memory_id=memory_id)
+        if took_over(http_request)
+        else None
+    )
     try:
-        memory = await remember_raw_memory(
+        memory = earlier or await remember_raw_memory(
+            memory_id=memory_id,
             organization_id=str(org.id),
             principal_id=principal_id,
             source_id=f"{NET_CAPTURE_SURFACE}:manual",
@@ -538,6 +548,23 @@ async def refuse_pinned_elsewhere(
         raise await _pinned_conflict(ctx, channel, thread, pinned)
 
 
+async def message_of_an_earlier_run(
+    http_request: Request | None, *, organization_id: str, message_id: str
+) -> NetMessageRecord | None:
+    """The message that an interrupted run of this request stored, if it got that far."""
+    if not took_over(http_request):
+        return None
+    record = await stored_net_message(organization_id=organization_id, message_id=message_id)
+    if record is not None:
+        await announce_net_message(
+            organization_id=organization_id,
+            channel=record.channel,
+            thread=record.thread,
+            message_id=record.id,
+        )
+    return record
+
+
 async def deliver_net_message(
     *,
     organization_id: str,
@@ -632,50 +659,54 @@ async def post_message(
     )
     if replayed is not None:
         return replayed
-    async with refusals_give_the_key_back(http_request):
-        channel = await resolve_inbox(str(org.id), ctx, request.channel)
-        await refuse_unknown_inbox(str(org.id), channel)
-        request = request.model_copy(update={"channel": channel})
-        pin = await task_thread_pin(ctx, thread)
-        if not decision:
-            await refuse_pinned_elsewhere(
-                organization_id=str(org.id),
-                ctx=ctx,
-                channel=request.channel,
-                thread=thread,
-                project_id=request.project_id,
-                thread_pin=pin,
-            )
-    message_id = new_message_id()
     members = await caller_author(str(org.id), ctx)
-    decision_memory_id = (
-        await _remember_decision(
-            request,
-            message_id=message_id,
-            org=org,
-            ctx=ctx,
-            members=members,
-            http_request=http_request,
+    message_id = id_to_save_under(http_request, "message")
+    record = await message_of_an_earlier_run(
+        http_request, organization_id=str(org.id), message_id=message_id
+    )
+    if record is None:
+        async with refusals_give_the_key_back(http_request):
+            channel = await resolve_inbox(str(org.id), ctx, request.channel)
+            await refuse_unknown_inbox(str(org.id), channel)
+            request = request.model_copy(update={"channel": channel})
+            pin = await task_thread_pin(ctx, thread)
+            if not decision:
+                await refuse_pinned_elsewhere(
+                    organization_id=str(org.id),
+                    ctx=ctx,
+                    channel=request.channel,
+                    thread=thread,
+                    project_id=request.project_id,
+                    thread_pin=pin,
+                )
+        decision_memory_id = (
+            await _remember_decision(
+                request,
+                message_id=message_id,
+                org=org,
+                ctx=ctx,
+                members=members,
+                http_request=http_request,
+            )
+            if decision
+            else None
         )
-        if decision
-        else None
-    )
-    record = await deliver_net_message(
-        organization_id=str(org.id),
-        ctx=ctx,
-        message_id=message_id,
-        channel=request.channel,
-        thread=thread,
-        kind=request.kind,
-        body=request.body,
-        project_id=request.project_id,
-        agent=request.agent,
-        session=request.session,
-        decision_memory_id=decision_memory_id,
-        thread_pin=pin,
-    )
+        record = await deliver_net_message(
+            organization_id=str(org.id),
+            ctx=ctx,
+            message_id=message_id,
+            channel=request.channel,
+            thread=thread,
+            kind=request.kind,
+            body=request.body,
+            project_id=request.project_id,
+            agent=request.agent,
+            session=request.session,
+            decision_memory_id=decision_memory_id,
+            thread_pin=pin,
+        )
     response = NetMessageCreateResponse(
-        message=net_message(record, members), decision_memory_id=decision_memory_id
+        message=net_message(record, members), decision_memory_id=record.decision_memory_id
     )
     await save_idempotent_response(
         http_request,
@@ -687,7 +718,6 @@ async def post_message(
         response=response,
         status_code=201,
         content_session=None,
-        repeatable=False,
     )
     return response
 
@@ -1101,6 +1131,7 @@ __all__ = [
     "decision_content",
     "decision_title",
     "deliver_net_message",
+    "message_of_an_earlier_run",
     "net_message",
     "note_watching",
     "read_by_web_session",

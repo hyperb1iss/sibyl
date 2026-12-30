@@ -613,6 +613,19 @@ async def post_net_message(
     return _message_from_row(rows[0])
 
 
+async def stored_net_message(*, organization_id: str, message_id: str) -> NetMessageRecord | None:
+    """The message with this ID, or None if nobody has posted it."""
+    async with content_client.surreal_content_client() as client:
+        rows = await content_client.select_many(
+            client,
+            f"SELECT {_MESSAGE_FIELDS} FROM net_messages "
+            "WHERE uuid = $uuid AND organization_id = $organization_id LIMIT 1;",
+            uuid=message_id,
+            organization_id=organization_id,
+        )
+    return _message_from_row(rows[0]) if rows else None
+
+
 async def net_thread_project(*, organization_id: str, channel: str, thread: str) -> str | None:
     """The project a thread is pinned to, or None when no post has named one."""
     async with content_client.surreal_content_client() as client:
@@ -1207,4 +1220,5 @@ __all__ = [
     "recent_net_authors",
     "render_net_transcript",
     "settle_net_thread",
+    "stored_net_message",
 ]

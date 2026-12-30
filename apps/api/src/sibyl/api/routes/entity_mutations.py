@@ -23,6 +23,7 @@ from sibyl.api.errors import (
 )
 from sibyl.api.event_types import WSEvent
 from sibyl.api.idempotency import (
+    id_to_save_under,
     idempotency_key,
     refusals_give_the_key_back,
     release_refused_request,
@@ -296,7 +297,9 @@ async def _write_capture_backed_entity(
                 tags=list(entity.tags or []),
                 metadata=serialization.sanitize_raw_capture_metadata(request_metadata),
                 project_id=verified_project_id,
-                capture_id=binding.sidecar_id if binding else None,
+                capture_id=(
+                    binding.sidecar_id if binding else UUID(id_to_save_under(request, "capture"))
+                ),
             )
     except BaseException:
         # A claim whose row never landed folds the raw memory behind a sidecar
@@ -588,6 +591,7 @@ async def create_entity(
             response=response,
             status_code=201,
             content_session=content_session,
+            repeatable=replay_interrupted is not False,
         )
 
     return response
