@@ -33,7 +33,7 @@ moon run api:extended-test   # Five test files that api:test leaves out
 
 ```
 Port 3334
-├── /mcp                 MCP server, for AI tools (streamable HTTP, 16 tools, one skill)
+├── /mcp                 MCP server, for AI tools (streamable HTTP, with a skill)
 ├── /api/*               REST API
 ├── /api/docs            Interactive REST documentation
 ├── /api/openapi.json    OpenAPI document

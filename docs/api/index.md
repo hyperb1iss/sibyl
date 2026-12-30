@@ -66,14 +66,14 @@ curl -s "$SERVER/mcp" \
 Both work on the same data, with the same accounts, roles, and project access. Use REST when your
 own code decides what to call, and MCP when a model does.
 
-|                       | REST, under `/api`                                         | MCP, at `/mcp`                                       |
-| --------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
-| Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                             |
-| What it offers        | Everything the web app and the `sibyl` command can do      | 20 tools that a model can read about and choose from |
-| A new entry is stored | Before the answer                                          | Before the answer                                    |
-| A refused call        | A status code, an error code, and the reason               | `isError: true` and [the reason](#errors-over-mcp)   |
-| Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                                |
-| Key scope             | `api:write`, or `api:read` for a key that only makes `GET` | `mcp`                                                |
+|                       | REST, under `/api`                                         | MCP, at `/mcp`                                     |
+| --------------------- | ---------------------------------------------------------- | -------------------------------------------------- |
+| Made for              | Applications, scripts, and CI jobs                         | AI assistants and agents                           |
+| What it offers        | Everything the web app and the `sibyl` command can do      | Tools that a model can read about and choose from  |
+| A new entry is stored | Before the answer                                          | Before the answer                                  |
+| A refused call        | A status code, an error code, and the reason               | `isError: true` and [the reason](#errors-over-mcp) |
+| Long lists            | Paging with `limit` and `offset`                           | Up to `limit` results                              |
+| Key scope             | `api:write`, or `api:read` for a key that only makes `GET` | `mcp`                                              |
 
 ### MCP Tools
 
