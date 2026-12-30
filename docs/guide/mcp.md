@@ -133,7 +133,8 @@ and give the client the bot's key.
 
 ## Check that it works
 
-The client should list 16 tools from `sibyl`. Then ask it for something you have saved:
+The client should list the tools of `sibyl`, such as `context` and `remember`. Then ask it for
+something you have saved:
 
 ```text
 Use the Sibyl search tool, across all my projects, to find what we know about token refresh.
