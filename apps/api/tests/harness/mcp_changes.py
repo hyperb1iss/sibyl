@@ -6,6 +6,8 @@ from sibyl.mcp_tools.changes import _EPIC_CHANGES, _SOURCE_CHANGES, _TASK_CHANGE
 from sibyl_core.services.memory_correction import _CORRECTION_ACTION_ALIASES
 from sibyl_core.tools.manage import ANALYSIS_ACTIONS
 
+TASK_ACTIONS = frozenset(stored for stored, _takes in _TASK_CHANGES.values())
+EPIC_ACTIONS = frozenset(stored for stored, _takes in _EPIC_CHANGES.values())
 TASK_TOOL = {
     stored: action
     for changes in (_TASK_CHANGES, _EPIC_CHANGES)

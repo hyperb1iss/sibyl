@@ -372,7 +372,7 @@ async def test_a_tool_says_what_each_of_its_choices_does() -> None:
         assert choices <= set(re.findall(r"\w+", tool.description or "")), name
         ran |= choices
     ran |= set(TASK_TOOL)
-    assert ran >= ALL_ACTIONS - {"correct_memory"}
+    assert ran >= ALL_ACTIONS
 
 
 async def test_every_tool_has_a_title_and_answers_all_four_hints() -> None:

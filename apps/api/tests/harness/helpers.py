@@ -15,7 +15,7 @@ from sibyl_core.tools.core import (
     explore,
     search,
 )
-from sibyl_core.tools.manage import ManageResponse, manage
+from sibyl_core.tools.manage import ManageResponse
 from tests.harness.context import ToolTestContext
 from tests.harness.mocks import (
     create_test_entity,
@@ -190,27 +190,6 @@ async def call_add(
 # =============================================================================
 # Manage Tool Helpers
 # =============================================================================
-
-
-async def call_manage(
-    ctx: ToolTestContext,
-    action: str,
-    entity_id: str | None = None,
-    data: dict[str, Any] | None = None,
-) -> ManageResponse:
-    """Execute manage tool with mocked dependencies.
-
-    Args:
-        ctx: ToolTestContext with configured mocks.
-        action: Action to perform.
-        entity_id: Target entity ID.
-        data: Action-specific data.
-
-    Returns:
-        ManageResponse from the tool.
-    """
-    async with ctx.patch():
-        return await manage(action=action, entity_id=entity_id, data=data)
 
 
 def setup_task_workflow(

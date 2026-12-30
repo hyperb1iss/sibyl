@@ -426,3 +426,36 @@ async def test_declared_project_target_requires_its_own_write_grant(
     target = await store.runtime.entity_manager.get("declared-project-row")
     assert ("correction_blockers" in target.metadata) is target_writable
     assert result.refused_entity_ids == ([] if target_writable else [target.id])
+
+
+@pytest.mark.parametrize("writable", [False, True])
+@pytest.mark.parametrize("credential_allows", [False, True])
+async def test_a_correction_needs_the_write_grant_and_the_credentials(
+    correction_store, writable, credential_allows
+):
+    org = correction_store.org
+    source = await remember_raw_memory(
+        organization_id=org,
+        principal_id="owner",
+        source_id="both-grants",
+        raw_content="Evidence",
+        memory_scope="project",
+        scope_key="project-a",
+        embedding_provider=None,
+    )
+    result = await apply_memory_correction(
+        organization_id=org,
+        source_id=source.id,
+        principal_id="owner",
+        action="hide",
+        reason="Outdated evidence",
+        accessible_projects={"project-a"},
+        writable_projects={"project-a"} if writable else set(),
+        allowed_memory_scope_keys=(
+            {memory_scope_policy_key("project", "project-a")} if credential_allows else set()
+        ),
+    )
+    assert result.applied is (writable and credential_allows)
+    current = await get_raw_memory(organization_id=org, memory_id=source.id)
+    assert current is not None
+    assert (current.revision > source.revision) is (writable and credential_allows)

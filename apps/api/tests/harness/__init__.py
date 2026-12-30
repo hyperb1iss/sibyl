@@ -41,7 +41,6 @@ from tests.harness.helpers import (
     # Explore
     call_explore,
     # Manage
-    call_manage,
     # Search
     call_search,
     setup_entity_graph,
@@ -84,7 +83,6 @@ __all__ = [
     "call_add",
     "validate_add_response",
     # Manage helpers
-    "call_manage",
     "setup_task_workflow",
     "validate_manage_response",
 ]

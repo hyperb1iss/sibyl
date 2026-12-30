@@ -27,57 +27,6 @@ class TestTaskWorkflowE2E:
     """End-to-end tests for complete task workflow."""
 
     @pytest.mark.asyncio
-    async def test_full_task_lifecycle(self) -> None:
-        """Test: create task → start → block → unblock → review → complete."""
-        ctx = ToolTestContext()
-
-        # Create a task entity (must include project_id in metadata for Task model)
-        task = create_test_entity(
-            entity_type=EntityType.TASK,
-            name="Implement OAuth login",
-            description="Add Google OAuth authentication",
-            metadata={"status": TaskStatus.TODO.value, "project_id": "test-project"},
-        )
-        ctx.entity_manager.add_entity(task)
-
-        async with ctx.patch():
-            # 1. Start the task
-            result = await manage(action="start_task", entity_id=task.id)
-            # Note: actual workflow logic isn't mocked, just verifying API works
-            assert result.action == "start_task"
-
-            # 2. Block the task
-            result = await manage(
-                action="block_task",
-                entity_id=task.id,
-                data={"reason": "Waiting for API keys"},
-            )
-            assert result.action == "block_task"
-
-            # 3. Unblock the task
-            result = await manage(action="unblock_task", entity_id=task.id)
-            assert result.action == "unblock_task"
-
-            # 4. Submit for review
-            result = await manage(
-                action="submit_review",
-                entity_id=task.id,
-                data={"pr_url": "https://github.com/test/repo/pull/42"},
-            )
-            assert result.action == "submit_review"
-
-            # 5. Complete with learnings
-            result = await manage(
-                action="complete_task",
-                entity_id=task.id,
-                data={
-                    "actual_hours": 4.5,
-                    "learnings": "OAuth redirect URIs must match exactly",
-                },
-            )
-            assert result.action == "complete_task"
-
-    @pytest.mark.asyncio
     async def test_task_with_knowledge_suggestions(self) -> None:
         """Test: create task and get knowledge suggestions."""
         ctx = ToolTestContext()
@@ -349,39 +298,6 @@ class TestKnowledgeCreationE2E:
             assert search_result.query == "OAuth token refresh"
 
 
-class TestAdminOperationsE2E:
-    """End-to-end tests for admin operations."""
-
-    @pytest.mark.asyncio
-    async def test_health_check(self) -> None:
-        """Test: health check returns status."""
-        ctx = ToolTestContext()
-
-        async with ctx.patch():
-            result = await manage(action="health")
-            assert result.action == "health"
-            # Health check should always return a response
-
-    @pytest.mark.asyncio
-    async def test_stats_retrieval(self) -> None:
-        """Test: stats returns graph statistics."""
-        ctx = ToolTestContext()
-
-        async with ctx.patch():
-            result = await manage(action="stats")
-            assert result.action == "stats"
-
-    @pytest.mark.asyncio
-    async def test_unknown_action_fails(self) -> None:
-        """Test: unknown action returns error."""
-        ctx = ToolTestContext()
-
-        async with ctx.patch():
-            result = await manage(action="not_a_real_action")
-            assert result.success is False
-            assert "Unknown action" in result.message
-
-
 class TestMultiStepWorkflowE2E:
     """End-to-end tests for complex multi-step workflows."""
 
@@ -426,19 +342,7 @@ class TestMultiStepWorkflowE2E:
                 )
                 assert explore_result is not None
 
-            # Step 5: Complete task with learnings
-            if task_result.id:
-                complete_result = await manage(
-                    action="complete_task",
-                    entity_id=task_result.id,
-                    data={
-                        "actual_hours": 3.0,
-                        "learnings": "JWT validation must check expiry AND signature",
-                    },
-                )
-                assert complete_result.action == "complete_task"
-
-            # Step 6: Verify learning is searchable
+            # Step 5: Verify learning is searchable
             learning_search = await search(
                 query="JWT validation learnings",
                 types=["episode"],
