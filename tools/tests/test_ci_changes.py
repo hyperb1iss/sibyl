@@ -427,7 +427,11 @@ def test_test_suites_use_independent_runners_and_miss_none() -> None:
     assert len(suites) == 13  # noqa: PLR2004 - a duplicate entry would hide in the dict
     run = next(step for step in job["steps"] if step.get("name") == "Run test suite")
     assert run["run"] == "${{ matrix.command }}"
-    assert run["env"] == {"SHARD": "${{ matrix.shard }}"}
+    assert run["env"] == {
+        "MOON_OUTPUT_STYLE": "stream",
+        "PYTHONUNBUFFERED": "1",
+        "SHARD": "${{ matrix.shard }}",
+    }
 
 
 def test_suite_shards_cover_every_slice_and_get_distinct_names() -> None:

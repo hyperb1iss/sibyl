@@ -583,6 +583,9 @@ jobs:
       - name: Run test suite
         if: matrix.suite != 'core'
         env:
+          # So that a job that the time limit ends still shows where it was.
+          MOON_OUTPUT_STYLE: stream
+          PYTHONUNBUFFERED: "1"
           SHARD: ${{ matrix.shard }}
         run: ${{ matrix.command }}
 
