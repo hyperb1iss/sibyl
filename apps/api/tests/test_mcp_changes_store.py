@@ -135,6 +135,8 @@ async def test_a_rating_names_at_least_one_memory_and_not_too_many(
         # A call for `manage`, which this tool replaces, and a slip.
         ({"action": "complete", "data": {"learnings": "Drain it."}}, "no parameter `data`. What"),
         ({"action": "complete", "learning": "Drain it."}, "`learning`. Did you mean `learnings`?"),
+        # A client may send every argument that it knows, and null for what it has nothing for.
+        ({"action": "complete", "learning": "Drain it.", "learnings": None}, "`learning`. Did"),
     ],
 )
 async def test_a_change_that_would_lose_something_is_not_made(
