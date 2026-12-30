@@ -14,6 +14,7 @@ import pytest
 from sibyl.jobs.entities import update_task
 from sibyl_core.errors import SharedByAnotherError
 from sibyl_core.models.entities import EntityType
+from tests.harness.mcp_changes import as_tool
 from tests.test_edited_copies_store import (
     BOUGHT,
     READERS,
@@ -93,8 +94,9 @@ async def test_no_other_way_moves_a_copy_either(
     named = {**place, "project": desk.secret, "metadata": place, "modified_by": desk.ada}
     entry = {"name": "Mine", "content": "Mine.", "entity_type": kind.value, "id": copy, **named}
     if way == "mcp":
-        asked = {"action": f"update_{kind.value}", "entity_id": copy}
-        await desk.member("grace").use("manage", {**asked, "data": {"title": "Mine", **named}})
+        for fields in ({"title": "Mine", **named}, {"title": "Mine"}):
+            asked = as_tool(f"update_{kind.value}", copy, fields)
+            await desk.member("grace").use(*asked)
     elif way == "rest":
         await ask(desk, "grace", "PATCH", f"/{kind.value}s/{copy}", json={"title": "Mine", **named})
     elif way == "saved again":

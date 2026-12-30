@@ -29,7 +29,7 @@ sibyl crawl status <source-id>
 
 You need the owner, admin or member role in the organization, and an API key cannot be limited to
 projects or memory spaces. In the web app, open **sources** and click **add a source**. An MCP
-client starts a crawl with `manage("crawl", data={"url": "...", "depth": 2})`.
+client starts a crawl with `crawl_docs(action="crawl", url="...", depth=2)`.
 
 ![The sources page, with a row for each site and how much of it was read](/screenshots/web-sources.png)
 

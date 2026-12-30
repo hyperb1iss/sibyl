@@ -17,6 +17,7 @@ import pytest
 
 from sibyl.api.routes import admin as admin_routes
 from sibyl.persistence.auth_runtime import log_memory_audit_event
+from tests.harness.mcp_changes import as_tool
 from tests.test_routes_net import (
     api_key,
     live_namespace as live_namespace,  # noqa: PLC0414
@@ -160,10 +161,9 @@ async def everything(app: SimpleNamespace) -> Words:
 
     ada = app.member("ada")
     correction = {"action": said["correction action"], "reason": said["correction reason"]}
-    manage = {"action": "correct_memory", "entity_id": app.note, "data": correction}
     for tool, body in (
-        ("manage", manage),
-        ("manage", {**manage, "data": {**correction, "action": "hide"}}),
+        as_tool("correct_memory", app.note, correction),
+        as_tool("correct_memory", app.note, {**correction, "action": "hide"}),
         ("reflect", session),
         ("context", {**goal, "all_projects": True}),
     ):

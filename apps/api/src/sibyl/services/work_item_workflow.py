@@ -262,7 +262,8 @@ async def _run_epic_transition(
         return _TransitionOutcome("completed", name, fields)
 
     # ARCHIVE_EPIC
-    await update_graph_entity(group_id, item_id, {"status": "archived"})
+    reason = {"archive_reason": payload["reason"]} if payload.get("reason") else {}
+    await update_graph_entity(group_id, item_id, {"status": "archived", **reason})
     return _TransitionOutcome("archived", name, {})
 
 

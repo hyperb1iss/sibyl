@@ -561,8 +561,8 @@ later, and misleading ones lower.
 }
 ```
 
-`cited_ids` takes 1 to 100 IDs, as search and context return them. A raw memory needs `raw_memory:`
-in front of its ID. Set `misled` to `true` when they led you wrong.
+`cited_ids` takes 1 to 100 IDs, as search and context return them, or the bare ID that a raw memory
+got when it was saved. Set `misled` to `true` when they led you wrong.
 
 **Response** (`200`):
 

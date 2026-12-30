@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import Tool, ToolAnnotations
+from mcp.types import Tool
 
 from sibyl import __version__
 from sibyl.mcp_tools.contracts import (
@@ -33,6 +33,7 @@ from sibyl_core.models.reflection import ReflectionPack
 from sibyl_core.tools.manage import ALL_ACTIONS
 from sibyl_core.tools.responses import ExpandNeighborsResponse, FetchSliceResponse, SearchResponse
 from sibyl_core.tools.usage_exposure import drain_pending_exposure_stamps
+from tests.harness.mcp_changes import TASK_TOOL
 from tests.harness.mcp_client import ask_tool
 from tests.test_event_payloads import page as page  # noqa: PLC0414
 from tests.test_every_read_agrees_store import fill, read as read, tool_calls  # noqa: PLC0414
@@ -78,7 +79,8 @@ ADDED_BY_CLIENTS = {
 
 # With these, a tool that does more than one thing saves.
 SAVING = {
-    "manage": {"action": "add_note"},
+    "change_task": {"action": "add_note", "task_id": "task_1"},
+    "correct_memory": {"action": "stale", "memory_id": "memory_1", "reason": "Till"},
     "reflect": {"persist": True},
     "synthesis_draft": {"remember": True},
 }
@@ -192,7 +194,9 @@ async def refusal(tool: str, **arguments: Any) -> str:
     return str(refused.value)
 
 
-@pytest.mark.parametrize("tool", ["add", "manage", "reflect", "remember", "synthesis_draft"])
+@pytest.mark.parametrize(
+    "tool", ["add", "change_task", "correct_memory", "reflect", "remember", "synthesis_draft"]
+)
 @pytest.mark.parametrize(
     ("said", "value", "why"),
     [
@@ -263,7 +267,7 @@ async def test_metadata_does_not_say_who_reads_a_save(
     ("tool", "arguments"),
     [
         # These save nothing.
-        ("manage", {"action": "estimate", "private": True}),
+        ("analyze_tasks", {"question": "estimate", "entity_id": "task_1", "private": True}),
         ("synthesis_draft", {"goal": "Till", "scope": "project"}),
         ("reflect", {"content": "Till", "scope": "private"}),
         ("reflect", {"content": "Till", "dry_run": True}),
@@ -271,12 +275,19 @@ async def test_metadata_does_not_say_who_reads_a_save(
         # It asks for what happens anyway.
         *(
             (tool, {**SAVING.get(tool, {}), "dry_run": False, "preview": False})
-            for tool in ("add", "manage", "reflect", "remember", "synthesis_draft")
+            for tool in ("add", "change_task", "reflect", "remember", "synthesis_draft")
         ),
         # The word is only what somebody typed, and an answer can still tell the rest.
         ("remember", {"title": "Till", "content": "It sticks.", "chatInput": "private"}),
         ("remember", {"title": "Till", "content": "It sticks.", "project_id": "project_1"}),
-        ("manage", {"action": "complete_task", "learnings": "Oil it."}),
+        ("change_task", {"action": "complete", "task_id": "task_1", "learned": "Oil it."}),
+        # Nothing gets lost: the one it looks like was sent, or this one is empty.
+        ("add", {"title": "Till", "content": "It sticks.", "context": "Somebody asked."}),
+        ("remember", {"title": "Till", "content": "It sticks.", "context": "Somebody asked."}),
+        ("reflect", {"content": "Till", "persist": True, "context": "Somebody asked."}),
+        ("remember", {"title": "Till", "content": "It sticks.", "titles": None}),
+        ("send_message", {"to": "@ada", "text": "Till", "threadId": None}),
+        ("change_task", {"action": "start", "task_id": "task_1", "learning": None, "data": None}),
         # The key or the value alone doesn't say who reads.
         *(
             (tool, {"title": "Till", "content": "It sticks.", "metadata": metadata})
@@ -348,10 +359,20 @@ async def test_a_reading_tool_ignores_what_it_does_not_take_and_says_so(
     }
 
 
-async def test_manage_names_each_of_its_actions() -> None:
-    manage = (await tools_by_name())["manage"]
-    asked_elsewhere = {"assign_task", "correct_memory", "unassign_task"}
-    assert ALL_ACTIONS | asked_elsewhere <= set(re.findall(r"\w+", manage.description or ""))
+async def test_a_tool_says_what_each_of_its_choices_does() -> None:
+    ran = set()
+    for name, choice in {
+        "change_task": "action",
+        "correct_memory": "action",
+        "analyze_tasks": "question",
+        "crawl_docs": "action",
+    }.items():
+        tool = (await tools_by_name())[name]
+        choices = set(tool.input_schema["properties"][choice]["enum"])
+        assert choices <= set(re.findall(r"\w+", tool.description or "")), name
+        ran |= choices
+    ran |= set(TASK_TOOL)
+    assert ran >= ALL_ACTIONS - {"correct_memory"}
 
 
 async def test_every_tool_has_a_title_and_answers_all_four_hints() -> None:
@@ -370,11 +391,11 @@ async def test_every_tool_has_a_title_and_answers_all_four_hints() -> None:
         assert not (tool.annotations.read_only_hint and tool.annotations.destructive_hint), name
 
 
-async def test_a_tool_that_does_many_things_has_the_hints_of_the_strongest() -> None:
-    manage = (await tools_by_name())["manage"]
-    assert manage.annotations == ToolAnnotations(
-        read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True
-    )
+async def test_only_the_tool_that_visits_websites_says_so() -> None:
+    reaches = {
+        name for name, tool in (await tools_by_name()).items() if tool.annotations.open_world_hint
+    }
+    assert reaches == {"crawl_docs"}
 
 
 async def test_a_tool_that_says_it_only_reads_changes_no_row(

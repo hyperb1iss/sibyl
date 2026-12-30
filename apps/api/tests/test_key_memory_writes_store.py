@@ -28,6 +28,7 @@ from sibyl.jobs.lifecycle_repair import resolve_source_authority
 from sibyl.jobs.source_imports import drain_source_import
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services import content_client
+from tests.harness.mcp_changes import as_tool
 from tests.test_every_read_agrees_store import add, capture, read as read  # noqa: PLC0414
 from tests.test_key_memory_limits_store import WORD, ask, use
 from tests.test_routes_net import (
@@ -401,19 +402,15 @@ async def test_no_tool_stores_a_memory_outside_the_spaces_of_a_key(
         there = await capture(app, app.ada, scope[0], None if scope == private else scope[1])
         tools: dict[str, tuple[str, dict[str, Any]]] = {
             "synthesis_draft": ("synthesis_draft", {**DRAFT, **named(scope)}),
-            "correct_memory": (
-                "manage",
-                {
-                    "action": "correct_memory",
-                    "entity_id": there,
-                    "data": {"action": "revise", "revised_content": WORD, "reason": "It moved."},
-                },
+            "correct_memory": as_tool(
+                "correct_memory",
+                there,
+                {"action": "revise", "revised_content": WORD, "reason": "It moved."},
             ),
         }
         if scope != private:
             task = await add(app, EntityType.TASK, "Page it", metadata={"project_id": scope[1]})
-            learned = {"entity_id": task, "data": {"learnings": LEARNED}}
-            tools["complete_task"] = ("manage", {"action": "complete_task", **learned})
+            tools["complete_task"] = as_tool("complete_task", task, {"learnings": LEARNED})
         if scope != other:
             # These name no scope. What they store in the other project is private.
             project = app.other if scope == private else app.shared

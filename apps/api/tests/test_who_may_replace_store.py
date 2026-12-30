@@ -30,6 +30,7 @@ from sibyl_core.services.memory_expiry import capture_expiry_stamp, expire_due_c
 from sibyl_core.services.surreal_content import get_raw_memory, save_raw_memory
 from sibyl_core.tools import context as context_module, core as core_tools
 from sibyl_core.tools.responses import AddResponse
+from tests.harness.mcp_changes import as_tool
 from tests.test_every_named_entry_store import Caller, Jobs, stored
 from tests.test_every_read_agrees_store import add, link, read as read  # noqa: PLC0414
 from tests.test_routes_net import (
@@ -558,14 +559,8 @@ async def test_a_correction_names_a_memory_with_as_many_readers(
         assert answer.json()["reason"] == f"{named.removesuffix('_id')}_has_fewer_readers".replace(
             "duplicate_of_source", "duplicate_source"
         )
-    status, told = await grace.use(
-        "manage",
-        {
-            "action": "correct_memory",
-            "entity_id": capture,
-            "data": {"action": action, "reason": "Seen since.", named: behind_private},
-        },
-    )
+    asked = {"action": action, "reason": "Seen since.", named: behind_private}
+    status, told = await grace.use(*as_tool("correct_memory", capture, asked))
     assert status == 200
     assert "Name one with the same readers, or revise this one" in told
     assert await stored(ways) == before
@@ -931,8 +926,7 @@ async def test_a_mark_that_stays_names_a_memory_that_stays(
         for step in ("/preview", ""):
             answer = await grace.ask("POST", path + step, json=asked)
             assert (answer.json()["allowed"], answer.json()["reason"]) == (False, reason)
-        sent = {"action": "correct_memory", "entity_id": marked, "data": asked}
-        status, told = await grace.use("manage", sent)
+        status, told = await grace.use(*as_tool("correct_memory", marked, asked))
         assert status == 200
         assert "with supersedes:<id> in related_to" in told
     assert await stored(ways) == before

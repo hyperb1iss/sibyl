@@ -111,8 +111,8 @@ interface SearchResult {
 }
 ```
 
-To [correct a memory](./mcp-manage.md#memory-corrections), take `metadata.raw_memory_id`, or the
-`id` itself when it starts with `raw_memory:`.
+To [correct a memory](./mcp-correct-memory.md), take `metadata.raw_memory_id`, or the `id` itself
+when it starts with `raw_memory:`.
 
 [The REST page](./rest-search.md#search-by-meaning) has a real response.
 

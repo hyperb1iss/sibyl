@@ -62,8 +62,8 @@ and nothing is saved. So is a key named `metadata` inside it, and one that
 [says who can read the entity](./index.md#errors-over-mcp), such as `memory_scope`.
 [Knowledge Graph](../guide/knowledge-graph.md#entity-types) lists the types.
 
-To write a note on a task, use [`manage`](mcp-manage.md) with the action `add_note`. `add` refuses a
-`note` with a `task_id` in its `metadata`.
+To write a note on a task, use [`change_task`](./mcp-change-task.md) with the action `add_note`.
+`add` refuses a `note` with a `task_id` in its `metadata`.
 
 ### Links
 

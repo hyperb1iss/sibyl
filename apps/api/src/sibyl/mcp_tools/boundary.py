@@ -2,6 +2,8 @@
 
 import re
 import time
+from collections.abc import Mapping
+from difflib import get_close_matches
 from typing import Any
 
 from mcp.server import MCPServer
@@ -23,7 +25,6 @@ from sibyl_core.errors import (
 from sibyl_core.models.memory_scope import MemoryScope
 from sibyl_core.observability import elapsed_ms, telemetry_registry
 from sibyl_core.services.source_observations import SourceUnavailableError
-from sibyl_core.tools.manage import ANALYSIS_ACTIONS
 
 # Raised below the tools, each with a message written for the person asking.
 _READABLE_REFUSALS = (
@@ -40,7 +41,17 @@ _READABLE_REFUSALS = (
 
 # The tools that save what they are sent. The others may be asked anything.
 _STORES_TEXT = frozenset(
-    {"add", "manage", "reflect", "remember", "send_message", "synthesis_draft"}
+    {
+        "add",
+        "change_task",
+        "cite",
+        "correct_memory",
+        "crawl_docs",
+        "reflect",
+        "remember",
+        "send_message",
+        "synthesis_draft",
+    }
 )
 
 # What an unknown argument is about, by a word in its name, and what to say instead of
@@ -55,6 +66,10 @@ _TOLD_TOO_LATE = {
     **dict.fromkeys(_ABOUT_READERS, _SAYS_WHO_READS),
     **dict.fromkeys(("dry_run", "dryrun", "preview", "simulate"), _NO_TRIAL),
 }
+# `manage`, which these tools replace, took everything in there.
+_NOT_IN_DATA = "What was in it is an argument of its own."
+# So `learning` is `learnings`, and `reasoning` is not `reason`.
+_LOOKS_LIKE = 0.85
 
 # The keys of the metadata that REST takes the readers from.
 _SCOPE_KEYS = frozenset({"memory_scope", "scope_key"})
@@ -103,14 +118,27 @@ def _without_generated_titles(schema: Any) -> Any:
 
 
 def _saves(name: str, arguments: dict[str, Any]) -> bool:
-    if name == "manage":
-        return str(arguments.get("action")).lower().strip() not in ANALYSIS_ACTIONS
     switch = {"reflect": "persist", "synthesis_draft": "remember"}.get(name)
     return name in _STORES_TEXT and (switch is None or bool(arguments.get(switch)))
 
 
-def _reason(name: str, why: str) -> str:
-    return _EVERYBODY_READS if name == "send_message" and why is _SAYS_WHO_READS else why
+def _too_late(
+    tool: str, argument: str, given: Mapping[str, Any], takes: Mapping[str, Any]
+) -> str | None:
+    """What to say about an unknown argument that has to be refused, not ignored."""
+    value = given[argument]
+    for word, why in _TOLD_TOO_LATE.items():
+        # `dry_run: false` asks for what happens. `public: false` asks for something else.
+        if word in argument.lower() and not (why is _NO_TRIAL and value is False):
+            return _EVERYBODY_READS if tool == "send_message" and why is _SAYS_WHO_READS else why
+    # These two are about what gets lost, and null says nothing.
+    if value is None:
+        return None
+    if argument == "data" and "action" in takes:
+        return _NOT_IN_DATA
+    meant = get_close_matches(argument, takes, n=1, cutoff=_LOOKS_LIKE)
+    # Whoever sent `content` didn't mean it with `context`.
+    return f"Did you mean `{meant[0]}`?" if meant and given.get(meant[0]) is None else None
 
 
 def _says_who_reads(key: str, value: Any) -> bool:
@@ -175,28 +203,28 @@ class SibylMCPServer(MCPServer):
         outcome = "cancelled"
         tool = self._tool_manager.get_tool(name)
         try:
-            takes = tool.parameters.get("properties", {}) if tool is not None else arguments
+            if tool is None:
+                # A client can hold on to the list of an older server.
+                names = ", ".join(sorted(tool.name for tool in self._tool_manager.list_tools()))
+                raise ToolRefusedError(f"Unknown tool: {name}. This server has: {names}.")
+            takes = tool.parameters.get("properties", {})
             ignored = [given for given in arguments if given not in takes]
-            # `dry_run: false` asks for what happens. `public: false` asks for something else.
             unheard = [
-                f"`{one}`. {_reason(name, why)}"
+                f"`{one}`. {why}"
                 for one in ignored
-                for word, why in _TOLD_TOO_LATE.items()
-                if word in one.lower() and not (why is _NO_TRIAL and arguments[one] is False)
+                if (why := _too_late(name, one, arguments, takes))
             ]
             if unheard and _saves(name, arguments):
                 raise ToolRefusedError(
                     f"Nothing was done, because `{name}` has no parameter {unheard[0]}"
                 )
-            if tool is not None and _saves(name, arguments):
+            if _saves(name, arguments):
                 # Some clients send an object as JSON in a string. The tool gets
                 # the object, so that is what is checked.
                 sent = tool.fn_metadata.pre_parse_json(arguments)
                 _refuse_readers_in_metadata(name, sent.get("metadata"))
             result = await super().call_tool(name, arguments, context)
             outcome = _outcome(result)
-            if tool is None:
-                return result
             return _with_ignored_arguments(result, ignored, is_list=tool.fn_metadata.wrap_output)
         except UnexpectedToolError as exc:
             reason = refusal_reason(exc.__cause__)

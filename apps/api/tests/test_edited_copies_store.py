@@ -43,6 +43,7 @@ from sibyl_core.tools.admin import (
     create_backup,
     restore_backup,
 )
+from tests.harness.mcp_changes import as_tool
 from tests.test_clean_keeps_what_stays_store import (
     backup as backup,  # noqa: PLC0414
     command as command,  # noqa: PLC0414
@@ -460,8 +461,7 @@ async def _over_rest(desk: SimpleNamespace, copy: str) -> None:
 
 
 async def _over_mcp(desk: SimpleNamespace, copy: str) -> None:
-    asked = {"action": "update_task", "entity_id": copy, "data": TASK_EDIT}
-    status, text = await desk.member("grace").use("manage", asked)
+    status, text = await desk.member("grace").use(*as_tool("update_task", copy, TASK_EDIT))
     assert status == 200, text
     assert "Updated" in text or "updated" in text, text
 
@@ -775,8 +775,8 @@ async def _edit_as_a_task(desk: SimpleNamespace, copy: str, by: str = "grace") -
 
 
 async def _edit_over_mcp(desk: SimpleNamespace, copy: str, by: str = "grace") -> tuple[int, str]:
-    asked = {"action": "update_task", "entity_id": copy, "data": {"priority": "high"}}
-    status, text = await desk.member(by).use("manage", asked)
+    asked = as_tool("update_task", copy, {"priority": "high"})
+    status, text = await desk.member(by).use(*asked)
     return (status if "Task updated" in text else 404), NEW + text
 
 

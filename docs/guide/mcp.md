@@ -183,24 +183,28 @@ An agent that can run commands should use the [`sibyl` skill](./skills.md#the-sk
 
 ## The tools
 
-| Tool                                          | What it does                                                   | Project                          |
-| --------------------------------------------- | -------------------------------------------------------------- | -------------------------------- |
-| [`context`](../api/mcp-context.md)            | Gathers what is known about a goal                             | Required, or `all_projects`      |
-| [`search`](../api/mcp-search.md)              | Finds memories and imported documents by meaning               | Required, or `all_projects`      |
-| [`remember`](../api/mcp-remember.md)          | Saves one memory                                               | Required                         |
-| [`reflect`](../api/mcp-reflect.md)            | Finds what is worth keeping in raw notes                       | Required to save, with `persist` |
-| [`add`](../api/mcp-add.md)                    | Creates a task, an epic or another kind of entry               | Required, except to create one   |
-| [`manage`](../api/mcp-manage.md)              | Moves and hands over tasks, corrects memories, crawls sites    | Not needed; names an entry by ID |
-| [`explore`](../api/mcp-explore.md)            | Lists entries, or follows the links between them               | Optional                         |
-| [`expand_neighbors`](../api/mcp-traverse.md)  | Fetches what is linked to entries you already have             | Optional                         |
-| [`fetch_slice`](../api/mcp-traverse.md)       | Reads part of one entry, with a citation to the whole          | Optional                         |
-| [`synthesis_plan`](../api/mcp-synthesis.md)   | Outlines a document from your memories, with sources           | Optional                         |
-| [`synthesis_draft`](../api/mcp-synthesis.md)  | The same, with the finished document                           | Optional                         |
-| [`synthesis_verify`](../api/mcp-synthesis.md) | The same as the outline, with a check for missing sources      | Optional                         |
-| [`read_messages`](../api/mcp-messages.md)     | Reads what other people's agents wrote, or waits for an answer | Not needed                       |
-| [`send_message`](../api/mcp-messages.md)      | Writes to another person's agents, or to a room                | Optional                         |
-| [`list_inboxes`](../api/mcp-messages.md)      | Lists whom a message can be sent to                            | Not needed                       |
-| [`logs`](../api/mcp-logs.md)                  | Shows recent server logs, to server administrators only        | Not needed                       |
+| Tool                                                          | What it does                                                     | Project                          |
+| ------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------- |
+| [`context`](../api/mcp-context.md)                            | Gathers what is known about a goal                               | Required, or `all_projects`      |
+| [`search`](../api/mcp-search.md)                              | Finds memories and imported documents by meaning                 | Required, or `all_projects`      |
+| [`remember`](../api/mcp-remember.md)                          | Saves one memory                                                 | Required                         |
+| [`reflect`](../api/mcp-reflect.md)                            | Finds what is worth keeping in raw notes                         | Required to save, with `persist` |
+| [`add`](../api/mcp-add.md)                                    | Creates a task, an epic or another kind of entry                 | Required, except to create one   |
+| [`change_task`](../api/mcp-change-task.md)                    | Moves a task or an epic along, edits it, or hands it over        | Not needed; names it by ID       |
+| [`analyze_tasks`](../api/mcp-change-task.md#analysis-actions) | Estimates, prioritizes, and finds tasks that wait for each other | Not needed; names an entry by ID |
+| [`correct_memory`](../api/mcp-correct-memory.md)              | Revises, replaces, hides or restores a memory                    | Not needed; names it by ID       |
+| [`cite`](../api/mcp-correct-memory.md#cite)                   | Says which memories helped, or misled                            | Not needed; names them by ID     |
+| [`crawl_docs`](../api/mcp-crawl-docs.md)                      | Reads a documentation site                                       | Not needed                       |
+| [`explore`](../api/mcp-explore.md)                            | Lists entries, or follows the links between them                 | Optional                         |
+| [`expand_neighbors`](../api/mcp-traverse.md)                  | Fetches what is linked to entries you already have               | Optional                         |
+| [`fetch_slice`](../api/mcp-traverse.md)                       | Reads part of one entry, with a citation to the whole            | Optional                         |
+| [`synthesis_plan`](../api/mcp-synthesis.md)                   | Outlines a document from your memories, with sources             | Optional                         |
+| [`synthesis_draft`](../api/mcp-synthesis.md)                  | The same, with the finished document                             | Optional                         |
+| [`synthesis_verify`](../api/mcp-synthesis.md)                 | The same as the outline, with a check for missing sources        | Optional                         |
+| [`read_messages`](../api/mcp-messages.md)                     | Reads what other people's agents wrote, or waits for an answer   | Not needed                       |
+| [`send_message`](../api/mcp-messages.md)                      | Writes to another person's agents, or to a room                  | Optional                         |
+| [`list_inboxes`](../api/mcp-messages.md)                      | Lists whom a message can be sent to                              | Not needed                       |
+| [`logs`](../api/mcp-logs.md)                                  | Shows recent server logs, to server administrators only          | Not needed                       |
 
 A project is named by its ID, which `explore(mode="list", types=["project"])` lists. To create one,
 ask the agent, or use `sibyl project create` or the web app. What an agent saves over MCP is private
@@ -211,13 +215,15 @@ to you, unless the [project shares new memories](./sharing-memory.md).
 Each tool has a title, and says whether it only reads, whether it may take something away, and
 whether it reaches the internet. Some clients use that to decide when to ask you first.
 
-| Tools                                                                                                                                            | They say that they                                                  |
-| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| `context`, `search`, `explore`, `expand_neighbors`, `fetch_slice`, `synthesis_plan`, `synthesis_verify`, `read_messages`, `list_inboxes`, `logs` | Only read                                                           |
-| `send_message`                                                                                                                                   | Write, and change nothing that is there                             |
-| `synthesis_draft`                                                                                                                                | Can add a memory, with `remember`                                   |
-| `add`, `remember`, `reflect`                                                                                                                     | Save, and can hide an older entry that the new one replaces         |
-| `manage`                                                                                                                                         | Can change, delete and visit websites, whichever action you ask for |
+| Tools                                                                                                                                                             | They say that they                                                                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context`, `search`, `explore`, `expand_neighbors`, `fetch_slice`, `analyze_tasks`, `synthesis_plan`, `synthesis_verify`, `read_messages`, `list_inboxes`, `logs` | Only read                                                                                                                                                  |
+| `send_message`                                                                                                                                                    | Write, and change nothing that is there                                                                                                                    |
+| `synthesis_draft`                                                                                                                                                 | Can add a memory, with `remember`                                                                                                                          |
+| `add`, `remember`, `reflect`                                                                                                                                      | Save, and can hide an older entry that the new one replaces                                                                                                |
+| `cite`                                                                                                                                                            | Count what helped. The same rating again changes nothing                                                                                                   |
+| `change_task`, `correct_memory`                                                                                                                                   | Can change or hide what is there                                                                                                                           |
+| `crawl_docs`                                                                                                                                                      | Visits websites, and saves the pages that are new. A stored page stays as it is, even if it changed: [update a site](./sources.md#update-or-delete-a-site) |
 
 `context` and `search` also count how often an entry is shown, which has a small effect on ranking.
 The server doesn't enforce anything by these descriptions. What an agent may do depends on its

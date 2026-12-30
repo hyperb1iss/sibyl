@@ -252,7 +252,7 @@ difference. Servers up to 1.8.0 queued the update without it, and answered with 
 `mutation_receipt`.
 
 This endpoint cannot set `due_date`, `sprint`, `estimated_hours`, `domain`, or `task_order`. The MCP
-tool can, with [`update_task`](./mcp-manage.md#task-workflow-actions).
+tool can, with [`change_task`](./mcp-change-task.md#task-workflow-actions).
 
 ## Assign Task
 

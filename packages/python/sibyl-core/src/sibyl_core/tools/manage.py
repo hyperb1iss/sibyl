@@ -402,6 +402,42 @@ ANALYSIS_ACTIONS: frozenset[str] = frozenset(get_args(AnalysisAction.__value__))
 
 ALL_ACTIONS: frozenset[str] = TASK_ACTIONS | EPIC_ACTIONS | SOURCE_ACTIONS | ANALYSIS_ACTIONS
 
+# What update_task and update_epic change. A status set here skips the workflow, for
+# work that is entered after the fact.
+TASK_FIELDS: frozenset[str] = frozenset(
+    {
+        "title",
+        "description",
+        "status",
+        "priority",
+        "complexity",
+        "feature",
+        "sprint",
+        "assignees",
+        "due_date",
+        "estimated_hours",
+        "actual_hours",
+        "domain",
+        "technologies",
+        "branch_name",
+        "pr_url",
+        "task_order",
+    }
+)
+EPIC_FIELDS: frozenset[str] = frozenset(
+    {
+        "title",
+        "description",
+        "status",
+        "priority",
+        "start_date",
+        "target_date",
+        "assignees",
+        "tags",
+        "learnings",
+    }
+)
+
 
 # =============================================================================
 # Main manage() function
@@ -890,35 +926,14 @@ async def _update_task(
             message="expected_revision must be an integer greater than zero",
         )
 
-    # Filter allowed update fields
-    # Note: status is included for historical/bulk updates that need to bypass workflow
-    allowed_fields = {
-        "title",
-        "description",
-        "status",  # For historical/bulk updates
-        "priority",
-        "complexity",
-        "feature",
-        "sprint",
-        "assignees",
-        "due_date",
-        "estimated_hours",
-        "actual_hours",
-        "domain",
-        "technologies",
-        "branch_name",
-        "pr_url",
-        "task_order",
-    }
-
-    updates = {k: v for k, v in data.items() if k in allowed_fields}
+    updates = {k: v for k, v in data.items() if k in TASK_FIELDS}
 
     if not updates:
         return ManageResponse(
             success=False,
             action="update_task",
             entity_id=entity_id,
-            message=f"No valid fields to update. Allowed: {sorted(allowed_fields)}",
+            message=f"No valid fields to update. Allowed: {sorted(TASK_FIELDS)}",
         )
     if _title_too_long(updates):
         return ManageResponse(
@@ -1228,27 +1243,14 @@ async def _update_epic(
             message="entity_id required for update_epic",
         )
 
-    # Filter allowed update fields
-    allowed_fields = {
-        "title",
-        "description",
-        "status",
-        "priority",
-        "start_date",
-        "target_date",
-        "assignees",
-        "tags",
-        "learnings",
-    }
-
-    updates = {k: v for k, v in data.items() if k in allowed_fields}
+    updates = {k: v for k, v in data.items() if k in EPIC_FIELDS}
 
     if not updates:
         return ManageResponse(
             success=False,
             action="update_epic",
             entity_id=entity_id,
-            message=f"No valid fields to update. Allowed: {sorted(allowed_fields)}",
+            message=f"No valid fields to update. Allowed: {sorted(EPIC_FIELDS)}",
         )
 
     result = await entity_manager.update(entity_id, updates)

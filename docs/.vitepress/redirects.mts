@@ -22,6 +22,7 @@ const MOVED: Record<string, string> = {
   "users/bot-accounts": "guide/bot-accounts",
   "users/login": "guide/signing-in",
   "admin/installing": "deployment/kubernetes",
+  "api/mcp-manage": "api/mcp-change-task",
   "deployment/tilt-minikube": "deployment/kubernetes",
 
   "cli/add": "cli/memory",
@@ -59,6 +60,14 @@ const MOVED: Record<string, string> = {
   "cli/team": "cli/organizations",
 };
 
+/** Sections of such a page that went somewhere else than the rest of it. */
+const MOVED_SECTIONS: Record<string, Record<string, string>> = {
+  "api/mcp-manage": {
+    "#memory-corrections": "api/mcp-correct-memory",
+    "#source-operations": "api/mcp-crawl-docs",
+  },
+};
+
 const exists = (path: string) =>
   access(path).then(
     () => true,
@@ -70,10 +79,16 @@ export async function writeRedirects({ outDir, site }: SiteConfig): Promise<void
   for (const [from, to] of Object.entries(MOVED)) {
     const page = join(outDir, `${from}.html`);
     if (await exists(page)) throw new Error(`${from} is a page, so it cannot also be a redirect`);
-    if (!(await exists(join(outDir, `${to}.html`)))) {
-      throw new Error(`${from} forwards to ${to}, which is not a page`);
+    const sections = Object.entries(MOVED_SECTIONS[from] ?? {});
+    for (const target of [to, ...sections.map(([, other]) => other)]) {
+      if (!(await exists(join(outDir, `${target}.html`)))) {
+        throw new Error(`${from} forwards to ${target}, which is not a page`);
+      }
     }
     const url = `${site.base}${to}.html`;
+    const others = Object.fromEntries(
+      sections.map(([section, other]) => [section, `${site.base}${other}.html`]),
+    );
     await mkdir(dirname(page), { recursive: true });
     await writeFile(
       page,
@@ -83,7 +98,7 @@ export async function writeRedirects({ outDir, site }: SiteConfig): Promise<void
 <title>This page has moved</title>
 <link rel="canonical" href="${url}">
 <meta name="robots" content="noindex">
-<script>location.replace(${JSON.stringify(url)} + location.hash)</script>
+<script>location.replace((${JSON.stringify(others)}[location.hash] ?? ${JSON.stringify(url)}) + location.hash)</script>
 <meta http-equiv="refresh" content="0; url=${url}">
 <p>This page has moved to <a href="${url}">${url}</a>.</p>
 </html>

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Any
+from uuid import UUID
 
 import structlog
 
@@ -97,6 +98,15 @@ async def record_cited_item_usages(
     delegations = set(accessible_delegations or ())
     grants = None if allowed_memory_scope_keys is None else set(allowed_memory_scope_keys)
 
+    async def by_what_it_names(target: _CitationTarget) -> _CitationTarget:
+        """`remember` returns a memory's ID bare. A task made over REST has such an ID too."""
+        if target.item_kind is not MemoryUsageItemKind.GRAPH_ENTITY or not _is_uuid(target.item_id):
+            return target
+        memory = await get_raw_memory(
+            organization_id=str(organization_id), memory_id=target.item_id
+        )
+        return replace(target, item_kind=MemoryUsageItemKind.RAW_CAPTURE) if memory else target
+
     async def raw_readable(target: _CitationTarget) -> bool:
         memory = await get_raw_memory(
             organization_id=str(organization_id), memory_id=target.item_id
@@ -126,6 +136,7 @@ async def record_cited_item_usages(
     if targets:
         try:
             content_client = await get_shared_surreal_content_client()
+            targets = [await by_what_it_names(target) for target in targets]
         except Exception as exc:
             log.warning(
                 "usage_citation_recording_failed",
@@ -293,6 +304,13 @@ async def _record_target_citations(
         for stamp in result.stamps
         if _usage_stamp_applied(stamp, signal_type)
     }
+
+
+def _is_uuid(item_id: str) -> bool:
+    try:
+        return str(UUID(item_id)) == item_id.lower()
+    except ValueError:
+        return False
 
 
 def _target_from_cited_id(cited_id: str) -> _CitationTarget | _CitationExclusion:
