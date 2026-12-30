@@ -47,6 +47,10 @@ class BoundedTTLCache[K, V](MutableMapping[K, V]):
     def _expired(self, stamp: float) -> bool:
         return time.monotonic() - stamp >= self.ttl
 
+    def _sweep(self) -> None:
+        for key in [key for key, (stamp, _) in self._entries.items() if self._expired(stamp)]:
+            del self._entries[key]
+
     def __getitem__(self, key: K) -> V:
         stamp, value = self._entries[key]
         if self._expired(stamp):
@@ -58,8 +62,7 @@ class BoundedTTLCache[K, V](MutableMapping[K, V]):
     def __setitem__(self, key: K, value: V) -> None:
         self._entries[key] = (time.monotonic(), value)
         self._entries.move_to_end(key)
-        for stale in [key for key, (stamp, _) in self._entries.items() if self._expired(stamp)]:
-            del self._entries[stale]
+        self._sweep()
         while len(self._entries) > self.maxsize:
             self._entries.popitem(last=False)
 
@@ -67,10 +70,16 @@ class BoundedTTLCache[K, V](MutableMapping[K, V]):
         del self._entries[key]
 
     def __iter__(self) -> Iterator[K]:
+        self._sweep()
         return iter(list(self._entries))
 
     def __len__(self) -> int:
+        self._sweep()
         return len(self._entries)
+
+    def clear(self) -> None:
+        # The inherited one stops at the first entry that it can't read.
+        self._entries.clear()
 
     def copy(self) -> dict[K, V]:
         return {key: value for key, (_, value) in self._entries.items()}

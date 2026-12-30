@@ -69,13 +69,15 @@ async def _schema_client[C: _Closable](
 ) -> AsyncGenerator[C]:
     """The client to build a schema through.
 
-    An in-memory store lives and dies with its client, so its schema has to
-    go into the shared client that serves requests. Every other store keeps
-    what a client of its own wrote.
+    An embedded store is built through the shared client that serves requests
+    afterwards. In memory it lives and dies with its client. In a folder it
+    would close and open again here, and a store whose close was abandoned
+    can't be opened again by the same process. A SurrealDB server keeps what a
+    client of its own wrote.
     """
-    from sibyl_core.backends.surreal.url_schemes import is_memory_surreal_url
+    from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 
-    if is_memory_surreal_url(config_module.settings.resolved_surreal_url):
+    if is_embedded_surreal_url(config_module.settings.resolved_surreal_url):
         yield await shared()
         return
     client = build()

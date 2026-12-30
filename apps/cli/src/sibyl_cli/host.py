@@ -22,8 +22,9 @@ SIBYL_RUN_DIR = Path.home() / ".sibyl" / "run"
 SIBYLD_PID_FILE = SIBYL_RUN_DIR / "sibyld.pid"
 SIBYLD_LOG_FILE = SIBYL_RUN_DIR / "sibyld.log"
 SERVICE_LABEL = "tech.hyperbliss.sibyl"
-# The server finishes the jobs it is running before it exits, for up to 30 seconds.
-STOP_TIMEOUT_SECONDS = 35
+# The server finishes the jobs it is running before it exits, for up to 30 seconds, and
+# waits for an embedded database to close, for up to 15.
+STOP_TIMEOUT_SECONDS = 50
 # A first start creates the database.
 START_TIMEOUT_SECONDS = 60
 

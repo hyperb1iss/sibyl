@@ -11,7 +11,8 @@ files, and leaves them as they are. So the old engine reads them, in a process o
 3. The new engine takes the rows into tables without fields, so that nothing changes or
    refuses one. Then come the old definitions in today's spelling, and the indexes.
 4. Every row is compared.
-5. The new folder gets its name. Until then a run that was stopped starts over.
+5. The new folder gets its name. Until then a run that was stopped starts over, in a folder
+   of its own: the old engine of the stopped one can still be at work for a moment.
 
 The old files stay, so an earlier release still runs with them. When one has saved
 something there since, `is_to_convert` refuses to choose between the two.
@@ -25,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
@@ -96,6 +98,7 @@ _WHEELS = {
     ),
 }
 
+_WORK_FOLDER = f"{NEW_FOLDER}.partial-"
 
 # How Python and the engine say that there is no space left, or that a quota is used up.
 _DISK_IS_FULL = re.compile(r"No space left|quota exceeded|os error (?:28|69|122)\b", re.IGNORECASE)
@@ -129,9 +132,9 @@ def convert_embedded_database(folder: Path, *, say: Callable[[str], None]) -> bo
 
     The caller holds the lock of the database. The new files are in `NEW_FOLDER`.
     """
-    work = folder / f"{NEW_FOLDER}.partial"
     # A run that was stopped leaves its folder behind.
-    shutil.rmtree(work, ignore_errors=True)
+    for left in folder.glob(f"{_WORK_FOLDER}*"):
+        shutil.rmtree(left, ignore_errors=True)
     if not is_to_convert(folder):
         return False
     started = time.monotonic()
@@ -140,9 +143,10 @@ def convert_embedded_database(folder: Path, *, say: Callable[[str], None]) -> bo
         f"Converting your database to a new format, once. It has {_megabytes(size)}. That takes "
         "less than a minute for a few thousand entries. Sibyl answers when it is done."
     )
+    work = None
     try:
         _check_space(folder, size)
-        work.mkdir(mode=0o700)
+        work = Path(tempfile.mkdtemp(prefix=_WORK_FOLDER, dir=folder))
         engine = _old_engine(folder, work)
         # The old engine does without the manifest, but then nothing says how it was opened.
         there = [name for name in OLD_FILES if (folder / name).is_dir()]
@@ -163,7 +167,8 @@ def convert_embedded_database(folder: Path, *, say: Callable[[str], None]) -> bo
             folder, f"Sibyl could not convert your database: {why}. The next start tries again."
         ) from exc
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
     old = " and ".join(str(folder / name) for name in there)
     say(
         f"Converted {rows:,} rows in {time.monotonic() - started:,.0f} seconds. The old files are "

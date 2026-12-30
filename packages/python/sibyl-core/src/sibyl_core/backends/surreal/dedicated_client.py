@@ -207,7 +207,27 @@ async def _close_to_completion(client: SurrealClient) -> None:
     The caller holds the engine's lock until this returns, so no new lease can
     open a second engine on the directory while the old one is still closing.
     """
-    await _finish_despite_cancellation(client.close())
+    await _finish_despite_cancellation(_close_engine(client))
+
+
+# The engine of SDK 3.0.0 can wait for itself on closing, for good, after a commit that lost
+# against another one: https://github.com/surrealdb/surrealkv/issues/547. Nothing is lost
+# then, because each commit is in the log on the disk before it is answered, and the next
+# start reads the log. That is also why a close that is only slow may be cut off: it writes
+# what is in memory and waits for a compaction, 4 seconds for 1.6 GB on a fast disk. This
+# limit goes when the SDK has an engine without that error.
+_ENGINE_CLOSE_SECONDS = 15.0
+
+
+async def _close_engine(client: SurrealClient) -> None:
+    closing = asyncio.ensure_future(client.close())
+    await asyncio.wait({closing}, timeout=_ENGINE_CLOSE_SECONDS)
+    if closing.done():
+        closing.result()
+        return
+    closing.cancel()
+    # An engine that hangs keeps its files locked until this process ends.
+    log.warning("surreal_embedded_close_abandoned", waited_seconds=_ENGINE_CLOSE_SECONDS)
 
 
 class _ReadOnlyBegin:

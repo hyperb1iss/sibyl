@@ -41,6 +41,29 @@ def test_cache_sweeps_expired_entries_on_write_and_refuses_them_on_read(monkeypa
     assert cache.copy() == {"new": 2}
 
 
+def test_an_expired_entry_does_not_stand_in_the_way_of_the_others(monkeypatch) -> None:
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(snapshots.time, "monotonic", lambda: clock["now"])
+
+    def filled() -> BoundedTTLCache[str, int]:
+        cache: BoundedTTLCache[str, int] = BoundedTTLCache(maxsize=10, ttl=timedelta(seconds=30))
+        cache["old"] = 1
+        clock["now"] += 20
+        cache["new"] = 2
+        cache["newer"] = 3
+        clock["now"] += 20
+        return cache
+
+    assert len(filled()) == 2
+    assert dict(filled().items()) == {"new": 2, "newer": 3}
+    assert list(filled().values()) == [2, 3]
+    assert filled().popitem() == ("new", 2)
+
+    cache = filled()
+    cache.clear()
+    assert cache.copy() == {}
+
+
 @pytest.mark.parametrize(
     ("cache", "size"),
     [

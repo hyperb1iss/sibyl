@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -150,15 +152,32 @@ async def test_bootstrap_surreal_content_schema_closes_client_after_failure(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("url", ["memory://", "mem://"])
-async def test_an_in_memory_server_serves_requests_from_the_store_it_bootstrapped(
-    monkeypatch: pytest.MonkeyPatch, url: str
+@pytest.mark.parametrize("url", ["memory://", "mem://", "surrealkv://{folder}"])
+async def test_an_embedded_server_serves_requests_from_the_store_it_bootstrapped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str
 ) -> None:
-    """Every in-memory client is a store of its own, so the schema has to be in the shared one."""
+    """In memory, every client is a store of its own, so the schema has to be in the shared one.
+
+    In a folder, a close that hangs keeps the store locked, and the server would answer that
+    it is healthy and fail on every request.
+    """
     from sibyl.persistence.surreal import auth, content
     from sibyl.persistence.surreal.auth_runtime import get_server_instance_id
+    from sibyl_core.backends.surreal import dedicated_client
 
-    monkeypatch.setattr(surreal_runtime_startup.config_module.settings, "surreal_url", url)
+    closed: list[object] = []
+    close = dedicated_client._close_engine
+
+    async def note(client: Any) -> None:
+        closed.append(client)
+        await close(client)
+
+    monkeypatch.setattr(dedicated_client, "_close_engine", note)
+    monkeypatch.setattr(
+        surreal_runtime_startup.config_module.settings,
+        "surreal_url",
+        url.format(folder=tmp_path / "store"),
+    )
     await auth.close_shared_surreal_auth_client()
     await content.close_shared_surreal_content_client()
     try:
@@ -170,6 +189,7 @@ async def test_an_in_memory_server_serves_requests_from_the_store_it_bootstrappe
             (await content.get_shared_surreal_content_client(), "raw_captures"),
         ):
             assert table in str(await client.execute_query("INFO FOR DB;"))
+        assert closed == []
     finally:
         await auth.close_shared_surreal_auth_client()
         await content.close_shared_surreal_content_client()
