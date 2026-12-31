@@ -37,7 +37,6 @@ _READ = "a read by uuid alone, which 4.0.1 serves from the index outside a writi
 _NATIVE = "native publication cuts, which no host runs"
 KNOWN = {
     "sibyl_core/backends/surreal/content_schema.py": (2, _SCHEMA),
-    "sibyl_core/backends/surreal/schema_archive_phases.py": (11, _SCHEMA),
     "sibyl_core/backends/surreal/schema_source_integrity.py": (3, _SCHEMA),
     "sibyl_core/backends/surreal/schema_validation_execution.py": (6, _SCHEMA),
     "sibyl_core/backends/surreal/schemas/content/36_dream_source_checkpoints.surql": (1, _SCHEMA),
