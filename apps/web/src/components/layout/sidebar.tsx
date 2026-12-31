@@ -3,7 +3,7 @@
 import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
+import { type ReactNode, type Ref, useCallback, useEffect, useRef } from 'react';
 import { SibylLogo, SibylMark } from '@/components/brand/sibyl-logo';
 import { SidebarCollapse, SidebarExpand, X } from '@/components/ui/icons';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -26,30 +26,22 @@ const ICON_BUTTON =
 function CollapseToggle({
   collapsed,
   onToggle,
-  keepFocus,
+  ref,
 }: {
   collapsed: boolean;
-  onToggle: () => void;
-  /** Set by a key press, for the button that takes this one's place. */
-  keepFocus: RefObject<boolean>;
+  /** `byKey` when a key pressed the button, and not a pointer. */
+  onToggle: (byKey: boolean) => void;
+  ref: Ref<HTMLButtonElement>;
 }) {
-  const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (keepFocus.current) button.current?.focus();
-    keepFocus.current = false;
-  }, [keepFocus]);
   const Icon = collapsed ? SidebarExpand : SidebarCollapse;
   const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
   return (
     <Tooltip content={`${label} (⌘B)`} side="right">
       <button
-        ref={button}
+        ref={ref}
         type="button"
-        onClick={event => {
-          // A click without a pointer comes from the keyboard.
-          keepFocus.current = event.detail === 0;
-          onToggle();
-        }}
+        // A click without a pointer comes from the keyboard.
+        onClick={event => onToggle(event.detail === 0)}
         aria-label={label}
         aria-expanded={!collapsed}
         aria-controls="app-sidebar"
@@ -122,10 +114,24 @@ export function Sidebar() {
   const { isOpen, close } = useMobileNav();
   const { collapsed, toggle, animate: animateWidth } = useSidebarCollapsed();
   const width = useMotionValue(SIDEBAR_EXPANDED_WIDTH);
+
+  // Folding puts another button in the place of this one. Whoever is on it with
+  // the keyboard stays on it, also when they fold with a shortcut.
+  const foldButton = useRef<HTMLButtonElement>(null);
   const keepFocus = useRef(false);
-  const foldToggle = (
-    <CollapseToggle collapsed={collapsed} onToggle={toggle} keepFocus={keepFocus} />
+  const fold = useCallback(
+    (byKey: boolean) => {
+      keepFocus.current = byKey && document.activeElement === foldButton.current;
+      toggle();
+    },
+    [toggle]
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the button changes places.
+  useEffect(() => {
+    if (keepFocus.current) foldButton.current?.focus();
+    keepFocus.current = false;
+  }, [collapsed]);
+  const foldToggle = <CollapseToggle ref={foldButton} collapsed={collapsed} onToggle={fold} />;
 
   useThemeShortcut();
 
@@ -163,7 +169,7 @@ export function Sidebar() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isModifierChord(event) && !event.shiftKey && event.key.toLowerCase() === 'b') {
         event.preventDefault();
-        toggle();
+        fold(true);
         return;
       }
       if (
@@ -174,12 +180,12 @@ export function Sidebar() {
         !isEditableTarget(event.target)
       ) {
         event.preventDefault();
-        toggle();
+        fold(true);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [toggle]);
+  }, [fold]);
 
   return (
     <>

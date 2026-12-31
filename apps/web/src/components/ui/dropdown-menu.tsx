@@ -63,7 +63,8 @@ const DropdownMenuContent = forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={`
-        z-50 min-w-[8rem] overflow-hidden
+        z-50 min-w-[8rem] overflow-x-hidden overflow-y-auto
+        max-h-(--radix-dropdown-menu-content-available-height)
         animate-fade-in bg-sc-bg-surface p-1
         ${className}
       `}
@@ -178,12 +179,11 @@ const DropdownMenuSegment = forwardRef<
     ref={ref}
     className={`
       flex min-h-11 flex-1 items-center justify-center
-      text-base cursor-pointer select-none outline-none
+      text-base cursor-pointer select-none -outline-offset-3
       transition-colors duration-100
       bg-sc-bg-surface text-sc-fg-primary
       hover:bg-sc-bg-highlight focus:bg-sc-bg-highlight
       data-[state=checked]:bg-fill-magenta data-[state=checked]:font-semibold data-[state=checked]:text-fill-ink
-      focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-sc-cyan
       ${className}
     `}
     {...props}

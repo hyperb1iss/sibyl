@@ -36,12 +36,21 @@ interface TooltipProps {
   children: ReactNode;
   side?: 'top' | 'bottom' | 'left' | 'right';
   delay?: number;
+  /** Shows nothing. The child stays the same element, with its focus. */
+  disabled?: boolean;
 }
 
-export function Tooltip({ content, children, side = 'top', delay = 200 }: TooltipProps) {
+export function Tooltip({
+  content,
+  children,
+  side = 'top',
+  delay = 200,
+  disabled = false,
+}: TooltipProps) {
+  const [open, setOpen] = useState(false);
   return (
     <TooltipProvider delayDuration={delay}>
-      <TooltipRoot>
+      <TooltipRoot open={open && !disabled} onOpenChange={setOpen}>
         <TooltipTrigger asChild>{children}</TooltipTrigger>
         <TooltipContent side={side}>{content}</TooltipContent>
       </TooltipRoot>

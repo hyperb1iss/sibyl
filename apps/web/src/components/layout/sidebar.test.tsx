@@ -79,6 +79,24 @@ describe('Sidebar', () => {
 
     await user.keyboard('{Enter}');
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toHaveFocus();
+
+    // A shortcut moves the button too.
+    await user.keyboard('[[');
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toHaveFocus();
+
+    await user.keyboard('{Meta>}b{/Meta}');
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toHaveFocus();
+  });
+
+  it('leaves the focus where it is when a shortcut folds the rail', async () => {
+    const { user } = renderSidebar();
+    const memory = screen.getAllByRole('link', { name: /memory/i })[0];
+
+    memory.focus();
+    await user.keyboard('[[');
+
+    expect(desktopRail()).toHaveAttribute('data-collapsed');
+    expect(memory).toHaveFocus();
   });
 
   it('cycles the theme once per press of Cmd+Shift+L, also over an open drawer', async () => {
