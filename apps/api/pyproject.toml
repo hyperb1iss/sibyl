@@ -53,8 +53,7 @@ dependencies = [
     "tomli-w>=1.2.0",
     # Async filesystem access for backup routes
     "anyio>=4.14.2",
-    # Documentation crawling and markdown ingestion (server-only)
-    "crawl4ai>=0.9.2",
+    # Markdown parsing (server-only)
     "mistune>=3.3.4",
     # Background Jobs (server-only)
     "arq>=0.26.3",

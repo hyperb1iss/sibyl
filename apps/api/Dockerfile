@@ -66,28 +66,16 @@ COPY --from=builder --chown=sibyl:sibyl /app/.venv /app/.venv
 # _read_version() looks for at /app/VERSION.
 COPY --chown=sibyl:sibyl VERSION /app/VERSION
 
-# Install Playwright for crawl4ai (chromium headless)
-# Manual minimal deps instead of --with-deps (which pulls ~600MB of X11/GUI stuff)
 # The upgrade applies Debian security fixes the pinned base tag has not been
 # rebuilt with yet; base images refresh per architecture on their own
 # schedule, so without it a fixed package can still ship vulnerable.
-ENV PLAYWRIGHT_BROWSERS_PATH=/app/.playwright
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends \
-    libpcre2-8-0 \
-    libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 \
-    libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 \
-    libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 libdbus-1-3 \
-    && rm -rf /var/lib/apt/lists/* \
-    && /app/.venv/bin/playwright install chromium \
-    && chown -R sibyl:sibyl /app/.playwright
+    && rm -rf /var/lib/apt/lists/*
 
 # Set environment
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    # crawl4ai needs a writable directory
-    CRAWL4_AI_BASE_DIRECTORY=/tmp \
     # Sibyl defaults (override in compose/k8s)
     SIBYL_SERVER_HOST=0.0.0.0 \
     SIBYL_SERVER_PORT=3334 \

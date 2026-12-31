@@ -9,7 +9,6 @@ import pytest
 
 BLOCKED_ROOTS = {
     "community",
-    "crawl4ai",
     "google",
     "mistune",
     "pydantic_ai",
