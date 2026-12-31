@@ -576,7 +576,7 @@ jobs:
 
       - name: Install core diagnostic tools
         if: matrix.suite == 'core'
-        run: sudo apt-get install -y procps time
+        run: sudo apt-get update && sudo apt-get install -y procps time
 
       - name: Profile core test suite
         if: matrix.suite == 'core'

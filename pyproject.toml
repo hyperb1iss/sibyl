@@ -201,5 +201,6 @@ filterwarnings = [
 
 [dependency-groups]
 dev = [
+    "jinja2>=3.1.6",
     "ty>=1.5.0,<2",
 ]
