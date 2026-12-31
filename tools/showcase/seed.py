@@ -424,7 +424,6 @@ def _expected_source_projections() -> dict[tuple[str, str], dict[str, Any]]:
             "url": fixture.url,
             "source_type": fixture.source_type,
             "description": fixture.description,
-            "crawl_depth": 2,
             "include_patterns": [],
             "exclude_patterns": [],
             "crawl_status": "pending",
@@ -443,7 +442,6 @@ def _source_projection(source: Mapping[str, Any]) -> dict[str, Any]:
         "url": str(source.get("url") or ""),
         "source_type": str(source.get("source_type") or ""),
         "description": str(source.get("description") or ""),
-        "crawl_depth": source.get("crawl_depth"),
         "include_patterns": list(source.get("include_patterns") or []),
         "exclude_patterns": list(source.get("exclude_patterns") or []),
         "crawl_status": str(source.get("crawl_status") or ""),
@@ -642,9 +640,6 @@ def _source_payload(fixture: SourceFixture) -> dict[str, Any]:
         "url": fixture.url,
         "source_type": fixture.source_type,
         "description": fixture.description,
-        "crawl_depth": 2,
-        "include_patterns": [],
-        "exclude_patterns": [],
     }
 
 
