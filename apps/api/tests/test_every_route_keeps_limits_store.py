@@ -121,16 +121,6 @@ NOTHING_RAN = {
 # Requests about other records that take more than a request to make. A refusal
 # can be about the record here, and proves nothing. What other tests hold:
 NOT_MADE_UP = {
-    # `test_archive_preview_restricted_empty_key_denies_before_destination_reads`
-    # for a key without a memory space, and for a viewer
-    # `test_archive_http_native_viewer_and_read_only_key_can_read_own_status`.
-    "an uploaded archive": {"POST /archive-imports/check"},
-    # Whoever started a check may read its counts and digests, with any of their
-    # credentials. For a session or another key, after the first was revoked:
-    # `test_archive_http_native_other_current_credential_reads_after_origin_revocation`.
-    # For a key that may not use any space anymore:
-    # `test_archive_http_native_empty_current_destination_grants_block_post_replay`.
-    "what the check of an archive counted": {"GET /archive-imports/{run_id}"},
     # `test_a_narrowed_key_is_refused` for a key. Anybody else needs an invitation
     # to their own address, which `test_access_writes` is about.
     "an invitation that was sent": {"POST /invitations/{token}/accept"},

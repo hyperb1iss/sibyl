@@ -3,8 +3,7 @@
 Any member reads a graph row stamped `organization`, so a caller who could name
 that scope could publish to everybody. The entity routes, the bulk route, the
 project default, sharing and promotion pin the same refusal beside their own
-tests. Here are the raw capture, import, archive and synthesis writes, and the
-MCP tools.
+tests. Here are the raw capture, import and synthesis writes, and the MCP tools.
 """
 
 from types import SimpleNamespace
@@ -14,7 +13,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from sibyl.api.routes import archive_import_preview, ingestion, synthesis
+from sibyl.api.routes import ingestion, synthesis
 from sibyl.api.routes.memory_raw import remember_raw
 from sibyl.api.schemas import RawMemoryRememberRequest
 from sibyl.api.schemas.ingestion import SourceImportStartRequest
@@ -88,15 +87,6 @@ def test_a_queued_import_is_refused_again_by_its_worker(admitted: str, reason: s
     with pytest.raises(ValueError, match=reason):
         source_imports._authorize_source_import(
             authority, manifest_target_scope="organization", manifest_target_scope_key=None
-        )
-
-
-def test_an_uploaded_archive_is_refused() -> None:
-    with pytest.raises(HTTPException, match="archive_destination_unavailable"):
-        archive_import_preview._scope_fields(
-            {"memory_scope": "organization", "principal_id": "ada"},
-            actor_id="ada",
-            identity="row-1",
         )
 
 

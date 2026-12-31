@@ -133,7 +133,7 @@ These have no page here. Read about them at `/api/docs` on your server:
 | `/api/resolve/{prefix}`                     | Turn a shortened ID into a full one                                    |
 | `/api/metrics`, `/api/activity/team`        | Project, organization, and team activity                               |
 | `/api/jobs`                                 | Background job status, for owners and admins                           |
-| `/api/backups`, `/api/archive-imports`      | Backups and archive checks                                             |
+| `/api/backups`                              | Making, listing, and downloading backups                               |
 | `/api/settings`, `/api/setup`               | Server settings and first-run setup                                    |
 | `/api/admin`, `/api/logs`, `/api/telemetry` | Operations and diagnostics                                             |
 

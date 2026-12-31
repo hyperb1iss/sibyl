@@ -124,7 +124,6 @@ ABOUT_KNOWLEDGE = {
 OTHER_AREAS = {
     "admin",
     "ai-settings",
-    "archive-imports",
     "artifacts",
     "auth",
     "backups",
