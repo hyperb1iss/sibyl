@@ -23,7 +23,6 @@ import pytest_asyncio
 
 from sibyl_core.backends.surreal import SurrealContentClient, bootstrap_content_schema
 from sibyl_core.backends.surreal.in_clumps import clumped
-from sibyl_core.backends.surreal.query_guard import guard_native_query_requests
 from sibyl_core.backends.surreal.records import normalize_records
 from sibyl_core.backends.surreal.schema import EMBEDDING_DIM
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
@@ -40,6 +39,7 @@ from sibyl_core.services.bookkeeping import EDITED_ENTITY_FIELDS
 from sibyl_core.services.graph_client import SurrealGraphClient, prepare_graph_schema
 from sibyl_core.services.graph_entities import EntityManager
 from sibyl_core.services.graph_relationships import RelationshipManager
+from tests.conftest import sent_queries
 
 _DIRECT_ORDERED_UUID_LIST = re.compile(r"uuid IN \$\w+ ORDER BY uuid")
 _CLUMP_LOOKUP = re.compile(r"\(SELECT (?:(?!\(SELECT).)*?IN \$snapshot_\w+\)", re.S)
@@ -167,12 +167,8 @@ async def test_embedding_backfill_looks_its_batch_up_in_index_served_clumps(
         for index in range(40)
     ]
     await manager.create_direct_bulk(entities)
-    sent: list[tuple[str, Mapping[str, object] | None]] = []
 
-    async def record(query: str, params: Mapping[str, object] | None) -> None:
-        sent.append((query, params))
-
-    with guard_native_query_requests(record):
+    with sent_queries() as sent:
         ready = await manager.backfill_embeddings_if_current(entities)
 
     assert ready == [entity.id for entity in entities]

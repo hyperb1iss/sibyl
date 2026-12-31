@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import os
 from uuid import uuid4
 
 import pytest
+from surrealdb import AsyncSurreal
 from surrealdb.errors import InternalError, QueryError, SurrealError, ThrownError
 
 from sibyl_core.backends.surreal import native_transaction as leaf
@@ -653,6 +655,97 @@ async def test_native_transaction_cancel_task_start_rechecks_socket(monkeypatch,
         if not job.done():
             await original.close()
             await job
+
+
+@pytest.mark.parametrize("transport", ["replacement", "lost"])
+@pytest.mark.asyncio
+async def test_native_transaction_cancel_task_start_rechecks_a_real_socket(monkeypatch, transport):
+    from surrealdb.data.cbor import decode
+
+    from sibyl_core.backends.surreal import native_cleanup as cleanup
+
+    url = os.environ.get("SIBYL_ARCHIVE_TEST_SURREAL_URL", "")
+    if not url.startswith(("ws://", "wss://")):
+        pytest.skip("native WebSocket transaction handles required")
+    credentials = {
+        "username": os.environ.get("SIBYL_ARCHIVE_TEST_SURREAL_USERNAME", ""),
+        "password": os.environ.get("SIBYL_ARCHIVE_TEST_SURREAL_PASSWORD", ""),
+    }
+    conn, foreign = AsyncSurreal(url), AsyncSurreal(url)
+    job = None
+    original = foreign_socket = None
+    entered, release = asyncio.Event(), asyncio.Event()
+    real_task = asyncio.create_task
+    dispatch, wire, reconnects = [], [], []
+    try:
+        for client in (conn, foreign):
+            await client.connect()
+            await client.signin(credentials)
+        transaction = await conn.begin()
+        original, foreign_socket = conn.socket, foreign.socket
+        real_send = foreign_socket.send
+        real_cancel, real_connect = conn.cancel, conn.connect
+
+        async def send(payload, *args, **kwargs):
+            wire.append(decode(payload))
+            return await real_send(payload, *args, **kwargs)
+
+        async def cancel(transaction_id):
+            dispatch.append(str(transaction_id))
+            return await real_cancel(transaction_id)
+
+        async def connect(*args, **kwargs):
+            if conn.socket is None:
+                reconnects.append(True)
+            return await real_connect(*args, **kwargs)
+
+        def delayed_task(coroutine, *args, **kwargs):
+            if coroutine.cr_code.co_name == "cancel_owned_transaction":
+
+                async def delayed():
+                    entered.set()
+                    await release.wait()
+                    return await coroutine
+
+                return real_task(delayed(), *args, **kwargs)
+            return real_task(coroutine, *args, **kwargs)
+
+        monkeypatch.setattr(foreign_socket, "send", send)
+        monkeypatch.setattr(conn, "cancel", cancel)
+        monkeypatch.setattr(conn, "connect", connect)
+        monkeypatch.setattr(cleanup.asyncio, "create_task", delayed_task)
+        job = real_task(
+            cleanup.cleanup_owned_native_connection(
+                conn, original, transaction, cancel_ack_timeout_seconds=2.0
+            )
+        )
+        await asyncio.wait_for(entered.wait(), 3)
+        conn.socket = foreign_socket if transport == "replacement" else None
+        release.set()
+        done, pending = await asyncio.wait((job,), timeout=5)
+        assert done and not pending, "owned cleanup did not finish"
+        errors = await job
+        assert original.state.name == "CLOSED"
+        assert foreign_socket.state.name == "OPEN"
+        assert dispatch == wire == reconnects == []
+        assert any(
+            isinstance(error, cleanup.NativeTransactionError) and "affinity" in str(error)
+            for error in errors
+        )
+        assert not any(isinstance(error, TimeoutError) for error in errors)
+        assert len(errors) == (2 if transport == "replacement" else 1)
+        assert await foreign.version()
+        assert all(message["method"] == "version" for message in wire)
+    finally:
+        release.set()
+        if original is not None:
+            await original.close()
+        if job is not None and not job.done():
+            await job
+        if conn.socket is foreign_socket:
+            conn.socket = original
+        await conn.close()
+        await foreign.close()
 
 
 @pytest.mark.parametrize("transport", ["replacement", "lost"])

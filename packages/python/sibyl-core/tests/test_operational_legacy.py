@@ -2,13 +2,13 @@
 
 import pytest
 
-from sibyl_core.backends.surreal.query_guard import guard_native_query_requests
 from sibyl_core.config import core_config
 from sibyl_core.projection.experience import persist_operational_experience
 from sibyl_core.services.operational_legacy import legacy_adoption_proof
 from sibyl_core.services.operational_projection import OperationalProjectionSource
 from sibyl_core.services.source_observations import SourceUnavailableError
 from tests.bookkeeping_writes import ENTITY_BOOKKEEPING_WRITES
+from tests.conftest import sent_queries
 from tests.test_operational_projection import authority as authority
 from tests.test_operational_projection import capture
 from tests.test_operational_projection import content_store as content_store
@@ -66,12 +66,7 @@ async def test_adopting_a_large_source_never_outgrows_an_index_lookup(
     result = await legacy(runtime, source)
     assert len(result.projection.manifest.entity_ids) > 32
     assert len(result.projection.manifest.relationship_ids) > 32
-    sent = []
-
-    async def record(query, params):
-        sent.append((query, params))
-
-    with guard_native_query_requests(record):
+    with sent_queries() as sent:
         projection = await runtime.entity_manager.publish_operational_entities(source)
         await runtime.relationship_manager.publish_operational_relationships(source)
 

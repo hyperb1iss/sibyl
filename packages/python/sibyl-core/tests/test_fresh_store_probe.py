@@ -16,7 +16,7 @@ from sibyl_core.backends.surreal.content_schema import (
     CONTENT_TABLES,
     _assert_content_migrations_safe,
 )
-from sibyl_core.backends.surreal.query_guard import guard_native_query_requests
+from tests.conftest import sent_queries
 
 PLANES = [
     pytest.param(SurrealAuthClient, _assert_auth_migrations_safe, AUTH_TABLES, id="auth"),
@@ -30,21 +30,16 @@ PLANES = [
 async def test_a_fresh_store_lists_its_tables_once_and_reads_none(
     client_type, check, tables
 ) -> None:
-    statements: list[str] = []
-
-    async def record(query: str, _params: object) -> None:
-        statements.append(query)
-
     client = client_type(url="memory://")
     try:
-        with guard_native_query_requests(record):
+        with sent_queries() as sent:
             await check(client)
     finally:
         await client.close()
 
     undefined = re.compile(rf"\bFROM ({'|'.join(tables)})\b")
-    assert [query for query in statements if undefined.search(query)] == []
-    assert sum("INFO FOR DB" in query for query in statements) == 1
+    assert [query for query, _ in sent if undefined.search(query)] == []
+    assert sum("INFO FOR DB" in query for query, _ in sent) == 1
 
 
 @pytest.mark.parametrize(

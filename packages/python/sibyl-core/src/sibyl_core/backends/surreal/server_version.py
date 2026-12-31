@@ -9,9 +9,6 @@ value.
 
 SURREAL_SERVER_VERSION = "4.0.1"
 SURREAL_SERVER_IMAGE = f"surrealdb/surrealdb:v{SURREAL_SERVER_VERSION}"
-# What the server's version RPC answers for that release, before any
-# `+build` suffix.
-SURREAL_SERVER_VERSION_STRING = f"surrealdb-{SURREAL_SERVER_VERSION}"
 
 
 # Storage settings every SurrealDB server Sibyl starts carries, the start that
@@ -78,8 +75,3 @@ if [ "$major" -ge 4 ] && [ -e "$store/CURRENT" ] && [ "${SURREAL_EXPERIMENTAL_UP
   refuse "$store holds a store a SurrealDB 3.x server wrote; 4.0 converts it once and for good: back it up, then start once with SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X=true"
 fi
 """
-
-
-def is_supported_server_version(reported: str) -> bool:
-    """Whether a server's reported version is exactly the supported release."""
-    return reported.split("+", 1)[0] == SURREAL_SERVER_VERSION_STRING
