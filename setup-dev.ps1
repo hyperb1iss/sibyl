@@ -32,8 +32,8 @@ $DIM             = "$ESC[2m"
 $BOLD            = "$ESC[1m"
 $RESET           = "$ESC[0m"
 
-$PROTO_INSTALLER_VERSION = '0.61.1'
-$PROTO_INSTALLER_SHA256 = '2dbe76851e4740517bb60ee0957f9f2de33c03c7ae68f2b5abc89ec8f4f0e862'
+$PROTO_INSTALLER_VERSION = '0.65.3'
+$PROTO_INSTALLER_SHA256 = 'ebc42ce292f568a9d9970b63f75dc6adade77f39485c3c00cde395d3152bf8c2'
 $PROTO_INSTALLER_URL = "https://github.com/titon/proto/releases/download/v${PROTO_INSTALLER_VERSION}/proto_cli-installer.ps1"
 
 # ═══════════════════════════════════════════════════════════════════════════════
