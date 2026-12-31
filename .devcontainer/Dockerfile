@@ -15,8 +15,8 @@ RUN rm -f /etc/apt/sources.list.d/yarn.list \
 ENV PROTO_HOME=/opt/proto
 ENV PATH="/opt/proto/shims:/opt/proto/bin:${PATH}"
 
-ARG PROTO_VERSION=0.61.1
-ARG PROTO_INSTALLER_SHA256=71e0a91c9dab49b714c701d9ea62d4ac5016783b29d8d553463e1c16ac7a3047
+ARG PROTO_VERSION=0.65.3
+ARG PROTO_INSTALLER_SHA256=2bc4f32ce31a5850542013b0eb4f3c63e0b72a4d1a6240b8190a86b827f6c19a
 
 RUN installer="$(mktemp)" \
     && curl -fsSL \

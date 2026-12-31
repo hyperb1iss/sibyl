@@ -221,9 +221,9 @@ jobs:
           sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
-        uses: titon/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.6
         with:
-          proto-version: "0.61.1"
+          proto-version: "0.65.3"
           auto-install: true
           auto-setup: true
           cache-version: release-rc-v1
@@ -451,9 +451,9 @@ jobs:
           sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: "◇ Setup moonrepo toolchain"
-        uses: titon/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.6
         with:
-          proto-version: "0.61.1"
+          proto-version: "0.65.3"
           auto-install: true
           auto-setup: true
           cache-version: release-rc-v1

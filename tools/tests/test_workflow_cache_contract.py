@@ -20,7 +20,7 @@ QUOTED_ARGUMENT_PATTERN = re.compile(r"(['\"])([^'\"]+)\1")
 SETUP_TOOLCHAIN_ACTION = re.compile(r"titon/setup-toolchain@v\d+\.\d+\.\d+")
 SETUP_NODE_ACTION = re.compile(r"actions/setup-node@v\d+(\.\d+){0,2}")
 SETUP_PYTHON_ACTION = re.compile(r"actions/setup-python@v\d+(\.\d+){0,2}")
-PROTO_VERSION = "0.61.1"
+PROTO_VERSION = "0.65.3"
 NODE_VERSION = "24.19.0"
 PYTHON_VERSION = "3.13.15"
 EXPECTED_API_PYTHON_STAGES = 2
@@ -125,6 +125,14 @@ def test_every_moon_setup_uses_the_repo_proto_version() -> None:
         inputs = step.get("with", {})
         assert isinstance(inputs, dict), f"invalid setup inputs in {label}"
         assert inputs.get("proto-version") == PROTO_VERSION, f"unpinned proto version in {label}"
+
+
+def test_moon_uses_the_repo_proto_version() -> None:
+    # Left out, moon installs the proto it was built with next to ours.
+    config = yaml.safe_load((REPO_ROOT / ".moon" / "toolchains.yml").read_text(encoding="utf-8"))
+
+    assert config["proto"]["version"] == PROTO_VERSION
+    assert f'proto = "{PROTO_VERSION}"' in (REPO_ROOT / ".prototools").read_text(encoding="utf-8")
 
 
 def test_every_moon_task_hashes_repo_toolchain_selectors() -> None:

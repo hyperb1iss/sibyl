@@ -16,7 +16,7 @@ from tools.tests.conftest import REPO_ROOT
 
 EXPECTED_NATIVE_SAMPLE_LINES = 3
 EXPECTED_TOOLCHAIN_VERSIONS = {
-    "proto": "0.61.1",
+    "proto": "0.65.3",
     "moon": "2.6.0",
     "node": "24.19.0",
     "pnpm": "12.10.0",
@@ -24,8 +24,8 @@ EXPECTED_TOOLCHAIN_VERSIONS = {
     "uv": "0.12.5",
 }
 PROTO_INSTALLER_SHA256 = {
-    "powershell": "2dbe76851e4740517bb60ee0957f9f2de33c03c7ae68f2b5abc89ec8f4f0e862",
-    "shell": "71e0a91c9dab49b714c701d9ea62d4ac5016783b29d8d553463e1c16ac7a3047",
+    "powershell": "ebc42ce292f568a9d9970b63f75dc6adade77f39485c3c00cde395d3152bf8c2",
+    "shell": "2bc4f32ce31a5850542013b0eb4f3c63e0b72a4d1a6240b8190a86b827f6c19a",
 }
 
 
@@ -106,7 +106,7 @@ install_toolchain
         for tool in EXPECTED_TOOLCHAIN_VERSIONS
     } == EXPECTED_TOOLCHAIN_VERSIONS
     assert install_log.read_text(encoding="utf-8").splitlines() == [
-        "upgrade 0.61.1",
+        "upgrade 0.65.3",
         "install moon 2.6.0 --pin global",
         "install node 24.19.0 --pin global",
         "install pnpm 12.10.0 --pin global",
@@ -381,7 +381,7 @@ fi
     proto = bin_dir / f"proto{suffix}"
     proto.write_text(stub, encoding="utf-8")
     proto.chmod(0o755)
-    (state_dir / "proto").write_text("0.61.1\n", encoding="utf-8")
+    (state_dir / "proto").write_text("0.65.3\n", encoding="utf-8")
     for tool in ("moon", "node", "pnpm", "python", "uv"):
         binary = shims_dir / f"{tool}{suffix}"
         binary.write_text(stub, encoding="utf-8")
@@ -476,7 +476,7 @@ Write-Output "FINAL_PATH=$env:Path"
         for tool in EXPECTED_TOOLCHAIN_VERSIONS
     } == EXPECTED_TOOLCHAIN_VERSIONS
     assert install_log.read_text(encoding="utf-8").splitlines() == [
-        "upgrade 0.61.1",
+        "upgrade 0.65.3",
         "install moon 2.6.0 --pin global",
         "install node 24.19.0 --pin global",
         "install pnpm 12.10.0 --pin global",
@@ -531,7 +531,7 @@ def test_devcontainer_has_one_exact_node_and_pnpm_owner() -> None:
     assert isinstance(features, dict)
     assert not any(key.startswith("ghcr.io/devcontainers/features/node") for key in features)
     assert 'ENV PATH="/opt/proto/shims:/opt/proto/bin:${PATH}"' in dockerfile
-    assert "ARG PROTO_VERSION=0.61.1" in dockerfile
+    assert "ARG PROTO_VERSION=0.65.3" in dockerfile
     assert f"ARG PROTO_INSTALLER_SHA256={PROTO_INSTALLER_SHA256['shell']}" in dockerfile
     assert "releases/download/v${PROTO_VERSION}/proto_cli-installer.sh" in dockerfile
     assert "sha256sum -c -" in dockerfile

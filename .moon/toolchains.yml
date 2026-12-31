@@ -5,6 +5,11 @@ $schema: ./cache/schemas/toolchains.json
 # that moon 2.6.0 has built in. These are the versions it asks for. Remove the
 # three lines with an upgrade to a moon that knows the new address.
 
+# The proto that moon itself uses. Without this, moon 2.6.0 installs 0.62.2 for
+# itself, from the old address. Keep it the same as in .prototools.
+proto:
+  version: '0.65.3'
+
 # JavaScript ecosystem (required for node/bun/deno toolchains)
 javascript:
   plugin: registry://ghcr.io/titon/javascript_toolchain:1.3.2
