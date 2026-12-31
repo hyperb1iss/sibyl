@@ -60,7 +60,7 @@ Python dependencies are managed by `uv`: `uv add`, `uv sync` (at the root, for e
 sibyl debug status              # health of the API, worker, graph and queue, and recent errors
 sibyl debug schema              # entity types and counts
 sibyl debug query "SELECT name, entity_type FROM entity LIMIT 5;"   # read-only SurrealQL
-sibyl logs tail -l error        # server log; -s api|worker, -n 100, -f to follow
+sibyl logs tail -l error        # server log, with the jobs it runs; -n 100, -f to follow
 ```
 
 ## Layout
@@ -100,8 +100,9 @@ default 64). Evicting one marks its schema dirty at once, and the client closes 
 seconds.
 
 Embedded URLs (`memory://`, `mem://`, `surrealkv://`, `surrealkv+versioned://`, `file://`) are
-clamped to one connection. **Don't lift that clamp as a tuning knob:** the embedded engine misses
-write-write conflicts, so each namespace must write through one client.
+clamped to one connection. **Don't lift that clamp as a tuning knob:** the compare-and-set fences
+(dream checkpoints, source states, revisions, schema leases) have only run with one query at a time
+per embedded namespace. In memory, every connection also has a store of its own.
 
 ### SurrealDB
 
