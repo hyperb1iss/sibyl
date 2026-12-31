@@ -80,14 +80,7 @@ function Facts({
 }) {
   return (
     <span className="flex min-w-0 flex-[1_1_12rem] items-center gap-3.5">
-      {actor && (
-        <PersonAvatar
-          name={actor.name}
-          seed={actor.id}
-          avatarUrl={actor.avatarUrl}
-          className="self-center"
-        />
-      )}
+      {actor && <PersonAvatar name={actor.name} seed={actor.id} avatarUrl={actor.avatarUrl} />}
       <span className="min-w-0 truncate text-sc-fg-muted">
         {actor && (
           <>

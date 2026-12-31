@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMemoryStorage } from '@/test/memory-storage';
 import { render, screen, within } from '@/test/utils';
-import { MobileNavProvider } from './mobile-nav-context';
+import { MobileNavProvider, useMobileNav } from './mobile-nav-context';
 import { Sidebar } from './sidebar';
 import { SIDEBAR_COLLAPSED_STORAGE_KEY, setSidebarCollapsed } from './sidebar-collapse';
 
@@ -15,30 +16,19 @@ function renderSidebar() {
   );
 }
 
+function OpenDrawer() {
+  const { toggle } = useMobileNav();
+  return (
+    <button type="button" onClick={toggle}>
+      open the drawer
+    </button>
+  );
+}
+
 function desktopRail() {
   const rail = document.getElementById('app-sidebar');
   if (!rail) throw new Error('desktop sidebar rail not rendered');
   return rail;
-}
-
-// jsdom under Node 24 exposes no usable localStorage in this runner, so the
-// suite stubs an in-memory Storage of its own.
-function createMemoryStorage(): Storage {
-  const store = new Map<string, string>();
-  return {
-    get length() {
-      return store.size;
-    },
-    clear: () => store.clear(),
-    getItem: (key: string) => store.get(key) ?? null,
-    key: (index: number) => [...store.keys()][index] ?? null,
-    removeItem: (key: string) => {
-      store.delete(key);
-    },
-    setItem: (key: string, value: string) => {
-      store.set(key, String(value));
-    },
-  };
 }
 
 describe('Sidebar', () => {
@@ -72,13 +62,39 @@ describe('Sidebar', () => {
     ).toEqual(['Home', 'Tasks15', 'Memory48', 'Projects', 'Graph', 'Team', 'Sources']);
   });
 
-  it('keeps settings apart from the areas', () => {
+  it('leaves settings and the theme to the menu behind your name', () => {
     renderSidebar();
     const rail = within(desktopRail());
 
-    const settings = rail.getByRole('link', { name: /settings/i });
-    expect(settings).toHaveAttribute('href', '/settings');
-    expect(rail.getByRole('navigation')).not.toContainElement(settings);
+    expect(rail.queryByRole('link', { name: /settings/i })).not.toBeInTheDocument();
+    expect(rail.queryByRole('button', { name: /theme/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps the focus on the fold button, which moves when it is pressed', async () => {
+    const { user } = renderSidebar();
+
+    screen.getByRole('button', { name: 'Collapse sidebar' }).focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toHaveFocus();
+  });
+
+  it('cycles the theme once per press of Cmd+Shift+L, also over an open drawer', async () => {
+    const { user } = render(
+      <MobileNavProvider>
+        <OpenDrawer />
+        <Sidebar />
+      </MobileNavProvider>
+    );
+    await user.click(screen.getByRole('button', { name: 'open the drawer' }));
+    expect(screen.getByRole('button', { name: 'Close navigation' })).toBeInTheDocument();
+
+    await user.keyboard('{Meta>}{Shift>}l{/Shift}{/Meta}');
+    expect(window.localStorage.getItem('sibyl-theme')).toBe('neon');
+    await user.keyboard('{Meta>}{Shift>}l{/Shift}{/Meta}');
+    expect(window.localStorage.getItem('sibyl-theme')).toBe('dawn');
   });
 
   it('collapses to an icon rail, persists, and marks the document as hydrated', async () => {

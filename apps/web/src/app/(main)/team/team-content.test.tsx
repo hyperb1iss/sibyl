@@ -9,6 +9,7 @@ import {
 import type { TeamActivityResponse } from '@/lib/api/activity';
 import type { NetPresenceResponse } from '@/lib/api/net';
 import { ProjectContextProvider } from '@/lib/project-context';
+import { createMemoryStorage } from '@/test/memory-storage';
 import { render, screen, waitFor, within } from '@/test/utils';
 
 // A URL that moves when the page writes to it, like the real router.
@@ -123,26 +124,6 @@ function renderTeam(search = 'projects=all') {
   );
 }
 
-// jsdom in this runner has no usable localStorage, and the project context
-// remembers "All projects" there, so each test gets its own empty store.
-function createMemoryStorage(): Storage {
-  const store = new Map<string, string>();
-  return {
-    get length() {
-      return store.size;
-    },
-    clear: () => store.clear(),
-    getItem: (key: string) => store.get(key) ?? null,
-    key: (index: number) => [...store.keys()][index] ?? null,
-    removeItem: (key: string) => {
-      store.delete(key);
-    },
-    setItem: (key: string, value: string) => {
-      store.set(key, String(value));
-    },
-  };
-}
-
 function feed() {
   return screen.getByRole('region', { name: /^what .* been doing$/ });
 }
@@ -166,6 +147,7 @@ describe('TeamContent', () => {
       return json({ detail: 'not found' }, 404);
     });
     vi.stubGlobal('fetch', fetchMock);
+    // The project context remembers "All projects" there.
     vi.stubGlobal('localStorage', createMemoryStorage());
   });
 

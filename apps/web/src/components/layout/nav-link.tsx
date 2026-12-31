@@ -13,7 +13,6 @@ interface NavLinkProps {
   /** Shown at the end of the row. */
   count?: number;
   isActive?: boolean;
-  preserveProjectsContext?: boolean;
   /** Icon-only rail: the label moves to a tooltip and screen-reader text. */
   collapsed?: boolean;
   onClick?: () => void;
@@ -25,7 +24,6 @@ export function NavLink({
   children,
   count,
   isActive,
-  preserveProjectsContext = true,
   collapsed = false,
   onClick,
 }: NavLinkProps) {
@@ -35,33 +33,24 @@ export function NavLink({
 
   const link = (
     <Link
-      href={
-        preserveProjectsContext ? withProjectsContext(href, searchParams.get('projects')) : href
-      }
+      href={withProjectsContext(href, searchParams.get('projects'))}
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
-      className={`flex min-h-11.5 items-center text-lg font-semibold font-wide -outline-offset-3 transition-colors duration-100 ${
-        collapsed ? 'justify-center' : 'gap-3.5 px-5.5'
-      } ${active ? 'bg-fill-magenta text-fill-ink' : 'text-sc-fg-primary hover:bg-sc-bg-surface'}`}
+      className={`flex min-h-11.5 items-center gap-3.5 px-5.5 text-lg font-semibold font-wide -outline-offset-3 transition-colors duration-100 ${
+        active ? 'bg-fill-magenta text-fill-ink' : 'text-sc-fg-primary hover:bg-sc-bg-surface'
+      }`}
     >
-      {collapsed ? (
-        <>
-          <Icon width={22} height={22} />
-          <span className="sr-only">{children}</span>
-        </>
-      ) : (
-        <>
-          <Icon width={20} height={20} strokeWidth={1.9} aria-hidden="true" className="shrink-0" />
-          <span className="flex-1 whitespace-nowrap lowercase">{children}</span>
-          {count !== undefined && count > 0 && (
-            <span
-              aria-hidden="true"
-              className={`text-sm font-medium tabular-nums ${active ? '' : 'text-sc-fg-muted'}`}
-            >
-              {count.toLocaleString('en-US')}
-            </span>
-          )}
-        </>
+      <Icon width={20} height={20} strokeWidth={1.9} aria-hidden="true" className="shrink-0" />
+      <span className={collapsed ? 'sr-only' : 'flex-1 whitespace-nowrap lowercase'}>
+        {children}
+      </span>
+      {!collapsed && count !== undefined && count > 0 && (
+        <span
+          aria-hidden="true"
+          className={`text-sm font-medium tabular-nums ${active ? '' : 'text-sc-fg-muted'}`}
+        >
+          {count.toLocaleString('en-US')}
+        </span>
       )}
     </Link>
   );

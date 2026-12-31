@@ -116,7 +116,7 @@ function PeopleRow({ label, people }: { label: ReactNode; people: Present[] }) {
       <dt className="w-full font-semibold">{label}</dt>
       {shown.map(person => (
         <dd key={person.key} title={person.title} className="flex min-w-0 items-center gap-2.5">
-          <PersonAvatar name={person.name} seed={person.seed} className="self-center" />
+          <PersonAvatar name={person.name} seed={person.seed} />
           <span className="min-w-0 break-words">
             <span className="font-semibold">
               <SafeText text={person.name} />

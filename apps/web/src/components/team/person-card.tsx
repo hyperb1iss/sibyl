@@ -149,7 +149,6 @@ export function PersonCard({ entry, selected, isYou, onToggle, inbox, sponsorNam
           seed={person.user_id}
           avatarUrl={person.avatar_url}
           onFill={selected}
-          className="self-center"
         />
         <div className="min-w-0 flex-1">
           <h3 className="text-2xl leading-none font-extrabold font-widest hyphens-auto [overflow-wrap:anywhere] @md:text-3xl">
@@ -209,7 +208,6 @@ export function QuietPerson({
         avatarUrl={person.avatar_url}
         muted={!selected}
         onFill={selected}
-        className="self-center"
       />
       <div className="min-w-0 leading-snug">
         <button

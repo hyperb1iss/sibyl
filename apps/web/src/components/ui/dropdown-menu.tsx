@@ -158,6 +158,39 @@ const DropdownMenuRadioItem = forwardRef<
 ));
 DropdownMenuRadioItem.displayName = DropdownMenuPrimitive.RadioItem.displayName;
 
+/** A few options side by side, from edge to edge of the menu. */
+const DropdownMenuSegments = ({
+  className = '',
+  ...props
+}: ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioGroup>) => (
+  <DropdownMenuPrimitive.RadioGroup
+    className={`-mx-1 my-1 flex gap-1 bg-sc-bg-base py-1 ${className}`}
+    {...props}
+  />
+);
+
+/** One of a few options side by side, in a `DropdownMenuSegments` row. */
+const DropdownMenuSegment = forwardRef<
+  ElementRef<typeof DropdownMenuPrimitive.RadioItem>,
+  ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem>
+>(({ className = '', ...props }, ref) => (
+  <DropdownMenuPrimitive.RadioItem
+    ref={ref}
+    className={`
+      flex min-h-11 flex-1 items-center justify-center
+      text-base cursor-pointer select-none outline-none
+      transition-colors duration-100
+      bg-sc-bg-surface text-sc-fg-primary
+      hover:bg-sc-bg-highlight focus:bg-sc-bg-highlight
+      data-[state=checked]:bg-fill-magenta data-[state=checked]:font-semibold data-[state=checked]:text-fill-ink
+      focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-sc-cyan
+      ${className}
+    `}
+    {...props}
+  />
+));
+DropdownMenuSegment.displayName = 'DropdownMenuSegment';
+
 const DropdownMenuLabel = forwardRef<
   ElementRef<typeof DropdownMenuPrimitive.Label>,
   ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label> & {
@@ -207,6 +240,8 @@ export {
   DropdownMenuPortal,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSegment,
+  DropdownMenuSegments,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,

@@ -84,7 +84,7 @@ export const NAVIGATION_AREAS: NavigationArea[] = [
   area('sources'),
 ];
 
-/** Settings sits apart, at the foot of the sidebar. */
+/** Settings sits apart, in the menu behind your name. */
 export const SETTINGS_AREA: NavigationArea = area('settings');
 
 function isUnder(pathname: string, href: string): boolean {

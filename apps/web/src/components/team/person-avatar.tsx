@@ -59,7 +59,7 @@ export function PersonAvatar({
   className = '',
 }: PersonAvatarProps) {
   const [failed, setFailed] = useState(false);
-  const base = `hex shrink-0 self-start ${SIZES[size]} ${className}`;
+  const base = `hex h-fit shrink-0 ${SIZES[size]} ${className}`;
   const colors = onFill
     ? 'bg-fill-ink text-fill-paper'
     : muted
