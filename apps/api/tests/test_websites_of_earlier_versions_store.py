@@ -164,8 +164,8 @@ async def test_a_website_can_neither_be_read_again_nor_added(
 @pytest.mark.parametrize(
     ("before", "pages", "after", "why"),
     [
-        (CrawlStatus.PENDING, 0, CrawlStatus.FAILED, "never crawled"),
-        (CrawlStatus.IN_PROGRESS, 0, CrawlStatus.FAILED, "never crawled"),
+        (CrawlStatus.PENDING, 0, CrawlStatus.FAILED, "No page of this one was stored"),
+        (CrawlStatus.IN_PROGRESS, 0, CrawlStatus.FAILED, "No page of this one was stored"),
         (CrawlStatus.IN_PROGRESS, 2, CrawlStatus.PARTIAL, "did not finish"),
         (CrawlStatus.COMPLETED, 2, CrawlStatus.COMPLETED, None),
         (CrawlStatus.PARTIAL, 2, CrawlStatus.PARTIAL, None),

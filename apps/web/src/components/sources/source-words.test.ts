@@ -56,7 +56,7 @@ describe('source words', () => {
     expect(sourceNotes('website', null)).toEqual([notRead]);
     expect(sourceNotes('api_docs', 'One page failed.')).toEqual(['One page failed.', notRead]);
 
-    const fromServer = 'Sibyl no longer reads websites. This one was never crawled.';
+    const fromServer = 'Sibyl no longer reads websites. No page of this one was stored.';
     expect(sourceNotes('website', fromServer)).toEqual([fromServer]);
 
     expect(sourceNotes('local', null)).toEqual([]);

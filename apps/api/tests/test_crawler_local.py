@@ -20,7 +20,7 @@ def test_local_file_crawler_rejects_paths_outside_source_import_dir(
     outside.mkdir()
     monkeypatch.setattr("sibyl.crawler.local.settings.source_import_dir", import_root)
 
-    with pytest.raises(ValueError, match="outside source import directory"):
+    with pytest.raises(ValueError, match="not in the folder that the server may read"):
         LocalFileCrawler()._parse_path(str(outside))
 
 
@@ -48,7 +48,7 @@ def test_local_file_crawler_rejects_symlinks_inside_source_import_dir(
     (source_dir / "secret.md").symlink_to(outside_file)
     monkeypatch.setattr("sibyl.crawler.local.settings.source_import_dir", import_root)
 
-    with pytest.raises(ValueError, match="includes a symlink"):
+    with pytest.raises(ValueError, match=r"symbolic link, which Sibyl refuses: secret\.md"):
         LocalFileCrawler()._parse_path(str(source_dir))
 
 

@@ -1416,6 +1416,8 @@ async def create_crawl_source_record(
     organization_id: UUID,
     source_type: SourceType,
     description: str | None,
+    include_patterns: list[str] | None = None,
+    exclude_patterns: list[str] | None = None,
 ) -> CrawlSource:
     normalized_url = url.rstrip("/")
     now = _utcnow()
@@ -1438,6 +1440,8 @@ async def create_crawl_source_record(
             url=normalized_url,
             source_type=source_type,
             description=description,
+            include_patterns=include_patterns or [],
+            exclude_patterns=exclude_patterns or [],
             created_at=now,
             updated_at=now,
         )

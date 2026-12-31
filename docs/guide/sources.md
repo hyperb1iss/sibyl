@@ -54,6 +54,19 @@ sibyl sources documents list --source <source-id>
 sibyl sources documents show <document-id>
 ```
 
+If a folder takes the server more than about an hour, reading stops, and the source says so. Read it
+again, and it goes on with the files that are missing.
+
+To leave files out, add the folder through the [API](../api/index.md) with `exclude_patterns`, and
+start with `sibyl sources read`. With `include_patterns` it reads only the files that match. Both
+are lists of regular expressions for the path of a file:
+
+```bash
+curl -X POST https://sibyl.example.com/api/sources \
+  -H "Authorization: Bearer $SIBYL_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "Runbooks", "url": "/srv/import/runbooks", "exclude_patterns": ["/drafts/"]}'
+```
+
 `sibyl sources read` adds the files that are new. It **skips every file that is already stored**,
 even if the file has changed. To pick up changes, delete the source and add it again in the web app.
 With `--no-embed`, only exact words find the new files.

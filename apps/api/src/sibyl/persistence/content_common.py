@@ -71,7 +71,7 @@ def state_of_unfinished_crawl(
         )
     return (
         CrawlStatus.FAILED,
-        f"{WEBSITES_ARE_NOT_READ} This one was never crawled, so it has no pages.",
+        f"{WEBSITES_ARE_NOT_READ} No page of this one was stored.",
     )
 
 

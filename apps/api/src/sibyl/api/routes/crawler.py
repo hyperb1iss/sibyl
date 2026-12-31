@@ -329,6 +329,8 @@ async def create_source(
                 organization_id=org.id,
                 source_type=SourceType.LOCAL,
                 description=request.description,
+                include_patterns=request.include_patterns,
+                exclude_patterns=request.exclude_patterns,
             )
     except SourceAlreadyExistsError as exc:
         raise HTTPException(

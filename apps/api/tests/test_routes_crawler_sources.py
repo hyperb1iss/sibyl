@@ -44,6 +44,8 @@ class TestCrawlSourceRoutes:
             name="Docs",
             url="file:///srv/docs/",
             description="Reference docs",
+            include_patterns=["/reference/.*"],
+            exclude_patterns=["/blog/.*"],
         )
         source = _make_source()
         broadcast = AsyncMock()
@@ -72,6 +74,8 @@ class TestCrawlSourceRoutes:
             organization_id=org.id,
             source_type=SourceType.LOCAL,
             description="Reference docs",
+            include_patterns=["/reference/.*"],
+            exclude_patterns=["/blog/.*"],
         )
         broadcast.assert_awaited_once_with(
             WSEvent.ENTITY_CREATED,

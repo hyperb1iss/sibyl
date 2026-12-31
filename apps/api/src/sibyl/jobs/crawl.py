@@ -29,6 +29,10 @@ from sibyl_core.observability import elapsed_ms, telemetry_registry
 
 log = structlog.get_logger()
 
+# A worker ends any job after WorkerSettings.job_timeout, without a word to the
+# source. Reading stops a little earlier, so that the source can say what happened.
+READ_TIME_LIMIT_SECONDS = 55 * 60
+
 
 async def _safe_broadcast(event: str, data: dict[str, Any], *, org_id: str) -> None:
     """Broadcast event via Redis pub/sub (worker runs in separate process)."""
@@ -128,19 +132,29 @@ async def crawl_source(
     try:
         pipeline = IngestionPipeline(organization_id, generate_embeddings=generate_embeddings)
         await pipeline.start()
-        stats = await pipeline.ingest_source(source, on_progress=on_progress)
+        stats = await pipeline.ingest_source(
+            source, on_progress=on_progress, time_limit=READ_TIME_LIMIT_SECONDS
+        )
+        if stats.stopped and not stats.documents_stored:
+            status = CrawlStatus.FAILED
+        elif stats.stopped or stats.errors:
+            status = CrawlStatus.PARTIAL
+        else:
+            status = CrawlStatus.COMPLETED
 
         # Update source with results
         async with get_content_read_session() as session:
             db_source = await get_crawl_source_by_id(session, source_id=UUID(source_id))
             if db_source:
-                db_source.crawl_status = (
-                    CrawlStatus.COMPLETED if stats.errors == 0 else CrawlStatus.PARTIAL
-                )
+                db_source.crawl_status = status
+                db_source.last_error = stats.stopped[:1000] if stats.stopped else None
                 db_source.current_job_id = None  # Clear job ID on completion
                 db_source.last_crawled_at = utcnow_naive()
-                db_source.document_count = stats.documents_stored
-                db_source.chunk_count = stats.chunks_created
+                # The stats only know this run, which skips files from earlier ones.
+                (
+                    db_source.document_count,
+                    db_source.chunk_count,
+                ) = await get_source_sync_counts(session, source_id=db_source.id)
                 await save_crawl_source_record(session, source=db_source)
 
         result = {
@@ -157,7 +171,7 @@ async def crawl_source(
         # Broadcast completion
         await _safe_broadcast(WSEvent.CRAWL_COMPLETE, result, org_id=organization_id)
         telemetry_registry().record_crawler_run(
-            status="ok" if stats.errors == 0 else "partial",
+            status="ok" if status == CrawlStatus.COMPLETED else "partial",
             duration_ms=stats.duration_seconds * 1000,
             documents=stats.documents_stored,
             chunks=stats.chunks_created,

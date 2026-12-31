@@ -1,8 +1,21 @@
 """Request and response models of documentation sources."""
 
+import re
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
+
+
+def _compiles(pattern: str) -> str:
+    try:
+        re.compile(pattern)
+    except (re.error, OverflowError, RecursionError) as exc:
+        raise ValueError(f"{pattern!r} is not a regular expression: {exc}") from exc
+    return pattern
+
+
+PathPattern = Annotated[str, AfterValidator(_compiles)]
 
 
 class CrawlSourceCreate(BaseModel):
@@ -12,6 +25,12 @@ class CrawlSourceCreate(BaseModel):
     url: str = Field(..., description="Path of the folder on the server, or its file:// address")
     source_type: str = Field(default="local", description="Always `local`, a folder")
     description: str | None = Field(default=None, description="Optional description")
+    include_patterns: list[PathPattern] = Field(
+        default_factory=list, description="Read only files whose path matches one of these (regex)"
+    )
+    exclude_patterns: list[PathPattern] = Field(
+        default_factory=list, description="Skip files whose path matches one of these (regex)"
+    )
 
 
 class CrawlSourceUpdate(BaseModel):
@@ -19,6 +38,12 @@ class CrawlSourceUpdate(BaseModel):
 
     name: str | None = Field(default=None, description="Human-readable name")
     description: str | None = Field(default=None, description="Optional description")
+    include_patterns: list[PathPattern] | None = Field(
+        default=None, description="Read only files whose path matches one of these (regex)"
+    )
+    exclude_patterns: list[PathPattern] | None = Field(
+        default=None, description="Skip files whose path matches one of these (regex)"
+    )
 
 
 class CrawlSourceResponse(BaseModel):

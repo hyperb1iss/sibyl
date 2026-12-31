@@ -11,6 +11,7 @@ Orchestrates the full ingestion flow:
 
 from __future__ import annotations
 
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -82,6 +83,8 @@ class IngestionStats:
     entities_extracted: int = 0
     entities_linked: int = 0
     errors: int = 0
+    # Why reading ended before the last file, in words for people.
+    stopped: str | None = None
     duration_seconds: float = 0.0
 
     def __str__(self) -> str:
@@ -163,6 +166,7 @@ class IngestionPipeline:
         source: CrawlSourceRecord,
         *,
         on_progress: ProgressCallback | None = None,
+        time_limit: float | None = None,
     ) -> IngestionStats:
         """Ingest a folder of Markdown.
 
@@ -172,11 +176,14 @@ class IngestionPipeline:
         Args:
             source: CrawlSource of a folder
             on_progress: Optional callback called after each document with (stats, chunks_created)
+            time_limit: Seconds after which no further file is read. What was read
+                stays, and reading the source again goes on with the missing files.
 
         Returns:
             IngestionStats with results
         """
         start_time = datetime.now(UTC)
+        started = time.monotonic()
         stats = IngestionStats(
             source_id=source.id,
             source_name=source.name,
@@ -190,6 +197,16 @@ class IngestionPipeline:
 
         try:
             async for doc in LocalFileCrawler().crawl_source(source):
+                # Never in the middle of a file: one that is stored without its
+                # parts is skipped the next time, and no search would find it.
+                if time_limit is not None and time.monotonic() - started > time_limit:
+                    stats.stopped = (
+                        "Reading took too long and stopped. Read the folder again to go on "
+                        "with the files that are missing."
+                    )
+                    log.warning("Stopped reading: out of time", source=source.name)
+                    break
+
                 stats.documents_crawled += 1
                 chunks_before = stats.chunks_created
 
@@ -220,6 +237,7 @@ class IngestionPipeline:
 
         except Exception as e:
             log.error("Source ingestion failed", source=source.name, error=str(e))  # noqa: TRY400
+            stats.stopped = str(e)
             stats.errors += 1
 
         # Auto-tag source based on crawled documents
