@@ -1,26 +1,24 @@
-"""Crawler API endpoints for documentation ingestion.
+"""API endpoints for documentation sources.
 
 Provides REST API for:
-- Managing crawl sources
-- Triggering crawl jobs
-- Listing crawled documents
-- Crawler health and stats
+- Managing sources
+- Reading folders of Markdown on the server
+- Listing the documents of a source
+- Source statistics
 """
 
-import re
 from dataclasses import asdict
 from datetime import UTC, datetime
-from urllib.parse import urlparse
 from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
 
+from sibyl.api.errors import unprocessable_entity
 from sibyl.api.event_types import WSEvent
 from sibyl.api.schemas import (
     CrawlDocumentListResponse,
     CrawlDocumentResponse,
-    CrawlHealthResponse,
     CrawlIngestRequest,
     CrawlIngestResponse,
     CrawlSourceCreate,
@@ -40,10 +38,12 @@ from sibyl.auth.dependencies import (
     require_unbound_credential,
 )
 from sibyl.coordination.broker import live_crawl_job_id
-from sibyl.crawler.service import SourceAlreadyExistsError
 from sibyl.persistence.content_common import (
+    WEBSITES_ARE_NOT_READ,
     CrawledDocumentRecord,
     CrawlSourceRecord,
+    SourceAlreadyExistsError,
+    state_of_unfinished_crawl,
 )
 from sibyl.persistence.content_runtime import (
     count_remaining_unlinked_chunks,
@@ -69,7 +69,6 @@ from sibyl.persistence.content_runtime import (
 )
 from sibyl_core.auth import AuthOrganization, OrganizationRole
 from sibyl_core.models import CrawlStatus, SourceType
-from sibyl_core.network import decode_safe_fetch_body, safe_fetch
 
 log = structlog.get_logger()
 
@@ -154,7 +153,6 @@ def _source_to_response(source: CrawlSourceRecord) -> CrawlSourceResponse:
         url=source.url,
         source_type=_enum_value(source.source_type),
         description=source.description,
-        crawl_depth=source.crawl_depth,
         crawl_status=_enum_value(source.crawl_status),
         document_count=source.document_count,
         chunk_count=source.chunk_count,
@@ -184,7 +182,7 @@ def _document_to_response(doc: CrawledDocumentRecord) -> CrawlDocumentResponse:
 
 
 # =============================================================================
-# Stats & Health (MUST come before /{source_id} routes)
+# Stats (MUST come before /{source_id} routes)
 # =============================================================================
 
 
@@ -202,28 +200,6 @@ async def get_stats(
         total_chunks=stats.total_chunks,
         chunks_with_embeddings=stats.chunks_with_embeddings,
         sources_by_status=stats.sources_by_status,
-    )
-
-
-@router.get("/health", response_model=CrawlHealthResponse)
-async def get_health() -> CrawlHealthResponse:
-    """Check crawler system health."""
-    # Check Crawl4AI availability
-    crawl4ai_available = False
-    try:
-        from crawl4ai import AsyncWebCrawler  # noqa: F401
-
-        crawl4ai_available = True
-    except ImportError:
-        pass
-
-    return CrawlHealthResponse(
-        relational_backend_enabled=False,
-        relational_backend_healthy=True,
-        relational_backend_version=None,
-        vector_extension_version=None,
-        crawl4ai_available=crawl4ai_available,
-        error=None,
     )
 
 
@@ -326,74 +302,6 @@ async def delete_document(
 
 
 # =============================================================================
-# URL Preview
-# =============================================================================
-
-
-@router.get("/preview")
-async def preview_url(url: str) -> dict[str, str | None]:
-    """Fetch metadata from a URL to help with source naming.
-
-    Returns the page title and suggested name for use when creating a source.
-    """
-    try:
-        parsed = urlparse(url)
-        if not parsed.scheme or not parsed.netloc:
-            raise HTTPException(status_code=400, detail="Invalid URL")
-
-        response = await safe_fetch(
-            url,
-            max_bytes=50_000,
-            timeout=10.0,
-            user_agent="Sibyl/1.0",
-            accept="text/html,*/*;q=0.1",
-        )
-        if response.status_code >= 400:
-            log.warning("URL preview failed", url=url, status=response.status_code)
-            return {
-                "url": url,
-                "title": None,
-                "suggested_name": parsed.netloc,
-                "domain": parsed.netloc,
-                "error": f"HTTP {response.status_code}",
-            }
-
-        html = decode_safe_fetch_body(response.body, response.headers, max_bytes=50_000)[:50000]
-
-        # Extract title
-        title_match = re.search(r"<title[^>]*>([^<]+)</title>", html, re.IGNORECASE)
-        title = title_match.group(1).strip() if title_match else None
-
-        # Clean up title for use as name
-        suggested_name = None
-        if title:
-            # Remove common suffixes like "| Company" or "- Docs"
-            suggested_name = re.sub(
-                r"\s*[\|\-\u2013\u2014]\s*[^|\-\u2013\u2014]+$", "", title
-            ).strip()
-            # If still too generic, use domain + title
-            if len(suggested_name) < 3:
-                suggested_name = f"{parsed.netloc} - {title}"
-
-        return {
-            "url": url,
-            "title": title,
-            "suggested_name": suggested_name or parsed.netloc,
-            "domain": parsed.netloc,
-        }
-
-    except Exception as e:
-        log.warning("URL preview failed", url=url, error=str(e))
-        return {
-            "url": url,
-            "title": None,
-            "suggested_name": urlparse(url).netloc,
-            "domain": urlparse(url).netloc,
-            "error": "Failed to preview URL",
-        }
-
-
-# =============================================================================
 # Source CRUD
 # =============================================================================
 
@@ -403,7 +311,15 @@ async def create_source(
     request: CrawlSourceCreate,
     org: AuthOrganization = Depends(get_current_organization),
 ) -> CrawlSourceResponse:
-    """Create a new crawl source."""
+    """Add a folder of Markdown on the server as a source."""
+    scheme, separator, _ = request.url.partition("://")
+    on_the_web = separator and scheme.strip().lower() != "file"
+    if on_the_web or request.source_type != SourceType.LOCAL:
+        raise unprocessable_entity(
+            "Sibyl reads folders on its server, not websites. "
+            "Use `sibyl docs add` to import one web page."
+        )
+
     try:
         async with get_content_read_session() as session:
             source = await create_crawl_source_record(
@@ -411,11 +327,8 @@ async def create_source(
                 name=request.name,
                 url=request.url,
                 organization_id=org.id,
-                source_type=SourceType(request.source_type),
+                source_type=SourceType.LOCAL,
                 description=request.description,
-                crawl_depth=request.crawl_depth,
-                include_patterns=request.include_patterns,
-                exclude_patterns=request.exclude_patterns,
             )
     except SourceAlreadyExistsError as exc:
         raise HTTPException(
@@ -577,7 +490,10 @@ async def ingest_source(
     request: CrawlIngestRequest,
     org: AuthOrganization = Depends(get_current_organization),
 ) -> CrawlIngestResponse:
-    """Start crawling a source via job queue (org-scoped).
+    """Read the folder of a source via job queue (org-scoped).
+
+    A folder can be read again to add its new files. A website that an earlier
+    version crawled can't be.
 
     Jobs are processed by the arq worker for reliability and persistence.
     Run the worker with: uv run arq sibyl.jobs.WorkerSettings
@@ -587,6 +503,12 @@ async def ingest_source(
     # Verify source exists and belongs to org
     async with get_content_read_session() as session:
         source = await _get_org_source(session, source_id, org)
+        if source.source_type != SourceType.LOCAL:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{WEBSITES_ARE_NOT_READ} The pages of this one can still be read "
+                "and searched.",
+            )
 
         # Check if already crawling
         if source.crawl_status == CrawlStatus.IN_PROGRESS:
@@ -603,8 +525,6 @@ async def ingest_source(
         job_id = await enqueue_crawl(
             source_id,
             organization_id=str(org.id),
-            max_pages=request.max_pages,
-            max_depth=request.max_depth,
             generate_embeddings=request.generate_embeddings,
         )
 
@@ -623,7 +543,6 @@ async def ingest_source(
             "Enqueued crawl job",
             source_id=source_id,
             job_id=job_id,
-            max_pages=request.max_pages,
         )
 
         return CrawlIngestResponse(
@@ -700,7 +619,15 @@ async def cancel_crawl(
             cancelled = False
 
         # Reset source status regardless of cancel result
-        source.crawl_status = CrawlStatus.PENDING
+        if source.source_type == SourceType.LOCAL:
+            source.crawl_status = CrawlStatus.PENDING
+        elif source.crawl_status in {CrawlStatus.PENDING, CrawlStatus.IN_PROGRESS}:
+            source.document_count, source.chunk_count = await get_source_sync_counts(
+                session, source_id=source.id
+            )
+            source.crawl_status, source.last_error = state_of_unfinished_crawl(
+                source, source.document_count
+            )
         source.current_job_id = None
         await save_crawl_source_record(session, source=source)
 
@@ -769,17 +696,17 @@ async def sync_source(
         old_doc_count = source.document_count
         old_chunk_count = source.chunk_count
         if old_status == CrawlStatus.IN_PROGRESS:
-            # Stuck: completed if it stored documents, otherwise back to pending.
             # The reset matches only if no crawl claimed the source meanwhile.
-            completed = actual_doc_count > 0
+            stuck_status, last_error = state_of_unfinished_crawl(source, actual_doc_count)
             synced = await reset_stuck_crawl_source(
                 session,
                 source_id=source.id,
                 expected_job_id=source.current_job_id,
-                crawl_status=CrawlStatus.COMPLETED if completed else CrawlStatus.PENDING,
+                crawl_status=stuck_status,
+                last_error=last_error,
                 document_count=actual_doc_count,
                 chunk_count=actual_chunk_count,
-                crawled_at=_utcnow_naive() if completed else None,
+                crawled_at=_utcnow_naive() if actual_doc_count else None,
             )
             if synced is None:
                 raise HTTPException(

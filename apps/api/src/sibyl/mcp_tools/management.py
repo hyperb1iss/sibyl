@@ -65,8 +65,6 @@ MCP_ENTITY_PROJECT_POLICY_ACTIONS = {
     "update_task",
 }
 MCP_PROJECT_ID_POLICY_ACTIONS = {"detect_cycles", "prioritize"}
-# A crawl source belongs to the organization, and every project reads its pages.
-MCP_SOURCE_CHANGE_ACTIONS = {"crawl", "link_graph", "refresh", "sync"}
 
 
 def _target_not_found(entity_id: str) -> ToolRefusedError:
@@ -181,8 +179,6 @@ async def _authorize_mcp_manage_action(
             surface="mcp_manage_correct_memory",
             accessible_teams=accessible_teams,
         )
-    if normalized_action in MCP_SOURCE_CHANGE_ACTIONS:
-        mcp_context.refuse_bound_key(ctx, "Changing documentation sources")
     if normalized_action in MCP_PROJECT_ID_POLICY_ACTIONS:
         memory_scope, scope_key = MemoryScope.PROJECT.value, entity_id
     elif normalized_action in MCP_ENTITY_PROJECT_POLICY_ACTIONS:
@@ -697,7 +693,7 @@ async def _manage_mcp_action(
 
     # Task/epic transitions route through the shared workflow service so the MCP
     # path gains locking, broadcasting, and project-activity by construction.
-    # Everything else (update_task, add_note, crawl, analysis, ...) stays on the
+    # Everything else (update_task, add_note, analysis, ...) stays on the
     # core manage() dispatcher unchanged.
     work_item_action = _MCP_WORKFLOW_TRANSITIONS.get(normalized_action)
     if work_item_action is not None:

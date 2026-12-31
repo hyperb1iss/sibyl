@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -13,9 +12,9 @@ import pytest
 from fastapi import HTTPException
 
 from sibyl.api.event_types import WSEvent
-from sibyl.api.routes.crawler import create_source, get_health, list_sources
+from sibyl.api.routes.crawler import create_source, list_sources
 from sibyl.api.schemas import CrawlSourceCreate
-from sibyl.crawler.service import SourceAlreadyExistsError
+from sibyl.persistence.content_common import SourceAlreadyExistsError
 from sibyl_core.models import CrawlStatus, SourceType
 
 
@@ -26,7 +25,6 @@ def _make_source() -> SimpleNamespace:
         url="https://docs.example.com",
         source_type=SourceType.WEBSITE,
         description="Reference docs",
-        crawl_depth=3,
         crawl_status=CrawlStatus.PENDING,
         document_count=8,
         chunk_count=21,
@@ -40,31 +38,12 @@ def _make_source() -> SimpleNamespace:
 
 class TestCrawlSourceRoutes:
     @pytest.mark.asyncio
-    async def test_get_health_skips_relational_probe_in_fully_surreal_mode(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setitem(sys.modules, "crawl4ai", SimpleNamespace(AsyncWebCrawler=object))
-
-        response = await get_health()
-
-        assert response.relational_backend_enabled is False
-        assert response.relational_backend_healthy is True
-        assert response.relational_backend_version is None
-        assert response.vector_extension_version is None
-        assert response.error is None
-        assert response.crawl4ai_available is True
-
-    @pytest.mark.asyncio
     async def test_create_source_delegates_to_service_and_broadcasts(self) -> None:
         org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000999"))
         request = CrawlSourceCreate(
             name="Docs",
-            url="https://docs.example.com/",
-            source_type="website",
+            url="file:///srv/docs/",
             description="Reference docs",
-            crawl_depth=3,
-            include_patterns=["/reference/.*"],
-            exclude_patterns=["/blog/.*"],
         )
         source = _make_source()
         broadcast = AsyncMock()
@@ -89,13 +68,10 @@ class TestCrawlSourceRoutes:
         create_record.assert_awaited_once_with(
             None,
             name="Docs",
-            url="https://docs.example.com/",
+            url="file:///srv/docs/",
             organization_id=org.id,
-            source_type=SourceType.WEBSITE,
+            source_type=SourceType.LOCAL,
             description="Reference docs",
-            crawl_depth=3,
-            include_patterns=["/reference/.*"],
-            exclude_patterns=["/blog/.*"],
         )
         broadcast.assert_awaited_once_with(
             WSEvent.ENTITY_CREATED,
@@ -108,7 +84,6 @@ class TestCrawlSourceRoutes:
             "url": "https://docs.example.com",
             "source_type": "website",
             "description": "Reference docs",
-            "crawl_depth": 3,
             "crawl_status": "pending",
             "document_count": 8,
             "chunk_count": 21,
@@ -122,7 +97,7 @@ class TestCrawlSourceRoutes:
     @pytest.mark.asyncio
     async def test_create_source_maps_duplicate_to_conflict(self) -> None:
         org = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000999"))
-        request = CrawlSourceCreate(name="Docs", url="https://docs.example.com/")
+        request = CrawlSourceCreate(name="Docs", url="file:///srv/docs/")
 
         @asynccontextmanager
         async def mock_content_session():
@@ -135,14 +110,14 @@ class TestCrawlSourceRoutes:
             ),
             patch(
                 "sibyl.api.routes.crawler.create_crawl_source_record",
-                AsyncMock(side_effect=SourceAlreadyExistsError("https://docs.example.com")),
+                AsyncMock(side_effect=SourceAlreadyExistsError("file:///srv/docs")),
             ),
             pytest.raises(HTTPException) as exc_info,
         ):
             await create_source(request=request, org=org)
 
         assert exc_info.value.status_code == 409
-        assert exc_info.value.detail == "Source with URL https://docs.example.com/ already exists"
+        assert exc_info.value.detail == "Source with URL file:///srv/docs/ already exists"
 
     @pytest.mark.asyncio
     async def test_list_sources_delegates_org_filter_and_maps_response(self) -> None:
@@ -178,7 +153,6 @@ class TestCrawlSourceRoutes:
             "url": "https://docs.example.com",
             "source_type": "website",
             "description": "Reference docs",
-            "crawl_depth": 3,
             "crawl_status": "pending",
             "document_count": 8,
             "chunk_count": 21,

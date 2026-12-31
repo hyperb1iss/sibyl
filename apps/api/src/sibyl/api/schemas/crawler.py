@@ -1,27 +1,17 @@
-"""Crawler request/response models."""
+"""Request and response models of documentation sources."""
 
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
 
 class CrawlSourceCreate(BaseModel):
-    """Create a crawl source."""
+    """Add a folder of Markdown on the server as a source."""
 
     name: str = Field(..., description="Human-readable name")
-    url: str = Field(..., description="Base URL to crawl")
-    source_type: Literal["website", "github", "local", "api_docs"] = Field(
-        default="website", description="Type of documentation source"
-    )
+    url: str = Field(..., description="Path of the folder on the server, or its file:// address")
+    source_type: str = Field(default="local", description="Always `local`, a folder")
     description: str | None = Field(default=None, description="Optional description")
-    crawl_depth: int = Field(default=2, ge=1, le=5, description="Maximum link depth")
-    include_patterns: list[str] = Field(
-        default_factory=list, description="URL patterns to include (regex)"
-    )
-    exclude_patterns: list[str] = Field(
-        default_factory=list, description="URL patterns to exclude (regex)"
-    )
 
 
 class CrawlSourceUpdate(BaseModel):
@@ -29,9 +19,6 @@ class CrawlSourceUpdate(BaseModel):
 
     name: str | None = Field(default=None, description="Human-readable name")
     description: str | None = Field(default=None, description="Optional description")
-    crawl_depth: int | None = Field(default=None, ge=1, le=5, description="Maximum link depth")
-    include_patterns: list[str] | None = Field(default=None, description="URL patterns to include")
-    exclude_patterns: list[str] | None = Field(default=None, description="URL patterns to exclude")
 
 
 class CrawlSourceResponse(BaseModel):
@@ -42,7 +29,6 @@ class CrawlSourceResponse(BaseModel):
     url: str
     source_type: str
     description: str | None = None
-    crawl_depth: int
     crawl_status: str  # pending, in_progress, completed, failed, partial
     document_count: int
     chunk_count: int
@@ -87,20 +73,13 @@ class CrawlDocumentListResponse(BaseModel):
 
 
 class CrawlIngestRequest(BaseModel):
-    """Request to start crawling a source."""
+    """Request to read the folder of a source."""
 
-    max_pages: int = Field(default=50, ge=1, le=500, description="Maximum pages to crawl")
-    max_depth: int | None = Field(
-        default=None,
-        ge=1,
-        le=5,
-        description="Maximum link depth. Default: the crawl_depth of the source",
-    )
     generate_embeddings: bool = Field(default=True, description="Generate embeddings for chunks")
 
 
 class CrawlIngestResponse(BaseModel):
-    """Response from starting a crawl."""
+    """Response from starting or cancelling a read."""
 
     source_id: str
     job_id: str | None = None  # Job ID for cancellation
@@ -109,24 +88,13 @@ class CrawlIngestResponse(BaseModel):
 
 
 class CrawlStatsResponse(BaseModel):
-    """Crawler statistics."""
+    """Source statistics."""
 
     total_sources: int
     total_documents: int
     total_chunks: int
     chunks_with_embeddings: int
     sources_by_status: dict[str, int]
-
-
-class CrawlHealthResponse(BaseModel):
-    """Crawler health status."""
-
-    relational_backend_enabled: bool
-    relational_backend_healthy: bool
-    relational_backend_version: str | None = None
-    vector_extension_version: str | None = None
-    crawl4ai_available: bool
-    error: str | None = None
 
 
 class LinkGraphRequest(BaseModel):

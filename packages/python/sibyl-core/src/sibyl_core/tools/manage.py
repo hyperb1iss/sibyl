@@ -1,4 +1,4 @@
-"""What the server's MCP tools run in the graph: edits and notes, sources, and planning.
+"""What the server's MCP tools run in the graph: edits and notes, and planning.
 
 Moving a task or an epic to another status and correcting a memory are not here.
 Those are shared with REST: `work_item_workflow` in the server, and
@@ -7,7 +7,7 @@ Those are shared with REST: `work_item_workflow` in the server, and
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, cast, get_args
 from uuid import NAMESPACE_OID, uuid4, uuid5
@@ -22,21 +22,8 @@ from sibyl_core.errors import (
     WriteRefusedError,
 )
 from sibyl_core.models.entities import EntityType
-from sibyl_core.runtime_ports import (
-    get_content_port,
-    get_graph_link_port,
-)
-from sibyl_core.services.crawl_sources import (
-    _crawl_source_exists,
-    _create_or_get_crawl_source,
-    _enqueue_source_crawl,
-    _enqueue_source_sync,
-    _list_crawl_source_ids,
-    list_unlinked_document_chunks,
-)
 from sibyl_core.services.graph_read_availability import rows_for_reader
 from sibyl_core.services.graph_visibility import ReaderScope
-from sibyl_core.services.link_graph_status import get_link_graph_status_data
 from sibyl_core.services.memory_embedding import enqueue_owed_embedding
 from sibyl_core.tasks.completion import status_edit_completion_updates
 from sibyl_core.tasks.dependencies import detect_dependency_cycles
@@ -44,9 +31,6 @@ from sibyl_core.tasks.notes import write_task_note
 from sibyl_core.tools.helpers import MAX_TITLE_LENGTH
 
 log = structlog.get_logger()
-DEFAULT_CRAWL_DEPTH = 2
-DEFAULT_CRAWL_MAX_PAGES = 50
-MAX_CRAWL_MAX_PAGES = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,9 +62,6 @@ async def _default_get_graph_client(group_id: str | None = None) -> Any:
     client = await get_surreal_graph_client(str(group_id or "default"))
     await prepare_graph_schema(client)
     return client
-
-
-GraphIntegrationService: Any = None
 
 
 async def get_graph_client(group_id: str | None = None) -> Any:
@@ -116,10 +97,6 @@ async def get_graph_runtime(group_id: str) -> ManageGraphRuntime:
         entity_manager=entity_manager,
         relationship_manager=relationship_manager,
     )
-
-
-def _get_content_read_session() -> Any:
-    return get_content_port().read_session()
 
 
 # =============================================================================
@@ -175,15 +152,6 @@ type TaskAction = Literal[
 # Epics
 type EpicAction = Literal["update_epic"]  # Update epic fields
 
-# Source operations
-type SourceAction = Literal[
-    "crawl",  # Trigger crawl of URL
-    "sync",  # Re-crawl existing source
-    "refresh",  # Sync all sources
-    "link_graph",  # Link documents to knowledge graph entities
-    "link_graph_status",  # Get linking job status
-]
-
 # Analysis (no REST equivalent)
 type AnalysisAction = Literal[
     "estimate",  # Estimate task effort
@@ -192,14 +160,13 @@ type AnalysisAction = Literal[
     "suggest",  # Suggest knowledge for task
 ]
 
-type ManageAction = TaskAction | EpicAction | SourceAction | AnalysisAction
+type ManageAction = TaskAction | EpicAction | AnalysisAction
 
 TASK_ACTIONS: frozenset[str] = frozenset(get_args(TaskAction.__value__))
 EPIC_ACTIONS: frozenset[str] = frozenset(get_args(EpicAction.__value__))
-SOURCE_ACTIONS: frozenset[str] = frozenset(get_args(SourceAction.__value__))
 ANALYSIS_ACTIONS: frozenset[str] = frozenset(get_args(AnalysisAction.__value__))
 
-ALL_ACTIONS: frozenset[str] = TASK_ACTIONS | EPIC_ACTIONS | SOURCE_ACTIONS | ANALYSIS_ACTIONS
+ALL_ACTIONS: frozenset[str] = TASK_ACTIONS | EPIC_ACTIONS | ANALYSIS_ACTIONS
 
 # What update_task and update_epic change. A status set here skips the workflow, for
 # work that is entered after the fact.
@@ -265,11 +232,6 @@ async def manage(
 
     Epics:
         - update_epic: Update epic fields (data contains field updates)
-
-    Source Operations:
-        - crawl: Trigger crawl of URL (data.url, data.depth optional)
-        - sync: Re-crawl existing source (entity_id = source ID)
-        - refresh: Sync all sources
 
     Analysis:
         - estimate: Estimate task effort (entity_id = task ID)
@@ -372,10 +334,6 @@ async def _dispatch(
     if action in EPIC_ACTIONS:
         return await _handle_epic_action(
             cast("EpicAction", action), entity_id, data, organization_id=organization_id
-        )
-    if action in SOURCE_ACTIONS:
-        return await _handle_source_action(
-            cast("SourceAction", action), entity_id, data, organization_id=organization_id
         )
     return await _handle_analysis_action(
         cast("AnalysisAction", action),
@@ -804,243 +762,6 @@ async def _update_epic(
         action="update_epic",
         entity_id=entity_id,
         message="Failed to update epic",
-    )
-
-
-# =============================================================================
-# Source Operation Handlers
-# =============================================================================
-
-
-async def _handle_source_action(
-    action: SourceAction,
-    entity_id: str | None,
-    data: dict[str, Any],
-    *,
-    organization_id: str | None,
-) -> ManageResponse:
-    """Handle source operations (crawl, sync, refresh)."""
-    # Validate inputs BEFORE connecting to database
-    if action == "crawl":
-        url = data.get("url")
-        if not url:
-            return ManageResponse(
-                success=False,
-                action=action,
-                message="data.url required for crawl action",
-            )
-
-    if action == "sync" and not entity_id:
-        return ManageResponse(
-            success=False,
-            action=action,
-            message="entity_id (source ID) required for sync action",
-        )
-
-    if not organization_id:
-        return ManageResponse(
-            success=False,
-            action=action,
-            message="organization_id required for source actions",
-        )
-
-    if action == "crawl":
-        url = data.get("url")
-        assert isinstance(url, str)  # validated above
-        return await _crawl_source(url, data, organization_id=organization_id)
-
-    if action == "sync":
-        assert entity_id is not None  # validated above
-        return await _sync_source(entity_id, organization_id=organization_id)
-
-    if action == "refresh":
-        return await _refresh_all_sources(organization_id)
-
-    if action == "link_graph":
-        return await _link_graph(entity_id, data, organization_id)
-
-    if action == "link_graph_status":
-        return await _link_graph_status(organization_id)
-
-    return ManageResponse(success=False, action=action, message="Unknown source action")
-
-
-async def _crawl_source(
-    url: str,
-    data: dict[str, Any],
-    *,
-    organization_id: str,
-) -> ManageResponse:
-    """Trigger crawl of a URL, as deep as an existing source says unless told otherwise."""
-    requested_depth = data.get("depth")
-    depth = None if requested_depth is None else max(1, min(int(requested_depth), 5))
-    sanitized_data = dict(data)
-    # Manage crawl only supports website ingestion.
-    sanitized_data["source_type"] = "website"
-
-    source_id, created = await _create_or_get_crawl_source(
-        url,
-        DEFAULT_CRAWL_DEPTH if depth is None else depth,
-        sanitized_data,
-        organization_id=organization_id,
-    )
-    raw_max_pages = data.get("max_pages", DEFAULT_CRAWL_MAX_PAGES)
-    try:
-        max_pages = int(raw_max_pages)
-    except (TypeError, ValueError):
-        max_pages = DEFAULT_CRAWL_MAX_PAGES
-    max_pages = max(1, min(max_pages, MAX_CRAWL_MAX_PAGES))
-    generate_embeddings = bool(data.get("generate_embeddings", True))
-    job_id = await _enqueue_source_crawl(
-        source_id,
-        organization_id=organization_id,
-        max_pages=max_pages,
-        max_depth=depth,
-        generate_embeddings=generate_embeddings,
-    )
-
-    return ManageResponse(
-        success=True,
-        action="crawl",
-        entity_id=source_id,
-        message=f"Crawl queued for {url}",
-        data={
-            "source_id": source_id,
-            "url": url,
-            "depth": depth,
-            "status": "queued",
-            "job_id": job_id,
-            "created": created,
-        },
-    )
-
-
-async def _sync_source(
-    source_id: str,
-    *,
-    organization_id: str,
-) -> ManageResponse:
-    """Sync an existing source's persisted stats."""
-    if not await _crawl_source_exists(source_id, organization_id):
-        return ManageResponse(
-            success=False,
-            action="sync",
-            entity_id=source_id,
-            message=f"Source not found: {source_id}",
-        )
-
-    job_id = await _enqueue_source_sync(source_id, organization_id=organization_id)
-
-    return ManageResponse(
-        success=True,
-        action="sync",
-        entity_id=source_id,
-        message="Sync queued",
-        data={"status": "queued", "job_id": job_id},
-    )
-
-
-async def _refresh_all_sources(
-    organization_id: str,
-) -> ManageResponse:
-    """Sync all sources."""
-    source_ids = await _list_crawl_source_ids(organization_id)
-
-    for source_id in source_ids:
-        await _enqueue_source_sync(source_id, organization_id=organization_id)
-
-    return ManageResponse(
-        success=True,
-        action="refresh",
-        message=f"Refresh queued for {len(source_ids)} sources",
-        data={"sources_queued": len(source_ids)},
-    )
-
-
-async def _link_graph(
-    source_id: str | None,
-    data: dict[str, Any],
-    organization_id: str,
-) -> ManageResponse:
-    """Link document chunks to knowledge graph entities via LLM extraction."""
-    max_chunks = data.get("max_chunks", 1000)
-    create_new_entities = bool(data.get("create_new_entities", False))
-    chunks = await list_unlinked_document_chunks(
-        organization_id=organization_id,
-        source_id=source_id,
-        limit=max_chunks,
-    )
-
-    if not chunks:
-        return ManageResponse(
-            success=True,
-            action="link_graph",
-            entity_id=source_id,
-            message="No unlinked chunks to process",
-            data={
-                "chunks_processed": 0,
-                "entities_extracted": 0,
-                "entities_linked": 0,
-                "new_entities_created": 0,
-                "errors": 0,
-                "create_new_entities": create_new_entities,
-            },
-        )
-
-    runtime = await get_graph_runtime(organization_id)
-
-    source_name = source_id or "all_sources"
-    if GraphIntegrationService is not None:
-        integration = GraphIntegrationService(
-            runtime.client,
-            organization_id,
-            create_new_entities=create_new_entities,
-        )
-        stats = await integration.process_chunks(list(chunks), source_name=source_name)
-    else:
-        stats = await get_graph_link_port().process_chunks(
-            graph_client=runtime.client,
-            organization_id=organization_id,
-            chunks=list(chunks),
-            source_name=source_name,
-            create_new_entities=create_new_entities,
-        )
-
-    message = f"Linked {stats.entities_linked} entities from {stats.chunks_processed} chunks"
-    if stats.new_entities_created > 0:
-        message += f" and created {stats.new_entities_created} new graph entities"
-
-    return ManageResponse(
-        success=True,
-        action="link_graph",
-        entity_id=source_id,
-        message=message,
-        data={
-            "chunks_processed": stats.chunks_processed,
-            "entities_extracted": stats.entities_extracted,
-            "entities_linked": stats.entities_linked,
-            "new_entities_created": stats.new_entities_created,
-            "errors": stats.errors,
-            "create_new_entities": create_new_entities,
-        },
-    )
-
-
-async def _link_graph_status(organization_id: str) -> ManageResponse:
-    """Get status of graph linking (pending chunks per source)."""
-    async with _get_content_read_session() as session:
-        status = await get_link_graph_status_data(session, organization_id)
-
-    return ManageResponse(
-        success=True,
-        action="link_graph_status",
-        message=f"{status.chunks_pending} chunks pending linking",
-        data={
-            "total_chunks": status.total_chunks,
-            "chunks_with_entities": status.chunks_with_entities,
-            "chunks_pending": status.chunks_pending,
-            "sources": [asdict(source) for source in status.sources],
-        },
     )
 
 

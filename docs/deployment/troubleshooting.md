@@ -331,11 +331,11 @@ default, a worker runs two per CPU core, at least three, and never more than the
 
 ### Jobs Do Not Finish
 
-Crawls, backups, or memory extraction stay unfinished.
+Reading a folder, backups, or memory extraction stay unfinished.
 
 - **Without Redis,** jobs run inside the API. Read its log. Jobs that were waiting when it restarted
   are lost; start them again. [Recovery on Startup](./monitoring.md#recovery-on-startup) says what
-  happens to a crawl.
+  happens to a source that was being read.
 - **With Redis,** they run in the worker. Read `kubectl logs -n sibyl deploy/sibyl-worker`, and
   check `sibyl_queue_depth` and `sibyl_worker_healthy` in the
   [metrics](./monitoring.md#runtime-telemetry). For more capacity, raise `worker.replicaCount` in

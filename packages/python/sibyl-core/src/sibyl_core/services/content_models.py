@@ -748,25 +748,6 @@ def raw_memory_from_record(record: Mapping[str, object]) -> RawMemory:
     )
 
 
-def source_record(source: ContentSource) -> SurrealRecord:
-    return {
-        "uuid": source.id,
-        "organization_id": source.organization_id,
-        "name": source.name,
-        "url": source.url,
-        "source_type": source.source_type,
-        "description": source.description,
-        "crawl_depth": source.crawl_depth,
-        "include_patterns": list(source.include_patterns),
-        "exclude_patterns": list(source.exclude_patterns),
-        "crawl_status": source.crawl_status,
-        "current_job_id": source.current_job_id,
-        "last_error": source.last_error,
-        "created_at": source.created_at,
-        "updated_at": source.updated_at,
-    }
-
-
 def raw_memory_record(memory: RawMemory) -> SurrealRecord:
     metadata = encode_audit_metadata(expand_memory_quality_storage_metadata(memory.metadata))
     record: SurrealRecord = {

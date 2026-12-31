@@ -25,7 +25,7 @@ It matches by meaning as well as by words, so "login security" can find a memory
 | All tasks, or tasks about something              | `sibyl task list`, `sibyl task list -q "<words>"`                                    |
 | Every decision, rule or other type               | `sibyl entity list --type decision`                                                  |
 | What replaced, caused or depends on something    | `sibyl explore related <id>`                                                         |
-| Pages from a website you crawled                 | The **search** page of the web app, or the MCP [`search`](../api/mcp-search.md) tool |
+| One passage of a document in a source            | The **search** page of the web app, or the MCP [`search`](../api/mcp-search.md) tool |
 | The words you once typed, exactly                | `sibyl context "<words>" --raw`                                                      |
 
 `--raw` searches one scope at a time: your private captures, unless you add
@@ -49,8 +49,9 @@ Without a link or a default project, it reads nothing and says so:
 → Or read every project you can access on purpose: --all
 ```
 
-It never searches crawled pages. Documents you imported with [`sibyl docs`](../cli/sources.md#docs)
-are included.
+It includes documents you imported with [`sibyl docs`](../cli/sources.md#docs) and the files of
+[server folders](./sources.md#local-folders), but not the pages of a
+[website that was crawled](./sources.md#websites).
 
 ## Read the Answer
 

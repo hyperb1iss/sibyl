@@ -75,7 +75,7 @@ Sibyl keeps everything in one SurrealDB database, divided into namespaces:
 | Namespace       | Holds                                            | How organizations are kept apart                                |
 | --------------- | ------------------------------------------------ | --------------------------------------------------------------- |
 | `org_<id>`      | The knowledge graph of one organization          | Each organization has a namespace of its own                    |
-| `sibyl_content` | The original text of memories, and crawled pages | Every row names its organization, and every query filters on it |
+| `sibyl_content` | The original text of memories, and documentation | Every row names its organization, and every query filters on it |
 | `sibyl_auth`    | Accounts, members, projects, teams and API keys  | The same                                                        |
 
 A graph query runs inside one namespace. It cannot reach another organization's graph, even if a
@@ -91,8 +91,9 @@ no command for it.
 
 ::: danger There is no undo
 
-This removes the organization's graph, memories, crawled sources, projects, teams, API keys and
-backup records for good. Make a [backup](../admin/backup-restore.md) first if you may need anything.
+This removes the organization's graph, memories, documentation sources, projects, teams, API keys
+and backup records for good. Make a [backup](../admin/backup-restore.md) first if you may need
+anything.
 
 :::
 

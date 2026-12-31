@@ -1,4 +1,4 @@
-"""Source and document models for documentation crawling and imports."""
+"""Source and document models for documentation and imports."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from sibyl_core.models.entities import Entity, EntityType
 class SourceType(StrEnum):
     """Types of knowledge sources."""
 
-    WEBSITE = "website"  # Documentation website
+    WEBSITE = "website"  # Documentation website, crawled by versions up to 1.11
     GITHUB = "github"  # GitHub repository
     LOCAL = "local"  # Local file path
     API_DOCS = "api_docs"  # API documentation (OpenAPI, etc.)
@@ -156,12 +156,12 @@ class SourceRecordBatch(BaseModel):
 
 
 class CrawlStatus(StrEnum):
-    """Status of a crawl operation."""
+    """How far reading a source has got."""
 
     PENDING = "pending"  # Not yet started
-    IN_PROGRESS = "in_progress"  # Currently crawling
+    IN_PROGRESS = "in_progress"  # Being read now
     COMPLETED = "completed"  # Successfully finished
-    FAILED = "failed"  # Crawl failed
+    FAILED = "failed"  # Reading failed
     PARTIAL = "partial"  # Some pages succeeded, some failed
 
 
@@ -176,12 +176,12 @@ class ChunkType(StrEnum):
 
 
 class Source(Entity):
-    """A crawlable documentation source (URL, repo, local path)."""
+    """A documentation source, such as a folder."""
 
     entity_type: EntityType = EntityType.SOURCE
 
     # Source identification
-    url: str = Field(..., description="Base URL or path to crawl")
+    url: str = Field(..., description="Base URL or path")
     source_type: SourceType = Field(default=SourceType.WEBSITE, description="Type of source")
 
     # Auto-detected metadata
@@ -229,7 +229,7 @@ class Source(Entity):
 
 
 class Document(Entity):
-    """A crawled document/page from a source."""
+    """A document or page of a source."""
 
     entity_type: EntityType = EntityType.DOCUMENT
 

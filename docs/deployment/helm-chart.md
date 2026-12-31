@@ -331,7 +331,8 @@ cannot reach SurrealDB, Redis, or any provider. Set all of these together:
 - `networkPolicy.surrealdb.to`: the SurrealDB pods.
 - `networkPolicy.redis.enabled: true` and `networkPolicy.redis.to`, with Redis coordination.
 - `networkPolicy.egress.extra`: HTTPS (443) to your model providers, your OIDC provider, S3 and STS
-  if you use them, and any site Sibyl crawls; and your SMTP server if you send email.
+  if you use them, and any web page you import with `sibyl docs add`; and your SMTP server if you
+  send email.
 
 :::
 

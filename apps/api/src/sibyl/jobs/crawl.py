@@ -1,6 +1,6 @@
-"""Crawl and sync jobs for documentation sources.
+"""Read and sync jobs for documentation sources.
 
-These jobs handle web crawling and source synchronization in the background.
+These jobs read folders of Markdown and synchronize sources in the background.
 """
 
 import time
@@ -11,7 +11,11 @@ import structlog
 
 from sibyl.api.event_types import WSEvent
 from sibyl.coordination.broker import live_crawl_job_id
-from sibyl.persistence.content_common import utcnow_naive
+from sibyl.persistence.content_common import (
+    CrawlSourceRecord,
+    state_of_unfinished_crawl,
+    utcnow_naive,
+)
 from sibyl.persistence.content_runtime import (
     get_content_read_session,
     get_crawl_source_by_id,
@@ -20,7 +24,7 @@ from sibyl.persistence.content_runtime import (
     save_crawl_source_record,
     update_crawl_source_counts,
 )
-from sibyl_core.models import CrawlStatus
+from sibyl_core.models import CrawlStatus, SourceType
 from sibyl_core.observability import elapsed_ms, telemetry_registry
 
 log = structlog.get_logger()
@@ -41,13 +45,13 @@ async def crawl_source(
     source_id: str,
     *,
     organization_id: str | None = None,
-    max_pages: int = 100,
-    max_depth: int | None = None,
     generate_embeddings: bool = True,
+    max_pages: int | None = None,  # noqa: ARG001
+    max_depth: int | None = None,  # noqa: ARG001
 ) -> dict[str, Any]:
-    """Crawl a documentation source.
+    """Read the folder of a documentation source.
 
-    This is the main crawl job that:
+    This is the main job that:
     1. Fetches source from DB
     2. Runs the ingestion pipeline
     3. Updates source status
@@ -58,10 +62,10 @@ async def crawl_source(
 
     Args:
         ctx: arq context
-        source_id: UUID of source to crawl
-        max_pages: Maximum pages to crawl
-        max_depth: Maximum link depth. Default: the depth stored with the source
+        source_id: UUID of source to read
         generate_embeddings: Whether to generate embeddings
+        max_pages: Sent by servers up to 1.11 and no longer used
+        max_depth: Sent by servers up to 1.11 and no longer used
 
     Returns:
         Dict with crawl stats
@@ -69,15 +73,12 @@ async def crawl_source(
     from sibyl.crawler import IngestionPipeline
 
     started_at = time.perf_counter()
-    log.info(
-        "Starting crawl job",
-        source_id=source_id,
-        max_pages=max_pages,
-        max_depth=max_depth,
-    )
+    log.info("Starting crawl job", source_id=source_id)
 
     async with get_content_read_session() as session:
         source = await get_crawl_source_by_id(session, source_id=UUID(source_id))
+        if source is not None and source.source_type != SourceType.LOCAL:
+            return await _end_website_crawl(session, source)
         if source is not None:
             source.crawl_status = CrawlStatus.IN_PROGRESS
             source.last_error = None
@@ -94,7 +95,6 @@ async def crawl_source(
         {
             "source_id": source_id,
             "source_name": source_name,
-            "max_pages": max_pages,
         },
         org_id=organization_id,
     )
@@ -124,21 +124,11 @@ async def crawl_source(
             org_id=organization_id,
         )
 
-    if max_depth is None:
-        # Older servers stored a depth of up to 10 but crawled at most 5 deep.
-        max_depth = max(1, min(source.crawl_depth, 5))
-
     # Run ingestion
     try:
-        async with IngestionPipeline(
-            organization_id, generate_embeddings=generate_embeddings
-        ) as pipeline:
-            stats = await pipeline.ingest_source(
-                source,
-                max_pages=max_pages,
-                max_depth=max_depth,
-                on_progress=on_progress,
-            )
+        pipeline = IngestionPipeline(organization_id, generate_embeddings=generate_embeddings)
+        await pipeline.start()
+        stats = await pipeline.ingest_source(source, on_progress=on_progress)
 
         # Update source with results
         async with get_content_read_session() as session:
@@ -202,6 +192,27 @@ async def crawl_source(
         raise
 
 
+async def _end_website_crawl(session: object, source: CrawlSourceRecord) -> dict[str, Any]:
+    """End a crawl that a server up to 1.11 queued for a website. Nothing is read.
+
+    A website that was crawled before keeps the status of that crawl.
+    """
+    if source.crawl_status in {CrawlStatus.PENDING, CrawlStatus.IN_PROGRESS}:
+        source.document_count, source.chunk_count = await get_source_sync_counts(
+            session, source_id=source.id
+        )
+        source.crawl_status, source.last_error = state_of_unfinished_crawl(
+            source, source.document_count
+        )
+    source.current_job_id = None
+    await save_crawl_source_record(session, source=source)
+
+    log.info("Crawl skipped: Sibyl no longer reads websites", source_id=str(source.id))
+    result = {"source_id": str(source.id), "skipped": "website"}
+    await _safe_broadcast(WSEvent.CRAWL_COMPLETE, result, org_id=str(source.organization_id))
+    return result
+
+
 async def sync_source(
     ctx: dict[str, Any],  # noqa: ARG001
     source_id: str,
@@ -249,17 +260,17 @@ async def sync_source(
         old_chunk_count = source.chunk_count
 
         if old_status == CrawlStatus.IN_PROGRESS:
-            # Stuck: completed if it stored documents, otherwise back to pending.
             # The reset matches only if no crawl claimed the source meanwhile.
-            completed = doc_count > 0
+            status, last_error = state_of_unfinished_crawl(source, doc_count)
             synced = await reset_stuck_crawl_source(
                 session,
                 source_id=source_uuid,
                 expected_job_id=source.current_job_id,
-                crawl_status=CrawlStatus.COMPLETED if completed else CrawlStatus.PENDING,
+                crawl_status=status,
+                last_error=last_error,
                 document_count=doc_count,
                 chunk_count=chunk_count,
-                crawled_at=utcnow_naive() if completed else None,
+                crawled_at=utcnow_naive() if doc_count else None,
             )
             if synced is None:
                 log.info("Sync skipped: a crawl claimed the source", source_id=source_id)
@@ -307,20 +318,3 @@ async def sync_source(
         chunks=chunk_count,
     )
     return result
-
-
-async def sync_all_sources(ctx: dict[str, Any]) -> dict[str, Any]:
-    """Sync all sources - can be run as a cron job."""
-    from sibyl.crawler.service import list_sources
-
-    sources = await list_sources()
-    synced = 0
-
-    for source in sources:
-        try:
-            await sync_source(ctx, str(source.id))
-            synced += 1
-        except Exception as e:
-            log.warning("Failed to sync source", source_id=str(source.id), error=str(e))
-
-    return {"synced": synced, "total": len(sources)}

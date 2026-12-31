@@ -221,7 +221,7 @@ def test_a_dry_run_counts_each_rule_and_type_and_writes_nothing(
     assert f"→ {organization.id}: would stamp 8 row(s)" in lines
     assert "→ 1 for the audience of their raw capture (decision 1)" in lines
     assert "→ 1 for the audience of their task (note 1)" in lines
-    assert "→ 1 for the whole organization, as crawled pages (document 1)" in lines
+    assert "→ 1 for the whole organization, as documentation (document 1)" in lines
     assert "→ 1 for their project's members (task 1)" in lines
     assert "→ 2 for the person who wrote them (episode 2)" in lines
     bots = "1 of them go to the bot that wrote them, and no person reads those (episode 1)"

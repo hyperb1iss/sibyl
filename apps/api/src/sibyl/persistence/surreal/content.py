@@ -23,7 +23,10 @@ from sibyl.persistence.content_common import (
     CrawlStats,
     DocumentChunkRecord as DocumentChunk,
     DocumentEntityRecord,
+    LinkGraphSourceStatusData,
+    LinkGraphStatusData,
     RawCaptureRecord,
+    SourceAlreadyExistsError,
 )
 from sibyl.persistence.surreal.pool import warm_shared_pool
 from sibyl_core.backends.surreal import SurrealContentClient
@@ -53,7 +56,6 @@ from sibyl_core.services.content_client import ID_LOOKUP_BATCH_SIZE
 from sibyl_core.services.content_documents import invalidate_document_chunk_counts
 from sibyl_core.services.content_raw_persistence import texts_taken_back
 from sibyl_core.services.embedding_lane_readiness import chunk_vector_lane_readiness
-from sibyl_core.services.link_graph_status import LinkGraphSourceStatusData, LinkGraphStatusData
 from sibyl_core.utils.query import query_tokens
 
 log = structlog.get_logger()
@@ -1414,12 +1416,7 @@ async def create_crawl_source_record(
     organization_id: UUID,
     source_type: SourceType,
     description: str | None,
-    crawl_depth: int,
-    include_patterns: list[str] | None,
-    exclude_patterns: list[str] | None,
 ) -> CrawlSource:
-    from sibyl.crawler.service import SourceAlreadyExistsError
-
     normalized_url = url.rstrip("/")
     now = _utcnow()
 
@@ -1441,9 +1438,6 @@ async def create_crawl_source_record(
             url=normalized_url,
             source_type=source_type,
             description=description,
-            crawl_depth=crawl_depth,
-            include_patterns=include_patterns or [],
-            exclude_patterns=exclude_patterns or [],
             created_at=now,
             updated_at=now,
         )
@@ -1513,9 +1507,10 @@ _RESET_STUCK_CRAWL_SOURCE = """
         document_count = $document_count,
         chunk_count = $chunk_count,
         last_crawled_at = last_crawled_at ?? $crawled_at,
+        last_error = $last_error ?? last_error,
         updated_at = $now
     WHERE uuid = $uuid
-        AND crawl_status = 'in_progress'
+        AND crawl_status = $expected_status
         AND (current_job_id ?? '') = $expected_job_id
     RETURN AFTER;
 """
@@ -1529,15 +1524,17 @@ async def reset_stuck_crawl_source(
     crawl_status: CrawlStatus,
     document_count: int,
     chunk_count: int,
+    expected_status: CrawlStatus = CrawlStatus.IN_PROGRESS,
+    last_error: str | None = None,
     crawled_at: datetime | None = None,
 ) -> CrawlSource | None:
-    """Move a source out of IN_PROGRESS, unless a crawl claimed it since it was read.
+    """Move a source out of a status it is stuck in, unless a crawl claimed it since.
 
-    The update matches only while the source is still in progress under the
-    job id the caller saw, so a crawl that started, finished or failed in
-    between keeps its status, job id and error. ``crawled_at`` fills
-    ``last_crawled_at`` only when it is unset. Returns None when nothing
-    matched.
+    The update matches only while the source still has ``expected_status`` and
+    the job id the caller saw, so a crawl that started, finished or failed in
+    between keeps its status, job id and error. ``last_error`` replaces the
+    stored one when it is given, and ``crawled_at`` fills ``last_crawled_at``
+    only when it is unset. Returns None when nothing matched.
     """
     async with surreal_content_client() as client:
         rows = await _select_many(
@@ -1548,6 +1545,8 @@ async def reset_stuck_crawl_source(
             document_count=document_count,
             chunk_count=chunk_count,
             crawled_at=crawled_at,
+            last_error=last_error,
+            expected_status=_serialize_value(expected_status),
             expected_job_id=expected_job_id or "",
             now=_utcnow(),
         )

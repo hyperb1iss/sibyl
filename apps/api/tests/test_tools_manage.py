@@ -14,7 +14,6 @@ from sibyl_core.tools.manage import (
     ALL_ACTIONS,
     ANALYSIS_ACTIONS,
     EPIC_ACTIONS,
-    SOURCE_ACTIONS,
     TASK_ACTIONS,
     ManageResponse,
     _update_task,
@@ -81,17 +80,6 @@ class TestActionCategories:
         }
         assert expected == TASK_ACTIONS
 
-    def test_source_actions_defined(self) -> None:
-        """Verify all source actions are defined."""
-        expected = {
-            "crawl",
-            "sync",
-            "refresh",
-            "link_graph",
-            "link_graph_status",
-        }
-        assert expected == SOURCE_ACTIONS
-
     def test_epic_actions_defined(self) -> None:
         """Verify all epic actions are defined."""
         expected = {"update_epic"}
@@ -104,11 +92,11 @@ class TestActionCategories:
 
     def test_all_actions_combined(self) -> None:
         """Verify ALL_ACTIONS includes all categories."""
-        assert ALL_ACTIONS == (TASK_ACTIONS | EPIC_ACTIONS | SOURCE_ACTIONS | ANALYSIS_ACTIONS)
+        assert ALL_ACTIONS == (TASK_ACTIONS | EPIC_ACTIONS | ANALYSIS_ACTIONS)
 
     def test_no_duplicate_actions(self) -> None:
         """Verify no action appears in multiple categories."""
-        all_lists = [TASK_ACTIONS, EPIC_ACTIONS, SOURCE_ACTIONS, ANALYSIS_ACTIONS]
+        all_lists = [TASK_ACTIONS, EPIC_ACTIONS, ANALYSIS_ACTIONS]
         seen = set()
         for action_set in all_lists:
             for action in action_set:
@@ -146,24 +134,6 @@ class TestManageTaskActionsValidation:
         )
         assert result.success is False
         assert "entity_id required" in result.message
-
-
-class TestManageSourceActionsValidation:
-    """Tests for source action input validation."""
-
-    @pytest.mark.asyncio
-    async def test_crawl_requires_url(self) -> None:
-        """Test that crawl requires data.url."""
-        result = await manage(action="crawl", organization_id=TEST_ORG_ID)
-        assert result.success is False
-        assert "url required" in result.message.lower()
-
-    @pytest.mark.asyncio
-    async def test_sync_requires_entity_id(self) -> None:
-        """Test that sync requires entity_id."""
-        result = await manage(action="sync", organization_id=TEST_ORG_ID)
-        assert result.success is False
-        assert "entity_id" in result.message.lower()
 
 
 class TestManageAnalysisActionsValidation:
@@ -287,173 +257,6 @@ class TestUpdateTask:
         assert "Failed to update" in result.message
 
 
-class TestSourceActions:
-    """Tests for source action handlers."""
-
-    @pytest.mark.asyncio
-    async def test_crawl_creates_source(self) -> None:
-        """crawl action should create or reuse a relational crawl source."""
-        with (
-            patch(
-                "sibyl_core.tools.manage._create_or_get_crawl_source",
-                new=AsyncMock(return_value=("source_abc123", True)),
-            ) as create_or_get,
-            patch(
-                "sibyl_core.tools.manage._enqueue_source_crawl",
-                new=AsyncMock(return_value="crawl:source_abc123"),
-            ) as enqueue,
-        ):
-            result = await manage(
-                action="crawl",
-                data={"url": "https://docs.example.com", "depth": 3},
-                organization_id=TEST_ORG_ID,
-            )
-
-            assert result.success is True
-            assert "queued" in result.message.lower()
-            assert result.data["url"] == "https://docs.example.com"
-            assert result.data["status"] == "queued"
-            assert result.data["job_id"] == "crawl:source_abc123"
-            create_or_get.assert_awaited_once()
-            enqueue.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_crawl_forces_website_source_type(self) -> None:
-        """crawl action should force website source type for manage surface."""
-        with (
-            patch(
-                "sibyl_core.tools.manage._create_or_get_crawl_source",
-                new=AsyncMock(return_value=("source_abc123", True)),
-            ) as create_or_get,
-            patch(
-                "sibyl_core.tools.manage._enqueue_source_crawl",
-                new=AsyncMock(return_value="crawl:source_abc123"),
-            ),
-        ):
-            result = await manage(
-                action="crawl",
-                data={
-                    "url": "https://docs.example.com",
-                    "source_type": "local",
-                },
-                organization_id=TEST_ORG_ID,
-            )
-
-            assert result.success is True
-            payload = create_or_get.await_args.args[2]
-            assert payload["source_type"] == "website"
-
-    @pytest.mark.asyncio
-    async def test_crawl_clamps_max_pages(self) -> None:
-        """crawl action should cap max_pages to API-safe bounds."""
-        with (
-            patch(
-                "sibyl_core.tools.manage._create_or_get_crawl_source",
-                new=AsyncMock(return_value=("source_abc123", True)),
-            ),
-            patch(
-                "sibyl_core.tools.manage._enqueue_source_crawl",
-                new=AsyncMock(return_value="crawl:source_abc123"),
-            ) as enqueue,
-        ):
-            result = await manage(
-                action="crawl",
-                data={"url": "https://docs.example.com", "max_pages": 999999999},
-                organization_id=TEST_ORG_ID,
-            )
-
-            assert result.success is True
-            assert enqueue.await_args.kwargs["max_pages"] == 500
-
-    @pytest.mark.parametrize(
-        ("data", "stored", "crawled"),
-        [({}, 2, None), ({"depth": 3}, 3, 3), ({"depth": 9}, 5, 5), ({"depth": 0}, 1, 1)],
-    )
-    @pytest.mark.asyncio
-    async def test_a_crawl_goes_as_deep_as_the_source_unless_told_otherwise(
-        self, data: dict[str, int], stored: int, crawled: int | None
-    ) -> None:
-        """None leaves the depth to the source, which may have been there before."""
-        with (
-            patch(
-                "sibyl_core.tools.manage._create_or_get_crawl_source",
-                new=AsyncMock(return_value=("source_abc123", True)),
-            ) as create_or_get,
-            patch(
-                "sibyl_core.tools.manage._enqueue_source_crawl",
-                new=AsyncMock(return_value="crawl:source_abc123"),
-            ) as enqueue,
-        ):
-            await manage(
-                action="crawl",
-                data={"url": "https://docs.example.com", **data},
-                organization_id=TEST_ORG_ID,
-            )
-
-        assert create_or_get.await_args.args[1] == stored
-        assert enqueue.await_args.kwargs["max_depth"] == crawled
-
-    @pytest.mark.asyncio
-    async def test_sync_source_not_found(self) -> None:
-        """sync action should fail gracefully if source not found."""
-        with patch(
-            "sibyl_core.tools.manage._crawl_source_exists",
-            new=AsyncMock(return_value=False),
-        ):
-            result = await manage(
-                action="sync",
-                entity_id="source_nonexistent",
-                organization_id=TEST_ORG_ID,
-            )
-
-            assert result.success is False
-            assert "not found" in result.message.lower()
-
-    @pytest.mark.asyncio
-    async def test_sync_source_success(self) -> None:
-        """sync action should enqueue a relational source-sync job."""
-        with (
-            patch(
-                "sibyl_core.tools.manage._crawl_source_exists",
-                new=AsyncMock(return_value=True),
-            ),
-            patch(
-                "sibyl_core.tools.manage._enqueue_source_sync",
-                new=AsyncMock(return_value="sync:source_123"),
-            ) as enqueue,
-        ):
-            result = await manage(
-                action="sync",
-                entity_id="source_123",
-                organization_id=TEST_ORG_ID,
-            )
-
-            assert result.success is True
-            assert "queued" in result.message.lower()
-            assert result.data["status"] == "queued"
-            assert result.data["job_id"] == "sync:source_123"
-            enqueue.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_refresh_all_sources(self) -> None:
-        """refresh action should enqueue sync jobs for all org sources."""
-        with (
-            patch(
-                "sibyl_core.tools.manage._list_crawl_source_ids",
-                new=AsyncMock(return_value=["source_1", "source_2", "source_3"]),
-            ),
-            patch(
-                "sibyl_core.tools.manage._enqueue_source_sync",
-                new=AsyncMock(side_effect=["sync:1", "sync:2", "sync:3"]),
-            ) as enqueue,
-        ):
-            result = await manage(action="refresh", organization_id=TEST_ORG_ID)
-
-            assert result.success is True
-            assert result.data["sources_queued"] == 3
-            assert enqueue.await_count == 3
-
-
 class TestAnalysisActions:
     """Tests for analysis action handlers."""
 
@@ -568,13 +371,6 @@ class TestManageOrganizationRequired:
     async def test_task_action_requires_org_id(self) -> None:
         """Task actions should require organization_id."""
         result = await manage(action="update_task", entity_id="task_123")
-        assert result.success is False
-        assert "organization_id required" in result.message
-
-    @pytest.mark.asyncio
-    async def test_source_action_requires_org_id(self) -> None:
-        """Source actions should require organization_id."""
-        result = await manage(action="crawl", data={"url": "https://example.com"})
         assert result.success is False
         assert "organization_id required" in result.message
 

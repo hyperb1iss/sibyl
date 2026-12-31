@@ -292,8 +292,8 @@ An export writes these databases, with their tables, fields, indexes, analyzers,
 records:
 
 - `sibyl_auth/auth`: users, organizations, memberships, API keys, and other sign-in data.
-- `sibyl_content/content`: crawled documents and chunks, raw captures, validation executions, and
-  the other content tables.
+- `sibyl_content/content`: the documents of sources and their chunks, raw captures, validation
+  executions, and the other content tables.
 - `org_<uuid>/graph`: the knowledge graph of each organization.
 - Any other namespace on the server, including SurrealDB's own empty `main/main`.
 

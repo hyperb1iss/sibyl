@@ -55,7 +55,7 @@ Tell the person before they start. The dry run counts the first three only.
 - Memories and other entries that are filed under no project.
 - Raw memories that are not shared with the project, such as what somebody saved with `--raw` for
   themselves.
-- Channels with their messages, crawled pages, and published artifacts.
+- Channels with their messages, documentation sources, and published artifacts.
 - Accounts, roles, teams and API keys, and the project's own settings and members.
 
 ## Several servers into one

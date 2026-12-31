@@ -67,7 +67,8 @@ you choose.
 
 A shared scope without its key gets `400` `missing_scope_key`. The schema also lists `organization`,
 `shared`, and `public`. They are refused with `403` `scope_not_enabled`. The server itself stores
-[crawled pages](../guide/sources.md) with the scope `organization`, and every member can read them.
+the documents of [sources](../guide/sources.md) with the scope `organization`, and every member can
+read them.
 
 ## Remember Raw Memory
 

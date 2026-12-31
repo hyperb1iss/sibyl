@@ -30,9 +30,9 @@ class EntityType(StrEnum):
     ERROR_PATTERN = "error_pattern"
     MILESTONE = "milestone"
 
-    # Documentation crawling types
-    SOURCE = "source"  # A crawlable documentation source (URL, repo, local)
-    DOCUMENT = "document"  # A crawled document/page from a source
+    # Documentation types
+    SOURCE = "source"  # A documentation source, such as a folder
+    DOCUMENT = "document"  # A document or page of a source
 
     # Procedural memory
     PROCEDURE = "procedure"  # Step-by-step workflow or process
@@ -98,7 +98,7 @@ class RelationshipType(StrEnum):
     VALIDATED_BY = "VALIDATED_BY"  # Task -> Rule (verified compliance)
     USES_PROCEDURE = "USES_PROCEDURE"  # Task -> Procedure (workflow used)
 
-    # Documentation crawling relationships
+    # Documentation relationships
     CRAWLED_FROM = "CRAWLED_FROM"  # Document -> Source
     CHILD_OF = "CHILD_OF"  # Document -> Document (page hierarchy)
     MENTIONS = "MENTIONS"  # Document -> Entity (extracted reference)

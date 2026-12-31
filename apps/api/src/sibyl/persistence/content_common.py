@@ -11,8 +11,15 @@ from sibyl_core.models import ChunkType, CrawlStatus, SourceType
 type ContentSession = object
 
 
+WEBSITES_ARE_NOT_READ = "Sibyl no longer reads websites."
+
+
 class ContentConflictError(RuntimeError):
     """Raised when content writes collide with an existing unique record."""
+
+
+class SourceAlreadyExistsError(ValueError):
+    """Raised when an org already has a source for the requested URL."""
 
 
 def utcnow_naive() -> datetime:
@@ -43,6 +50,29 @@ class CrawlSourceRecord:
     favicon_url: str | None = None
     created_at: datetime = field(default_factory=utcnow_naive)
     updated_at: datetime = field(default_factory=utcnow_naive)
+
+
+def state_of_unfinished_crawl(
+    source: CrawlSourceRecord, document_count: int
+) -> tuple[CrawlStatus, str | None]:
+    """The status and error of a source whose crawl ended without saying how.
+
+    A folder can be read again, so one without documents waits for that. Up to
+    version 1.11 every other source was a website that Sibyl crawled. Those
+    keep the pages they have, and nothing will read them again.
+    """
+    if source.source_type == SourceType.LOCAL:
+        return (CrawlStatus.COMPLETED if document_count else CrawlStatus.PENDING), None
+    if document_count:
+        return (
+            CrawlStatus.PARTIAL,
+            f"{WEBSITES_ARE_NOT_READ} The last crawl of this one did not finish. "
+            "The pages it saved can still be read and searched.",
+        )
+    return (
+        CrawlStatus.FAILED,
+        f"{WEBSITES_ARE_NOT_READ} This one was never crawled, so it has no pages.",
+    )
 
 
 @dataclass(slots=True)
@@ -111,6 +141,28 @@ class CrawlStats:
     total_chunks: int
     chunks_with_embeddings: int
     sources_by_status: dict[str, int]
+
+
+@dataclass(frozen=True)
+class LinkGraphSourceStatusData:
+    """Pending link-graph work for a single crawl source."""
+
+    source_id: str
+    name: str
+    pending: int
+
+
+@dataclass(frozen=True)
+class LinkGraphStatusData:
+    """Aggregated link-graph status for an organization."""
+
+    total_chunks: int
+    chunks_with_entities: int
+    sources: list[LinkGraphSourceStatusData]
+
+    @property
+    def chunks_pending(self) -> int:
+        return self.total_chunks - self.chunks_with_entities
 
 
 @dataclass(frozen=True)

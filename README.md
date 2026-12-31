@@ -154,8 +154,8 @@ models and backups. [The Web App](docs/guide/web-app.md) shows you around.
   and by exact words. Every result has an ID, so an agent can open the original.
 - 🪄 **Decisions nobody marked.** The server reads threads that have gone quiet and saves what was
   decided in them. `sibyl reflect` does the same for a session's notes.
-- 🌊 **What you already have.** Import documents, crawl a documentation site, or bring over the
-  memories Claude Code and Codex keep on your machine.
+- 🌊 **What you already have.** Import documents and folders of notes, or bring over the memories
+  Claude Code and Codex keep on your machine.
 - 🔒 **Data kept apart.** Each organization has its own database namespace, and a memory reaches a
   project or a team only when you, or the project's settings, share it.
 - 🛠️ **Other ways in.** Clients that cannot run a shell command

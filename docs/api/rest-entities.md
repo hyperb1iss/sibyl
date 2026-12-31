@@ -127,9 +127,10 @@ GET /api/entities/{entity_id}
 
 `revision` goes up with every change. `content` is cut at 50,000 characters.
 
-Search results from a crawled documentation site are passages of a page. Pass a passage's ID here to
-read it. The answer has `entity_type: "document"`, and its `metadata` says where the passage comes
-from: `source_name`, `document_id`, `document_url`, `chunk_index`, and `heading_path`.
+Search results from a [documentation source](../guide/sources.md) are passages of a document. Pass a
+passage's ID here to read it. The answer has `entity_type: "document"`, and its `metadata` says
+where the passage comes from: `source_name`, `document_id`, `document_url`, `chunk_index`, and
+`heading_path`.
 
 ## Create Entity
 
@@ -465,8 +466,8 @@ and state.
 ## Entity Types
 
 You will mostly use `episode`, `decision`, `pattern`, `rule`, `procedure`, `plan`, `idea`, `claim`,
-`guide`, `error_pattern`, `artifact`, `session`, `task`, `epic`, and `project`. A crawled site is a
-`source` and its pages are `document` entities.
+`guide`, `error_pattern`, `artifact`, `session`, `task`, `epic`, and `project`. A place that
+documentation comes from is a `source`, and what was read there are `document` entities.
 [Knowledge Graph](../guide/knowledge-graph.md#entity-types) explains what each type is for. An
 unknown type gets `422`.
 

@@ -25,7 +25,7 @@ time.
 | **projects** | How each project is going, and its **epics**, the larger pieces of work            |
 | **graph**    | Memories, tasks and projects as a map, with their connections                      |
 | **team**     | Who did what, the messages between agents, and handoffs                            |
-| **sources**  | Documentation sites and folders that Sibyl has read                                |
+| **sources**  | Folders of documentation that Sibyl has read                                       |
 | **settings** | Your account, organizations and teams, and the server for people who look after it |
 
 The project menu at the top limits most pages to the projects you choose. The search box beside it

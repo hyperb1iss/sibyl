@@ -34,7 +34,6 @@ ONE_WAITS: dict[str, Ask] = {
     ),
     "backfill_entity_embeddings": lambda q: q.enqueue_entity_embedding_backfill(SOURCES, ORG),
     "promote_raw_captures": lambda q: q.enqueue_raw_promotion(ORG, raw_memory_ids=["raw-1"]),
-    "sync_source": lambda q: q.enqueue_sync("source-1"),
 }
 # One job waits or runs, and what it does covers whoever asks meanwhile.
 ONE_AT_A_TIME: dict[str, Ask] = {
@@ -45,7 +44,9 @@ ONE_AT_A_TIME: dict[str, Ask] = {
     "cleanup_old_backups": lambda q: q.enqueue_backup_cleanup(),
     "priority_decay": lambda q: q.enqueue_priority_decay(ORG),
     "run_reflection_dream_cycle": lambda q: q.enqueue_reflection_dream_cycle(ORG),
-    "sync_all_sources": lambda q: q.enqueue_scheduled_job("sync_all_sources"),
+    "purge_due_deleted_personal_memories": lambda q: q.enqueue_scheduled_job(
+        "purge_due_deleted_personal_memories"
+    ),
 }
 ASKS = EACH | ONE_WAITS | ONE_AT_A_TIME
 

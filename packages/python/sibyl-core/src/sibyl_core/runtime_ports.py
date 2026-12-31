@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -46,64 +45,9 @@ class QueuePort(Protocol):
         """Have a model look for names in these entries, where that is switched on."""
         ...
 
-    async def enqueue_crawl(
-        self,
-        source_id: str,
-        *,
-        organization_id: str,
-        max_pages: int,
-        max_depth: int | None,
-        generate_embeddings: bool,
-    ) -> str: ...
-
-    async def enqueue_sync(self, source_id: str, *, organization_id: str) -> str: ...
-
 
 class ContentPort(Protocol):
     async def get_shared_client(self) -> Any: ...
-
-    def read_session(self) -> AbstractAsyncContextManager[Any]: ...
-
-    async def create_or_get_crawl_source(
-        self,
-        *,
-        url: str,
-        depth: int,
-        data: Mapping[str, object],
-        organization_id: str,
-    ) -> tuple[str, bool]: ...
-
-    async def crawl_source_exists(self, *, source_id: str, organization_id: str) -> bool: ...
-
-    async def list_crawl_source_ids(self, *, organization_id: str) -> list[str]: ...
-
-    async def mark_crawl_pending(
-        self,
-        *,
-        source_id: str,
-        organization_id: str,
-        job_id: str,
-    ) -> None: ...
-
-    async def list_unlinked_document_chunks(
-        self,
-        *,
-        organization_id: str,
-        source_id: str | None,
-        limit: int,
-    ) -> list[Any]: ...
-
-
-class GraphLinkPort(Protocol):
-    async def process_chunks(
-        self,
-        *,
-        graph_client: Any,
-        organization_id: str,
-        chunks: Sequence[Any],
-        source_name: str,
-        create_new_entities: bool,
-    ) -> Any: ...
 
 
 type GraphUpdateAnnouncer = Callable[[str], Awaitable[None]]
@@ -112,7 +56,6 @@ _source_authority_resolver: SourceAuthorityResolver | None = None
 _queue_port: QueuePort | None = None
 _graph_update_announcer: GraphUpdateAnnouncer | None = None
 _content_port: ContentPort | None = None
-_graph_link_port: GraphLinkPort | None = None
 
 
 def install_source_authority_resolver(resolver: SourceAuthorityResolver) -> None:
@@ -147,19 +90,13 @@ def install_content_port(port: ContentPort) -> None:
     _content_port = port
 
 
-def install_graph_link_port(port: GraphLinkPort) -> None:
-    global _graph_link_port
-    _graph_link_port = port
-
-
 def reset_runtime_ports() -> None:
-    global _content_port, _graph_link_port, _queue_port, _source_authority_resolver
+    global _content_port, _queue_port, _source_authority_resolver
     global _graph_update_announcer
     _graph_update_announcer = None
     _source_authority_resolver = None
     _queue_port = None
     _content_port = None
-    _graph_link_port = None
 
 
 def get_queue_port() -> QueuePort:
@@ -174,22 +111,13 @@ def get_content_port() -> ContentPort:
     return _content_port
 
 
-def get_graph_link_port() -> GraphLinkPort:
-    if _graph_link_port is None:
-        raise RuntimePortUnavailable("graph-link runtime port is not installed")
-    return _graph_link_port
-
-
 __all__ = [
     "ContentPort",
-    "GraphLinkPort",
     "QueuePort",
     "RuntimePortUnavailable",
     "get_content_port",
-    "get_graph_link_port",
     "get_queue_port",
     "install_content_port",
-    "install_graph_link_port",
     "install_queue_port",
     "reset_runtime_ports",
 ]

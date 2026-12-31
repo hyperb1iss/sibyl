@@ -43,8 +43,8 @@ _NOTHING: frozenset[str] = frozenset()
 # organization, and a connection is known by its organization rather than its
 # reader, so nobody can check who may see what. An event therefore says which
 # row moved, never what the row says: clients fetch that over REST, which
-# checks each reader. Two things here are readable by every member as they are:
-# the address a crawl has reached, and the channel a message was posted to.
+# checks each reader. One thing here is readable by every member as it is: the
+# channel a message was posted to.
 EVENT_FIELDS: Mapping[str, frozenset[str]] = {
     WSEvent.ENTITY_CREATED: _ENTITY_CHANGE,
     WSEvent.ENTITY_UPDATED: _ENTITY_CHANGE,
@@ -55,10 +55,6 @@ EVENT_FIELDS: Mapping[str, frozenset[str]] = {
     WSEvent.CRAWL_PROGRESS: frozenset(
         {
             "source_id",
-            "pages_crawled",
-            "max_pages",
-            "current_url",
-            "percentage",
             "documents_crawled",
             "documents_stored",
             "chunks_created",

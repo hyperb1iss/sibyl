@@ -20,7 +20,6 @@ from sibyl.crawler import local, pipeline as crawler_pipeline
 from sibyl.crawler.chunker import Chunk
 from sibyl.crawler.graph_integration import GraphIntegrationService, IntegrationStats
 from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats
-from sibyl.crawler.service import CrawlerService
 from sibyl.jobs import crawl as crawl_jobs
 from sibyl.persistence.content_common import (
     CrawledDocumentRecord,
@@ -86,9 +85,6 @@ async def add_folder(world: SimpleNamespace, url: str | None = None) -> CrawlSou
         organization_id=UUID(world.id),
         source_type=SourceType.LOCAL,
         description=None,
-        crawl_depth=2,
-        include_patterns=[],
-        exclude_patterns=[],
     )
 
 
@@ -255,7 +251,7 @@ async def test_a_source_deleted_while_a_file_is_read_leaves_nothing(
     )
     stats = IngestionStats(source_id=source.id, source_name=source.name)
 
-    await pipeline._process_document(long_file(source), stats, SourceType.LOCAL)
+    await pipeline._process_document(long_file(source), stats)
 
     assert stats.chunks_created > 1
     assert stats.entities_linked == 1
@@ -283,9 +279,7 @@ async def test_a_source_deleted_just_before_a_file_is_saved_leaves_nothing(
     pipeline._entity_manager = graph.entity_manager
     stats = IngestionStats(source_id=source.id, source_name=source.name)
 
-    await pipeline._process_document(
-        replace(long_file(source), content=content), stats, SourceType.LOCAL
-    )
+    await pipeline._process_document(replace(long_file(source), content=content), stats)
 
     assert stats.chunks_created == (1 if content else 0)
     assert await rows_from_the_crawl(world, SimpleNamespace(graph=graph, topic="")) == set()
@@ -301,9 +295,7 @@ async def test_a_file_added_during_the_delete_leaves_nothing(
     stats = IngestionStats(source_id=crawled.source.id, source_name=crawled.source.name)
 
     async def after_another_file(*args: object, **kwargs: object) -> object:
-        await crawled.pipeline._process_document(
-            long_file(crawled.source, "rollback.md"), stats, SourceType.LOCAL
-        )
+        await crawled.pipeline._process_document(long_file(crawled.source, "rollback.md"), stats)
         assert await rows_from_the_crawl(world, crawled)
         return await delete_rows(*args, **kwargs)
 
@@ -395,8 +387,6 @@ async def test_a_source_deleted_during_its_crawl_stays_deleted(
         (tmp_path / f"step-{number}.md").write_text(f"# Step {number}\n\nQuasarwombat {number}.")
     graph = await get_surreal_graph_runtime(world.id)
     monkeypatch.setattr(local.settings, "source_import_dir", tmp_path)
-    monkeypatch.setattr(CrawlerService, "start", AsyncMock())
-    monkeypatch.setattr(CrawlerService, "stop", AsyncMock())
     monkeypatch.setattr(
         crawler_pipeline,
         "create_graph_integration_service",

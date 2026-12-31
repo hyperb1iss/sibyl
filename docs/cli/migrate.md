@@ -35,7 +35,8 @@ of recall stay behind, and so does anything scoped to a team or an agent, becaus
 on your server. The dry run counts them.
 
 Raw memories that are not shared with the project stay behind too, and the dry run does not count
-them. The same goes for memories without a project, channels, crawled pages and published artifacts.
+them. The same goes for memories without a project, channels, documentation sources and published
+artifacts.
 
 A memory saved with `--expires` ends on the team server at the same time. One that has already ended
 stays behind, and so does an item other than a memory that has an end date.

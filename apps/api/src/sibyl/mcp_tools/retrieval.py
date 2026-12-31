@@ -145,7 +145,7 @@ def register_retrieval_tools(mcp: MCPServer) -> None:
             Field(
                 description=(
                     "Only these kinds, such as decision, rule, procedure, episode, "
-                    "error_pattern or task. `document` finds crawled pages."
+                    "error_pattern or task. `document` finds pages of documentation."
                 )
             ),
         ] = None,

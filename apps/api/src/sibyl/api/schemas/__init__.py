@@ -56,7 +56,6 @@ from .context import (
 from .crawler import (
     CrawlDocumentListResponse,
     CrawlDocumentResponse,
-    CrawlHealthResponse,
     CrawlIngestRequest,
     CrawlIngestResponse,
     CrawlSourceCreate,
@@ -248,7 +247,6 @@ __all__ = [
     "ContextPackSection",
     "CrawlDocumentListResponse",
     "CrawlDocumentResponse",
-    "CrawlHealthResponse",
     "CrawlIngestRequest",
     "CrawlIngestResponse",
     "CrawlSourceCreate",

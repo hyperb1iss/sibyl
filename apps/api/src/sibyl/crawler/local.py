@@ -19,11 +19,7 @@ log = structlog.get_logger()
 
 
 class LocalFileCrawler:
-    """Crawler for local markdown directories.
-
-    Provides the same interface as CrawlerService but reads from the
-    local filesystem instead of web URLs.
-    """
+    """Reads the Markdown files of a folder on the server."""
 
     def _parse_path(self, url: str) -> Path:
         """Parse a file:// URL or path into a Path object.
@@ -132,15 +128,13 @@ class LocalFileCrawler:
         self,
         source: CrawlSourceRecord,
         *,
-        max_pages: int = 100,
-        max_depth: int = 3,  # Not used for local, but matches interface
+        max_pages: int | None = None,
     ) -> AsyncIterator[CrawledDocumentRecord]:
         """Crawl a local directory and yield documents.
 
         Args:
             source: CrawlSource with file:// URL or local path
-            max_pages: Maximum files to process
-            max_depth: Ignored for local sources (all files included)
+            max_pages: Maximum files to process. Default: every file
 
         Yields:
             CrawledDocument for each markdown file found
@@ -184,8 +178,8 @@ class LocalFileCrawler:
                 d for d in all_docs if not any(r.search(str(d.file_path)) for r in exclude_regexes)
             ]
 
-        # Limit to max_pages
-        all_docs = all_docs[:max_pages]
+        if max_pages is not None:
+            all_docs = all_docs[:max_pages]
 
         log.info(
             "found_local_documents",

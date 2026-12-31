@@ -1499,7 +1499,7 @@ def backfill_project_ids(
 
 # Nothing on a chunk tells the two apart.
 _BARE_CHUNKS_NOTE = (
-    "Chunks that `sibyl crawl ingest --no-embed` stored without a vector are included"
+    "Chunks that `sibyl sources read --no-embed` stored without a vector are included"
 )
 
 

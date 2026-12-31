@@ -158,7 +158,7 @@ _GUARDED: dict[_Route, tuple[object, _Stub]] = {
         (admin, "execute_debug_query"),
     ),
     ("POST", "/sources"): (
-        {"name": "Docs", "url": "https://docs.example.test"},
+        {"name": "Docs", "url": "file:///srv/docs"},
         (crawler, "create_crawl_source_record"),
     ),
     ("PATCH", "/sources/{source_id}"): ({"name": "Docs"}, (crawler, "get_org_crawl_source")),

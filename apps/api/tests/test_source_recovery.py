@@ -20,7 +20,7 @@ import pytest
 
 from sibyl.coordination import broker as broker_module
 from sibyl.coordination.broker import JobInfo, JobStatus
-from sibyl_core.models import CrawlStatus
+from sibyl_core.models import CrawlStatus, SourceType
 
 # =============================================================================
 # Fixtures
@@ -56,6 +56,7 @@ def create_mock_source():
         source = MagicMock()
         source.id = uuid4() if source_id is None else source_id
         source.name = name
+        source.source_type = SourceType.LOCAL
         source.crawl_status = CrawlStatus(crawl_status)
         source.current_job_id = current_job_id
         source.document_count = document_count
@@ -128,11 +129,10 @@ class TestRecoverStuckSources:
         assert result["recovered"] == 0
         assert result["completed"] == 0
         assert result["reset_to_pending"] == 0
-        list_sources.assert_awaited_once_with(
-            mock_session,
-            status=CrawlStatus.IN_PROGRESS,
-            limit=None,
-        )
+        assert [call.kwargs for call in list_sources.await_args_list] == [
+            {"status": CrawlStatus.IN_PROGRESS, "limit": None},
+            {"status": CrawlStatus.PENDING, "limit": None},
+        ]
         get_counts.assert_not_awaited()
         reset_source.assert_not_awaited()
 
@@ -155,7 +155,7 @@ class TestRecoverStuckSources:
             patch("sibyl.api.routes.admin.get_content_read_session", mock_content_session),
             patch(
                 "sibyl.api.routes.admin.list_crawl_sources",
-                AsyncMock(return_value=[stuck_source]),
+                AsyncMock(side_effect=[[stuck_source], []]),
             ),
             patch(
                 "sibyl.api.routes.admin.get_source_sync_counts",
@@ -179,6 +179,8 @@ class TestRecoverStuckSources:
             mock_session,
             source_id=stuck_source.id,
             expected_job_id="job-123",
+            expected_status=CrawlStatus.IN_PROGRESS,
+            last_error=None,
             crawl_status=CrawlStatus.COMPLETED,
             document_count=10,
             chunk_count=50,
@@ -201,7 +203,7 @@ class TestRecoverStuckSources:
             patch("sibyl.api.routes.admin.get_content_read_session", mock_content_session),
             patch(
                 "sibyl.api.routes.admin.list_crawl_sources",
-                AsyncMock(return_value=[stuck_source]),
+                AsyncMock(side_effect=[[stuck_source], []]),
             ),
             patch(
                 "sibyl.api.routes.admin.get_source_sync_counts",
@@ -225,6 +227,8 @@ class TestRecoverStuckSources:
             mock_session,
             source_id=stuck_source.id,
             expected_job_id="job-123",
+            expected_status=CrawlStatus.IN_PROGRESS,
+            last_error=None,
             crawl_status=CrawlStatus.PENDING,
             document_count=0,
             chunk_count=0,
@@ -245,7 +249,7 @@ class TestRecoverStuckSources:
             patch("sibyl.api.routes.admin.get_content_read_session", mock_content_session),
             patch(
                 "sibyl.api.routes.admin.list_crawl_sources",
-                AsyncMock(return_value=[source_with_docs, source_empty]),
+                AsyncMock(side_effect=[[source_with_docs, source_empty], []]),
             ),
             patch(
                 "sibyl.api.routes.admin.get_source_sync_counts",
@@ -317,12 +321,14 @@ class InMemorySources:
         crawl_status,
         document_count,
         chunk_count,
+        expected_status=CrawlStatus.IN_PROGRESS,
+        last_error=None,
         crawled_at=None,
     ):
         row = self.rows.get(source_id)
         if (
             row is None
-            or row.crawl_status != CrawlStatus.IN_PROGRESS
+            or row.crawl_status != expected_status
             or (row.current_job_id or "") != (expected_job_id or "")
         ):
             return None
@@ -330,6 +336,7 @@ class InMemorySources:
         row.current_job_id = None
         row.document_count = document_count
         row.chunk_count = chunk_count
+        row.last_error = last_error or row.last_error
         if getattr(row, "last_crawled_at", None) is None and crawled_at is not None:
             row.last_crawled_at = crawled_at
         self.saved.append(source_id)
@@ -376,10 +383,12 @@ def _in_progress_source(*, current_job_id: str | None = "use-crawl-id") -> Simpl
     return SimpleNamespace(
         id=source_id,
         name=f"source-{source_id.hex[:6]}",
+        source_type=SourceType.LOCAL,
         crawl_status=CrawlStatus.IN_PROGRESS,
         current_job_id=f"crawl:{source_id}" if current_job_id == "use-crawl-id" else None,
         document_count=0,
         chunk_count=0,
+        last_error=None,
     )
 
 
@@ -1027,13 +1036,13 @@ class TestCrawlWebSocketEvents:
         with patch("sibyl.api.websocket.get_manager", return_value=mock_manager):
             await broadcast_event(
                 WSEvent.CRAWL_STARTED,
-                {"source_id": "src-456", "max_pages": 100},
+                {"source_id": "src-456", "source_name": "Docs"},
                 org_id="org-abc",
             )
 
             mock_manager.broadcast.assert_called_once_with(
                 "crawl_started",
-                {"source_id": "src-456", "max_pages": 100},
+                {"source_id": "src-456", "source_name": "Docs"},
                 org_id="org-abc",
             )
 

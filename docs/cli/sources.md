@@ -1,13 +1,13 @@
 ---
 title: Sources
-description: Import a document, or crawl a website, from the command line
+description: Import a document, and manage the folders the server reads
 ---
 
 # Sources
 
-Import a document into a project with `sibyl docs add`, or crawl a website for everybody with
-`sibyl crawl`. [Outside Sources](../guide/sources.md) compares all ways to bring something in. For
-the memory files of your coding agents, see [Agent Memories](./ingest.md).
+Import a document into a project with `sibyl docs add`, and manage the folders that the server reads
+with `sibyl sources`. [Outside Sources](../guide/sources.md) compares all ways to bring something
+in. For the memory files of your coding agents, see [Agent Memories](./ingest.md).
 
 ## One Document: `sibyl docs add` {#docs}
 
@@ -37,21 +37,26 @@ machine. From another machine, or with a server in Docker, send the text on stdi
 
 The server refuses web addresses on private networks, such as `localhost` or `10.0.0.5`.
 
-## A Website: `sibyl crawl` {#crawl}
+## Folders on the Server: `sibyl sources` {#folders}
 
 ```bash
-sibyl crawl add https://docs.example.com --name "Example docs" --include "/guide/*"
-sibyl crawl ingest <source-id> --max-pages 200
-sibyl crawl status <source-id>
-sibyl crawl documents list --source <source-id>
+sibyl sources list
+sibyl sources status <source-id>
+sibyl sources read <source-id>
+sibyl sources documents list --source <source-id>
+sibyl sources delete <source-id>
 ```
 
-`crawl add` registers the site and prints its ID. `crawl ingest` starts the crawl on the server.
-Every ID here has to be given in full. Three things surprise people:
+A source is a folder of Markdown files that the server reads for everybody. You add one in the
+[web app](../guide/sources.md#local-folders). Every ID here has to be given in full. Two things
+surprise people:
 
-- `sibyl context` does not search crawled pages. They are on the web app's **search** page.
-- Crawling again does not update a page that is already stored.
-- `sibyl crawl delete` removes a source and its pages without asking.
+- `sibyl sources read` adds new files, and does not update a file that is already stored.
+- `sibyl sources delete` removes a source and its documents without asking.
 
-[Crawl a Website](../guide/sources.md#crawl-a-website) explains these, and
-[Graph Linking](../guide/sources.md#graph-linking) explains `sibyl crawl link-graph`.
+[Local Folders](../guide/sources.md#local-folders) explains these, and
+[Graph Linking](../guide/sources.md#graph-linking) explains `sibyl sources link-graph`.
+
+Up to version 1.11 this command was called `crawl`, and it could crawl a website. The
+[websites that were crawled](../guide/sources.md#websites) are sources too. You can read and delete
+their pages, but not crawl them again.

@@ -88,7 +88,6 @@ own code decides what to call, and MCP when a model does.
 | [`add`](./mcp-add.md)                                                | Create a task, an epic, or another kind of entry               |
 | [`change_task`, `analyze_tasks`](./mcp-change-task.md)               | Move, edit and hand over tasks, and plan them                  |
 | [`correct_memory`, `cite`](./mcp-correct-memory.md)                  | Fix, hide or restore a memory, and say which ones helped       |
-| [`crawl_docs`](./mcp-crawl-docs.md)                                  | Read a documentation site                                      |
 | [`read_messages`, `send_message`, `list_inboxes`](./mcp-messages.md) | Read and write messages between the agents of different people |
 | [`synthesis_plan`, `_draft`, `_verify`](./mcp-synthesis.md)          | Build a document from memories, with a source for every line   |
 | [`logs`](./mcp-logs.md)                                              | Read recent server logs, for server administrators             |
@@ -126,7 +125,7 @@ These have no page here. Read about them at `/api/docs` on your server:
 | ------------------------------------------- | ---------------------------------------------------------------------- |
 | `/api/net`                                  | Agent messaging and handoffs. See [sibylnet](../guide/sibylnet.md)     |
 | `/api/continuity`, `/api/artifacts`         | Why work is waiting and what settles it, and reports used as evidence  |
-| `/api/sources`, `/api/rag`                  | Crawl [documentation sites](../guide/sources.md), and read their pages |
+| `/api/sources`, `/api/rag`                  | Read [folders on the server](../guide/sources.md), and their documents |
 | `/api/ingestion`                            | Import mail archives and documents                                     |
 | `/api/graph`                                | Everything you can see as one map, and nodes, edges, and counts        |
 | `/api/session/bundle`                       | The starting context the CLI gives an agent                            |
@@ -327,7 +326,7 @@ are:
 
 - Entities and notes: `entity_created`, `entity_updated`, `entity_deleted`, `note_created`,
   `graph_updated`, `raw_capture_changed`
-- Crawls and imports: `crawl_started`, `crawl_progress`, `crawl_complete`, `crawl_sync_complete`,
+- Sources and imports: `crawl_started`, `crawl_progress`, `crawl_complete`, `crawl_sync_complete`,
   `source_import_updated`
 - Backups: `backup_started`, `backup_complete`, `backup_failed`
 - Other: `search_complete`, `question_answered`, `net_message_posted`, `permission_changed`,

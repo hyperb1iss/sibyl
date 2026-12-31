@@ -326,20 +326,6 @@ async def test_enqueue_crawl_includes_org_metadata_when_provided() -> None:
 
 
 @pytest.mark.asyncio
-async def test_enqueue_sync_includes_org_metadata_when_provided() -> None:
-    pool = RecordingEnqueuePool()
-    broker = make_broker(pool)
-
-    job_id = await broker.enqueue_sync("source-123", organization_id="org-123")
-
-    assert job_id == "sync:source-123"
-    assert pool.calls[0][0] == "sync_source"
-    assert pool.calls[0][1] == "source-123"
-    assert pool.calls[0][2]["organization_id"] == "org-123"
-    assert_recent_job_indexed(pool, "sync:source-123")
-
-
-@pytest.mark.asyncio
 async def test_enqueue_source_import_drain_indexes_run_scoped_job() -> None:
     pool = RecordingEnqueuePool()
     broker = make_broker(pool)

@@ -1,10 +1,9 @@
-"""Sibyl crawler module - Crawl4AI-powered documentation ingestion.
+"""Documentation ingestion: folders of Markdown, and the pages stored from them.
 
 This module provides:
-- Web crawling with Crawl4AI
-- llms.txt discovery and parsing for AI-friendly content
+- Reading a folder of Markdown on the server
 - Smart chunking for RAG retrieval
-- Embedding generation with OpenAI
+- Embedding generation
 - Full ingestion pipeline
 """
 
@@ -17,20 +16,11 @@ from sibyl.crawler.chunker import (
     DocumentChunker,
     chunk_document,
 )
-from sibyl.crawler.discovery import (
-    DiscoveryResult,
-    DiscoveryService,
-    is_llms_variant,
-)
 from sibyl.crawler.embedder import (
     EmbeddingService,
     embed_chunks,
     embed_text,
     get_embedding_service,
-)
-from sibyl.crawler.llms_parser import (
-    LLMsSection,
-    parse_llms_full,
 )
 from sibyl.crawler.local import LocalFileCrawler
 
@@ -39,23 +29,13 @@ if TYPE_CHECKING:
         IngestionPipeline,
         IngestionStats,
     )
-    from sibyl.crawler.service import CrawlerService, list_sources
 
 __all__ = [
     # Pipeline
     "IngestionPipeline",
     "IngestionStats",
-    # Crawler
-    "CrawlerService",
+    # Folders
     "LocalFileCrawler",
-    "list_sources",
-    # Discovery
-    "DiscoveryService",
-    "DiscoveryResult",
-    "is_llms_variant",
-    # llms.txt Parser
-    "LLMsSection",
-    "parse_llms_full",
     # Chunker
     "Chunk",
     "ChunkStrategy",
@@ -71,8 +51,6 @@ __all__ = [
 _LAZY_EXPORTS = {
     "IngestionPipeline": ("sibyl.crawler.pipeline", "IngestionPipeline"),
     "IngestionStats": ("sibyl.crawler.pipeline", "IngestionStats"),
-    "CrawlerService": ("sibyl.crawler.service", "CrawlerService"),
-    "list_sources": ("sibyl.crawler.service", "list_sources"),
 }
 
 

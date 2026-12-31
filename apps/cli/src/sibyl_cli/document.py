@@ -1,6 +1,6 @@
 """Document CLI commands.
 
-Commands for viewing crawled documents and their chunks.
+Commands for viewing the documents of sources, and for importing documents.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from sibyl_cli.view_shared import maybe_print_json, render_detail_panel, render_
 
 app = typer.Typer(
     name="documents",
-    help="Browse crawled documents",
+    help="Browse the documents of sources",
     no_args_is_help=True,
 )
 docs_app = typer.Typer(
@@ -207,7 +207,7 @@ def list_document_collections(
 @app.command("show")
 def show_document(
     document_id: Annotated[
-        str, typer.Argument(help="Document ID, from `sibyl crawl documents list`")
+        str, typer.Argument(help="Document ID, from `sibyl sources documents list`")
     ],
     raw: Annotated[bool, typer.Option("--raw", "-r", help="Show raw markdown content")] = False,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
@@ -215,8 +215,8 @@ def show_document(
     """Show full document content.
 
     Example:
-        sibyl crawl documents list
-        sibyl crawl documents show 22d4cf79-8561-4be0-8067-da8673e3439d
+        sibyl sources documents list
+        sibyl sources documents show 22d4cf79-8561-4be0-8067-da8673e3439d
     """
 
     @run_async
@@ -297,7 +297,7 @@ def list_documents(
     limit: Annotated[int, typer.Option("--limit", "-n", help="Max results")] = 20,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """List crawled documents."""
+    """List the documents of sources."""
 
     @run_async
     async def _list() -> None:

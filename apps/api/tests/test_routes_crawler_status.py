@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 from sibyl.api.routes.crawler import get_link_graph_status
-from sibyl_core.tools.link_graph_status import (
+from sibyl.persistence.content_common import (
     LinkGraphSourceStatusData,
     LinkGraphStatusData,
 )

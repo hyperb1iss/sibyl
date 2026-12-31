@@ -1,7 +1,6 @@
-"""Web crawling and documentation ingestion CLI commands.
+"""Commands for documentation sources.
 
-Commands for crawling documentation sites and managing the ingestion pipeline.
-All commands communicate with the REST API.
+A source is a folder on the server, or a website that a version up to 1.11 crawled.
 """
 
 from typing import Annotated
@@ -12,6 +11,7 @@ from rich.markup import escape
 from sibyl_cli.client import SibylClientError, get_client
 from sibyl_cli.common import (
     CORAL,
+    ELECTRIC_PURPLE,
     ELECTRIC_YELLOW,
     NEON_CYAN,
     PIPED,
@@ -27,16 +27,11 @@ from sibyl_cli.common import (
     success,
     truncate,
 )
-from sibyl_cli.crawl_shared import (
-    add_crawl_source,
-    show_source_status,
-    start_crawl_source,
-)
 from sibyl_cli.document import app as document_app
 
 app = typer.Typer(
-    name="crawl",
-    help="Crawl websites and read what they returned",
+    name="sources",
+    help="Documentation that the server read from its folders",
     no_args_is_help=True,
 )
 app.add_typer(document_app, name="documents")
@@ -48,7 +43,7 @@ def list_sources(
     limit: Annotated[int, typer.Option("--limit", "-n", help="Max results")] = 20,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """List crawl sources."""
+    """List documentation sources."""
 
     @run_async
     async def _list() -> None:
@@ -68,7 +63,7 @@ def list_sources(
                 info("No sources found")
                 return
 
-            table = create_table("Crawl Sources", "ID", "Name", "URL", "Status", "Docs", "Chunks")
+            table = create_table("Sources", "ID", "Name", "URL", "Status", "Docs", "Chunks")
 
             for src in sources:
                 status_val = src.get("crawl_status", "pending")
@@ -98,77 +93,107 @@ def list_sources(
     _list()
 
 
-@app.command("add")
-def add_source(
-    url: Annotated[str, typer.Argument(help="Documentation URL to add")],
-    name: Annotated[str | None, typer.Option("--name", "-n", help="Source name")] = None,
-    source_type: Annotated[
-        str, typer.Option("--type", "-T", help="Source type: website, github, api_docs")
-    ] = "website",
-    depth: Annotated[int, typer.Option("--depth", "-d", help="Crawl depth")] = 2,
-    pattern: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--pattern",
-            "--include",
-            "-p",
-            help="URL patterns to include",
-        ),
-    ] = None,
-    json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
-) -> None:
-    """Add a new documentation source."""
-    add_crawl_source(
-        url,
-        name=name,
-        source_type=source_type,
-        depth=depth,
-        include_patterns=pattern,
-        json_out=json_out,
-        next_step_command="sibyl crawl ingest",
-    )
-
-
-@app.command("ingest")
-def ingest(
-    source_id: Annotated[str, typer.Argument(help="Source ID to crawl")],
-    max_pages: Annotated[
-        int, typer.Option("--max-pages", "-p", help="Maximum pages to crawl")
-    ] = 50,
-    max_depth: Annotated[
-        int | None,
-        typer.Option("--depth", "-d", help="Maximum link depth. Default: the one of the source"),
-    ] = None,
+@app.command("read")
+def read_source(
+    source_id: Annotated[str, typer.Argument(help="Source ID")],
     no_embed: Annotated[bool, typer.Option("--no-embed", help="Skip embedding generation")] = False,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Start crawling a documentation source.
+    """Read the folder of a source, and add the files that are new in it."""
 
-    Examples:
-        sibyl crawl ingest abc123 --max-pages 100
-        sibyl crawl ingest abc123 --depth 2 --no-embed
-    """
+    @run_async
+    async def _read() -> None:
+        client = get_client()
 
-    start_crawl_source(
-        source_id,
-        max_pages=max_pages,
-        max_depth=max_depth,
-        generate_embeddings=not no_embed,
-        json_out=json_out,
-        status_command="sibyl crawl status <source_id>",
-    )
+        try:
+            response = await client.start_crawl(
+                source_id=source_id, generate_embeddings=not no_embed
+            )
+            status = response.get("status", "unknown")
+
+            if json_out:
+                print_json_result(
+                    response,
+                    succeeded=status in {"queued", "started", "already_running"},
+                )
+                return
+
+            if status in {"queued", "started"}:
+                success("The server is going to read this source")
+                info(f"Use 'sibyl sources status {escape(source_id)}' to check progress")
+            elif status == "already_running":
+                info("The server is reading this source already")
+            else:
+                error(f"Reading failed: {escape(str(response.get('message', 'Unknown error')))}")
+                raise typer.Exit(1)
+
+        except SibylClientError as e:
+            handle_client_error(e)
+
+    _read()
 
 
 @app.command("status")
-def crawl_status(
+def source_status(
     source_id: Annotated[str, typer.Argument(help="Source ID")],
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Show how far a source's crawl has got."""
-    show_source_status(
-        source_id,
-        json_out=json_out,
-    )
+    """Show what a source has, and whether the server is reading it."""
+
+    @run_async
+    async def _status() -> None:
+        client = get_client()
+
+        try:
+            source = await client.get_crawl_source(source_id)
+            status_response = await client.get_crawl_status(source_id)
+
+            if json_out:
+                status_data = {
+                    "id": source.get("id"),
+                    "name": source.get("name"),
+                    "url": source.get("url"),
+                    "crawl_status": status_response.get(
+                        "crawl_status", source.get("crawl_status", "pending")
+                    ),
+                    "document_count": status_response.get(
+                        "document_count", source.get("document_count", 0)
+                    ),
+                    "chunk_count": status_response.get("chunk_count", source.get("chunk_count", 0)),
+                    "current_job_id": status_response.get("current_job_id"),
+                    "last_crawled_at": status_response.get("last_crawled_at"),
+                    "last_error": status_response.get("last_error"),
+                }
+                print_json(status_data)
+                return
+
+            console.print(f"\n[{ELECTRIC_PURPLE}]Source Status[/{ELECTRIC_PURPLE}]\n")
+            console.print(
+                f"  Name: [{NEON_CYAN}]{escape(str(source.get('name', '')))}[/{NEON_CYAN}]"
+            )
+            console.print(f"  URL: {escape(str(source.get('url', '-')))}")
+            console.print(
+                f"  Status: {status_response.get('crawl_status', source.get('crawl_status', 'pending'))}"
+            )
+            console.print(
+                f"  Documents: {status_response.get('document_count', source.get('document_count', 0))}"
+            )
+            console.print(
+                f"  Chunks: {status_response.get('chunk_count', source.get('chunk_count', 0))}"
+            )
+            console.print(
+                f"  Last read: {status_response.get('last_crawled_at', source.get('last_crawled_at', 'never')) or 'never'}"
+            )
+
+            if status_response.get("current_job_id"):
+                console.print(f"  Job ID: {status_response['current_job_id']}")
+            if status_response.get("last_error"):
+                error(f"Last Error: {escape(str(status_response['last_error']))}")
+
+        except SibylClientError as e:
+            handle_client_error(e)
+
+    _status()
 
 
 @app.command("delete")
@@ -176,7 +201,7 @@ def delete_source(
     source_id: Annotated[str, typer.Argument(help="Source ID to delete")],
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Delete a crawl source and all its documents."""
+    """Delete a source and all its documents."""
 
     @run_async
     async def _delete() -> None:
@@ -218,7 +243,7 @@ def link_graph(
     ] = False,
     json_out: Annotated[bool, typer.Option("--json", "-j", help="Print JSON")] = False,
 ) -> None:
-    """Link crawled chunks into the graph."""
+    """Link the documents of sources into the graph."""
 
     @run_async
     async def _link() -> None:

@@ -498,7 +498,7 @@ Run this once after an upgrade from 1.7.0 or earlier. Those releases left many r
 vector, and search by meaning cannot find them:
 
 - tasks made with `sibyl task create`;
-- what a crawl or a recorded session added to the graph;
+- what a documentation source or a recorded session added to the graph;
 - entities whose text was edited;
 - entities, links and document chunks saved while the provider refused the call.
 
@@ -523,7 +523,7 @@ number of rows still waiting, as `pending`.
   Examples are deleted memories, steps that a newer recording of a session left out, lessons whose
   source has changed, and chunks of a deleted source. They get a vector once readers are shown them
   again.
-- **Chunks stored by `sibyl crawl ingest --no-embed`** look the same as refused ones and are
+- **Chunks stored by `sibyl sources read --no-embed`** look the same as refused ones and are
   included. Add `--plane graph` to leave them alone.
 - **An organization whose database upgrade has not run yet** is named by the dry run and left out of
   its count. The server does that upgrade by itself.

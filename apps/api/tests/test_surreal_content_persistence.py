@@ -10,7 +10,6 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 
-from sibyl.crawler.service import SourceAlreadyExistsError
 from sibyl.persistence import content_archive
 from sibyl.persistence.backups_common import BackupRecord, BackupSettingsRecord
 from sibyl.persistence.content_archive import restore_content_archive_payload
@@ -18,6 +17,7 @@ from sibyl.persistence.content_common import (
     ApiIdempotencyRecord,
     CrawledDocumentRecord,
     RawCaptureRecord,
+    SourceAlreadyExistsError,
 )
 from sibyl.persistence.settings_types import SystemSettingRecord
 from sibyl.persistence.surreal import (
@@ -949,9 +949,6 @@ async def test_surreal_content_allows_same_source_url_across_orgs(
             organization_id=org_a,
             source_type=SourceType.WEBSITE,
             description=None,
-            crawl_depth=2,
-            include_patterns=None,
-            exclude_patterns=None,
         )
         second = await create_crawl_source_record(
             None,
@@ -960,9 +957,6 @@ async def test_surreal_content_allows_same_source_url_across_orgs(
             organization_id=org_b,
             source_type=SourceType.WEBSITE,
             description=None,
-            crawl_depth=2,
-            include_patterns=None,
-            exclude_patterns=None,
         )
 
     assert first.url == "https://docs.example.com"
@@ -989,9 +983,6 @@ async def test_surreal_content_rejects_duplicate_source_url_in_same_org(
             organization_id=org_id,
             source_type=SourceType.WEBSITE,
             description=None,
-            crawl_depth=2,
-            include_patterns=None,
-            exclude_patterns=None,
         )
 
         with pytest.raises(SourceAlreadyExistsError):
@@ -1002,9 +993,6 @@ async def test_surreal_content_rejects_duplicate_source_url_in_same_org(
                 organization_id=org_id,
                 source_type=SourceType.WEBSITE,
                 description=None,
-                crawl_depth=2,
-                include_patterns=None,
-                exclude_patterns=None,
             )
 
 
@@ -1026,9 +1014,6 @@ async def test_surreal_content_allows_same_document_url_across_sources(
             organization_id=org_id,
             source_type=SourceType.WEBSITE,
             description=None,
-            crawl_depth=2,
-            include_patterns=None,
-            exclude_patterns=None,
         )
         second_source = await create_crawl_source_record(
             None,
@@ -1037,9 +1022,6 @@ async def test_surreal_content_allows_same_document_url_across_sources(
             organization_id=org_id,
             source_type=SourceType.WEBSITE,
             description=None,
-            crawl_depth=2,
-            include_patterns=None,
-            exclude_patterns=None,
         )
         first_document = await save_crawled_document_record(
             None,
@@ -2094,10 +2076,10 @@ async def test_surreal_content_write_helpers_round_trip(
             organization_id=org_id,
             source_type=SourceType.WEBSITE,
             description="Reference docs",
-            crawl_depth=3,
-            include_patterns=["/docs/**"],
-            exclude_patterns=["/blog/**"],
         )
+        source.crawl_depth = 3
+        source.include_patterns = ["/docs/**"]
+        source.exclude_patterns = ["/blog/**"]
         source.document_count = 1
         source.chunk_count = 1
         source.current_job_id = "job-123"

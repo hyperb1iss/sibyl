@@ -36,14 +36,12 @@ from sibyl_core.services.surreal_content import (
     MemoryScope,
     RawMemory,
     RawMemoryWrite,
-    get_or_create_source,
     get_raw_memory_by_dedupe_key,
     get_raw_memory_by_source_id,
     get_raw_memory_lineage,
     list_raw_memories_for_promotion,
     list_raw_memories_for_scope,
     list_reflection_dream_source_memories,
-    list_unlinked_document_chunks,
     load_search_scope,
     materialize_content_lineage,
     raw_memory_embedding_text,
@@ -951,87 +949,6 @@ class TestSurrealContentHelpers:
             )
 
         assert fake_client.calls == []
-
-    @pytest.mark.asyncio
-    async def test_get_or_create_source_returns_existing_record(self) -> None:
-        fake_client = FakeClient(
-            [
-                _query_result(
-                    [
-                        {
-                            "uuid": "src-1",
-                            "organization_id": "org-1",
-                            "name": "Docs",
-                            "url": "https://docs.example.com",
-                            "source_type": "website",
-                            "crawl_status": "completed",
-                        }
-                    ]
-                )
-            ]
-        )
-
-        @asynccontextmanager
-        async def fake_session():
-            yield fake_client
-
-        with pytest.MonkeyPatch.context() as monkeypatch:
-            monkeypatch.setattr(content_client, "surreal_content_client", fake_session)
-            source, created = await get_or_create_source(
-                "https://docs.example.com",
-                2,
-                {},
-                organization_id="org-1",
-            )
-
-        assert created is False
-        assert source.id == "src-1"
-        assert source.organization_id == "org-1"
-        assert fake_client.calls[0][1] == {
-            "organization_id": "org-1",
-            "url": "https://docs.example.com",
-        }
-
-    @pytest.mark.asyncio
-    async def test_list_unlinked_document_chunks_filters_linked_rows(self) -> None:
-        fake_client = FakeClient(
-            [
-                _query_result(
-                    [
-                        {
-                            "uuid": "chunk-1",
-                            "organization_id": "org-1",
-                            "source_id": "src-1",
-                            "document_id": "doc-1",
-                            "chunk_index": 0,
-                            "chunk_type": "text",
-                            "content": "unlinked chunk",
-                            "has_entities": False,
-                        },
-                    ]
-                ),
-            ]
-        )
-
-        @asynccontextmanager
-        async def fake_session():
-            yield fake_client
-
-        with pytest.MonkeyPatch.context() as monkeypatch:
-            monkeypatch.setattr(content_client, "surreal_content_client", fake_session)
-            chunks = await list_unlinked_document_chunks(
-                organization_id="org-1",
-                source_id="src-1",
-                limit=10,
-            )
-
-        assert [chunk.id for chunk in chunks] == ["chunk-1"]
-        query, params = fake_client.calls[0]
-        assert "organization_id = $organization_id" in query
-        assert "source_id = $source_id" in query
-        assert "has_entities = false" in query
-        assert params["organization_id"] == "org-1"
-        assert params["source_id"] == "src-1"
 
     @pytest.mark.asyncio
     async def test_search_document_chunks_uses_direct_surreal_queries(self) -> None:

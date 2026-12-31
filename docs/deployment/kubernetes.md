@@ -618,7 +618,7 @@ helm rollback sibyl -n sibyl
 **With Redis, and back to 1.8.0 or earlier, [let the queue run empty](#let-the-queue-run-empty)
 first.** A worker of these releases doesn't see the jobs that a later API gave out. The entries that
 people saved are stored, but the links, passages, and vectors that belong to them would be missing,
-and so would crawls, imports, and backups.
+and so would imports, backups, and what is read from sources.
 
 `helm rollback` changes the pods and not the database. An older server may not run on a schema a
 newer one migrated; in that case, restore the backup you took before the upgrade. Read

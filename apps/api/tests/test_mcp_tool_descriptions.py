@@ -365,7 +365,6 @@ async def test_a_tool_says_what_each_of_its_choices_does() -> None:
         "change_task": "action",
         "correct_memory": "action",
         "analyze_tasks": "question",
-        "crawl_docs": "action",
     }.items():
         tool = (await tools_by_name())[name]
         choices = set(tool.input_schema["properties"][choice]["enum"])
@@ -391,11 +390,11 @@ async def test_every_tool_has_a_title_and_answers_all_four_hints() -> None:
         assert not (tool.annotations.read_only_hint and tool.annotations.destructive_hint), name
 
 
-async def test_only_the_tool_that_visits_websites_says_so() -> None:
+async def test_no_tool_visits_websites() -> None:
     reaches = {
         name for name, tool in (await tools_by_name()).items() if tool.annotations.open_world_hint
     }
-    assert reaches == {"crawl_docs"}
+    assert reaches == set()
 
 
 async def test_a_tool_that_says_it_only_reads_changes_no_row(

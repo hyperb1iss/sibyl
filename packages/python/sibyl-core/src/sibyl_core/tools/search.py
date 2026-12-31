@@ -782,7 +782,7 @@ async def search(
     """Unified semantic search across knowledge graph AND documentation.
 
     Searches both Sibyl's knowledge graph (patterns, rules, episodes, tasks)
-    AND crawled documentation (Surreal-backed vector search). Results are
+    AND documentation (Surreal-backed vector search). Results are
     merged and ranked by relevance score.
 
     TASK MANAGEMENT WORKFLOW:
@@ -820,7 +820,7 @@ async def search(
         offset: Offset for pagination (default 0).
         include_content: Include content in results (default True).
         content_max_chars: Maximum content characters per result (default 500).
-        include_documents: Include crawled documentation in search (default True).
+        include_documents: Include documentation in search (default True).
         include_graph: Include knowledge graph entities in search (default True).
         include_raw_memory: Include raw memory captures in search (default True).
         use_enhanced: Use enhanced hybrid retrieval for graph (default True).
@@ -987,7 +987,7 @@ async def search(
     ):
         search_documents = False
 
-    # Crawled documents belong to the organization, not individual projects.
+    # Documents of sources belong to the organization, not individual projects.
     # A document/source request deliberately includes that wider source lane.
     if search_documents:
         filters["document_scope"] = "organization"
@@ -1379,7 +1379,7 @@ async def search(
         filters["graph_retrieval"] = graph_retrieval_metadata
 
     # =========================================================================
-    # DOCUMENT SEARCH - Search crawled documentation
+    # DOCUMENT SEARCH - Search documentation
     # =========================================================================
     if document_search_task is not None:
         try:
