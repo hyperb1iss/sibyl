@@ -40,7 +40,7 @@ src/
 │   │   ├── memory/   # Memory workspace, captures, imports, synthesize
 │   │   ├── archive/  # Raw capture archive
 │   │   ├── search/   # Semantic search
-│   │   ├── sources/  # Crawl sources and documents
+│   │   ├── sources/  # Documentation sources and their documents
 │   │   └── settings/ # Profile, preferences, org, teams, security, data, and admin pages
 │   ├── a/            # Published artifact pages
 │   ├── agent/        # Setup steps for coding agents, as Markdown

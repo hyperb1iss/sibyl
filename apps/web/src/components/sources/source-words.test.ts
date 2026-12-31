@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceSummary, SourceType } from '@/lib/api/sources';
-import type { CrawlProgressData } from '@/lib/hooks/sources';
 import {
-  crawlProgress,
-  currentPage,
   pagePath,
-  patternLines,
-  siteAddress,
+  readingProgress,
+  sourceNotes,
   sourcePlace,
   sourceState,
   sourcesHeadline,
@@ -22,14 +19,6 @@ function source(type: SourceType, pages: number): SourceSummary {
   };
 }
 
-const progress = {
-  source_id: 's',
-  pages_crawled: 12,
-  max_pages: 50,
-  current_url: 'https://docs.example.com/guide/refunds?x=1',
-  percentage: 24,
-};
-
 describe('source words', () => {
   it('leads with how much has been read', () => {
     expect(sourcesHeadline([])).toBe('nothing to read yet.');
@@ -43,15 +32,35 @@ describe('source words', () => {
   });
 
   it('calls a source being read as soon as someone starts it', () => {
-    expect(sourceState('completed')).toBe('read');
-    expect(sourceState('completed', 3, true)).toBe('reading');
-    expect(sourceState('partial')).toBe('partial');
-    expect(sourceState(undefined)).toBe('waiting');
+    expect(sourceState('local', 'completed')).toBe('read');
+    expect(sourceState('local', 'completed', 3, true)).toBe('reading');
+    expect(sourceState('local', 'partial')).toBe('partial');
+    expect(sourceState('local', undefined)).toBe('waiting');
   });
 
   it('does not call a source unread when stopping a second read left its pages', () => {
-    expect(sourceState('pending', 40)).toBe('partial');
-    expect(sourceState('pending', 0)).toBe('waiting');
+    expect(sourceState('local', 'pending', 40)).toBe('partial');
+    expect(sourceState('local', 'pending', 0)).toBe('waiting');
+  });
+
+  it('never calls a website one that is being read', () => {
+    expect(sourceState('local', 'in_progress', 3)).toBe('reading');
+    expect(sourceState('website', 'in_progress', 3)).toBe('partial');
+    expect(sourceState('website', 'in_progress', 0)).toBe('waiting');
+    expect(sourceState('website', 'completed', 3)).toBe('read');
+  });
+
+  it('says once that a website is not read again', () => {
+    const notRead =
+      'Sibyl no longer reads websites. The pages of this one can still be read and searched.';
+    expect(sourceNotes('website', null)).toEqual([notRead]);
+    expect(sourceNotes('api_docs', 'One page failed.')).toEqual(['One page failed.', notRead]);
+
+    const fromServer = 'Sibyl no longer reads websites. This one was never crawled.';
+    expect(sourceNotes('website', fromServer)).toEqual([fromServer]);
+
+    expect(sourceNotes('local', null)).toEqual([]);
+    expect(sourceNotes('local', 'One file failed.')).toEqual(['One file failed.']);
   });
 
   it('reads page addresses, and survives ones that cannot be read', () => {
@@ -61,44 +70,16 @@ describe('source words', () => {
     expect(pagePath('notes/plan.md')).toBe('notes/plan.md');
   });
 
-  it('says how a crawl is going', () => {
-    expect(crawlProgress(undefined)).toEqual({
-      sentence: 'Finding the first pages.',
-      percent: null,
-    });
-    expect(crawlProgress(progress)).toEqual({ sentence: 'Twelve pages so far.', percent: 24 });
-    expect(crawlProgress({ ...progress, documents_stored: 1, errors: 2, percentage: 180 })).toEqual(
-      {
-        sentence: 'One page so far. Two would not load.',
-        percent: 100,
-      }
+  it('says how reading a folder is going', () => {
+    expect(readingProgress(undefined)).toBe('Finding the first files.');
+    expect(readingProgress({ source_id: 's', documents_stored: 12 })).toBe('Twelve files so far.');
+    expect(readingProgress({ source_id: 's', documents_stored: 1, errors: 2 })).toBe(
+      'One file so far. Two would not load.'
     );
-    expect(currentPage(progress)).toBe('/guide/refunds');
-  });
-
-  it('has no percentage when the worker only reports documents', () => {
-    const documentsOnly = { source_id: 's', documents_stored: 3 } as CrawlProgressData;
-    expect(crawlProgress(documentsOnly)).toEqual({
-      sentence: 'Three pages so far.',
-      percent: null,
-    });
-  });
-
-  it('takes an address the way people type it', () => {
-    expect(siteAddress('docs.example.com/guide')).toBe('https://docs.example.com/guide');
-    expect(siteAddress(' http://localhost:3000 ')).toBe('http://localhost:3000');
-    expect(siteAddress('refunds')).toBeNull();
-    expect(siteAddress('how do refunds work')).toBeNull();
-    expect(siteAddress('ftp://example.com')).toBeNull();
-    expect(siteAddress('')).toBeNull();
   });
 
   it('writes a place without the parts nobody reads', () => {
     expect(sourcePlace('https://www.example.com/')).toBe('example.com');
     expect(sourcePlace('file:///srv/notes')).toBe('/srv/notes');
-  });
-
-  it('reads patterns one a line', () => {
-    expect(patternLines(' /docs/.* \n\n/api/.*')).toEqual(['/docs/.*', '/api/.*']);
   });
 });

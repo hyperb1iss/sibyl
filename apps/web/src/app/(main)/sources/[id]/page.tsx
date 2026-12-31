@@ -7,15 +7,15 @@ import { ROUTE_CONFIG, useSetBreadcrumb } from '@/components/layout/breadcrumb';
 import { Disclosure, Facts } from '@/components/memory/disclosure';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { BLOCK_ACTION } from '@/components/sources/block-action';
-import { CrawlBar } from '@/components/sources/crawl-bar';
-import { LimitsDialog } from '@/components/sources/limits-dialog';
 import { deleteWarning } from '@/components/sources/source-row';
 import {
   isFolder,
   pagePath,
   pagesIn,
   readAction,
+  readingProgress,
   SOURCE_STATES,
+  sourceNotes,
   sourcePlace,
   sourceState,
 } from '@/components/sources/source-words';
@@ -42,7 +42,6 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   const { data: pageList, isFetching, error: pagesError, refetch } = useSourcePages(id, { limit });
   const progress = useAllCrawlProgress().get(id);
   const actions = useSourceActions();
-  const [limitsOpen, setLimitsOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   useSetBreadcrumb([
@@ -68,7 +67,12 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
 
   const folder = isFolder(source.source_type);
   const noun = folder ? 'files' : 'pages';
-  const state = sourceState(source.crawl_status, source.document_count, actions.started.has(id));
+  const state = sourceState(
+    source.source_type,
+    source.crawl_status,
+    source.document_count,
+    actions.started.has(id)
+  );
   const { label, fill } = SOURCE_STATES[state];
   const pages = pageList?.pages ?? [];
   const total = pageList?.total ?? source.document_count;
@@ -104,44 +108,48 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
             <ExternalLink width={18} height={18} aria-label="opens in a new tab" />
           </a>
         )}
-        {source.last_error && state !== 'reading' && (
-          <p className="max-w-[42em] font-semibold">{source.last_error}</p>
-        )}
-        <div className="mt-2 flex flex-wrap gap-1">
-          {state === 'reading' ? (
-            <button
-              type="button"
-              onClick={() => actions.stop(id, source.name)}
-              className={BLOCK_ACTION}
-            >
-              stop reading
-            </button>
-          ) : (
+        {state !== 'reading' &&
+          sourceNotes(source.source_type, source.last_error).map(note => (
+            <p key={note} className="max-w-[42em] font-semibold">
+              {note}
+            </p>
+          ))}
+        {state === 'reading' ? (
+          <button
+            type="button"
+            onClick={() => actions.stop(id, source.name)}
+            className={`mt-2 w-fit ${BLOCK_ACTION}`}
+          >
+            stop reading
+          </button>
+        ) : (
+          folder && (
             <button
               type="button"
               onClick={() => actions.read(id, source.name)}
-              className={BLOCK_ACTION}
+              className={`mt-2 w-fit ${BLOCK_ACTION}`}
             >
-              {readAction(source.document_count, folder, state)}
+              {readAction(source.document_count, state)}
             </button>
-          )}
-          {!folder && (
-            <button type="button" onClick={() => setLimitsOpen(true)} className={BLOCK_ACTION}>
-              what to read
-            </button>
-          )}
-        </div>
+          )
+        )}
       </header>
 
       {state === 'reading' && (
-        <div className="bg-sc-bg-elevated px-[clamp(1.375rem,3vw,2.75rem)] py-5 text-lg">
-          <CrawlBar progress={progress} folder={folder} name={source.name} />
-        </div>
+        <p className="bg-sc-bg-elevated px-[clamp(1.375rem,3vw,2.75rem)] py-5 text-lg font-semibold">
+          {readingProgress(progress)}
+        </p>
       )}
 
       <section aria-labelledby="pages-heading" className="mt-9">
         <h2 id="pages-heading" className="mb-4 text-title">
-          {total > 0 ? pagesIn(total, folder) : pagesError ? noun : `no ${noun} yet`}
+          {total > 0
+            ? pagesIn(total, folder)
+            : pagesError
+              ? noun
+              : folder
+                ? 'no files yet'
+                : 'no pages'}
         </h2>
         {pagesError && !pageList ? (
           <div className="flex flex-col items-start gap-4 bg-sc-bg-elevated px-5.5 py-8">
@@ -160,7 +168,9 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
           <p className="bg-sc-bg-elevated px-5.5 py-8 text-lg">
             {state === 'reading'
               ? 'They show up here as Sibyl reads them.'
-              : `Every ${folder ? 'file' : 'page'} Sibyl reads shows up here, and any agent can look things up in it.`}
+              : folder
+                ? 'Every file Sibyl reads shows up here, and any agent can look things up in it.'
+                : 'Sibyl has no pages of this site.'}
           </p>
         ) : (
           <ul className="flex flex-col gap-1">
@@ -218,9 +228,12 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
           <Facts
             rows={[
               { label: 'added', value: <RelativeTime iso={source.created_at} /> },
-              { label: 'links deep', value: folder ? null : source.crawl_depth },
-              { label: 'only pages like', value: source.include_patterns.join(', '), mono: true },
-              { label: 'skips pages like', value: source.exclude_patterns.join(', '), mono: true },
+              { label: `only ${noun} like`, value: source.include_patterns.join(', '), mono: true },
+              {
+                label: `skips ${noun} like`,
+                value: source.exclude_patterns.join(', '),
+                mono: true,
+              },
               { label: 'pieces in search', value: source.chunk_count.toLocaleString('en-US') },
               { label: 'ID', value: source.id, mono: true },
             ]}
@@ -231,7 +244,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
               onClick={() => actions.recount(id, source.name)}
               className="min-h-11 bg-sc-bg-highlight px-4.5 font-semibold transition-colors duration-100 hover:bg-sc-bg-surface"
             >
-              count the {folder ? 'files' : 'pages'} again
+              count the {noun} again
             </button>
             <button
               type="button"
@@ -244,7 +257,6 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
         </Disclosure>
       </div>
 
-      <LimitsDialog source={source} open={limitsOpen} onOpenChange={setLimitsOpen} />
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}

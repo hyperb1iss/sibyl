@@ -188,8 +188,8 @@ export function EmbeddingSettings({ settings }: { settings: SettingsResponse }) 
       ))}
       {changed.length > 0 && (
         <p className="bg-fill-yellow px-4.5 py-4 text-lg font-medium text-fill-ink">
-          After this, crawl your sources again and rebuild the memory index. Until then search mixes
-          old results with new ones, and finds less.
+          After this, Sibyl prepares everything it knows for search again, in the background. That
+          calls your provider for every stored text. Until it is done, search finds less.
         </p>
       )}
       <div className="flex flex-wrap gap-1">

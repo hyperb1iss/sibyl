@@ -10,7 +10,7 @@ vi.mock('@/lib/api/sources', () => ({
 }));
 vi.mock('@/lib/websocket', () => ({ wsClient: { on: () => () => undefined } }));
 
-const site = { name: 'Docs', url: 'https://docs.example.com/', crawl_depth: 5 };
+const folder = { name: 'Docs', url: 'file:///srv/docs' };
 
 function renderActions() {
   const client = createTestQueryClient();
@@ -25,12 +25,12 @@ function renderActions() {
 describe('useSourceActions', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('adds a source with its depth and starts reading it', async () => {
+  it('adds a source and starts reading it', async () => {
     vi.mocked(sourcesApi.create).mockResolvedValue({ id: 's1' } as never);
     vi.mocked(sourcesApi.crawl).mockResolvedValue({ source_id: 's1', status: 'queued' } as never);
     const actions = renderActions();
-    await act(() => actions().add(site));
-    expect(sourcesApi.create).toHaveBeenCalledWith(expect.objectContaining({ crawl_depth: 5 }));
+    await act(() => actions().add(folder));
+    expect(sourcesApi.create).toHaveBeenCalledWith(folder);
     expect(sourcesApi.crawl).toHaveBeenCalledWith('s1');
     expect(actions().started.has('s1')).toBe(true);
   });
@@ -39,14 +39,14 @@ describe('useSourceActions', () => {
     vi.mocked(sourcesApi.create).mockResolvedValue({ id: 's1' } as never);
     vi.mocked(sourcesApi.crawl).mockRejectedValue(new Error('No queue'));
     const actions = renderActions();
-    await act(() => actions().add(site));
+    await act(() => actions().add(folder));
     expect(actions().started.has('s1')).toBe(false);
   });
 
   it('passes on the reason when a source was not added', async () => {
     vi.mocked(sourcesApi.create).mockRejectedValue(new Error('Already there'));
     const actions = renderActions();
-    await expect(act(() => actions().add(site))).rejects.toThrow('Already there');
+    await expect(act(() => actions().add(folder))).rejects.toThrow('Already there');
     expect(sourcesApi.crawl).not.toHaveBeenCalled();
   });
 

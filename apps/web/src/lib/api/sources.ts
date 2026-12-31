@@ -10,8 +10,6 @@ export interface SourceMetadata extends BaseMetadata {
   url?: string;
   tags?: string[];
   crawl_error?: string;
-  max_pages?: number;
-  max_depth?: number;
 }
 
 export type CrawlStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'partial';
@@ -24,22 +22,6 @@ export interface LocalSourceData {
   name: string;
   description: string;
   tags: string[];
-}
-
-export interface Source {
-  id: string;
-  name: string;
-  description: string;
-  url: string;
-  source_type: SourceType;
-  crawl_depth: number;
-  crawl_patterns: string[];
-  exclude_patterns: string[];
-  crawl_status: CrawlStatus;
-  last_crawled: string | null;
-  document_count: number;
-  created_at: string | null;
-  updated_at: string | null;
 }
 
 export interface SourceSummary {
@@ -58,9 +40,6 @@ export interface SourceSummary {
     total_entities?: number;
     last_crawled?: string;
     crawl_error?: string;
-    crawl_depth?: number;
-    crawl_patterns?: string[];
-    exclude_patterns?: string[];
     tags?: string[];
   };
 }
@@ -72,14 +51,12 @@ export interface SourceListResponse {
   filters: Record<string, unknown>;
 }
 
-// Crawler API types (from /crawler endpoints)
 export interface CrawlSource {
   id: string;
   name: string;
   url: string;
   source_type: SourceType;
   description: string | null;
-  crawl_depth: number;
   crawl_status: CrawlStatus;
   document_count: number;
   chunk_count: number;
@@ -108,9 +85,6 @@ export const sourcesApi = {
           document_count: s.document_count,
           last_crawled: s.last_crawled_at ?? undefined,
           crawl_error: s.last_error ?? undefined,
-          crawl_depth: s.crawl_depth,
-          crawl_patterns: s.include_patterns,
-          exclude_patterns: s.exclude_patterns,
         },
       })),
       total: data.total,
@@ -119,25 +93,14 @@ export const sourcesApi = {
 
   get: (id: string) => fetchApi<CrawlSource>(`/sources/${id}`),
 
-  create: (source: {
-    name: string;
-    url: string;
-    description?: string;
-    source_type?: SourceType;
-    crawl_depth?: number;
-    crawl_patterns?: string[];
-    exclude_patterns?: string[];
-  }) =>
+  /** Adds a folder on the server. */
+  create: (source: { name: string; url: string; description?: string }) =>
     fetchApi<CrawlSource>('/sources', {
       method: 'POST',
       body: JSON.stringify({
         name: source.name,
         url: source.url,
         description: source.description || null,
-        source_type: source.source_type || 'website',
-        crawl_depth: source.crawl_depth || 2,
-        include_patterns: source.crawl_patterns || [],
-        exclude_patterns: source.exclude_patterns || [],
       }),
     }),
 
@@ -146,38 +109,22 @@ export const sourcesApi = {
       method: 'DELETE',
     }),
 
-  update: (
-    id: string,
-    updates: {
-      name?: string;
-      description?: string;
-      crawl_depth?: number;
-      include_patterns?: string[];
-      exclude_patterns?: string[];
-    }
-  ) =>
-    fetchApi<CrawlSource>(`/sources/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(updates),
-    }),
-
-  // Trigger a crawl for a source
+  // Read the folder of a source
   crawl: (id: string) =>
     fetchApi<{ source_id: string; status: string; message: string }>(`/sources/${id}/ingest`, {
       method: 'POST',
       body: JSON.stringify({
-        max_pages: 50,
         generate_embeddings: true,
       }),
     }),
 
-  // Re-crawl an existing source to pick up changes
+  // Count the documents of a source again
   sync: (id: string) =>
     fetchApi<{ source_id: string; status: string; message: string }>(`/sources/${id}/sync`, {
       method: 'POST',
     }),
 
-  // Cancel an in-flight crawl
+  // Stop reading a source
   cancelCrawl: (id: string) =>
     fetchApi<{ source_id: string; status: string; message: string }>(`/sources/${id}/cancel`, {
       method: 'POST',
@@ -191,10 +138,4 @@ export const sourcesApi = {
       documents_crawled?: number;
       errors?: number;
     }>(`/sources/${id}/status`),
-
-  // Preview URL metadata for better source naming
-  preview: (url: string) =>
-    fetchApi<{ url: string; title: string | null; suggested_name: string; domain: string }>(
-      `/sources/preview?url=${encodeURIComponent(url)}`
-    ),
 };

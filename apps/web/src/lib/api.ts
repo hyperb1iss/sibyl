@@ -188,7 +188,6 @@ export type {
   CrawlSource,
   CrawlStatus,
   LocalSourceData,
-  Source,
   SourceListResponse,
   SourceMetadata,
   SourceSummary,

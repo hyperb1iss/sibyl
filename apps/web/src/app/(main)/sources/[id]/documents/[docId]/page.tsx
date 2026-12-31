@@ -234,7 +234,7 @@ function EditPage({ page, onDone }: { page: FullPageResponse; onDone: () => void
       <div>
         <Label
           htmlFor={`${id}-text`}
-          description="Markdown. Your changes stay when Sibyl goes back to the site."
+          description="Markdown. Your changes stay when Sibyl looks for new files."
         >
           text
         </Label>

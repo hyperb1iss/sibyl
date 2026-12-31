@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { AddSourceDialog } from '@/components/sources/add-source-dialog';
-import { AddSiteForm } from '@/components/sources/add-source-form';
+import { AddFolderForm } from '@/components/sources/add-source-form';
 import {
   DEFAULT_SHELF,
   SHELF_SHOWS,
@@ -11,7 +11,7 @@ import {
   shelve,
 } from '@/components/sources/shelf';
 import { SourceRow } from '@/components/sources/source-row';
-import { sourcesHeadline } from '@/components/sources/source-words';
+import { isFolder, sourcesHeadline } from '@/components/sources/source-words';
 import { SourcesSkeleton } from '@/components/sources/sources-skeleton';
 import { useSourceActions } from '@/components/sources/use-source-actions';
 import { Button } from '@/components/ui/button';
@@ -36,7 +36,7 @@ export default function SourcesPage() {
   const { data, isLoading, error, refetch } = useSources();
   const progress = useAllCrawlProgress();
   const actions = useSourceActions();
-  const [adding, setAdding] = useState<'site' | 'folder' | null>(null);
+  const [adding, setAdding] = useState(false);
   const [find, setFind] = useState('');
   const [prefs, setPrefs] = useClientPrefs<Shelf>({
     key: 'sources:shelf',
@@ -69,7 +69,7 @@ export default function SourcesPage() {
       <div className="mb-8 flex flex-col items-start justify-between gap-x-8 gap-y-5 md:flex-row md:items-end">
         <h1 className="text-display">{sourcesHeadline(sources)}</h1>
         {sources.length > 0 && (
-          <Button size="lg" className="shrink-0" onClick={() => setAdding('site')}>
+          <Button size="lg" className="shrink-0" onClick={() => setAdding(true)}>
             add a source
           </Button>
         )}
@@ -78,20 +78,18 @@ export default function SourcesPage() {
       {sources.length === 0 ? (
         <div className="max-w-3xl">
           <p className="mb-8 text-xl text-sc-fg-muted">
-            Give Sibyl a docs site and it reads the pages. After that, any agent on your team can
-            look things up in them.
+            Give Sibyl a folder of Markdown files and it reads them. After that, any agent on your
+            team can look things up in them.
           </p>
-          <AddSiteForm onAdd={actions.add} />
-          <button
-            type="button"
-            onClick={() => setAdding('folder')}
-            className="mt-2 min-h-11 text-lg font-semibold underline underline-offset-4"
-          >
-            read a folder instead
-          </button>
+          <AddFolderForm onAdd={actions.add} />
         </div>
       ) : (
         <>
+          {sources.some(source => !isFolder(source.metadata.source_type)) && (
+            <p className="mb-5 max-w-[42em] text-lg text-sc-fg-muted">
+              Sibyl no longer reads websites. The pages it has can still be read and searched.
+            </p>
+          )}
           {sortable && (
             <div className="mb-1 grid grid-cols-2 gap-1 sm:grid-cols-[minmax(0,1fr)_11.5rem_11.5rem]">
               <div className="col-span-2 sm:col-span-1">
@@ -170,7 +168,7 @@ export default function SourcesPage() {
         </>
       )}
 
-      <AddSourceDialog kind={adding} onKind={setAdding} onAdd={actions.add} />
+      <AddSourceDialog open={adding} onOpenChange={setAdding} onAdd={actions.add} />
     </div>
   );
 }

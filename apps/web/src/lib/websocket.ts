@@ -25,17 +25,13 @@ export interface ConnectionStatusPayload {
   status: ConnectionStatus;
 }
 
-/** A crawl or a sync of this source started or ended */
+/** Reading or counting this source started or ended */
 export interface CrawlSourcePayload {
   source_id: string;
 }
 
 export interface CrawlProgressPayload {
   source_id: string;
-  pages_crawled?: number;
-  max_pages?: number;
-  current_url?: string;
-  percentage?: number;
   documents_crawled?: number;
   documents_stored?: number;
   chunks_created?: number;

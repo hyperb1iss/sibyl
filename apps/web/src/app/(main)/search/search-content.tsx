@@ -334,7 +334,7 @@ export function SearchContent({ initialStats }: { initialStats?: StatsResponse }
                     </Link>
                   ) : (
                     <Link href="/sources" className={`${TRY} flex items-center`}>
-                      {sources.length > 0 ? 'see what Sibyl has read' : 'add a docs site'}
+                      {sources.length > 0 ? 'see what Sibyl has read' : 'add a folder of docs'}
                     </Link>
                   )}
                 </li>

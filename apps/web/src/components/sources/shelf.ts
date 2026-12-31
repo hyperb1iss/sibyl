@@ -30,7 +30,8 @@ function fits(source: SourceSummary, show: Shelf['show']): boolean {
   if (show === 'all') return true;
   if (show === 'sites') return !folder;
   if (show === 'folders') return folder;
-  return sourceState(source.metadata.crawl_status, source.metadata.document_count) === show;
+  const { source_type, crawl_status, document_count } = source.metadata;
+  return sourceState(source_type, crawl_status, document_count) === show;
 }
 
 export function shelve(

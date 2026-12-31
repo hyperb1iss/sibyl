@@ -34,7 +34,7 @@ export const JOBS: Job[] = [
   {
     id: 'crawler',
     label: 'reading sources',
-    hint: 'Finds the same in the pages Sibyl crawls.',
+    hint: 'Finds the same in the documentation Sibyl reads.',
     useCase: 'extraction',
   },
   {
