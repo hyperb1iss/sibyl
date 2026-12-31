@@ -471,6 +471,17 @@ def test_api_settings_check_the_backup_archive_store_at_startup() -> None:
             )
 
 
+@pytest.mark.parametrize("value", ["16", "0", "sixteen", ""])
+def test_a_server_starts_with_the_settings_of_the_removed_archive_check(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """Somebody who set them for Sibyl 1.11 still has them, whatever they say."""
+    monkeypatch.setenv("SIBYL_ARCHIVE_IMPORT_MEMBERS", value)
+    monkeypatch.setenv("SIBYL_ARCHIVE_IMPORT_REQUEST_BYTES", value)
+
+    assert not [name for name in Settings().model_dump() if name.startswith("archive_import")]
+
+
 @pytest.mark.parametrize(
     ("overrides", "shown"),
     [

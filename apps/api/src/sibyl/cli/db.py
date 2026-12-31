@@ -763,8 +763,8 @@ def db_init(
 ) -> None:
     """Apply pending auth and content schema migrations.
 
-    Safe to run repeatedly: it never drops tables or deletes rows, and migrations
-    already recorded in schema_version are skipped.
+    Safe to run repeatedly: migrations already recorded in schema_version are
+    skipped, and your memories and accounts are kept.
     """
     from sibyl.persistence.surreal.auth import build_surreal_auth_client
     from sibyl.persistence.surreal.content import build_surreal_content_client

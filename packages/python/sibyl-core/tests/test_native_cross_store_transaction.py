@@ -38,14 +38,9 @@ from sibyl_core.backends.surreal.schema import (
 from sibyl_core.backends.surreal.schema_source_witness import SOURCE_STATE_WRITE_WITNESS
 from sibyl_core.backends.surreal.schema_version import apply_schema_migrations
 from sibyl_core.memory_pipeline.observations import SourceIdentity, SourceKind
-from sibyl_core.migrate.archive_phase_receipts import ArchivePhaseKey
 from sibyl_core.models import Entity
 from sibyl_core.models.entities import EntityType
-from sibyl_core.services.archive_phase_store import (
-    prepare_archive_phase_transaction,
-    read_archive_phase_receipt,
-)
-from sibyl_core.services.content_models import raw_memory_record
+from sibyl_core.services.content_models import RawMemory, raw_memory_record
 from sibyl_core.services.content_raw_persistence import (
     _RAW_MEMORY_BULK_UPSERT_QUERY,
     replace_raw_memory_records_bulk,
@@ -59,7 +54,6 @@ from sibyl_core.services.source_state_store import (
     load_source_snapshot,
     source_snapshot_from_records,
 )
-from tests import test_archive_raw_compiler as raw_fixture
 
 URL = os.environ.get("SIBYL_TEST_NATIVE_SURREAL_URL", "")
 USER = os.environ.get("SIBYL_TEST_NATIVE_SURREAL_USER", "root")
@@ -111,12 +105,11 @@ class Actor:
         self.conn, self.txn = tx._client, tx._txn
         self.scope = "content"
         self.executors = {s.store: tx.executor(s) for s in tx._binding.scopes}
-        self.allowed_boundary_sql = set()
         self.closed = False
 
     async def execute_query(self, sql, **params):
         original = sql
-        if sql == _RAW_MEMORY_BULK_UPSERT_QUERY or sql in self.allowed_boundary_sql:
+        if sql == _RAW_MEMORY_BULK_UPSERT_QUERY:
             assert sql.count("BEGIN TRANSACTION;") == sql.count("COMMIT TRANSACTION;") == 1
             sql = sql.replace("BEGIN TRANSACTION;", "", 1).replace("COMMIT TRANSACTION;", "", 1)
             sql = "RETURN { " + sql + " };"
@@ -177,7 +170,7 @@ def binding_for(n):
                 n.content_ns,
                 "content",
                 n.org,
-                ("raw_captures", "source_states", "archive_phase_receipts"),
+                ("raw_captures", "source_states"),
             ),
             NativeStoreScope(
                 "graph",
@@ -227,7 +220,7 @@ RAW_GUARD = """LET $raws=(SELECT * FROM raw_captures WHERE organization_id=$org 
 
 
 @pytest_asyncio.fixture
-async def native(request, tmp_path):
+async def native(request):
     case = request.node.name.replace("[", "_").replace("]", "")
     ident = uuid4().hex
     cn = "native_leaf_content_" + ident
@@ -247,26 +240,27 @@ async def native(request, tmp_path):
         await apply_schema_migrations(
             graph.execute_query, _graph_schema_migrations(url=URL), name="graph"
         )
-        parsed, plan = raw_fixture.inputs(tmp_path, count=2)
-        value = raw_fixture.prepared(parsed, plan)
-        apply_key, apply_token, tx = raw_fixture.phase(value)
-        result = await content.execute_query(tx.query, **tx.parameters)
-        n.org, n.principal = plan.organization_id, plan.actor_id
-        n.apply_key, n.apply_token = apply_key, apply_token
-        n.receipt = await read_archive_phase_receipt(
-            content.execute_query, key=apply_key, token=apply_token
-        )
-        assert n.receipt is not None and len(n.receipt.introduced) == 2
-        n.ids = [i.row.destination_id for i in raw_fixture.raw_rows(value)]
-        event(
-            case,
-            "canonical_raw_archive_apply",
-            sql=tx.query,
-            params=tx.parameters,
-            response=result,
-            org=n.org,
-            ids=n.ids,
-        )
+        n.org, n.principal = str(uuid4()), str(uuid4())
+        n.ids = [str(uuid4()), str(uuid4())]
+        now = datetime.now(UTC)
+        records = [
+            raw_memory_record(
+                RawMemory(
+                    id=identifier,
+                    organization_id=n.org,
+                    source_id=identifier,
+                    principal_id=n.principal,
+                    title="Synthetic raw source",
+                    raw_content="Ordinary raw body",
+                    created_at=now,
+                    captured_at=now,
+                )
+            )
+            for identifier in n.ids
+        ]
+        saved = await replace_raw_memory_records_bulk(content, records)
+        assert len(saved) == 2
+        event(case, "canonical_raw_write", response=saved, org=n.org, ids=n.ids)
         n.cuts = []
         n.snapshots = []
         for identifier in n.ids:
@@ -328,7 +322,7 @@ async def publish(n, a, *, index=0, witness=True):
         id=str(uuid4()),
         entity_type=EntityType.PATTERN,
         name="foreign graph dependency",
-        content="Derived from the actual imported ordinary raw body",
+        content="Derived from the ordinary raw body",
         description="Canonical direct insertion capability",
         organization_id=n.org,
         created_by=n.principal,
@@ -368,27 +362,12 @@ async def retire(n, a, *, index=0, mode="soft"):
         saved = await replace_raw_memory_records_bulk(a, [record])
         assert len(saved) == 1 and saved[0]["deleted_at"] is not None
     else:
-        introduced = next(i for i in n.receipt.introduced if i.destination_id == n.ids[index])
-        rollback_key = ArchivePhaseKey(
-            binding=n.apply_key.binding, store="content", action="rollback", batch_sequence=0
+        saved = await a.execute_query(
+            "DELETE raw_captures WHERE organization_id=$org AND uuid=$source_id RETURN BEFORE;",
+            org=n.org,
+            source_id=n.ids[index],
         )
-        tx = prepare_archive_phase_transaction(
-            key=rollback_key,
-            expected_revision=1,
-            expected_token=n.apply_token,
-            rollback_token=str(uuid4()),
-            retirement_candidates=(introduced,),
-            writer_statements="DELETE raw_captures WHERE organization_id=$org AND uuid=$source_id; LET $sibyl_archive_phase_outcomes=[{kind:'raw_capture',disposition:'retired',destination_id:$source_id}];",
-            writer_parameters={"org": n.org, "source_id": n.ids[index]},
-        )
-        a.allowed_boundary_sql.add(tx.query)
-        saved = await a.execute_query(tx.query, **tx.parameters)
-        event(
-            n.case,
-            "actual_composer_retirement_staged",
-            original_introduction=introduced.model_dump(mode="json"),
-            response=saved,
-        )
+        assert len(saved) == 1
     inside = await a.execute_query(RAW_SNAPSHOT, org=n.org, uuid=n.ids[index])
     assert inside["states"][0]["deleted"] is True
     assert inside["states"][0]["id"] == n.cuts[index]["states"][0]["id"]

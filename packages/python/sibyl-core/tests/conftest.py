@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from sibyl_core.backends.surreal import SurrealContentClient
+from sibyl_core.backends.surreal.dedicated_client import DedicatedSurrealClient
 from sibyl_core.backends.surreal.sdk import adapt_sdk
 from sibyl_core.backends.surreal.url_schemes import is_embedded_surreal_url
 from sibyl_core.models.entities import Entity, EntityType
@@ -29,6 +32,20 @@ def reading(*entity_ids: str) -> Any:
         return list(entity_ids)
 
     return own_ids
+
+
+@contextmanager
+def sent_queries() -> Iterator[list[tuple[str, Mapping[str, object] | None]]]:
+    """Lists every query that any client sends while the block runs, with its parameters."""
+    sent: list[tuple[str, Mapping[str, object] | None]] = []
+    send = DedicatedSurrealClient._send_query
+
+    async def listed(self: Any, client: Any, query: str, *, params: Any, raw: bool) -> object:
+        sent.append((query, params))
+        return await send(self, client, query, params=params, raw=raw)
+
+    with patch.object(DedicatedSurrealClient, "_send_query", listed):
+        yield sent
 
 
 @pytest.fixture(autouse=True)

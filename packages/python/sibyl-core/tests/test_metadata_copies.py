@@ -14,7 +14,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from sibyl_core.auth.memory_policy import METADATA_COPY_KEY, UNREADABLE_PROJECT_ID
-from sibyl_core.migrate.personal_archive_prepared import graph_archive_body
 from sibyl_core.models.entities import Entity, EntityType, Relationship, RelationshipType
 from sibyl_core.services.graph import EntityManager, RelationshipManager
 from sibyl_core.services.graph_entity_store import entity_as_updated
@@ -70,26 +69,20 @@ async def test_no_write_stores_a_copy(manager: EntityManager, copy: object) -> N
 
 
 @pytest.mark.parametrize("copy", COPIES[:2])
-def test_a_restore_and_an_import_keep_what_only_a_copy_says(copy: object) -> None:
+def test_a_restore_keeps_what_only_a_copy_says(copy: object) -> None:
     """Without it the row would lose its owner, and be open to the organization."""
     entity = _entity("row", metadata=copy, project_id="keys")
     restored = _entity_from_backup_data(entity.model_dump(mode="json")).metadata
-    imported = graph_archive_body(entity, organization_id="org")["metadata"]
-    for metadata in (restored, imported):
-        kept = {key: metadata.get(key) for key in (*HIDDEN, "project_id", METADATA_COPY_KEY)}
-        assert kept == {**HIDDEN, "project_id": "keys", METADATA_COPY_KEY: None}
+    kept = {key: restored.get(key) for key in (*HIDDEN, "project_id", METADATA_COPY_KEY)}
+    assert kept == {**HIDDEN, "project_id": "keys", METADATA_COPY_KEY: None}
 
 
 @pytest.mark.parametrize("audience", [None, "", "keys"])
-def test_a_restore_and_an_import_open_no_row_whose_copy_cannot_be_read(
-    audience: str | None,
-) -> None:
+def test_a_restore_opens_no_row_whose_copy_cannot_be_read(audience: str | None) -> None:
     unclosed = json.dumps({"project_id": audience, "memory_scope": None})[:-1]
     entity = _entity("row", metadata=unclosed)
     restored = _entity_from_backup_data(entity.model_dump(mode="json")).metadata
-    imported = graph_archive_body(entity, organization_id="org")["metadata"]
-    closed = UNREADABLE_PROJECT_ID if audience else None
-    assert [metadata.get("project_id") for metadata in (restored, imported)] == [closed] * 2
+    assert restored.get("project_id") == (UNREADABLE_PROJECT_ID if audience else None)
 
 
 @pytest.mark.parametrize("copy", COPIES)

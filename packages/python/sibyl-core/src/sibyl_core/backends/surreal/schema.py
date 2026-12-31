@@ -19,10 +19,6 @@ from sibyl_core.backends.surreal.index_engine import (
     settle_database_indexes,
 )
 from sibyl_core.backends.surreal.new_database import set_up_new_database
-from sibyl_core.backends.surreal.schema_archive_phases import (
-    ARCHIVE_PHASE_STATEMENTS,
-    ARCHIVE_PHASE_TABLES,
-)
 from sibyl_core.backends.surreal.schema_derivations import (
     DERIVATION_DEFINITIONS,
     migrate_derivation_target_index,
@@ -762,7 +758,7 @@ ENTITY_SCHEMA_DRIFT_REPAIR_DEFINITIONS = f"""
 CURRENT_SCHEMA_MAINTENANCE_DEFINITIONS = ENTITY_DENORMALIZATION_MAINTENANCE_DEFINITIONS
 
 
-GRAPH_TABLES = ("entity", "episode", *ARCHIVE_PHASE_TABLES)
+GRAPH_TABLES = ("entity", "episode")
 GRAPH_EDGES = ("relates_to", "mentions")
 GRAPH_SCHEMA_MIGRATIONS = (
     SchemaMigration(
@@ -975,7 +971,13 @@ GRAPH_SCHEMA_MIGRATIONS = (
     SchemaMigration(
         version=32,
         name="graph_archive_phase_receipts",
-        statements=ARCHIVE_PHASE_STATEMENTS,
+        # Nothing uses these two and they stay empty. Sibyl 1.11.0 and older name
+        # both when they delete an organization, which fails without them after
+        # going back from this version.
+        statements=(
+            "DEFINE TABLE IF NOT EXISTS archive_phase_controls SCHEMAFULL PERMISSIONS NONE;",
+            "DEFINE TABLE IF NOT EXISTS archive_phase_receipts SCHEMAFULL PERMISSIONS NONE;",
+        ),
     ),
     SchemaMigration(
         version=33,

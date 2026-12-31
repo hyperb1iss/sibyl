@@ -3,7 +3,6 @@
 from sibyl.ai.llm.routes import router as ai_settings_router
 from sibyl.api.routes.activity import router as activity_router
 from sibyl.api.routes.admin import router as admin_router
-from sibyl.api.routes.archive_imports import router as archive_imports_router
 from sibyl.api.routes.artifacts import router as artifacts_router
 from sibyl.api.routes.auth import router as auth_router
 from sibyl.api.routes.backups import router as backups_router
@@ -42,7 +41,6 @@ __all__ = [
     "activity_router",
     "admin_router",
     "ai_settings_router",
-    "archive_imports_router",
     "artifacts_router",
     "auth_router",
     "backups_router",

@@ -162,7 +162,8 @@ Requests fail with `500` and `internal_error`, and the log shows an error such a
 `table projects does not exist`. The tables for accounts and content were never created, usually on
 a new database, or after a change of `SIBYL_SURREAL_URL`.
 
-1. **Create them.** This is safe to repeat: it applies only what is missing and never drops a table.
+1. **Create them.** This is safe to repeat: it applies only what is missing and keeps your memories
+   and accounts.
 
    ```bash
    kubectl exec -n sibyl deploy/sibyl-backend -- sibyld db init

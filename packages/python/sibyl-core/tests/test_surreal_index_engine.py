@@ -259,8 +259,8 @@ def _route_getter_to(monkeypatch, client) -> None:
 async def test_the_raw_getter_rebuilds_before_handing_out_a_converted_graph(
     converted_graph, server_4x, monkeypatch
 ) -> None:
-    """Every graph access (read paths without ensure_schema, the archive preview's direct
-    getter call, workers) obtains its client here, so none reads before the rebuild."""
+    """Every graph access (read paths without ensure_schema, direct getter calls, workers)
+    obtains its client here, so none reads before the rebuild."""
     rebuilds = _count_rebuilds(monkeypatch, converted_graph)
     _route_getter_to(monkeypatch, converted_graph)
     group_id = converted_graph.group_id

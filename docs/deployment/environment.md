@@ -802,30 +802,6 @@ the number to make up for that, change it back. They also ran no scheduled backu
 a warning in the log, when the schedule had a step, a range, or a name. With both a day of month and
 a weekday they waited for a day that matched both, so `0 2 1 * 1` ran a few times a year.
 
-### Restore and Import Limits
-
-These cap the size of an archive you upload. Raise them when the server refuses a large archive, and
-check that it has the memory for it:
-
-| Variable                                          | Default                           | Limit on                       |
-| ------------------------------------------------- | --------------------------------- | ------------------------------ |
-| `SIBYL_ARCHIVE_IMPORT_COMPRESSED_BYTES`           | 16 MiB                            | The archive file               |
-| `SIBYL_ARCHIVE_IMPORT_INFLATED_BYTES`             | 32 MiB                            | Its unpacked size              |
-| `SIBYL_ARCHIVE_IMPORT_MEMBER_BYTES`               | 32 MiB                            | One file inside it             |
-| `SIBYL_ARCHIVE_IMPORT_MEMBERS`                    | `16`                              | Number of files inside it      |
-| `SIBYL_ARCHIVE_IMPORT_PARSED_ROWS`                | `50000`                           | Rows                           |
-| `SIBYL_ARCHIVE_IMPORT_JSON_NODES`                 | `1000000`                         | JSON values                    |
-| `SIBYL_ARCHIVE_IMPORT_JSON_DEPTH`                 | `32`                              | JSON nesting                   |
-| `SIBYL_ARCHIVE_IMPORT_JSON_SCALAR_BYTES`          | 16 MiB                            | One JSON value                 |
-| `SIBYL_ARCHIVE_IMPORT_ENCODED_ARTIFACT_BYTES`     | 48 MiB                            | The stored copy of the archive |
-| `SIBYL_ARCHIVE_IMPORT_ENCODED_PLAN_BYTES`         | 16 MiB                            | The stored import plan         |
-| `SIBYL_ARCHIVE_IMPORT_METADATA_TRANSACTION_BYTES` | 4 MiB over HTTP, 64 MiB otherwise | One database write             |
-| `SIBYL_ARCHIVE_IMPORT_REQUEST_BYTES`              | (derived)                         | The whole upload request       |
-| `SIBYL_ARCHIVE_IMPORT_OPTIONS_BYTES`              | 1 MiB                             | The options sent with it       |
-| `SIBYL_ARCHIVE_IMPORT_HEADER_BYTES`               | 16 KiB                            | The headers of one upload part |
-
-Write the values in bytes, for example `67108864` for 64 MiB.
-
 ## Validation Receipts
 
 | Variable                       | Default                        | Description                                                  |

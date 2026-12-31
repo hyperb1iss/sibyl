@@ -824,7 +824,6 @@ are not summarized again.
 - **Without `--clean`,** everything posted since the backup is kept.
 - **Backups with content format 2.3 or older** hold no channels, so restoring one leaves the
   channels as they are.
-- **Importing a personal archive** into another organization does not bring its channels.
 
 ### Validation Receipts
 

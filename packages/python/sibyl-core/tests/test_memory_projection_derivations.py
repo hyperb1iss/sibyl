@@ -2,7 +2,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from sibyl_core.backends.surreal.query_guard import guard_native_query_requests
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.memory_extraction import ExtractedMemoryEntity
 from sibyl_core.models.reflection import ReflectionCandidate
@@ -14,6 +13,7 @@ from sibyl_core.projection.memory import (
 from sibyl_core.services.eval_publication_guards import unavailable_publication_ids
 from sibyl_core.services.memory_source_validation import SourceReadAuthority
 from sibyl_core.tools.reflect import reflect_memory
+from tests.conftest import sent_queries
 from tests.test_operational_snapshot_plans import scanning_id_lists
 from tests.test_synthesis_source_observations import content_store as content_store
 from tests.test_synthesis_source_observations import (
@@ -250,12 +250,7 @@ async def test_large_protected_projection_looks_its_targets_up_in_clumps(
 ):
     _, target, _ = await protected_session(runtime, monkeypatch)
     captured = await runtime.entity_manager.load_projection_source(target.id)
-    sent = []
-
-    async def record(query, params):
-        sent.append((query, params))
-
-    with guard_native_query_requests(record):
+    with sent_queries() as sent:
         result = await project_extracted_memory_entities(
             entity_manager=runtime.entity_manager,
             relationship_manager=runtime.relationship_manager,

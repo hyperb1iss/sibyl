@@ -113,51 +113,6 @@ with `locked_by_env`.
 [Environment Variables](https://hyperb1iss.github.io/sibyl/deployment/environment.html) lists all
 the settings, with their defaults.
 
-## Archive Checks
-
-Before memories move from one Sibyl server to another, the archive check says what would happen to
-each record. It saves a plan and changes no memories. The endpoint that applies a plan does not
-exist yet.
-
-| Endpoint                            | Purpose                                  |
-| ----------------------------------- | ---------------------------------------- |
-| `POST /api/archive-imports/check`   | Uploads an archive and saves the plan    |
-| `GET /api/archive-imports/{run_id}` | Returns the counts and digests of a plan |
-
-Send the check as `multipart/form-data` with two parts: `archive`, the exported file, and `options`,
-a JSON object:
-
-```json
-{
-  "mappings": {
-    "source_private_owner_id": "<user ID on the old server>",
-    "projects": {},
-    "teams": {},
-    "quarantine": {
-      "memory_scope": "private",
-      "scope_key": "<your user ID on this server>"
-    }
-  },
-  "conflict_policy": "additive"
-}
-```
-
-- `projects` and `teams` map names in the archive to projects and teams here that you can write to.
-- Private memories of the old owner become yours.
-- Protected or retired records, and records that depend on them, are quarantined: set aside in your
-  private scope.
-
-You need the owner, admin, or member role. Your API key's project and memory limits apply.
-
-An `Idempotency-Key` header makes a retry return the original plan. The same key with a different
-request or API key returns `409`. An invalid archive returns `422`, and one that is too large
-returns `413`. Limits are the settings that start with `SIBYL_ARCHIVE_IMPORT_`. Raise
-`SIBYL_ARCHIVE_IMPORT_METADATA_TRANSACTION_BYTES` (4 MiB over HTTP, 64 MiB over WebSocket or with
-the built-in database) only as far as your SurrealDB server accepts.
-
-You can read a plan with any valid session or API key of yours that has read access, even after the
-key that created it is revoked.
-
 ## License
 
 [Apache 2.0](https://github.com/hyperb1iss/sibyl/blob/main/LICENSE)

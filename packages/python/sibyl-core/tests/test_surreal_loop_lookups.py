@@ -30,14 +30,13 @@ SOURCE_ROOTS = [
 ]
 
 _SCHEMA = "an event or a migration, which only a new schema version can change"
-_ARCHIVE = "archive import, export and restore, which an operator runs"
+_ARCHIVE = "archive export and restore, which an operator runs"
 _EVAL = "the evaluation harness"
 _EVAL_READ = "the evaluation harness, and a recall read that 4.0.1 serves from the uuid index"
 _READ = "a read by uuid alone, which 4.0.1 serves from the index outside a writing block"
 _NATIVE = "native publication cuts, which no host runs"
 KNOWN = {
     "sibyl_core/backends/surreal/content_schema.py": (2, _SCHEMA),
-    "sibyl_core/backends/surreal/schema_archive_phases.py": (11, _SCHEMA),
     "sibyl_core/backends/surreal/schema_source_integrity.py": (3, _SCHEMA),
     "sibyl_core/backends/surreal/schema_validation_execution.py": (6, _SCHEMA),
     "sibyl_core/backends/surreal/schemas/content/36_dream_source_checkpoints.surql": (1, _SCHEMA),
@@ -45,9 +44,6 @@ KNOWN = {
     "sibyl_core/backends/surreal/id_lookups.py": (1, _READ),
     "sibyl_core/services/validation_promotion.py": (1, _READ),
     "sibyl_core/services/ordinary_cohort.py": (1, "a background read with the organization in it"),
-    "sibyl_core/services/archive_graph_compiler.py": (6, _ARCHIVE),
-    "sibyl_core/services/archive_phase_store.py": (6, _ARCHIVE),
-    "sibyl_core/services/archive_raw_compiler.py": (3, _ARCHIVE),
     "sibyl_core/services/source_archive_store.py": (1, _ARCHIVE),
     "sibyl_core/services/eval_publication.py": (2, _EVAL),
     "sibyl_core/services/eval_publication_guards.py": (3, _EVAL_READ),

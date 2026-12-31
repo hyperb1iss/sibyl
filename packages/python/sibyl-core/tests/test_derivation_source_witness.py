@@ -39,12 +39,7 @@ from sibyl_core.memory_pipeline.observations import (
     SourceObservation,
     evidence_hash,
 )
-from sibyl_core.migrate.archive_phase_receipts import ArchivePhaseKey
 from sibyl_core.models import Entity, EntityType
-from sibyl_core.services.archive_phase_store import (
-    prepare_archive_phase_transaction,
-    read_archive_phase_receipt,
-)
 from sibyl_core.services.content_models import RawMemory, raw_memory_record
 from sibyl_core.services.content_raw_persistence import replace_raw_memory_records_bulk
 from sibyl_core.services.graph_entity_store import _entity_record
@@ -54,7 +49,6 @@ from sibyl_core.services.source_archive_store import (
     restore_source_integrity,
 )
 from sibyl_core.services.source_observations import graph_evidence
-from tests.test_archive_phase_receipts import binding
 from tests.test_surreal_loop_lookups import loop_lookups
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -125,7 +119,7 @@ async def store(request):
         assert ("relates_to" if request.param == "content" else "raw_captures") not in info[
             "tables"
         ]
-        instrument(client, "phase", trace)
+        instrument(client, "reader", trace)
         if writer is not client:
             instrument(writer, "publication", trace)
         yield SimpleNamespace(
@@ -232,38 +226,38 @@ def conflicts(trace, query):
     ]
 
 
-@pytest.mark.parametrize("winner", ("publication", "phase"))
+@pytest.mark.parametrize("winner", ("publication", "reader"))
 @pytest.mark.parametrize(
     "mutation", ("create", "create_ordinary", "update", "delete", "rebind_old", "rebind_new")
 )
 async def test_derivation_source_witness_actual_overlap(store, winner, mutation):
     if is_embedded_surreal_url(store.url):
         pytest.skip("write conflict controls require independent native server transactions")
-    model, token = binding(), str(uuid4())
-    old = await source(store, model.organization_id)
-    new = await source(store, model.organization_id)
-    await publish(store, model.organization_id, old)
+    org, witness = str(uuid4()), str(uuid4())
+    old = await source(store, org)
+    new = await source(store, org)
+    await publish(store, org, old)
     # A removed association leaves sticky protection, so CREATE cannot depend on
     # an incidental raw/entity marker write to enlist the source conflict.
     if mutation.startswith("create"):
         await store.client.execute_query(
             "DELETE memory_derivations WHERE organization_id=$org AND target_id=$identity;",
-            org=model.organization_id,
+            org=org,
             identity=old,
         )
         if mutation == "create_ordinary":
-            old = await source(store, model.organization_id)
+            old = await source(store, org)
     if mutation.startswith("rebind"):
-        await publish(store, model.organization_id, new)
+        await publish(store, org, new)
         await store.client.execute_query(
             "DELETE memory_derivations WHERE organization_id=$org AND target_id=$identity;",
-            org=model.organization_id,
+            org=org,
             identity=new,
         )
     fenced = new if mutation == "rebind_new" else old
-    before = await cut(store, model.organization_id, fenced)
-    key = ArchivePhaseKey(binding=model, store=store.name, action="apply", batch_sequence=0)
+    before = await cut(store, org, fenced)
     check = f"""
+        BEGIN TRANSACTION;
         LET $row=(SELECT * FROM {store.table} WHERE {store.org_field}=$org AND uuid=$identity)[0];
         LET $state=(SELECT * OMIT validation_write_witness FROM source_states
             WHERE organization_id=$org AND source_kind=$kind AND source_id=$identity)[0];
@@ -275,28 +269,23 @@ async def test_derivation_source_witness_actual_overlap(store, winner, mutation)
             THROW 'checked association changed';
         }};
         {"SLEEP 1s;" if winner == "publication" else ""}
-        UPDATE $state.id SET validation_write_witness=type::string(rand::uuid());
-        LET $sibyl_archive_phase_outcomes=[{{kind:$kind,disposition:'conflicted',destination_id:$identity}}];
+        UPDATE $state.id SET validation_write_witness=$witness;
+        COMMIT TRANSACTION;
     """
-    tx = prepare_archive_phase_transaction(
-        key=key,
-        expected_revision=0,
-        expected_token=token,
-        writer_statements=check,
-        writer_parameters={
-            "org": model.organization_id,
-            "identity": fenced,
-            "kind": store.kind.value,
-            "row_sha": before["row_sha"],
-            "state_sha": before["state_sha"],
-            "association_sha": before["association_sha"],
-        },
-    )
+    checked = {
+        "org": org,
+        "identity": fenced,
+        "kind": store.kind.value,
+        "row_sha": before["row_sha"],
+        "state_sha": before["state_sha"],
+        "association_sha": before["association_sha"],
+        "witness": witness,
+    }
     params = {
-        "org": model.organization_id,
+        "org": org,
         "identity": old,
         "new": new,
-        "association": association(store, model.organization_id, old),
+        "association": association(store, org, old),
     }
     if mutation.startswith("create"):
         operation = "CREATE memory_derivations CONTENT $association;"
@@ -308,13 +297,13 @@ async def test_derivation_source_witness_actual_overlap(store, winner, mutation)
         operation = "UPDATE memory_derivations SET active=false WHERE organization_id=$org AND target_id=$identity;"
     publication = (
         ("BEGIN TRANSACTION;" + operation + "SLEEP 1s; COMMIT TRANSACTION;")
-        if winner == "phase"
+        if winner == "reader"
         else operation
     )
 
-    async def commit_phase():
+    async def commit_check():
         try:
-            await store.client.execute_query(tx.query, **tx.parameters)
+            await store.client.execute_query(check, **checked)
             return True
         except Exception as error:
             assert "checked association changed" in str(error)
@@ -322,30 +311,26 @@ async def test_derivation_source_witness_actual_overlap(store, winner, mutation)
 
     trace_start = len(store.trace)
     if winner == "publication":
-        pending = asyncio.create_task(commit_phase())
+        pending = asyncio.create_task(commit_check())
         await asyncio.sleep(0.35)
         assert not pending.done()
         await store.writer.execute_query(publication, **params)
         assert not pending.done()
         assert await pending is False
-        assert conflicts(store.trace[trace_start:], tx.query)
-        assert (
-            await read_archive_phase_receipt(store.client.execute_query, key=key, token=token)
-            is None
-        )
+        assert conflicts(store.trace[trace_start:], check)
+        written = await cut(store, org, fenced)
+        assert written["full"].get("validation_write_witness") != witness
     else:
         pending = asyncio.create_task(store.writer.execute_query(publication, **params))
         await asyncio.sleep(0.35)
         assert not pending.done()
-        assert await commit_phase() is True
+        assert await commit_check() is True
+        written = await cut(store, org, fenced)
+        assert written["full"]["validation_write_witness"] == witness
         assert not pending.done()
         await pending
         assert conflicts(store.trace[trace_start:], publication)
-        assert (
-            await read_archive_phase_receipt(store.client.execute_query, key=key, token=token)
-            is not None
-        )
-    after = await cut(store, model.organization_id, fenced)
+    after = await cut(store, org, fenced)
     assert before["state"] == after["state"]
     observe(
         {"case": mutation, "winner": winner, "store": store.name, "before": before, "after": after}

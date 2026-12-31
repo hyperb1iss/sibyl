@@ -13,15 +13,6 @@ from sibyl_core.backends.surreal.index_engine import (
     settle_database_indexes,
 )
 from sibyl_core.backends.surreal.new_database import lease_on_new_database, set_up_new_database
-from sibyl_core.backends.surreal.schema_archive_imports import (
-    ARCHIVE_IMPORT_DEFINITIONS,
-    ARCHIVE_IMPORT_TABLES,
-)
-from sibyl_core.backends.surreal.schema_archive_phases import (
-    ARCHIVE_PHASE_DEFINITIONS,
-    ARCHIVE_PHASE_STATEMENTS,
-    ARCHIVE_PHASE_TABLES,
-)
 from sibyl_core.backends.surreal.schema_capture_project import (
     file_capture_sidecars_under_project,
 )
@@ -140,8 +131,6 @@ CONTENT_RELATION_SPECS: Mapping[str, str] = {
 }
 CONTENT_RELATION_TABLES = tuple(CONTENT_RELATION_SPECS)
 CONTENT_TABLES = (
-    *ARCHIVE_IMPORT_TABLES,
-    *ARCHIVE_PHASE_TABLES,
     *CONTENT_RELATION_TABLES,
     "entity",
     "crawl_sources",
@@ -174,7 +163,7 @@ CONTENT_TABLES = (
     *RAW_LEXICAL_TABLES,
     RAW_LEXICAL_STATE_TABLE,
 )
-CONTENT_SCHEMA_CURRENT_VERSION = 65
+CONTENT_SCHEMA_CURRENT_VERSION = 66
 CONTENT_SCHEMA_NAME = "content"
 _SCHEMA_CHECK_BATCH_SIZE = 128
 _CONTENT_MEMORY_SCOPE_VALUES = tuple(scope.value for scope in MemoryScope)
@@ -243,8 +232,6 @@ CONTENT_SCHEMA_DEFINITIONS = (
     + RAW_EMBEDDING_REFUSAL_DEFINITIONS
     + VALIDATION_EXECUTION_SCHEMA
     + VALIDATION_DEPENDENCY_SCHEMA
-    + ARCHIVE_IMPORT_DEFINITIONS
-    + ARCHIVE_PHASE_DEFINITIONS
 )
 
 
@@ -369,10 +356,6 @@ DEFINE FIELD OVERWRITE status ON backups TYPE string DEFAULT 'pending'
 """
 
 CONTENT_PERMISSION_MIGRATION_DEFINITIONS = """
-ALTER TABLE IF EXISTS archive_phase_controls PERMISSIONS NONE;
-ALTER TABLE IF EXISTS archive_phase_receipts PERMISSIONS NONE;
-ALTER TABLE IF EXISTS archive_import_runs PERMISSIONS NONE;
-ALTER TABLE IF EXISTS archive_import_artifacts PERMISSIONS NONE;
 ALTER TABLE IF EXISTS raw_lexical_originals PERMISSIONS NONE;
 ALTER TABLE IF EXISTS raw_lexical_reflections PERMISSIONS NONE;
 ALTER TABLE IF EXISTS raw_lexical_states PERMISSIONS NONE;
@@ -957,15 +940,14 @@ FOR $row IN $checkpoint_rows {
 
 
 def _content_schema_migrations() -> tuple[SchemaMigration, ...]:
-    schema = CONTENT_SCHEMA_DEFINITIONS.removesuffix(ARCHIVE_PHASE_DEFINITIONS)
     return (
         SchemaMigration(
             version=1,
             name="content_schema_bootstrap",
             statements=tuple(
-                split_statements(CONTENT_ANALYZER_DEFINITIONS) + split_statements(schema)
-            )
-            + ARCHIVE_PHASE_STATEMENTS,
+                split_statements(CONTENT_ANALYZER_DEFINITIONS)
+                + split_statements(CONTENT_SCHEMA_DEFINITIONS)
+            ),
         ),
         SchemaMigration(
             version=2,
@@ -1259,16 +1241,9 @@ def _content_schema_migrations() -> tuple[SchemaMigration, ...]:
             ),
             action=migrate_raw_lexical,
         ),
-        SchemaMigration(
-            version=50,
-            name="content_checked_archive_imports",
-            statements=tuple(split_statements(ARCHIVE_IMPORT_DEFINITIONS)),
-        ),
-        SchemaMigration(
-            version=51,
-            name="content_archive_phase_receipts",
-            statements=ARCHIVE_PHASE_STATEMENTS,
-        ),
+        # 50 and 51 defined the tables of the archive check, which 66 drops.
+        SchemaMigration(version=50, name="content_checked_archive_imports"),
+        SchemaMigration(version=51, name="content_archive_phase_receipts"),
         SchemaMigration(
             version=52,
             name="content_derivation_source_witness",
@@ -1369,6 +1344,18 @@ def _content_schema_migrations() -> tuple[SchemaMigration, ...]:
             statements=tuple(installed_source_events(SourceKind.RAW_CAPTURE)),
             # Deleting a capture retires its association by the ID of the capture.
             action=migrate_derivation_target_index,
+        ),
+        SchemaMigration(
+            version=66,
+            name="content_drop_archive_check",
+            # The first two hold copies of archives that nothing can read any
+            # more. The other two never had a row.
+            statements=(
+                "REMOVE TABLE IF EXISTS archive_import_artifacts;",
+                "REMOVE TABLE IF EXISTS archive_import_runs;",
+                "REMOVE TABLE IF EXISTS archive_phase_controls;",
+                "REMOVE TABLE IF EXISTS archive_phase_receipts;",
+            ),
         ),
     )
 
