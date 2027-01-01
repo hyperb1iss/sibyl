@@ -239,10 +239,6 @@ export const ragApi = {
   getDocumentEntities: (documentId: string) =>
     fetchApi<DocumentRelatedEntitiesResponse>(`/rag/pages/${documentId}/entities`),
 
-  // Get full page content by URL
-  getPageByUrl: (url: string) =>
-    fetchApi<FullPageResponse>(`/rag/pages/by-url?url=${encodeURIComponent(url)}`),
-
   // List pages for a source
   listPages: (
     sourceId: string,
