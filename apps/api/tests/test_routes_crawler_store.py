@@ -16,13 +16,15 @@ from uuid import UUID, uuid4
 import pytest
 
 from sibyl.api.event_types import WSEvent
-from sibyl.api.routes import crawler as crawler_routes
+from sibyl.api.routes import admin, crawler as crawler_routes
+from sibyl.coordination.broker import JobInfo, JobStatus
 from sibyl.crawler import local, pipeline as crawler_pipeline
 from sibyl.crawler.chunker import Chunk
 from sibyl.crawler.graph_integration import GraphIntegrationService, IntegrationStats
 from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats
 from sibyl.jobs import crawl as crawl_jobs
 from sibyl.persistence.content_common import (
+    READ_AGAIN,
     CrawledDocumentRecord,
     CrawlSourceRecord,
     DocumentChunkRecord,
@@ -501,6 +503,51 @@ async def test_a_folder_that_takes_too_long_is_finished_by_reading_it_again(
     # Nothing is new in it now, and it keeps its counts.
     third = await read_folder(world, source.id)
     assert (third["document_count"], third["chunk_count"]) == (5, 10)
+
+
+@pytest.mark.parametrize("found_by", ["restart", "cancel", "sync", "sync job"])
+async def test_a_folder_that_was_cut_off_says_that_files_are_missing(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, reads_folders: Path, found_by: str
+) -> None:
+    gone = JobInfo(job_id="crawl:gone", function="crawl_source", status=JobStatus.NOT_FOUND)
+    broker = SimpleNamespace(
+        get_job_status=AsyncMock(return_value=gone), cancel_job=AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr("sibyl.coordination.broker.get_broker", lambda: broker)
+    source = await add_folder(world, url=f"file://{reads_folders}")
+    with monkeypatch.context() as patch:
+        clock = count()
+        patch.setattr(crawler_pipeline, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+        patch.setattr(crawl_jobs, "READ_TIME_LIMIT_SECONDS", 2)
+        await read_folder(world, source.id)
+    # The server died in the middle of it.
+    half_read = await surreal_content.get_crawl_source_by_id(None, source_id=source.id)
+    await surreal_content.save_crawl_source_record(
+        None,
+        source=replace(
+            half_read,
+            crawl_status=CrawlStatus.IN_PROGRESS,
+            current_job_id="crawl:gone",
+            last_error=None,
+        ),
+    )
+
+    async with client_for(world, world.ada) as client:
+        if found_by == "restart":
+            assert (await admin.recover_stuck_sources())["partial"] == 1
+        elif found_by == "sync job":
+            await crawl_jobs.sync_source({}, str(source.id), organization_id=world.id)
+        else:
+            answer = await client.post(f"/api/sources/{source.id}/{found_by}")
+            assert answer.status_code == 200, answer.text
+        found = (await client.get(f"/api/sources/{source.id}")).json()
+
+    assert (found["crawl_status"], found["document_count"]) == (CrawlStatus.PARTIAL, 2)
+    assert found["last_error"] == f"Reading did not finish. {READ_AGAIN}"
+
+    finished = await read_folder(world, source.id)
+    assert (finished["crawl_status"], finished["last_error"]) == (CrawlStatus.COMPLETED, None)
+    assert finished["document_count"] == 5
 
 
 @pytest.mark.parametrize(

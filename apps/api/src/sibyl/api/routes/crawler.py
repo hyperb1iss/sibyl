@@ -621,9 +621,7 @@ async def cancel_crawl(
             cancelled = False
 
         # Reset source status regardless of cancel result
-        if source.source_type == SourceType.LOCAL:
-            source.crawl_status = CrawlStatus.PENDING
-        elif source.crawl_status in {CrawlStatus.PENDING, CrawlStatus.IN_PROGRESS}:
+        if source.crawl_status in {CrawlStatus.PENDING, CrawlStatus.IN_PROGRESS}:
             source.document_count, source.chunk_count = await get_source_sync_counts(
                 session, source_id=source.id
             )

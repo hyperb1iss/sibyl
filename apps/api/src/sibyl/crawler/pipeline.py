@@ -30,6 +30,7 @@ from sibyl.crawler.graph_integration import (
 )
 from sibyl.crawler.local import LocalFileCrawler
 from sibyl.persistence.content_common import (
+    READ_AGAIN,
     ContentConflictError,
     CrawledDocumentRecord,
     CrawlSourceRecord,
@@ -200,10 +201,7 @@ class IngestionPipeline:
                 # Never in the middle of a file: one that is stored without its
                 # parts is skipped the next time, and no search would find it.
                 if time_limit is not None and time.monotonic() - started > time_limit:
-                    stats.stopped = (
-                        "Reading took too long and stopped. Read the folder again to go on "
-                        "with the files that are missing."
-                    )
+                    stats.stopped = f"Reading took too long and stopped. {READ_AGAIN}"
                     log.warning("Stopped reading: out of time", source=source.name)
                     break
 

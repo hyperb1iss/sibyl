@@ -362,8 +362,9 @@ What happens when a dependency is missing at startup depends on which one:
 When the backend starts, it looks for [folders](../guide/sources.md#local-folders) that it was
 reading when a crash or restart cut that off:
 
-- A source that no running job owns is logged as `Recovered orphaned source`. It is marked completed
-  if documents were stored, and otherwise set back to pending.
+- A source that no running job owns is logged as `Recovered orphaned source`. It is marked partial
+  if documents were stored, and otherwise set back to pending. Read the folder again to add the
+  files that are missing.
 - A source that a live job still reads is left alone.
 - A [website](../guide/sources.md#websites) that version 1.11 or earlier was still crawling, or was
   going to crawl, is marked partial if pages were stored, and otherwise failed.

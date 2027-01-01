@@ -20,6 +20,7 @@ import pytest
 
 from sibyl.coordination import broker as broker_module
 from sibyl.coordination.broker import JobInfo, JobStatus
+from sibyl.persistence.content_common import READ_AGAIN
 from sibyl_core.models import CrawlStatus, SourceType
 
 # =============================================================================
@@ -127,7 +128,7 @@ class TestRecoverStuckSources:
             result = await recover_stuck_sources()
 
         assert result["recovered"] == 0
-        assert result["completed"] == 0
+        assert result["partial"] == 0
         assert result["reset_to_pending"] == 0
         assert [call.kwargs for call in list_sources.await_args_list] == [
             {"status": CrawlStatus.IN_PROGRESS, "limit": None},
@@ -143,7 +144,7 @@ class TestRecoverStuckSources:
         mock_content_session,
         create_mock_source,
     ) -> None:
-        """Test recovering a stuck source that has documents (should mark COMPLETED)."""
+        """Test recovering a stuck source that has documents (should mark PARTIAL)."""
         stuck_source = create_mock_source(
             name="Source With Docs",
             crawl_status="in_progress",
@@ -171,7 +172,7 @@ class TestRecoverStuckSources:
             result = await recover_stuck_sources()
 
         assert result["recovered"] == 1
-        assert result["completed"] == 1
+        assert result["partial"] == 1
         assert result["reset_to_pending"] == 0
 
         get_counts.assert_awaited_once_with(mock_session, source_id=stuck_source.id)
@@ -180,8 +181,8 @@ class TestRecoverStuckSources:
             source_id=stuck_source.id,
             expected_job_id="job-123",
             expected_status=CrawlStatus.IN_PROGRESS,
-            last_error=None,
-            crawl_status=CrawlStatus.COMPLETED,
+            last_error=f"Reading did not finish. {READ_AGAIN}",
+            crawl_status=CrawlStatus.PARTIAL,
             document_count=10,
             chunk_count=50,
         )
@@ -219,7 +220,7 @@ class TestRecoverStuckSources:
             result = await recover_stuck_sources()
 
         assert result["recovered"] == 1
-        assert result["completed"] == 0
+        assert result["partial"] == 0
         assert result["reset_to_pending"] == 1
 
         get_counts.assert_awaited_once_with(mock_session, source_id=stuck_source.id)
@@ -265,11 +266,11 @@ class TestRecoverStuckSources:
             result = await recover_stuck_sources()
 
         assert result["recovered"] == 2
-        assert result["completed"] == 1
+        assert result["partial"] == 1
         assert result["reset_to_pending"] == 1
 
         statuses = [call.kwargs["crawl_status"] for call in reset_source.await_args_list]
-        assert statuses == [CrawlStatus.COMPLETED, CrawlStatus.PENDING]
+        assert statuses == [CrawlStatus.PARTIAL, CrawlStatus.PENDING]
         assert get_counts.await_count == 2
 
     @pytest.mark.asyncio
@@ -291,7 +292,7 @@ class TestRecoverStuckSources:
             result = await recover_stuck_sources()
 
         assert result["recovered"] == 0
-        assert result["completed"] == 0
+        assert result["partial"] == 0
         assert result["reset_to_pending"] == 0
 
 
@@ -416,7 +417,7 @@ class TestRecoveryLeavesLiveCrawlsAlone:
         assert store.saved == [orphaned.id]
         assert result == {
             "recovered": 1,
-            "completed": 0,
+            "partial": 0,
             "reset_to_pending": 1,
             "still_running": 1,
         }
@@ -450,14 +451,14 @@ class TestRecoveryLeavesLiveCrawlsAlone:
         with patch("sibyl.coordination.broker.get_broker", lambda: broker):
             result = await store.recover()
 
-        assert with_docs.crawl_status == CrawlStatus.COMPLETED
+        assert with_docs.crawl_status == CrawlStatus.PARTIAL
         assert (with_docs.document_count, with_docs.chunk_count) == (4, 12)
         assert empty.crawl_status == CrawlStatus.PENDING
         assert with_docs.current_job_id is None
         assert empty.current_job_id is None
         assert result == {
             "recovered": 2,
-            "completed": 1,
+            "partial": 1,
             "reset_to_pending": 1,
             "still_running": 0,
         }
@@ -506,11 +507,11 @@ class TestSingleProcessRecovery:
         finally:
             await broker.shutdown()
 
-        assert with_docs.crawl_status == CrawlStatus.COMPLETED
+        assert with_docs.crawl_status == CrawlStatus.PARTIAL
         assert empty.crawl_status == CrawlStatus.PENDING
         assert result == {
             "recovered": 2,
-            "completed": 1,
+            "partial": 1,
             "reset_to_pending": 1,
             "still_running": 0,
         }
@@ -653,7 +654,7 @@ class TestRecoveryAgainstALiveWorker:
         assert orphaned.current_job_id is None
         assert result == {
             "recovered": 1,
-            "completed": 0,
+            "partial": 0,
             "reset_to_pending": 1,
             "still_running": 1,
         }
@@ -873,7 +874,7 @@ class TestManualSyncLeavesLiveCrawlsAlone:
 
         assert status_code is None
         assert body is not None
-        assert body["status"] == "completed"
+        assert body["status"] == "partial"
         assert saved == [source.id]
         assert (source.document_count, source.chunk_count) == (2, 6)
 

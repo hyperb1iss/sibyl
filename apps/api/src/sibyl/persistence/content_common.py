@@ -52,17 +52,22 @@ class CrawlSourceRecord:
     updated_at: datetime = field(default_factory=utcnow_naive)
 
 
+READ_AGAIN = "Read the folder again to go on with the files that are missing."
+
+
 def state_of_unfinished_crawl(
     source: CrawlSourceRecord, document_count: int
 ) -> tuple[CrawlStatus, str | None]:
     """The status and error of a source whose crawl ended without saying how.
 
-    A folder can be read again, so one without documents waits for that. Up to
+    A folder can be read again, and that adds the files that are missing. Up to
     version 1.11 every other source was a website that Sibyl crawled. Those
     keep the pages they have, and nothing will read them again.
     """
     if source.source_type == SourceType.LOCAL:
-        return (CrawlStatus.COMPLETED if document_count else CrawlStatus.PENDING), None
+        if document_count:
+            return CrawlStatus.PARTIAL, f"Reading did not finish. {READ_AGAIN}"
+        return CrawlStatus.PENDING, None
     if document_count:
         return (
             CrawlStatus.PARTIAL,
