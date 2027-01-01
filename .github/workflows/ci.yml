@@ -244,11 +244,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
-
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6
         with:
@@ -407,11 +402,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
-
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6
         with:
@@ -530,11 +520,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
-
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6
         with:
@@ -591,7 +576,7 @@ jobs:
 
       - name: Install core diagnostic tools
         if: matrix.suite == 'core'
-        run: sudo apt-get install -y procps time
+        run: sudo apt-get update && sudo apt-get install -y procps time
 
       - name: Profile core test suite
         if: matrix.suite == 'core'
@@ -861,11 +846,6 @@ jobs:
       - name: Start Valkey
         uses: ./.github/actions/start-valkey
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
-
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6
         with:
@@ -944,11 +924,6 @@ jobs:
 
       - name: Start SurrealDB
         uses: ./.github/actions/start-surrealdb
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6

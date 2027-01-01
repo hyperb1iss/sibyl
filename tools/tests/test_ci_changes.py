@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -521,10 +522,17 @@ def test_live_jobs_give_archive_tests_a_server(workflow: str) -> None:
 )
 def test_a_step_for_one_part_of_a_matrix_names_a_part_that_exists(path: Path) -> None:
     """A step whose part was renamed is skipped, and the job still passes."""
-    for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    # YAML 1.1 reads the key "on" as true.
+    called = (workflow[True] if isinstance(workflow[True], dict) else {}).get("workflow_call") or {}
+    for name, job in workflow["jobs"].items():
         matrix = (job.get("strategy") or {}).get("matrix")
         if not isinstance(matrix, dict):
             continue
+        # A caller chooses these parts, and the default lists all of them.
+        for key, parts in matrix.items():
+            if asked := re.fullmatch(r"\$\{\{ fromJSON\(inputs\.(\w+)\) \}\}", str(parts)):
+                matrix[key] = json.loads(called["inputs"][asked[1]]["default"])
         for step in job.get("steps", []):
             wanted = re.findall(r"matrix\.(\w+) == '([^']*)'", str(step.get("if", "")))
             for key, value in wanted:
@@ -545,7 +553,7 @@ def test_core_diagnostics_preserve_test_policy_and_other_suites() -> None:
         step for step in job["steps"] if step.get("name") == "Install core diagnostic tools"
     )
     assert setup["if"] == "matrix.suite == 'core'"
-    assert setup["run"] == "sudo apt-get install -y procps time"
+    assert setup["run"] == "sudo apt-get update && sudo apt-get install -y procps time"
     assert profile["if"] == "matrix.suite == 'core'"
     assert profile["env"] == {
         "MOON_OUTPUT_STYLE": "stream",

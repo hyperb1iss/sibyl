@@ -79,9 +79,6 @@ async def _source(**fields: object) -> CrawlSourceRecord:
         organization_id=uuid4(),
         source_type=SourceType.WEBSITE,
         description=None,
-        crawl_depth=2,
-        include_patterns=[],
-        exclude_patterns=[],
     )
     for name, value in fields.items():
         setattr(source, name, value)
@@ -133,6 +130,30 @@ async def test_a_source_without_a_recorded_job_is_reset(
 
     assert reset is not None
     assert (await _stored(source.id)).crawl_status == CrawlStatus.PENDING
+
+
+async def test_a_waiting_source_is_reset_with_the_reason(
+    content_store: SurrealContentClient,
+) -> None:
+    source = await _source(crawl_status=CrawlStatus.PENDING, current_job_id=None)
+    asked = {"crawl_status": CrawlStatus.FAILED, "last_error": "Nothing reads it."}
+
+    assert await _reset(source, **asked) is None
+    assert (await _stored(source.id)).crawl_status == CrawlStatus.PENDING
+
+    assert await _reset(source, expected_status=CrawlStatus.PENDING, **asked) is not None
+    stored = await _stored(source.id)
+    assert (stored.crawl_status, stored.last_error) == (CrawlStatus.FAILED, "Nothing reads it.")
+
+
+async def test_a_reset_without_a_reason_keeps_the_error(
+    content_store: SurrealContentClient,
+) -> None:
+    source = await _source(crawl_status=CrawlStatus.IN_PROGRESS, last_error="One file failed.")
+
+    assert await _reset(source) is not None
+
+    assert (await _stored(source.id)).last_error == "One file failed."
 
 
 async def test_a_crawl_that_claimed_the_source_since_keeps_it(

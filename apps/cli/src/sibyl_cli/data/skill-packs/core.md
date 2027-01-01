@@ -19,8 +19,8 @@ sibyl task list -q "<words>"                   # find tasks by meaning
 - Intents: `build` (default), `plan`, `ideate`, `research`, `review`, `debug`, `decide`, `learn`,
   `general`. Any other word counts as `general`, apart from a few synonyms.
 - Text output leaves out weak matches. `--json` keeps them.
-- `context` does not search crawled web pages. Read those with `sibyl crawl documents`, or through
-  the web app and the MCP `search` tool.
+- `context` does not search the pages of websites that an earlier version crawled. Read those with
+  `sibyl sources documents`, or through the web app and the MCP `search` tool.
 - IDs come in three shapes, and `show` takes all of them: `task_1f2e...` or a bare UUID,
   `decision_9a8b...` and other `<kind>_...` IDs, and `raw_memory:<uuid>`. `task` commands take task
   IDs only.
@@ -166,15 +166,15 @@ The server's administrator can read its log with `sibyl logs tail -l error`.
 
 ## The rest
 
-| Command                                      | What it does                                                                                                                                           |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sibyl synthesis draft "<goal>"`             | Assembles a document from stored memories, with a source for each part                                                                                 |
-| `sibyl export memory`                        | Writes a project's memories to files you can grep                                                                                                      |
-| `sibyl publish report.md --title "<title>"`  | Publishes a page with a link, private unless `--visibility org`                                                                                        |
-| `sibyl ingest memories`                      | Imports the memory files Claude Code and Codex keep. `--keep-synced` repeats it at each Claude Code session start, if `sibyl setup` installed the hook |
-| `sibyl docs add <url>`                       | Imports a web page. For a local file: `sibyl docs add - --title "<title>" < <file>`                                                                    |
-| `sibyl crawl add <url>`, `crawl ingest <id>` | Registers a website, then crawls it                                                                                                                    |
-| `sibyl explore related <id>`                 | Shows what an entity is linked to                                                                                                                      |
-| `sibyl entity history <id>`                  | Shows how an entity changed over time                                                                                                                  |
-| `sibyl bot create <name>`                    | Gives a long-running agent its own account. `sibyl bot key create` then makes its key                                                                  |
-| `sibyl skill get migration`                  | How to move or merge Sibyl servers                                                                                                                     |
+| Command                                     | What it does                                                                                                                                           |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sibyl synthesis draft "<goal>"`            | Assembles a document from stored memories, with a source for each part                                                                                 |
+| `sibyl export memory`                       | Writes a project's memories to files you can grep                                                                                                      |
+| `sibyl publish report.md --title "<title>"` | Publishes a page with a link, private unless `--visibility org`                                                                                        |
+| `sibyl ingest memories`                     | Imports the memory files Claude Code and Codex keep. `--keep-synced` repeats it at each Claude Code session start, if `sibyl setup` installed the hook |
+| `sibyl docs add <url>`                      | Imports a web page. For a local file: `sibyl docs add - --title "<title>" < <file>`                                                                    |
+| `sibyl sources list`, `sources read <id>`   | Shows the folders the server reads, and reads the new files of one                                                                                     |
+| `sibyl explore related <id>`                | Shows what an entity is linked to                                                                                                                      |
+| `sibyl entity history <id>`                 | Shows how an entity changed over time                                                                                                                  |
+| `sibyl bot create <name>`                   | Gives a long-running agent its own account. `sibyl bot key create` then makes its key                                                                  |
+| `sibyl skill get migration`                 | How to move or merge Sibyl servers                                                                                                                     |

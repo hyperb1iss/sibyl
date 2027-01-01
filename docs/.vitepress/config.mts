@@ -249,7 +249,6 @@ export default defineConfig({
             { text: "add", link: "/api/mcp-add" },
             { text: "change and analyze tasks", link: "/api/mcp-change-task" },
             { text: "correct and cite", link: "/api/mcp-correct-memory" },
-            { text: "crawl_docs", link: "/api/mcp-crawl-docs" },
             { text: "messages", link: "/api/mcp-messages" },
             { text: "synthesis", link: "/api/mcp-synthesis" },
             { text: "logs", link: "/api/mcp-logs" },

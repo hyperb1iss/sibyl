@@ -191,11 +191,6 @@ jobs:
       - name: Start SurrealDB
         uses: ./.github/actions/start-surrealdb
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
-
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6
         with:
@@ -365,11 +360,6 @@ jobs:
 
       - name: Start SurrealDB
         uses: ./.github/actions/start-surrealdb
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6
@@ -553,11 +543,6 @@ jobs:
 
       - name: Start SurrealDB
         uses: ./.github/actions/start-surrealdb
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6
@@ -891,11 +876,6 @@ jobs:
 
       - name: Start SurrealDB
         uses: ./.github/actions/start-surrealdb
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6

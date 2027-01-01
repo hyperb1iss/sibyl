@@ -53,7 +53,7 @@ for.
 | ------------------------------------------------------- | --------------------------------------------- |
 | Import what Claude Code and Codex remember              | [`ingest`](./ingest.md)                       |
 | Import a document or a web page                         | [`docs add`](./sources.md#docs)               |
-| Crawl a website                                         | [`crawl`](./sources.md#crawl)                 |
+| Manage the folders that the server reads                | [`sources`](./sources.md#folders)             |
 | Collect what is known about a subject into one document | [`synthesis draft`](./documents.md#synthesis) |
 | Write a project's memory to files                       | [`export memory`](./documents.md#export)      |
 | Give somebody a page with a link                        | [`publish`](./documents.md#publish)           |

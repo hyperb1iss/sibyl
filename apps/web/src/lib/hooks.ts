@@ -102,7 +102,6 @@ export {
   useSource,
   useSources,
   useSyncSource,
-  useUpdateSource,
 } from './hooks/sources';
 export {
   useAddTaskNote,

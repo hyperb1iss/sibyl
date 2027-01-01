@@ -209,7 +209,6 @@ OTHER_TOOLS = {
     "change_task",
     "cite",
     "correct_memory",
-    "crawl_docs",
     "remember",
     "reflect",
     "logs",

@@ -58,9 +58,9 @@ through `persistence/` or `sibyl-core`. Slow work goes to `jobs/`. Under `src/si
 | `auth/`         | Sessions, API keys, single sign-on, roles                                     |
 | `persistence/`  | Accounts, settings, content, backups, and other reads and writes to SurrealDB |
 | `services/`     | Document imports, server settings, and other logic that routes and jobs share |
-| `jobs/`         | Background jobs: crawls, backups, embeddings, and the nightly memory review   |
+| `jobs/`         | Background jobs: documentation, backups, embeddings, nightly memory review    |
 | `coordination/` | Job queue, locks, and messages between processes, in memory or in Redis       |
-| `crawler/`      | Crawls documentation sites                                                    |
+| `crawler/`      | Reads folders of documentation, splits them into chunks, and links them       |
 | `ingestion/`    | Turns Markdown files into entities and relationships                          |
 | `ai/`           | Model settings                                                                |
 | `email/`        | Outgoing mail, such as password resets                                        |

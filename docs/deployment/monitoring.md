@@ -246,9 +246,9 @@ Two limits to know when you read the numbers:
 - **Counters are per process and reset on restart.** Scrape every backend pod, not one address that
   balances between them.
 - **The separate worker has no metrics endpoint.** With Redis coordination, work that runs in the
-  worker (jobs, crawls, memory extraction, and the model calls they make) is not in the backend's
-  `/metrics`. Watch the queue from the backend with `sibyl_queue_depth` and `sibyl_worker_healthy`,
-  and the worker itself through its logs.
+  worker (jobs, reading documentation, memory extraction, and the model calls they make) is not in
+  the backend's `/metrics`. Watch the queue from the backend with `sibyl_queue_depth` and
+  `sibyl_worker_healthy`, and the worker itself through its logs.
 
 The API also saves a summary once a minute to SurrealDB and keeps it for 24 hours. The web overview
 page reads it.
@@ -263,7 +263,7 @@ The main metrics. Durations are in milliseconds, with `quantile` labels `0.5`, `
 | Memory     | `sibyl_memory_operations_total`, `sibyl_memory_operation_duration_ms`, `sibyl_memory_operation_results`                                               |
 | Search     | `sibyl_search_operations_total`, `sibyl_search_operation_duration_ms`, `sibyl_search_operation_results`                                               |
 | Jobs       | `sibyl_jobs_enqueued_total`, `sibyl_jobs_finished_total`, `sibyl_job_duration_ms`, `sibyl_queue_depth`, `sibyl_queue_healthy`, `sibyl_worker_healthy` |
-| Crawler    | `sibyl_crawler_runs_total`, `sibyl_crawler_run_duration_ms`, `sibyl_crawler_documents_total`, `sibyl_crawler_errors_total`                            |
+| Sources    | `sibyl_crawler_runs_total`, `sibyl_crawler_run_duration_ms`, `sibyl_crawler_documents_total`, `sibyl_crawler_errors_total`                            |
 | Models     | `sibyl_llm_calls_total`, `sibyl_llm_call_duration_ms`, `sibyl_llm_input_tokens_total`, `sibyl_llm_output_tokens_total`                                |
 | WebSockets | `sibyl_websocket_active_connections`, `sibyl_websocket_broadcasts_total`                                                                              |
 | Process    | `sibyl_build_info`, and gauges that start with `sibyl_process_`                                                                                       |
@@ -359,10 +359,13 @@ What happens when a dependency is missing at startup depends on which one:
 
 ## Recovery on Startup
 
-When the backend starts, it looks for crawls that a crash or restart cut off:
+When the backend starts, it looks for [folders](../guide/sources.md#local-folders) that it was
+reading when a crash or restart cut that off:
 
-- A crawl that no running job owns is logged as `Recovered orphaned IN_PROGRESS source`. The source
-  is marked completed if documents were stored, and otherwise set back to pending.
-- A crawl that a live job still owns is left alone.
+- A source that no running job owns is logged as `Recovered orphaned source`. It is marked completed
+  if documents were stored, and otherwise set back to pending.
+- A source that a live job still reads is left alone.
+- A [website](../guide/sources.md#websites) that version 1.11 or earlier was still crawling, or was
+  going to crawl, is marked partial if pages were stored, and otherwise failed.
 - `Startup recovery complete` reports the counts. `No stuck sources found during startup recovery`
   means there was nothing to do.

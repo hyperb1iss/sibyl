@@ -262,7 +262,7 @@ def worker(
 ) -> None:
     """Start the background job worker.
 
-    Processes crawl jobs, sync tasks, and other background work.
+    Reads documentation, writes backups, and does other background work.
     Uses Redis/Valkey for job persistence and retries when configured.
 
     Examples:

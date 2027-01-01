@@ -15,9 +15,7 @@ if __package__ in {None, ""}:
 
 from tools.release.version import pep440_version
 
-#: The formula installs the CLI. sibyld runs as a container image, and its
-#: dependency tree (scipy, playwright, crawl4ai) is not something Homebrew
-#: should build on a laptop.
+#: The formula installs the CLI. sibyld runs as a container image.
 PACKAGES = ("sibyl-dev", "sibyl-core")
 
 ROOT = Path(__file__).resolve().parents[2]

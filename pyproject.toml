@@ -6,10 +6,6 @@
 # =============================================================================
 
 [tool.uv]
-override-dependencies = [
-    # crawl4ai currently caps lxml below the CVE-2026-41066 fix.
-    "lxml>=6.1.0",
-]
 
 # =============================================================================
 # Version Constraints (enforced across all workspace members)
@@ -25,7 +21,6 @@ constraint-dependencies = [
     "pre-commit>=4.0,<5.0",
     # E2E testing
     "httpx>=0.28,<1.0",
-    "playwright>=1.50,<2.0",
     # Transitive deps (avoid yanked versions)
     "cryptography>=50.0.0",
     "numpy>=2.4.1",
@@ -34,12 +29,8 @@ constraint-dependencies = [
     # Security floors for transitive deps (api image CVE scan)
     "aiohttp>=3.14.4",
     "certifi>=2026.10.19",
-    "pillow>=13.0.0",
-    "brotli>=1.2.1",
     "dnspython>=2.9.2",
-    "soupsieve>=4.0.0",
     "filelock>=4.2.1",
-    "nltk>=3.10.4",
     "joserfc>=1.7.6",
     "pyasn1>=0.6.5",
 ]
@@ -165,12 +156,6 @@ include = ["apps/cli/src/**/*.py"]
 [tool.ty.overrides.rules]
 missing-attribute = "ignore"
 
-# crawl4ai has complex union types that confuse ty
-[[tool.ty.overrides]]
-include = ["**/crawler/*.py"]
-[tool.ty.overrides.rules]
-missing-argument = "ignore"
-
 # cli/*.py has entity union types (EntitySummary | RelatedEntity | Unknown)
 [[tool.ty.overrides]]
 include = ["**/api/routes/*.py", "**/auth/*.py", "**/cli/*.py"]
@@ -192,13 +177,6 @@ invalid-argument-type = "ignore"
 include = ["**/api/app.py", "**/server.py", "**/locks.py"]
 [tool.ty.overrides.rules]
 invalid-argument-type = "ignore"
-
-# crawl4ai service types - result container union
-[[tool.ty.overrides]]
-include = ["**/crawler/service.py"]
-[tool.ty.overrides.rules]
-invalid-argument-type = "ignore"
-possibly-missing-attribute = "ignore"
 
 # Benchmark report scripts - metrics read out of loosely shaped report dicts,
 # where the value union carries nested dicts alongside the numbers, so passing
@@ -223,5 +201,6 @@ filterwarnings = [
 
 [dependency-groups]
 dev = [
+    "jinja2>=3.1.6",
     "ty>=1.5.0,<2",
 ]

@@ -491,7 +491,7 @@ def write_manifest(
         },
         "mcp_add": {
             "title": MCP_ADD_TITLE,
-            "note": "The replay corpus asserts current MCP add and crawl_docs org-context behavior.",
+            "note": "The replay corpus asserts current MCP add org-context behavior.",
         },
         "graph_fixture": {
             name: {

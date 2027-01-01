@@ -1106,7 +1106,7 @@ def _print_audiences(group_id: str, result: ScopeBackfillResult) -> None:
         backfill.SOURCE_RAW_CAPTURE: "the audience of their raw capture",
         backfill.SOURCE_TASK: "the audience of their task",
         backfill.SOURCE_SOURCE_MEMORY: "the audience of the memory they came from",
-        backfill.SOURCE_CRAWLER: "the whole organization, as crawled pages",
+        backfill.SOURCE_CRAWLER: "the whole organization, as documentation",
         backfill.SOURCE_DERIVED_PROJECT: "their project's members",
         backfill.SOURCE_RECORDED_WRITER: "the person who wrote them",
         backfill.SOURCE_ORGANIZATION_OWNER: "the organization's owner",
@@ -1206,8 +1206,8 @@ def scope_backfill(
     A row with neither a scope nor a project is served only to the person
     recorded as its writer, and to nobody when no person is recorded. This finds
     the audience each one was written for: its raw capture's, then the audience
-    of the task or memory it belongs to, the whole organization for a crawled
-    page, its project's members, its writer, and last the organization's owner.
+    of the task or memory it belongs to, the whole organization for a page of
+    documentation, its project's members, its writer, and last the organization's owner.
     A writer counts while they are in the organization. What somebody kept
     private never goes to the owner, and neither does a memory whose capture is
     gone: once its writer has left, nobody reads it, and the count says so.

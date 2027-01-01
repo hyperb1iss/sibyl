@@ -18,8 +18,9 @@ from sibyl_cli.root_group import MOVED, PANELS
 # Commands this CLI shipped once and dropped. Instructions written for an older
 # release still name them, so each one has to keep pointing somewhere.
 DROPPED = """
-archive; archive show; auth clear-token; config context pack; config init; crawl show;
-crawl stats; entity create; entity related; entity show; epic roadmap; epic tasks;
+archive; archive show; auth clear-token; config context pack; config init; crawl;
+crawl add; crawl ingest; crawl list; crawl show; crawl stats; entity create;
+entity related; entity show; epic roadmap; epic tasks;
 explore path; explore traverse; local start; local stop; login; logout; logs stats;
 project progress; recall; stats; version; whoami
 """.replace("\n", " ").split(";")

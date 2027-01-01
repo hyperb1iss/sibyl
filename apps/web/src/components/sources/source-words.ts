@@ -25,18 +25,31 @@ const STATE_OF: Record<CrawlStatus, SourceState> = {
 };
 
 export function sourceState(
+  type: SourceType | undefined,
   status: CrawlStatus | undefined,
   pages = 0,
   started = false
 ): SourceState {
   if (started) return 'reading';
-  const state = STATE_OF[status ?? 'pending'];
+  let state = STATE_OF[status ?? 'pending'];
+  // Nothing reads a website, whatever an old backup says about it.
+  if (state === 'reading' && !isFolder(type)) state = 'waiting';
   // Stopping a second read puts a source back to pending with its pages intact.
   return state === 'waiting' && pages > 0 ? 'partial' : state;
 }
 
+/** Whether Sibyl can read it. Every other source is a website that version 1.11 or earlier read. */
 export function isFolder(type: SourceType | undefined): boolean {
   return type === 'local';
+}
+
+const NOT_READ = 'Sibyl no longer reads websites.';
+
+/** What to say about a source besides its state: why it failed, and that a site stays as it is. */
+export function sourceNotes(type: SourceType, error: string | null): string[] {
+  const notes = error ? [error] : [];
+  if (isFolder(type) || error?.startsWith(NOT_READ)) return notes;
+  return [...notes, `${NOT_READ} The pages of this one can still be read and searched.`];
 }
 
 /** Where a source is, the way a person would write it. */
@@ -77,58 +90,22 @@ export function sourcesHeadline(sources: SourceSummary[]): string {
   return `${places.join(' and ')}, ${pagesIn(pages, sites === 0)}.`;
 }
 
-/** How a crawl is going, as a sentence, and how far along it is when that is known. */
-export function crawlProgress(
-  progress: CrawlProgressData | undefined,
-  folder = false
-): { sentence: string; percent: number | null } {
-  const read = progress?.documents_stored ?? progress?.pages_crawled ?? 0;
-  const noun = folder ? 'file' : 'page';
-  if (!progress || read === 0) return { sentence: `Finding the first ${noun}s.`, percent: null };
+/** How reading a folder is going, as a sentence. */
+export function readingProgress(progress: CrawlProgressData | undefined): string {
+  const read = progress?.documents_stored ?? 0;
+  if (read === 0) return 'Finding the first files.';
 
-  const missed = progress.errors ?? 0;
-  const parts = [`${capitalize(countOf(read, noun))} so far.`];
-  if (missed > 0) {
-    parts.push(`${capitalize(countWord(missed))} would not load.`);
-  }
-  const percent = Number.isFinite(progress.percentage)
-    ? Math.min(100, Math.max(0, progress.percentage))
-    : null;
-  return { sentence: parts.join(' '), percent };
+  const missed = progress?.errors ?? 0;
+  const sentence = `${capitalize(countOf(read, 'file'))} so far.`;
+  return missed > 0 ? `${sentence} ${capitalize(countWord(missed))} would not load.` : sentence;
 }
 
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** The page being read right now, without the site in front. */
-export function currentPage(progress: CrawlProgressData | undefined): string | null {
-  const url = progress?.current_url;
-  if (!url) return null;
-  return URL.canParse(url) ? new URL(url).pathname : url;
-}
-
-/** What someone typed as a full web address, or null when it can't be one. */
-export function siteAddress(typed: string): string | null {
-  const text = typed.trim();
-  if (!text || /\s/.test(text)) return null;
-  const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(text) ? text : `https://${text}`;
-  if (!URL.canParse(withScheme)) return null;
-  const url = new URL(withScheme);
-  const reachable = url.hostname.includes('.') || url.hostname === 'localhost';
-  return /^https?:$/.test(url.protocol) && reachable ? withScheme : null;
-}
-
-/** One pattern a line, blank lines dropped. */
-export function patternLines(text: string): string[] {
-  return text
-    .split('\n')
-    .map(line => line.trim())
-    .filter(Boolean);
-}
-
-/** What starting a crawl does for this source. Pages already read are left alone. */
-export function readAction(pages: number, folder: boolean, state: SourceState): string {
-  if (pages > 0) return `find new ${folder ? 'files' : 'pages'}`;
+/** What reading a folder does. Files that were read before are left alone. */
+export function readAction(pages: number, state: SourceState): string {
+  if (pages > 0) return 'find new files';
   return state === 'failed' ? 'try again' : 'read it';
 }

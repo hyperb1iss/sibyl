@@ -1,7 +1,7 @@
 """Async job queue using arq + Redis/Valkey.
 
 Provides background job processing for:
-- Documentation crawling (crawl.py)
+- Reading folders of documentation (crawl.py)
 - Entity operations (entities.py)
 - Backup operations (backup.py)
 
@@ -9,7 +9,7 @@ Job queue client is in queue.py, worker settings in worker.py.
 """
 
 from sibyl.jobs.backup import cleanup_old_backups, run_backup
-from sibyl.jobs.crawl import crawl_source, sync_all_sources, sync_source
+from sibyl.jobs.crawl import crawl_source, sync_source
 from sibyl.jobs.entities import (
     backfill_entity_embeddings,
     create_entity,
@@ -41,7 +41,6 @@ from sibyl.jobs.queue import (
     enqueue_raw_promotion,
     enqueue_reflection_dream_cycle,
     enqueue_source_import_drain,
-    enqueue_sync,
     get_job_status,
     get_redis_settings,
 )
@@ -64,7 +63,6 @@ __all__ = [
     "get_redis_settings",
     # Crawl queue
     "enqueue_crawl",
-    "enqueue_sync",
     # Entity queue
     "enqueue_create_entity",
     "enqueue_entity_embedding_backfill",
@@ -85,7 +83,6 @@ __all__ = [
     # Job functions (for direct testing)
     "crawl_source",
     "sync_source",
-    "sync_all_sources",
     "drain_source_import",
     "import_source_archive",
     "promote_raw_captures",

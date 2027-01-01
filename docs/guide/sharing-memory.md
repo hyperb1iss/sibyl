@@ -14,17 +14,17 @@ you choose a scope yourself. Sibyl prints the scope every time you save one.
 
 ## Who Can Read What
 
-| What you store                                                                                   | Who can read it                                                         |
-| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| A `private` memory                                                                               | Only the account that saved it                                          |
-| A `project` memory                                                                               | Everyone who can read the project: **every member of the organization** |
-| A `team` memory                                                                                  | The team's members, and every owner and admin of the organization       |
-| Projects, epics, tasks, task notes, and a task's learnings                                       | Every member of the organization, unless created over REST with a scope |
-| The same work outside a project                                                                  | Only the account that created it                                        |
-| A document added with [`sibyl docs`](../cli/sources.md#docs)                                     | Everyone who can read its project                                       |
-| [Crawled pages](./sources.md), and files read from a [server folder](./sources.md#local-folders) | Every member of the organization                                        |
-| Messages on [sibylnet](./sibylnet.md)                                                            | Every member of the organization                                        |
-| A page made with [`sibyl publish`](../cli/documents.md#publish)                                  | Only you, or every member with `--visibility org`                       |
+| What you store                                                                                            | Who can read it                                                         |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| A `private` memory                                                                                        | Only the account that saved it                                          |
+| A `project` memory                                                                                        | Everyone who can read the project: **every member of the organization** |
+| A `team` memory                                                                                           | The team's members, and every owner and admin of the organization       |
+| Projects, epics, tasks, task notes, and a task's learnings                                                | Every member of the organization, unless created over REST with a scope |
+| The same work outside a project                                                                           | Only the account that created it                                        |
+| A document added with [`sibyl docs`](../cli/sources.md#docs)                                              | Everyone who can read its project                                       |
+| Files read from a [server folder](./sources.md#local-folders), and [crawled pages](./sources.md#websites) | Every member of the organization                                        |
+| Messages on [sibylnet](./sibylnet.md)                                                                     | Every member of the organization                                        |
+| A page made with [`sibyl publish`](../cli/documents.md#publish)                                           | Only you, or every member with `--visibility org`                       |
 
 Nothing here is readable from [another organization](./multi-tenancy.md).
 
@@ -76,8 +76,8 @@ sibyl remember "On-call escalation" \
 You cannot save a memory for the whole organization. `--scope org` answers
 `organization scope isn't enabled yet; use project or team instead`, and the server refuses `shared`
 and `public` with `scope_not_enabled`. Only the server uses the `organization` scope, on what it
-crawled. The last scope, `delegated`, is for memory spaces that an admin grants to people and agents
-through the [REST API](../api/rest-memory.md).
+read from [sources](./sources.md). The last scope, `delegated`, is for memory spaces that an admin
+grants to people and agents through the [REST API](../api/rest-memory.md).
 
 ## Share Everything New in a Project {#project-default-scope}
 
@@ -365,10 +365,10 @@ the API service, and start the new version the way you usually do.
 
 If you can't stop it, a server on version 1.7.0 or later can keep running while you apply, unless
 its database is embedded. Apply once more after the upgrade, for what was saved in between. Until
-then the old server hides what was taken out of crawled pages. Ask people not to move anything to
-another project during that time. A memory that somebody moves can keep the scope of its old
-project: on 1.7.0 always, and on later versions if the migration writes it at that very moment. Then
-only those who can open both projects read it. Another run doesn't repair that, but moving the
+then the old server hides what was taken out of documentation sources. Ask people not to move
+anything to another project during that time. A memory that somebody moves can keep the scope of its
+old project: on 1.7.0 always, and on later versions if the migration writes it at that very moment.
+Then only those who can open both projects read it. Another run doesn't repair that, but moving the
 memory away and back on the new version does.
 
 ### Who Can Read Them Afterwards
@@ -381,7 +381,7 @@ Each memory gets the first of these that applies:
    So on a task that only one person can read, that person gets the notes of others as well, and
    whoever wrote one can't read it any more. A note in another project than its task keeps the
    readers of that project.
-3. The whole organization, for a crawled page.
+3. The whole organization, for a page of a documentation source.
 4. The members of its project.
 5. The member who wrote it. A bot keeps what it wrote.
 6. The organization's owner. That includes what somebody wrote who has left since, unless they had

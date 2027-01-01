@@ -1,4 +1,4 @@
-"""The tools for what is already there: tasks, memories, documentation and ratings.
+"""The tools for what is already there: tasks, memories and ratings.
 
 Each does one kind of thing, because a client asks a person, and remembers their
 answer, by the name of the tool.
@@ -45,7 +45,6 @@ Correction = Literal[
     "delete",
     "restore",
 ]
-SourceChange = Literal["crawl", "sync", "refresh", "link_graph", "link_graph_status"]
 TaskQuestion = Literal["estimate", "suggest", "prioritize", "detect_cycles"]
 
 IdempotencyKey = Annotated[
@@ -75,24 +74,6 @@ _EPIC_CHANGES: dict[str, tuple[str, frozenset[str]]] = {
     "archive": ("archive_epic", frozenset({"reason"})),
     "add_note": ("add_note", frozenset({"note", "author_type"})),
     "update": ("update_epic", frozenset({"fields"})),
-}
-_SOURCE_CHANGES: dict[str, frozenset[str]] = {
-    "crawl": frozenset(
-        {
-            "url",
-            "depth",
-            "max_pages",
-            "patterns",
-            "exclude",
-            "name",
-            "description",
-            "generate_embeddings",
-        }
-    ),
-    "sync": frozenset({"source_id"}),
-    "refresh": frozenset(),
-    "link_graph": frozenset({"source_id", "max_chunks", "create_new_entities"}),
-    "link_graph_status": frozenset(),
 }
 # What a correction needs beside its reason: the argument, and the server's name for it.
 _CORRECTION_NEEDS = {
@@ -397,85 +378,3 @@ def register_change_tools(mcp: MCPServer) -> None:
         - detect_cycles: tasks of a project that wait for each other
         """
         return await _manage_mcp_action(action=question, entity_id=entity_id, data=None)
-
-    # This one visits websites.
-    @mcp.tool(
-        title="Import documentation from websites",
-        annotations=ToolAnnotations(
-            read_only_hint=False,
-            destructive_hint=True,
-            idempotent_hint=False,
-            open_world_hint=True,
-        ),
-    )
-    @uninterruptible
-    async def crawl_docs(
-        action: Annotated[SourceChange, Field(description="From the description.")],
-        url: Annotated[str | None, Field(description="For crawl: where to start.")] = None,
-        depth: Annotated[
-            int | None, Field(description="For crawl: how many links to follow, 1 to 5.")
-        ] = None,
-        max_pages: Annotated[
-            int | None, Field(description="For crawl: up to 500. Default: 50.")
-        ] = None,
-        patterns: Annotated[
-            list[str] | None,
-            Field(description='For crawl: only pages that match one of these, such as "/api/*".'),
-        ] = None,
-        exclude: Annotated[
-            list[str] | None, Field(description="For crawl: skip pages that match one of these.")
-        ] = None,
-        name: Annotated[
-            str | None, Field(description="For crawl: how the source is listed.")
-        ] = None,
-        description: Annotated[
-            str | None, Field(description="For crawl: what the source is about.")
-        ] = None,
-        generate_embeddings: Annotated[
-            bool | None,
-            Field(description="For crawl: false if the pages are not to be found by meaning."),
-        ] = None,
-        source_id: Annotated[
-            str | None, Field(description="For sync, and for link_graph to take only one source.")
-        ] = None,
-        max_chunks: Annotated[
-            int | None, Field(description="For link_graph: how many passages. Default: 1000.")
-        ] = None,
-        create_new_entities: Annotated[
-            bool | None,
-            Field(description="For link_graph: also add things that are not in Sibyl yet."),
-        ] = None,
-        idempotency_key: IdempotencyKey = None,
-    ) -> dict[str, Any]:
-        """Read a documentation website into Sibyl, so that `search` can quote it.
-
-        - crawl: reads the site at `url`, or reads it again. Everybody in the organization can
-          find its pages.
-        - sync, with `source_id`, or refresh for all of them: counts the stored pages again
-        - link_graph: links the pages to the things that they mention
-        - link_graph_status: how many passages wait for that
-        """
-        data = _only(
-            action,
-            _SOURCE_CHANGES[action],
-            {
-                "url": url,
-                "depth": depth,
-                "max_pages": max_pages,
-                "patterns": patterns,
-                "exclude": exclude,
-                "name": name,
-                "description": description,
-                "generate_embeddings": generate_embeddings,
-                "source_id": source_id,
-                "max_chunks": max_chunks,
-                "create_new_entities": create_new_entities,
-            },
-        )
-        if needs := {"crawl": "url", "sync": "source_id"}.get(action):
-            _needs(action, needs, data)
-        if idempotency_key is not None:
-            data["idempotency_key"] = idempotency_key
-        return await _manage_mcp_action(
-            action=action, entity_id=data.pop("source_id", None), data=data
-        )

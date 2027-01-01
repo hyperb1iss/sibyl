@@ -39,8 +39,7 @@ features:
       A memory is private until you, or your project's settings, share it with a project or a team.
   - title: bring what you have
     details:
-      Import documents, crawl a documentation site, or bring over the memories your agents already
-      keep.
+      Import documents and folders of notes, or bring over the memories your agents already keep.
 ---
 
 ## Who the Memory Works For

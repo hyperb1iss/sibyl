@@ -63,7 +63,7 @@ what a type filter returns, and which commands apply. In daily use you meet abou
 | `rule`             | Something that must always, or never, happen               | You, also with `sibyl ingest memories`                                                   |
 | `session`          | The notes of one working session                           | You, also with `sibyl reflect --persist` and `sibyl ingest memories`                     |
 | `slash_command`    | A command definition for an agent                          | Only you                                                                                 |
-| `source`           | A note about a place that documentation comes from         | Only you. It does not crawl anything; use [`sibyl crawl`](./sources.md)                  |
+| `source`           | A note about a place that documentation comes from         | Only you. It does not read anything; see [Outside Sources](./sources.md)                 |
 | `task`             | A piece of work with a status                              | You, with `sibyl task create`                                                            |
 | `team`             | A group of people. It grants no access                     | You. Teams that share memory are made with [`sibyl team`](../cli/organizations.md#teams) |
 | `template`         | Code or configuration to start from                        | You                                                                                      |

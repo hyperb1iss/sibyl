@@ -215,11 +215,6 @@ jobs:
           dockerhub-username: ${{ vars.DOCKERHUB_USERNAME }}
           dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
-
       - name: Setup moonrepo toolchain
         uses: titon/setup-toolchain@v0.6.6
         with:
@@ -444,11 +439,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: "◇ Install system dependencies"
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-dev libxslt-dev
 
       - name: "◇ Setup moonrepo toolchain"
         uses: titon/setup-toolchain@v0.6.6

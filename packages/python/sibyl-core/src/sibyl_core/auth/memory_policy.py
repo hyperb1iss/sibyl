@@ -911,8 +911,8 @@ def memory_metadata_read_allowed(
     A row with neither a scope nor a project is its writer's own, read on the
     same terms as a private one. `memory_row_only_reader` says who that is.
 
-    `organization` marks what the server took in for everyone, such as a crawled
-    page. No caller can write it, and `authorize_memory_read` refuses it, so it
+    `organization` marks what the server took in for everyone, such as a page of
+    documentation. No caller can write it, and `authorize_memory_read` refuses it, so it
     is decided here, for graph rows alone.
 
     `private_scope_granted`, `accessible_projects` and `row_author_id` are

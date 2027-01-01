@@ -9,11 +9,10 @@ Covers the manage() function and its action handlers:
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, get_args
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
@@ -21,20 +20,14 @@ from sibyl_core.errors import EntityNotFoundError
 from sibyl_core.models.entities import EntityType
 from sibyl_core.services.graph_visibility import ReaderScope
 from sibyl_core.tasks.dependencies import CycleResult
-from sibyl_core.tools.link_graph_status import (
-    LinkGraphSourceStatusData,
-    LinkGraphStatusData,
-)
 from sibyl_core.tools.manage import (
     ALL_ACTIONS,
     ANALYSIS_ACTIONS,
     EPIC_ACTIONS,
-    SOURCE_ACTIONS,
     TASK_ACTIONS,
     AnalysisAction,
     EpicAction,
     ManageResponse,
-    SourceAction,
     TaskAction,
     manage,
 )
@@ -64,17 +57,6 @@ class TestActionConstants:
         expected = {"update_epic"}
         assert expected == EPIC_ACTIONS
 
-    def test_source_actions_contains_expected(self) -> None:
-        """SOURCE_ACTIONS contains all expected source operations."""
-        expected = {
-            "crawl",
-            "sync",
-            "refresh",
-            "link_graph",
-            "link_graph_status",
-        }
-        assert expected == SOURCE_ACTIONS
-
     def test_analysis_actions_contains_expected(self) -> None:
         """ANALYSIS_ACTIONS contains all expected analysis actions."""
         expected = {
@@ -87,7 +69,7 @@ class TestActionConstants:
 
     def test_all_actions_is_union(self) -> None:
         """ALL_ACTIONS is the union of all action sets."""
-        assert ALL_ACTIONS == TASK_ACTIONS | EPIC_ACTIONS | SOURCE_ACTIONS | ANALYSIS_ACTIONS
+        assert ALL_ACTIONS == TASK_ACTIONS | EPIC_ACTIONS | ANALYSIS_ACTIONS
 
 
 class TestTypedActionSurface:
@@ -97,12 +79,11 @@ class TestTypedActionSurface:
         """Each frozenset equals the members of its Literal alias (no drift)."""
         assert set(get_args(TaskAction.__value__)) == TASK_ACTIONS
         assert set(get_args(EpicAction.__value__)) == EPIC_ACTIONS
-        assert set(get_args(SourceAction.__value__)) == SOURCE_ACTIONS
         assert set(get_args(AnalysisAction.__value__)) == ANALYSIS_ACTIONS
 
     def test_action_sets_are_disjoint(self) -> None:
         """No action is claimed by two categories (dispatch stays unambiguous)."""
-        categories = [TASK_ACTIONS, EPIC_ACTIONS, SOURCE_ACTIONS, ANALYSIS_ACTIONS]
+        categories = [TASK_ACTIONS, EPIC_ACTIONS, ANALYSIS_ACTIONS]
         seen: set[str] = set()
         for category in categories:
             assert not (seen & category)
@@ -178,7 +159,7 @@ class TestInputValidation:
         assert "Unknown action" in response.message
         assert "nonexistent_action" in response.message
         # The clean-rejection message points the caller at the valid surface.
-        for valid in ("update_task", "crawl", "estimate"):
+        for valid in ("update_task", "update_epic", "estimate"):
             assert valid in response.message
 
     @pytest.mark.asyncio
@@ -724,220 +705,6 @@ class TestUpdateEpic:
             )
             assert response.success is False
             assert "No valid fields" in response.message
-
-
-# =============================================================================
-# Source Action Tests
-# =============================================================================
-
-
-class TestSourceActions:
-    """Test source operation actions."""
-
-    @pytest.mark.asyncio
-    async def test_crawl_requires_url(self) -> None:
-        """crawl action requires data.url."""
-        response = await manage(
-            action="crawl",
-            data={},  # No URL
-            organization_id="org_123",
-        )
-        assert response.success is False
-        assert "url required" in response.message
-
-    @pytest.mark.asyncio
-    async def test_sync_requires_entity_id(self) -> None:
-        """sync action requires entity_id."""
-        response = await manage(
-            action="sync",
-            entity_id=None,
-            organization_id="org_123",
-        )
-        assert response.success is False
-        assert "entity_id" in response.message or "source ID" in response.message
-
-    @pytest.mark.asyncio
-    async def test_link_graph_scopes_chunks_by_org_and_forwards_create_new(
-        self,
-    ) -> None:
-        """link_graph should only inspect org-owned chunks and pass create-new through."""
-        org_id = "00000000-0000-0000-0000-000000000111"
-        source_id = "00000000-0000-0000-0000-000000000222"
-        chunk = MagicMock()
-        graph_client = MagicMock()
-
-        stats = MagicMock(
-            chunks_processed=1,
-            entities_extracted=2,
-            entities_linked=2,
-            new_entities_created=1,
-            errors=0,
-        )
-        integration = MagicMock()
-        integration.process_chunks = AsyncMock(return_value=stats)
-
-        with (
-            patch(
-                "sibyl_core.tools.manage.list_unlinked_document_chunks",
-                AsyncMock(return_value=[chunk]),
-            ) as list_chunks,
-            patch(
-                "sibyl_core.tools.manage.get_graph_runtime",
-                AsyncMock(return_value=MagicMock(client=graph_client)),
-            ),
-            patch(
-                "sibyl_core.tools.manage.GraphIntegrationService",
-                return_value=integration,
-            ) as integration_cls,
-        ):
-            response = await manage(
-                action="link_graph",
-                entity_id=source_id,
-                data={"create_new_entities": True},
-                organization_id=org_id,
-            )
-
-        assert response.success is True
-        assert response.data["create_new_entities"] is True
-        assert response.data["new_entities_created"] == 1
-        assert response.data["entities_linked"] == 2
-        list_chunks.assert_awaited_once_with(
-            organization_id=org_id,
-            source_id=source_id,
-            limit=1000,
-        )
-        integration_cls.assert_called_once_with(
-            graph_client,
-            org_id,
-            create_new_entities=True,
-        )
-
-    @pytest.mark.asyncio
-    async def test_link_graph_empty_result_preserves_response_contract(self) -> None:
-        """link_graph should include the full response shape when nothing needs linking."""
-        org_id = "00000000-0000-0000-0000-000000000111"
-        source_id = "00000000-0000-0000-0000-000000000222"
-
-        with patch(
-            "sibyl_core.tools.manage.list_unlinked_document_chunks",
-            AsyncMock(return_value=[]),
-        ) as list_chunks:
-            response = await manage(
-                action="link_graph",
-                entity_id=source_id,
-                data={"create_new_entities": True},
-                organization_id=org_id,
-            )
-
-        assert response.success is True
-        assert response.message == "No unlinked chunks to process"
-        list_chunks.assert_awaited_once_with(
-            organization_id=org_id,
-            source_id=source_id,
-            limit=1000,
-        )
-        assert response.data == {
-            "chunks_processed": 0,
-            "entities_extracted": 0,
-            "entities_linked": 0,
-            "new_entities_created": 0,
-            "errors": 0,
-            "create_new_entities": True,
-        }
-
-    @pytest.mark.asyncio
-    async def test_link_graph_status_is_org_scoped_and_keeps_sources_distinct(
-        self,
-    ) -> None:
-        """link_graph_status should scope counts by org and avoid merging same-name sources."""
-        org_id = "00000000-0000-0000-0000-000000000111"
-        session = AsyncMock()
-        status = LinkGraphStatusData(
-            total_chunks=12,
-            chunks_with_entities=5,
-            sources=[
-                LinkGraphSourceStatusData(
-                    source_id="00000000-0000-0000-0000-000000000aaa",
-                    name="Docs",
-                    pending=4,
-                ),
-                LinkGraphSourceStatusData(
-                    source_id="00000000-0000-0000-0000-000000000bbb",
-                    name="Docs",
-                    pending=3,
-                ),
-            ],
-        )
-
-        @asynccontextmanager
-        async def mock_session():
-            yield session
-
-        helper = AsyncMock(return_value=status)
-        with (
-            patch("sibyl_core.tools.manage._get_content_read_session", mock_session),
-            patch("sibyl_core.tools.manage.get_link_graph_status_data", helper),
-        ):
-            response = await manage(
-                action="link_graph_status",
-                organization_id=org_id,
-            )
-
-        helper.assert_awaited_once_with(session, org_id)
-        assert response.success is True
-        assert response.message == "7 chunks pending linking"
-        assert response.data["total_chunks"] == 12
-        assert response.data["chunks_with_entities"] == 5
-        assert response.data["chunks_pending"] == 7
-        assert response.data["sources"] == [
-            {
-                "source_id": "00000000-0000-0000-0000-000000000aaa",
-                "name": "Docs",
-                "pending": 4,
-            },
-            {
-                "source_id": "00000000-0000-0000-0000-000000000bbb",
-                "name": "Docs",
-                "pending": 3,
-            },
-        ]
-
-    @pytest.mark.asyncio
-    async def test_link_graph_status_skips_sql_session_in_surreal_mode(
-        self,
-    ) -> None:
-        """link_graph_status should call the shared helper directly in surreal mode."""
-        org_id = "00000000-0000-0000-0000-000000000111"
-        status = LinkGraphStatusData(
-            total_chunks=2,
-            chunks_with_entities=1,
-            sources=[
-                LinkGraphSourceStatusData(
-                    source_id="00000000-0000-0000-0000-000000000aaa",
-                    name="Docs",
-                    pending=1,
-                )
-            ],
-        )
-
-        helper = AsyncMock(return_value=status)
-
-        @asynccontextmanager
-        async def mock_session():
-            yield None
-
-        with (
-            patch("sibyl_core.tools.manage._get_content_read_session", mock_session),
-            patch("sibyl_core.tools.manage.get_link_graph_status_data", helper),
-        ):
-            response = await manage(
-                action="link_graph_status",
-                organization_id=org_id,
-            )
-
-        helper.assert_awaited_once_with(None, org_id)
-        assert response.success is True
-        assert response.data["chunks_pending"] == 1
 
 
 # =============================================================================

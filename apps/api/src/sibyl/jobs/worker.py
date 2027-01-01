@@ -3,7 +3,7 @@
 Run with: uv run arq sibyl.jobs.WorkerSettings
 
 This is the worker entrypoint. Job implementations are in:
-- crawl.py: crawl_source, sync_source, sync_all_sources
+- crawl.py: crawl_source, sync_source
 - entities.py: create_entity, create_learning_episode, create_learning_procedure
 - memory_extraction.py: extract_memory_entities
 - backup.py: run_backup, cleanup_old_backups
@@ -33,7 +33,7 @@ from sibyl.cron_schedule import parse_cron
 # Import job functions from their modules
 from sibyl.jobs.backup import cleanup_old_backups, run_backup, run_scheduled_backups
 from sibyl.jobs.consolidation import priority_decay, priority_decay_all_orgs
-from sibyl.jobs.crawl import crawl_source, sync_all_sources, sync_source
+from sibyl.jobs.crawl import crawl_source, sync_source
 from sibyl.jobs.earlier_version import do_jobs_of_earlier_versions
 from sibyl.jobs.entities import (
     backfill_entity_embeddings,
@@ -409,7 +409,6 @@ class WorkerSettings:
         # Crawl jobs
         crawl_source,
         sync_source,
-        sync_all_sources,
         # Entity jobs
         create_entity,
         backfill_entity_embeddings,
@@ -455,7 +454,7 @@ class WorkerSettings:
 
     # Worker settings
     max_jobs = settings.resolved_worker_max_jobs
-    job_timeout = 3600  # 1 hour timeout for crawl jobs
+    job_timeout = 3600  # 1 hour, for a job that reads a large folder
     keep_result = 86400  # Keep results for 24 hours
     poll_delay = 0.5  # Check for jobs every 0.5s
     # Each worker refreshes arq's heartbeat key this often, and the key lives

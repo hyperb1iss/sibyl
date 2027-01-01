@@ -7,6 +7,7 @@ server.
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import count
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,7 +21,6 @@ from sibyl.crawler import local, pipeline as crawler_pipeline
 from sibyl.crawler.chunker import Chunk
 from sibyl.crawler.graph_integration import GraphIntegrationService, IntegrationStats
 from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats
-from sibyl.crawler.service import CrawlerService
 from sibyl.jobs import crawl as crawl_jobs
 from sibyl.persistence.content_common import (
     CrawledDocumentRecord,
@@ -28,7 +28,7 @@ from sibyl.persistence.content_common import (
     DocumentChunkRecord,
 )
 from sibyl.persistence.surreal import content as surreal_content
-from sibyl_core.models import SourceType
+from sibyl_core.models import CrawlStatus, SourceType
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.projection import project_entity_passages
 from sibyl_core.services.graph import EntityManager, get_surreal_graph_runtime
@@ -86,9 +86,6 @@ async def add_folder(world: SimpleNamespace, url: str | None = None) -> CrawlSou
         organization_id=UUID(world.id),
         source_type=SourceType.LOCAL,
         description=None,
-        crawl_depth=2,
-        include_patterns=[],
-        exclude_patterns=[],
     )
 
 
@@ -255,7 +252,7 @@ async def test_a_source_deleted_while_a_file_is_read_leaves_nothing(
     )
     stats = IngestionStats(source_id=source.id, source_name=source.name)
 
-    await pipeline._process_document(long_file(source), stats, SourceType.LOCAL)
+    await pipeline._process_document(long_file(source), stats)
 
     assert stats.chunks_created > 1
     assert stats.entities_linked == 1
@@ -283,9 +280,7 @@ async def test_a_source_deleted_just_before_a_file_is_saved_leaves_nothing(
     pipeline._entity_manager = graph.entity_manager
     stats = IngestionStats(source_id=source.id, source_name=source.name)
 
-    await pipeline._process_document(
-        replace(long_file(source), content=content), stats, SourceType.LOCAL
-    )
+    await pipeline._process_document(replace(long_file(source), content=content), stats)
 
     assert stats.chunks_created == (1 if content else 0)
     assert await rows_from_the_crawl(world, SimpleNamespace(graph=graph, topic="")) == set()
@@ -301,9 +296,7 @@ async def test_a_file_added_during_the_delete_leaves_nothing(
     stats = IngestionStats(source_id=crawled.source.id, source_name=crawled.source.name)
 
     async def after_another_file(*args: object, **kwargs: object) -> object:
-        await crawled.pipeline._process_document(
-            long_file(crawled.source, "rollback.md"), stats, SourceType.LOCAL
-        )
+        await crawled.pipeline._process_document(long_file(crawled.source, "rollback.md"), stats)
         assert await rows_from_the_crawl(world, crawled)
         return await delete_rows(*args, **kwargs)
 
@@ -395,8 +388,6 @@ async def test_a_source_deleted_during_its_crawl_stays_deleted(
         (tmp_path / f"step-{number}.md").write_text(f"# Step {number}\n\nQuasarwombat {number}.")
     graph = await get_surreal_graph_runtime(world.id)
     monkeypatch.setattr(local.settings, "source_import_dir", tmp_path)
-    monkeypatch.setattr(CrawlerService, "start", AsyncMock())
-    monkeypatch.setattr(CrawlerService, "stop", AsyncMock())
     monkeypatch.setattr(
         crawler_pipeline,
         "create_graph_integration_service",
@@ -468,3 +459,120 @@ async def test_a_document_id_deletes_no_other_entity(world: SimpleNamespace) -> 
 
     assert answer.status_code == 404
     assert (await graph.entity_manager.get(decision)).name == "Tag on Mondays"
+
+
+@pytest.fixture
+def reads_folders(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A folder with five files that the server may read, without a graph to link them to."""
+    for number in range(5):
+        (tmp_path / f"step-{number}.md").write_text(f"# Step {number}\n\nQuasarwombat {number}.")
+    monkeypatch.setattr(local.settings, "source_import_dir", tmp_path)
+    monkeypatch.setattr(
+        crawler_pipeline, "create_graph_integration_service", AsyncMock(side_effect=RuntimeError)
+    )
+    monkeypatch.setattr(crawl_jobs, "_safe_broadcast", AsyncMock())
+    return tmp_path
+
+
+async def read_folder(world: SimpleNamespace, source_id: object) -> dict[str, object]:
+    await crawl_jobs.crawl_source({}, str(source_id), generate_embeddings=False)
+    async with client_for(world, world.ada) as client:
+        return (await client.get(f"/api/sources/{source_id}")).json()
+
+
+async def test_a_folder_that_takes_too_long_is_finished_by_reading_it_again(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, reads_folders: Path
+) -> None:
+    source = await add_folder(world, url=f"file://{reads_folders}")
+    clock = count()
+    monkeypatch.setattr(crawler_pipeline, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    monkeypatch.setattr(crawl_jobs, "READ_TIME_LIMIT_SECONDS", 2)
+
+    first = await read_folder(world, source.id)
+
+    assert (first["crawl_status"], first["document_count"]) == (CrawlStatus.PARTIAL, 2)
+    assert "Read the folder again" in first["last_error"]
+
+    monkeypatch.setattr(crawl_jobs, "READ_TIME_LIMIT_SECONDS", 60)
+    second = await read_folder(world, source.id)
+
+    assert (second["crawl_status"], second["last_error"]) == (CrawlStatus.COMPLETED, None)
+    assert (second["document_count"], second["chunk_count"]) == (5, 10)
+    # Nothing is new in it now, and it keeps its counts.
+    third = await read_folder(world, source.id)
+    assert (third["document_count"], third["chunk_count"]) == (5, 10)
+
+
+@pytest.mark.parametrize(
+    ("place", "why"),
+    [
+        ("{folder}/hanbdook", "The server has no folder with this path."),
+        ("{folder}/step-1.md", "This path is a file, not a folder."),
+        ("/etc", "This is not in the folder that the server may read"),
+        ("docs.example.com", "This is not in the folder that the server may read"),
+    ],
+)
+async def test_a_folder_that_cannot_be_read_says_why(
+    world: SimpleNamespace, reads_folders: Path, place: str, why: str
+) -> None:
+    async with client_for(world, world.ada) as client:
+        added = await client.post(
+            "/api/sources", json={"name": "Handbook", "url": place.format(folder=reads_folders)}
+        )
+
+    source = await read_folder(world, added.json()["id"])
+
+    assert source["crawl_status"] == CrawlStatus.FAILED
+    assert source["last_error"].startswith(why)
+    assert source["document_count"] == 0
+
+
+async def test_a_folder_leaves_out_what_its_patterns_exclude(
+    world: SimpleNamespace, reads_folders: Path
+) -> None:
+    async with client_for(world, world.ada) as client:
+        added = await client.post(
+            "/api/sources",
+            json={
+                "name": "Handbook",
+                "url": f"file://{reads_folders}",
+                "exclude_patterns": [r"step-[0-3]\.md$"],
+            },
+        )
+        source_id = added.json()["id"]
+        assert (await read_folder(world, source_id))["document_count"] == 1
+
+        changed = await client.patch(
+            f"/api/sources/{source_id}", json={"exclude_patterns": [r"step-0\.md$"]}
+        )
+        assert changed.json()["exclude_patterns"] == [r"step-0\.md$"]
+
+    assert (await read_folder(world, source_id))["document_count"] == 4
+
+
+async def test_a_folder_without_permission_says_so(
+    world: SimpleNamespace, reads_folders: Path
+) -> None:
+    closed = reads_folders / "closed"
+    closed.mkdir(mode=0o000)
+    try:
+        source = await read_folder(world, (await add_folder(world, url=f"file://{closed}")).id)
+    finally:
+        closed.chmod(0o700)
+
+    assert source["crawl_status"] == CrawlStatus.FAILED
+    assert source["last_error"] == "The server has no permission to read this folder."
+
+
+@pytest.mark.parametrize("pattern", ["[drafts", "a{99999999999999999999}"])
+async def test_a_pattern_that_is_no_regular_expression_is_refused(
+    world: SimpleNamespace, pattern: str
+) -> None:
+    async with client_for(world, world.ada) as client:
+        answer = await client.post(
+            "/api/sources",
+            json={"name": "Handbook", "url": "/srv/handbook", "exclude_patterns": [pattern]},
+        )
+
+    assert answer.status_code == 422
+    assert f"'{pattern}' is not a regular expression" in answer.text

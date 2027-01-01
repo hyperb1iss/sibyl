@@ -39,7 +39,6 @@ __all__ = [
     "enqueue_raw_promotion",
     "enqueue_reflection_dream_cycle",
     "enqueue_source_import_drain",
-    "enqueue_sync",
     "get_job_status",
     "get_pool",
     "get_queue",
@@ -73,23 +72,14 @@ async def enqueue_crawl(
     source_id: str | UUID,
     *,
     organization_id: str | None = None,
-    max_pages: int = 100,
-    max_depth: int | None = None,
     generate_embeddings: bool = True,
 ) -> str:
-    """Enqueue a crawl job for a source, as deep as the source says unless told otherwise."""
+    """Enqueue the job that reads a source."""
     return await get_queue().enqueue_crawl(
         source_id,
         organization_id=organization_id,
-        max_pages=max_pages,
-        max_depth=max_depth,
         generate_embeddings=generate_embeddings,
     )
-
-
-async def enqueue_sync(source_id: str | UUID, *, organization_id: str | None = None) -> str:
-    """Enqueue a source sync job."""
-    return await get_queue().enqueue_sync(source_id, organization_id=organization_id)
 
 
 async def enqueue_create_entity(

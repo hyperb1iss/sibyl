@@ -116,7 +116,6 @@ PUBLIC_METHOD_OWNERS = {
         "start_source_import",
         "start_document_import",
         "list_document_collections",
-        "create_crawl_source",
         "list_crawl_sources",
         "get_crawl_source",
         "delete_crawl_source",
@@ -141,7 +140,7 @@ def test_public_methods_resolve_directly_to_one_canonical_owner() -> None:
         if not name.startswith("_")
     }
 
-    assert len(expected) == 98
+    assert len(expected) == 97
     assert actual == expected
     assert {
         name

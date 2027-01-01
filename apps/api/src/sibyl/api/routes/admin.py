@@ -50,6 +50,7 @@ from sibyl.persistence.auth_runtime import (
     list_audit_events,
     log_audit_event,
 )
+from sibyl.persistence.content_common import state_of_unfinished_crawl
 from sibyl.persistence.content_runtime import (
     get_content_read_session,
     get_source_sync_counts,
@@ -65,7 +66,7 @@ from sibyl_core.backends.surreal.url_schemes import (
     surreal_url_credentials,
 )
 from sibyl_core.config import settings as core_settings
-from sibyl_core.models import CrawlStatus, Entity
+from sibyl_core.models import CrawlStatus, Entity, SourceType
 from sibyl_core.models.entities import EntityType
 from sibyl_core.utils import fingerprint_text
 from sibyl_core.utils.query import query_tokens, upper_query_tokens
@@ -1337,6 +1338,9 @@ async def recover_stuck_sources() -> dict[str, Any]:
     no queued or running job for it. A single process starts with an empty
     in-process broker, so there every IN_PROGRESS source is recovered.
 
+    A website that waits for a crawl is recovered too. Servers up to 1.11
+    crawled websites, and this one doesn't, so it would wait for ever.
+
     Returns:
         Dict with counts of recovered sources and of sources still owned by a
         live job (``still_running``)
@@ -1348,13 +1352,15 @@ async def recover_stuck_sources() -> dict[str, Any]:
 
     try:
         async with get_content_read_session() as session:
-            in_progress = await list_crawl_sources(
+            unfinished = await list_crawl_sources(
                 session,
                 status=CrawlStatus.IN_PROGRESS,
                 limit=None,
             )
+            waiting = await list_crawl_sources(session, status=CrawlStatus.PENDING, limit=None)
+            unfinished += [s for s in waiting if s.source_type != SourceType.LOCAL]
 
-            if not in_progress:
+            if not unfinished:
                 log.info("No stuck sources found during startup recovery")
                 return {
                     "recovered": 0,
@@ -1363,7 +1369,7 @@ async def recover_stuck_sources() -> dict[str, Any]:
                     "still_running": 0,
                 }
 
-            for source in in_progress:
+            for source in unfinished:
                 try:
                     live_job_id = await live_crawl_job_id(
                         source.id, recorded_job_id=source.current_job_id
@@ -1371,7 +1377,7 @@ async def recover_stuck_sources() -> dict[str, Any]:
                 except Exception as exc:
                     log.warning(
                         "Skipped crawl recovery: job broker unavailable",
-                        sources=len(in_progress) - recovered - still_running,
+                        sources=len(unfinished) - recovered - still_running,
                         error=str(exc),
                     )
                     break
@@ -1386,12 +1392,14 @@ async def recover_stuck_sources() -> dict[str, Any]:
                     continue
 
                 doc_count, chunk_count = await get_source_sync_counts(session, source_id=source.id)
-                new_status = CrawlStatus.COMPLETED if doc_count > 0 else CrawlStatus.PENDING
+                new_status, last_error = state_of_unfinished_crawl(source, doc_count)
                 reset = await reset_stuck_crawl_source(
                     session,
                     source_id=source.id,
                     expected_job_id=source.current_job_id,
+                    expected_status=source.crawl_status,
                     crawl_status=new_status,
+                    last_error=last_error,
                     document_count=doc_count,
                     chunk_count=chunk_count,
                 )
@@ -1403,12 +1411,12 @@ async def recover_stuck_sources() -> dict[str, Any]:
 
                 if new_status == CrawlStatus.COMPLETED:
                     completed += 1
-                else:
+                elif new_status == CrawlStatus.PENDING:
                     reset_to_pending += 1
                 log.warning(
-                    "Recovered orphaned IN_PROGRESS source",
+                    "Recovered orphaned source",
                     source_name=source.name,
-                    old_status=CrawlStatus.IN_PROGRESS.value,
+                    old_status=source.crawl_status.value,
                     new_status=new_status.value,
                     doc_count=doc_count,
                 )

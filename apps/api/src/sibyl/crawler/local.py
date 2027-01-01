@@ -4,6 +4,7 @@ This module provides local file ingestion support, allowing Sibyl to
 ingest markdown files from local directories.
 """
 
+import os
 from collections.abc import AsyncIterator
 from hashlib import sha256
 from pathlib import Path
@@ -19,11 +20,7 @@ log = structlog.get_logger()
 
 
 class LocalFileCrawler:
-    """Crawler for local markdown directories.
-
-    Provides the same interface as CrawlerService but reads from the
-    local filesystem instead of web URLs.
-    """
+    """Reads the Markdown files of a folder on the server."""
 
     def _parse_path(self, url: str) -> Path:
         """Parse a file:// URL or path into a Path object.
@@ -35,7 +32,8 @@ class LocalFileCrawler:
             Resolved Path object
 
         Raises:
-            ValueError: If path doesn't exist or isn't a directory
+            ValueError: If the folder can't be read. The message is shown to
+                people, so it never names a path that they did not enter.
         """
         # Handle file:// URLs
         if url.startswith("file://"):
@@ -55,15 +53,21 @@ class LocalFileCrawler:
         try:
             path.relative_to(import_root)
         except ValueError as exc:
-            raise ValueError(f"Path is outside source import directory: {path}") from exc
+            raise ValueError(
+                "This is not in the folder that the server may read, which SIBYL_SOURCE_IMPORT_DIR names."
+            ) from exc
 
         if not path.exists():
-            raise ValueError(f"Path does not exist: {path}")
+            raise ValueError("The server has no folder with this path.")
         if not path.is_dir():
-            raise ValueError(f"Path is not a directory: {path}")
+            raise ValueError("This path is a file, not a folder.")
+        if not os.access(path, os.R_OK | os.X_OK):
+            raise ValueError("The server has no permission to read this folder.")
         for child in path.rglob("*"):
             if child.is_symlink():
-                raise ValueError(f"Path includes a symlink: {child}")
+                raise ValueError(
+                    f"The folder has a symbolic link, which Sibyl refuses: {child.relative_to(path)}"
+                )
 
         return path
 
@@ -132,24 +136,21 @@ class LocalFileCrawler:
         self,
         source: CrawlSourceRecord,
         *,
-        max_pages: int = 100,
-        max_depth: int = 3,  # Not used for local, but matches interface
+        max_pages: int | None = None,
     ) -> AsyncIterator[CrawledDocumentRecord]:
         """Crawl a local directory and yield documents.
 
         Args:
             source: CrawlSource with file:// URL or local path
-            max_pages: Maximum files to process
-            max_depth: Ignored for local sources (all files included)
+            max_pages: Maximum files to process. Default: every file
 
         Yields:
             CrawledDocument for each markdown file found
+
+        Raises:
+            ValueError: If the folder can't be read
         """
-        try:
-            base_path = self._parse_path(source.url)
-        except ValueError:
-            log.exception("invalid_local_path", url=source.url)
-            return
+        base_path = self._parse_path(source.url)
 
         log.info(
             "crawling_local_directory",
@@ -184,8 +185,8 @@ class LocalFileCrawler:
                 d for d in all_docs if not any(r.search(str(d.file_path)) for r in exclude_regexes)
             ]
 
-        # Limit to max_pages
-        all_docs = all_docs[:max_pages]
+        if max_pages is not None:
+            all_docs = all_docs[:max_pages]
 
         log.info(
             "found_local_documents",

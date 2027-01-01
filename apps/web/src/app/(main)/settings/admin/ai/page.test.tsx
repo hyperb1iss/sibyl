@@ -150,12 +150,12 @@ describe('AIModelsPage', () => {
     await user.click(screen.getByRole('button', { name: 'search models' }));
 
     expect(screen.getByRole('button', { name: 'save search models' })).toBeDisabled();
-    expect(screen.queryByText(/crawl your sources again/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/search finds less/)).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText('model for searching memories'), '-v2');
 
     expect(screen.getByRole('button', { name: 'save search models' })).toBeEnabled();
-    expect(screen.getByText(/crawl your sources again/)).toBeInTheDocument();
+    expect(screen.getByText(/search finds less/)).toBeInTheDocument();
   });
 
   it('names the deployment variable when the server refuses a change', async () => {

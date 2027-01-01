@@ -201,37 +201,36 @@ def test_json_output_still_exits_zero_when_the_write_lands(resolved_ids: None) -
     assert json.loads(result.stdout)["success"] is True
 
 
-def test_crawl_ingest_exits_nonzero_when_the_crawl_is_refused() -> None:
-    """The sibling of `source add` in the same module, missed by the audit's list."""
-    from sibyl_cli import crawl
+def test_source_read_exits_nonzero_when_it_is_refused() -> None:
+    from sibyl_cli import sources
 
     refused = {"status": "failed", "message": "crawler exploded"}
 
-    with patch("sibyl_cli.crawl_shared.get_client", return_value=_client(start_crawl=refused)):
-        result = CliRunner().invoke(crawl.app, ["ingest", "source_123"])
+    with patch("sibyl_cli.sources.get_client", return_value=_client(start_crawl=refused)):
+        result = CliRunner().invoke(sources.app, ["read", "source_123"])
 
     assert result.exit_code == 1
-    assert "Crawl failed" in result.output
+    assert "Reading failed" in result.output
 
 
-def test_crawl_ingest_json_exits_nonzero_when_the_crawl_is_refused() -> None:
-    from sibyl_cli import crawl
+def test_source_read_json_exits_nonzero_when_it_is_refused() -> None:
+    from sibyl_cli import sources
 
     refused = {"status": "failed", "message": "crawler exploded"}
 
-    with patch("sibyl_cli.crawl_shared.get_client", return_value=_client(start_crawl=refused)):
-        result = CliRunner().invoke(crawl.app, ["ingest", "source_123", "--json"])
+    with patch("sibyl_cli.sources.get_client", return_value=_client(start_crawl=refused)):
+        result = CliRunner().invoke(sources.app, ["read", "source_123", "--json"])
 
     assert result.exit_code == 1
 
 
-def test_crawl_ingest_exits_zero_when_the_crawl_queues() -> None:
-    from sibyl_cli import crawl
+def test_source_read_exits_zero_when_it_is_queued() -> None:
+    from sibyl_cli import sources
 
     queued = {"status": "queued", "message": "Crawl queued"}
 
-    with patch("sibyl_cli.crawl_shared.get_client", return_value=_client(start_crawl=queued)):
-        result = CliRunner().invoke(crawl.app, ["ingest", "source_123"])
+    with patch("sibyl_cli.sources.get_client", return_value=_client(start_crawl=queued)):
+        result = CliRunner().invoke(sources.app, ["read", "source_123"])
 
     assert result.exit_code == 0
 
@@ -280,21 +279,21 @@ def test_task_update_exits_nonzero_when_no_fields_are_given(resolved_ids: None) 
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
-def test_crawl_link_graph_agrees_across_renderers_on_an_error(json_flag: list[str]) -> None:
+def test_source_link_graph_agrees_across_renderers_on_an_error(json_flag: list[str]) -> None:
     """Fixing one renderer and not the other is how the health blocker happened."""
-    from sibyl_cli import crawl
+    from sibyl_cli import sources
 
     failed = {"status": "error", "error": "extraction blew up"}
 
-    with patch("sibyl_cli.crawl.get_client", return_value=_client(link_graph=failed)):
-        result = CliRunner().invoke(crawl.app, ["link-graph", "src_1", *json_flag])
+    with patch("sibyl_cli.sources.get_client", return_value=_client(link_graph=failed)):
+        result = CliRunner().invoke(sources.app, ["link-graph", "src_1", *json_flag])
 
     assert result.exit_code == 1
 
 
-def test_a_crawl_link_dry_run_says_how_much_is_left() -> None:
+def test_a_link_dry_run_says_how_much_is_left() -> None:
     """One run takes ten batches of a source, so its own count is not the backlog."""
-    from sibyl_cli import crawl
+    from sibyl_cli import sources
 
     plan = {
         "status": "dry_run",
@@ -303,21 +302,21 @@ def test_a_crawl_link_dry_run_says_how_much_is_left() -> None:
         "chunks_remaining": 2000,
     }
 
-    with patch("sibyl_cli.crawl.get_client", return_value=_client(link_graph=plan)):
-        result = CliRunner().invoke(crawl.app, ["link-graph", "--dry-run"])
+    with patch("sibyl_cli.sources.get_client", return_value=_client(link_graph=plan)):
+        result = CliRunner().invoke(sources.app, ["link-graph", "--dry-run"])
 
     assert result.exit_code == 0
     assert "500 of 2000 chunks" in result.output
 
 
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
-def test_crawl_link_graph_exits_zero_when_it_completes(json_flag: list[str]) -> None:
-    from sibyl_cli import crawl
+def test_source_link_graph_exits_zero_when_it_completes(json_flag: list[str]) -> None:
+    from sibyl_cli import sources
 
     done = {"status": "complete", "entities_created": 0, "relationships_created": 0}
 
-    with patch("sibyl_cli.crawl.get_client", return_value=_client(link_graph=done)):
-        result = CliRunner().invoke(crawl.app, ["link-graph", "src_1", *json_flag])
+    with patch("sibyl_cli.sources.get_client", return_value=_client(link_graph=done)):
+        result = CliRunner().invoke(sources.app, ["link-graph", "src_1", *json_flag])
 
     assert result.exit_code == 0
 

@@ -302,16 +302,7 @@ class QueueBroker(Protocol):
         source_id: str | UUID,
         *,
         organization_id: str | None = None,
-        max_pages: int = 100,
-        max_depth: int | None = None,
         generate_embeddings: bool = True,
-    ) -> str: ...
-
-    async def enqueue_sync(
-        self,
-        source_id: str | UUID,
-        *,
-        organization_id: str | None = None,
     ) -> str: ...
 
     async def enqueue_create_entity(

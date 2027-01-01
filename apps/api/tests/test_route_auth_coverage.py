@@ -128,8 +128,6 @@ ROUTES_WITHOUT_CALLER_IDENTITY: dict[str, str] = {
     "WS /logs/stream": "token checked in the stream handler",
     # Org-independent answers: no row, document or job of any org is reachable.
     "GET /jobs/health": "broker and queue health counters",
-    "GET /sources/health": "crawler subsystem health",
-    "GET /sources/preview": "fetches a caller-supplied URL, reads nothing stored",
     "GET /ingestion/import-adapters": "static list of compiled-in import adapters",
 }
 

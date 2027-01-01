@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Mapping
-from uuid import uuid4
 
 from sibyl_core.backends.surreal import SurrealContentClient
 from sibyl_core.backends.surreal.fulltext import (
@@ -171,104 +170,6 @@ async def load_chunks_for_document_ids(
         )
     chunks = [models.chunk_from_record(row) for row in rows]
     return sorted(chunks, key=lambda chunk: (chunk.document_id, chunk.chunk_index, chunk.id))
-
-
-async def get_or_create_source(
-    url: str,
-    depth: int,
-    data: dict[str, object],
-    *,
-    organization_id: str,
-) -> tuple[ContentSource, bool]:
-    normalized_url = url.rstrip("/")
-    source_name = str(data.get("name") or normalized_url.split("//")[-1].split("/")[0])
-    source_type = str(data.get("source_type") or "website").lower()
-    include_patterns = models.coerce_str_list(data.get("include_patterns") or data.get("patterns"))
-    exclude_patterns = models.coerce_str_list(data.get("exclude_patterns") or data.get("exclude"))
-
-    async with content_client.surreal_content_client() as client:
-        existing = await content_client.select_one(
-            client,
-            "SELECT * FROM crawl_sources "
-            "WHERE organization_id = $organization_id AND url = $url LIMIT 1;",
-            organization_id=organization_id,
-            url=normalized_url,
-        )
-        if existing is not None:
-            return models.source_from_record(existing), False
-
-        now = models.utcnow()
-        source = ContentSource(
-            id=str(uuid4()),
-            organization_id=organization_id,
-            name=source_name,
-            url=normalized_url,
-            source_type=source_type,
-            description=models.coerce_optional_str(data.get("description")),
-            crawl_depth=max(0, min(int(depth), 10)),
-            include_patterns=include_patterns,
-            exclude_patterns=exclude_patterns,
-            created_at=now,
-            updated_at=now,
-        )
-        record = await content_client.replace_record(
-            client,
-            "crawl_sources",
-            uuid=source.id,
-            record=models.source_record(source),
-        )
-    return models.source_from_record(record), True
-
-
-async def source_exists(source_id: str, organization_id: str) -> bool:
-    async with content_client.surreal_content_client() as client:
-        record = await content_client.select_one(
-            client,
-            "SELECT * FROM crawl_sources "
-            "WHERE uuid = $source_id AND organization_id = $organization_id LIMIT 1;",
-            source_id=source_id,
-            organization_id=organization_id,
-        )
-    return record is not None
-
-
-async def list_source_ids_for_org(organization_id: str) -> list[str]:
-    async with content_client.surreal_content_client() as client:
-        sources = await load_sources_for_org(client, organization_id=organization_id)
-    return [source.id for source in sources]
-
-
-async def set_source_job_state(
-    source_id: str,
-    *,
-    organization_id: str,
-    job_id: str | None,
-    crawl_status: str,
-    last_error: str | None,
-) -> ContentSource | None:
-    async with content_client.surreal_content_client() as client:
-        record = await content_client.select_one(
-            client,
-            "SELECT * FROM crawl_sources "
-            "WHERE uuid = $source_id AND organization_id = $organization_id LIMIT 1;",
-            source_id=source_id,
-            organization_id=organization_id,
-        )
-        if record is None:
-            return None
-
-        source = models.source_from_record(record)
-        source.current_job_id = job_id
-        source.crawl_status = crawl_status
-        source.last_error = last_error
-        source.updated_at = models.utcnow()
-        saved = await content_client.replace_record(
-            client,
-            "crawl_sources",
-            uuid=source.id,
-            record=models.source_record(source),
-        )
-    return models.source_from_record(saved)
 
 
 async def load_search_scope(
@@ -564,30 +465,6 @@ async def search_document_chunks(
             sources_by_id=sources_by_id,
         ),
     )
-
-
-async def list_unlinked_document_chunks(
-    *,
-    organization_id: str,
-    source_id: str | None = None,
-    limit: int = 1000,
-) -> list[ContentChunk]:
-    clauses = ["organization_id = $organization_id", "has_entities = false"]
-    params: dict[str, object] = {
-        "organization_id": organization_id,
-        "limit": max(limit, 0),
-    }
-    if source_id is not None:
-        clauses.append("source_id = $source_id")
-        params["source_id"] = source_id
-    async with content_client.surreal_content_client() as client:
-        rows = await content_client.select_many(
-            client,
-            f"SELECT * FROM document_chunks WHERE {' AND '.join(clauses)} "
-            "ORDER BY document_id ASC, chunk_index ASC, uuid ASC LIMIT $limit;",
-            **params,
-        )
-    return [models.chunk_from_record(row) for row in rows]
 
 
 def tokenize(text: str) -> set[str]:

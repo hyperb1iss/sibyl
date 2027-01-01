@@ -13,11 +13,11 @@ import {
 import { HexIcon } from '@/components/ui/kind-hex';
 import type { SourceSummary } from '@/lib/api/sources';
 import type { CrawlProgressData } from '@/lib/hooks/sources';
-import { CrawlBar } from './crawl-bar';
 import {
   isFolder,
   pagesIn,
   readAction,
+  readingProgress,
   SOURCE_STATES,
   sourcePlace,
   sourceState,
@@ -37,7 +37,7 @@ interface SourceRowProps {
 const ACTION =
   'relative z-10 min-h-11 bg-sc-bg-highlight px-4.5 font-semibold font-wide transition-colors duration-100 hover:bg-sc-bg-dark';
 
-/** One place Sibyl reads from. The row opens it; the buttons on it act on it. */
+/** One place Sibyl reads from, or a site it used to. The row opens it; the buttons on it act on it. */
 export function SourceRow({
   source,
   started,
@@ -51,10 +51,10 @@ export function SourceRow({
   const { metadata, name } = source;
   const folder = isFolder(metadata.source_type);
   const pages = metadata.document_count ?? 0;
-  const state = sourceState(metadata.crawl_status, pages, started);
+  const state = sourceState(metadata.source_type, metadata.crawl_status, pages, started);
   const { label, icon, fill } = SOURCE_STATES[state];
   const noun = folder ? 'files' : 'pages';
-  const action = readAction(pages, folder, state);
+  const action = readAction(pages, state);
 
   return (
     <article className="relative flex gap-4.5 bg-sc-bg-elevated px-4.5 py-3.5 transition-colors duration-100 hover:bg-sc-bg-surface">
@@ -67,11 +67,7 @@ export function SourceRow({
             </Link>
           </h2>
           <p className="truncate text-sc-fg-muted">{sourcePlace(metadata.url ?? '')}</p>
-          {state === 'reading' && (
-            <div className="mt-4">
-              <CrawlBar progress={progress} folder={folder} name={name} />
-            </div>
-          )}
+          {state === 'reading' && <p className="mt-4 font-semibold">{readingProgress(progress)}</p>}
           {state === 'failed' && metadata.crawl_error && (
             <p className="mt-2 text-sc-red">{metadata.crawl_error}</p>
           )}
@@ -97,14 +93,16 @@ export function SourceRow({
               stop
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={onRead}
-              aria-label={`${action}: ${name}`}
-              className={ACTION}
-            >
-              {action}
-            </button>
+            folder && (
+              <button
+                type="button"
+                onClick={onRead}
+                aria-label={`${action}: ${name}`}
+                className={ACTION}
+              >
+                {action}
+              </button>
+            )
           )}
           <DropdownMenu>
             <DropdownMenuTrigger aria-label={`More for ${name}`} className={ACTION}>
@@ -142,6 +140,8 @@ export function SourceRow({
 }
 
 export function deleteWarning(pages: number, folder: boolean): string {
-  if (pages === 0) return "Sibyl hasn't read anything from it yet.";
-  return `Sibyl forgets the ${pagesIn(pages, folder)} it read there. You can add it again later.`;
+  if (pages === 0) return "Sibyl hasn't read anything from it.";
+  return `Sibyl forgets the ${pagesIn(pages, folder)} it read there. ${
+    folder ? 'You can add it again later.' : "It can't read them again."
+  }`;
 }

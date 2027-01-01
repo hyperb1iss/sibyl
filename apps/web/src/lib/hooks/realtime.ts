@@ -115,32 +115,17 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
     // what ended, asking who is signed in is what takes them to the login page.
     const unsubRefused = wsClient.on('access_refused', refreshAccess);
 
-    // Crawl started - refresh source to show crawling status
+    // A source is being read - refresh it to show that
     const unsubCrawlStarted = wsClient.on('crawl_started', data => {
       invalidate(queryKeys.sources.detail(data.source_id));
       invalidate(queryKeys.sources.all);
     });
 
-    // Crawl progress - update in real-time with merged data
+    // Another document of it was read - update in real-time
     const unsubCrawlProgress = wsClient.on('crawl_progress', data => {
       const { source_id, documents_stored } = data;
 
-      // Merge new progress with existing (we get page-level and doc-level events)
-      const existing = queryClient.getQueryData<CrawlProgressData>(['crawl_progress', source_id]);
-      const merged: CrawlProgressData = {
-        ...existing,
-        source_id,
-        pages_crawled: data.pages_crawled ?? existing?.pages_crawled ?? 0,
-        max_pages: data.max_pages ?? existing?.max_pages ?? 0,
-        current_url: data.current_url ?? existing?.current_url ?? '',
-        percentage: data.percentage ?? existing?.percentage ?? 0,
-        documents_crawled: data.documents_crawled ?? existing?.documents_crawled,
-        documents_stored: documents_stored ?? existing?.documents_stored,
-        chunks_created: data.chunks_created ?? existing?.chunks_created,
-        chunks_added: data.chunks_added ?? existing?.chunks_added,
-        errors: data.errors ?? existing?.errors,
-      };
-      queryClient.setQueryData(['crawl_progress', source_id], merged);
+      queryClient.setQueryData<CrawlProgressData>(['crawl_progress', source_id], data);
 
       // Also update source's document_count in cache for real-time display
       if (documents_stored !== undefined) {
@@ -173,7 +158,7 @@ export function useRealtimeUpdates(isAuthenticated?: boolean) {
       }
     });
 
-    // Crawl complete - refresh source and documents
+    // The source is read - refresh it and its documents
     const unsubCrawlComplete = wsClient.on('crawl_complete', data => {
       // Clear the progress data
       queryClient.removeQueries({ queryKey: ['crawl_progress', data.source_id] });

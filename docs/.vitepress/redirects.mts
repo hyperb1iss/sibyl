@@ -23,6 +23,7 @@ const MOVED: Record<string, string> = {
   "users/login": "guide/signing-in",
   "admin/installing": "deployment/kubernetes",
   "api/mcp-manage": "api/mcp-change-task",
+  "api/mcp-crawl-docs": "guide/sources",
   "deployment/tilt-minikube": "deployment/kubernetes",
 
   "cli/add": "cli/memory",
@@ -64,7 +65,7 @@ const MOVED: Record<string, string> = {
 const MOVED_SECTIONS: Record<string, Record<string, string>> = {
   "api/mcp-manage": {
     "#memory-corrections": "api/mcp-correct-memory",
-    "#source-operations": "api/mcp-crawl-docs",
+    "#source-operations": "guide/sources",
   },
 };
 

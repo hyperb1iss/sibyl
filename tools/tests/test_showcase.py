@@ -263,7 +263,7 @@ def test_expected_source_with_drifted_description_is_refused() -> None:
 
 def test_source_error_text_cannot_hide_outside_the_fixture() -> None:
     entities, sources = _complete_corpus()
-    sources[0]["last_error"] = "Failed while crawling a blocked alpha repository"
+    sources[0]["last_error"] = "Failed while reading a blocked alpha repository"
 
     with pytest.raises(ShowcaseSafetyError, match="forbidden private content"):
         _validate_existing_data(entities, sources, require_complete=True)

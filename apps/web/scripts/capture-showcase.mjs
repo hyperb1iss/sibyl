@@ -192,7 +192,6 @@ function sourceProjection(source) {
     url: String(source.url ?? ''),
     source_type: String(source.source_type ?? ''),
     description: String(source.description ?? ''),
-    crawl_depth: source.crawl_depth ?? null,
     include_patterns: [...(source.include_patterns ?? [])],
     exclude_patterns: [...(source.exclude_patterns ?? [])],
     crawl_status: String(source.crawl_status ?? ''),

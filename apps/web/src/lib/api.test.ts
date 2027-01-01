@@ -467,7 +467,6 @@ describe('backend record normalizers', () => {
               url: 'https://docs.example.com',
               source_type: 'website',
               description: 'API docs',
-              crawl_depth: 3,
               crawl_status: 'completed',
               document_count: 12,
               chunk_count: 40,
@@ -501,9 +500,6 @@ describe('backend record normalizers', () => {
       crawl_status: 'completed',
       document_count: 12,
       last_crawled: '2026-05-10T00:00:00Z',
-      crawl_depth: 3,
-      crawl_patterns: ['/docs/**'],
-      exclude_patterns: ['/blog/**'],
     });
   });
 
@@ -517,10 +513,9 @@ describe('backend record normalizers', () => {
             {
               id: 'src2',
               name: 'New',
-              url: 'https://new.example.com',
-              source_type: 'website',
+              url: 'file:///srv/new',
+              source_type: 'local',
               description: null,
-              crawl_depth: 2,
               crawl_status: 'pending',
               document_count: 0,
               chunk_count: 0,

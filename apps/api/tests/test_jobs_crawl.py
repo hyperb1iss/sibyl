@@ -10,13 +10,15 @@ import pytest
 
 import sibyl.jobs.crawl as crawl_jobs
 from sibyl.api.event_types import WSEvent
-from sibyl_core.models import CrawlStatus
+from sibyl.jobs.worker import WorkerSettings
+from sibyl_core.models import CrawlStatus, SourceType
 
 
 def _make_source() -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid4(),
         name="Docs",
+        source_type=SourceType.LOCAL,
         organization_id=uuid4(),
         crawl_status=CrawlStatus.PENDING,
         current_job_id="job-123",
@@ -24,19 +26,15 @@ def _make_source() -> SimpleNamespace:
         last_crawled_at=None,
         document_count=0,
         chunk_count=0,
-        crawl_depth=2,
     )
 
 
 @pytest.mark.parametrize(
-    ("asked", "stored", "read_to"), [(4, 2, 4), (None, 2, 2), (None, 10, 5), (None, 0, 1)]
+    "asked", [{}, {"max_pages": 100, "max_depth": 2}], ids=["as queued now", "as 1.11 queued it"]
 )
 @pytest.mark.asyncio
-async def test_crawl_source_uses_content_runtime_helpers(
-    asked: int | None, stored: int, read_to: int
-) -> None:
+async def test_crawl_source_uses_content_runtime_helpers(asked: dict[str, int]) -> None:
     initial = _make_source()
-    initial.crawl_depth = stored
     complete_source = _make_source()
     complete_source.id = initial.id
     complete_source.organization_id = initial.organization_id
@@ -50,16 +48,13 @@ async def test_crawl_source_uses_content_runtime_helpers(
             self.organization_id = organization_id
             self.generate_embeddings = generate_embeddings
 
-        async def __aenter__(self) -> FakePipeline:
-            return self
-
-        async def __aexit__(self, *args: object) -> None:
+        async def start(self) -> None:
             return None
 
-        async def ingest_source(self, source, *, max_pages, max_depth, on_progress):
+        async def ingest_source(self, source, *, on_progress, time_limit):
             assert source.id == initial.id
-            assert max_pages == 25
-            assert max_depth == read_to
+            # The job has to end by itself, or the worker ends it in silence.
+            assert time_limit < WorkerSettings.job_timeout - 60
             await on_progress(
                 SimpleNamespace(
                     documents_crawled=1,
@@ -75,6 +70,7 @@ async def test_crawl_source_uses_content_runtime_helpers(
                 chunks_created=4,
                 embeddings_generated=4,
                 errors=0,
+                stopped=None,
                 duration_seconds=1.5,
             )
 
@@ -89,15 +85,11 @@ async def test_crawl_source_uses_content_runtime_helpers(
             "sibyl.jobs.crawl.save_crawl_source_record",
             AsyncMock(side_effect=lambda _session, *, source: source),
         ) as save_source,
+        patch("sibyl.jobs.crawl.get_source_sync_counts", AsyncMock(return_value=(7, 30))),
         patch("sibyl.jobs.crawl._safe_broadcast", AsyncMock()) as broadcast,
         patch("sibyl.crawler.IngestionPipeline", FakePipeline),
     ):
-        result = await crawl_jobs.crawl_source(
-            {},
-            str(initial.id),
-            max_pages=25,
-            max_depth=asked,
-        )
+        result = await crawl_jobs.crawl_source({}, str(initial.id), **asked)
 
     assert result == {
         "source_id": str(initial.id),
@@ -117,8 +109,9 @@ async def test_crawl_source_uses_content_runtime_helpers(
     assert len(saved_states) == 2
     assert saved_states[0].crawl_status == CrawlStatus.IN_PROGRESS
     assert saved_states[1].crawl_status == CrawlStatus.COMPLETED
-    assert saved_states[1].document_count == 2
-    assert saved_states[1].chunk_count == 4
+    # What the source holds, and not only what this run added to it.
+    assert saved_states[1].document_count == 7
+    assert saved_states[1].chunk_count == 30
     assert [call.args[0] for call in broadcast.await_args_list] == [
         WSEvent.CRAWL_STARTED,
         WSEvent.CRAWL_PROGRESS,
@@ -174,6 +167,7 @@ async def test_sync_source_uses_runtime_counts() -> None:
         source_id=source.id,
         expected_job_id="job-123",
         crawl_status=CrawlStatus.COMPLETED,
+        last_error=None,
         document_count=3,
         chunk_count=7,
         crawled_at=now,

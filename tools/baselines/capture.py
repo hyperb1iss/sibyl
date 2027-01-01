@@ -386,19 +386,6 @@ def build_mcp_cases(graph_fixture: dict[str, dict[str, Any]]) -> list[dict[str, 
             },
         },
         {
-            "id": "mcp-crawl-docs-link-graph-status",
-            "kind": "mcp_tool",
-            "tool": "crawl_docs",
-            "arguments": {"action": "link_graph_status"},
-            "expect": {
-                "equals": {
-                    "/isError": False,
-                    "/structuredContent/success": True,
-                },
-                "required": ["/structuredContent/data/chunks_pending"],
-            },
-        },
-        {
             "id": "mcp-logs",
             "kind": "mcp_tool",
             "tool": "logs",

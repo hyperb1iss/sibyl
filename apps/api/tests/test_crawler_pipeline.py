@@ -208,24 +208,17 @@ async def test_start_uses_graph_integration_service() -> None:
     service = MagicMock()
     entity_manager = MagicMock()
     service.get_entity_manager.return_value = entity_manager
-    crawler = MagicMock()
-    crawler.start = AsyncMock()
-    crawler.stop = AsyncMock()
     pipeline = IngestionPipeline(
         "org-native-graph",
         generate_embeddings=False,
         integrate_with_graph=True,
     )
 
-    with (
-        patch("sibyl.crawler.pipeline.CrawlerService", return_value=crawler),
-        patch(
-            "sibyl.crawler.pipeline.create_graph_integration_service",
-            AsyncMock(return_value=service),
-        ) as create_service,
-    ):
+    with patch(
+        "sibyl.crawler.pipeline.create_graph_integration_service",
+        AsyncMock(return_value=service),
+    ) as create_service:
         await pipeline.start()
-        await pipeline.stop()
 
     create_service.assert_awaited_once_with(
         "org-native-graph",
@@ -235,5 +228,3 @@ async def test_start_uses_graph_integration_service() -> None:
     service.get_entity_manager.assert_called_once_with()
     assert pipeline._graph_integration is service
     assert pipeline._entity_manager is entity_manager
-    crawler.start.assert_awaited_once()
-    crawler.stop.assert_awaited_once()

@@ -54,24 +54,6 @@ export function useSyncSource() {
   });
 }
 
-export function useUpdateSource() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({
-      id,
-      updates,
-    }: {
-      id: string;
-      updates: Parameters<typeof sourcesApi.update>[1];
-    }) => sourcesApi.update(id, updates),
-    onSuccess: (data, { id }) => {
-      queryClient.setQueryData(queryKeys.sources.detail(id), data);
-      queryClient.invalidateQueries({ queryKey: queryKeys.sources.all });
-    },
-  });
-}
-
 export function useCancelCrawl() {
   const queryClient = useQueryClient();
 
@@ -85,12 +67,6 @@ export function useCancelCrawl() {
 
 export interface CrawlProgressData {
   source_id: string;
-  // Page-level progress (from CrawlerService)
-  pages_crawled: number;
-  max_pages: number;
-  current_url: string;
-  percentage: number;
-  // Document-level stats (from Worker on_progress)
   documents_crawled?: number;
   documents_stored?: number;
   chunks_created?: number;

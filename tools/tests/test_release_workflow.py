@@ -178,7 +178,6 @@ DRY_RUN_GUARD = "${{ !inputs.dry_run }}"
 # The steps that stand up and tear down the production-shaped E2E fixture.
 # The release copy must run exactly what CI's E2E job runs.
 E2E_FIXTURE_STEPS = (
-    "Install system dependencies",
     "Install Node dependencies",
     "Build frontend for E2E",
     "Start backend server",

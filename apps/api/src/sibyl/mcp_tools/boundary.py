@@ -46,7 +46,6 @@ _STORES_TEXT = frozenset(
         "change_task",
         "cite",
         "correct_memory",
-        "crawl_docs",
         "reflect",
         "remember",
         "send_message",

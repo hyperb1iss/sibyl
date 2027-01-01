@@ -1,11 +1,11 @@
-"""Source import, document import, and crawler client operations."""
+"""Client operations for source imports, document imports and documentation sources."""
 
 from typing import Any
 from urllib.parse import quote
 
 
 class ClientSourcesMixin:
-    """Source import, document import, and crawler client operations."""
+    """Client operations for source imports, document imports and documentation sources."""
 
     async def source_import_status(self, import_id: str) -> dict[str, Any]:
         """Inspect a source import receipt from the memory surface."""
@@ -64,69 +64,39 @@ class ClientSourcesMixin:
         """List accessible document import collections."""
         return await self._request("GET", "/ingestion/collections")
 
-    async def create_crawl_source(
-        self,
-        name: str,
-        url: str,
-        source_type: str = "website",
-        description: str | None = None,
-        crawl_depth: int = 2,
-        include_patterns: list[str] | None = None,
-        exclude_patterns: list[str] | None = None,
-    ) -> dict[str, Any]:
-        """Create a new crawl source."""
-        data: dict[str, Any] = {
-            "name": name,
-            "url": url,
-            "source_type": source_type,
-            "crawl_depth": crawl_depth,
-        }
-        if description:
-            data["description"] = description
-        if include_patterns:
-            data["include_patterns"] = include_patterns
-        if exclude_patterns:
-            data["exclude_patterns"] = exclude_patterns
-
-        return await self._request("POST", "/sources", json=data)
-
     async def list_crawl_sources(
         self,
         status: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        """List crawl sources."""
+        """List documentation sources."""
         params: dict[str, Any] = {"limit": limit}
         if status:
             params["status"] = status
         return await self._request("GET", "/sources", params=params)
 
     async def get_crawl_source(self, source_id: str) -> dict[str, Any]:
-        """Get a crawl source by ID."""
+        """Get a source by ID."""
         return await self._request("GET", f"/sources/{source_id}")
 
     async def delete_crawl_source(self, source_id: str) -> dict[str, Any]:
-        """Delete a crawl source."""
+        """Delete a source."""
         return await self._request("DELETE", f"/sources/{source_id}")
 
     async def start_crawl(
         self,
         source_id: str,
-        max_pages: int = 50,
-        max_depth: int | None = None,
         generate_embeddings: bool = True,
     ) -> dict[str, Any]:
-        """Start crawling a source."""
-        data: dict[str, object] = {
-            "max_pages": max_pages,
-            "generate_embeddings": generate_embeddings,
-        }
-        if max_depth is not None:
-            data["max_depth"] = max_depth
-        return await self._request("POST", f"/sources/{source_id}/ingest", json=data)
+        """Read the folder of a source again."""
+        return await self._request(
+            "POST",
+            f"/sources/{source_id}/ingest",
+            json={"generate_embeddings": generate_embeddings},
+        )
 
     async def get_crawl_status(self, source_id: str) -> dict[str, Any]:
-        """Get status of a crawl job."""
+        """Get what a source has, and the job that reads it."""
         return await self._request("GET", f"/sources/{source_id}/status")
 
     async def list_crawl_documents(
@@ -135,12 +105,12 @@ class ClientSourcesMixin:
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """List crawled documents."""
+        """List the documents of sources."""
         params: dict[str, Any] = {"limit": limit, "offset": offset}
         if source_id:
             return await self._request("GET", f"/sources/{source_id}/documents", params=params)
         return await self._request("GET", "/sources/documents", params=params)
 
     async def get_crawl_document(self, document_id: str) -> dict[str, Any]:
-        """Get a crawled document by ID."""
+        """Get a document of a source by ID."""
         return await self._request("GET", f"/sources/documents/{document_id}")

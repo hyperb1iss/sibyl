@@ -1,6 +1,6 @@
 """RAG (Retrieval-Augmented Generation) search endpoints.
 
-Provides semantic search over crawled documentation:
+Provides semantic search over documentation:
 - Vector similarity search on document chunks
 - Source-filtered search
 - Code example search

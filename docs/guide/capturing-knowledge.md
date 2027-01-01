@@ -150,7 +150,7 @@ progress, and to up to five close matches among your patterns, rules, templates,
 - **From an MCP client**, call [`remember`](../api/mcp-remember.md). Its `memory_scope` says who can
   read the memory, and without it the project's default decides.
 - **Import** what you have: [agent memories](../cli/ingest.md), or
-  [documents and websites](./sources.md).
+  [documents, folders and mail](./sources.md).
 
 `--tags` adds labels for browsing. They do not change how a memory ranks, so put the words that
 matter in the text.

@@ -79,11 +79,10 @@ MULTI_WORD_VERBS: frozenset[str] = frozenset(
         "skill get",
         "skill list",
         "skill install",
-        "crawl list",
-        "crawl add",
-        "crawl ingest",
-        "crawl status",
-        "crawl documents",
+        "sources list",
+        "sources read",
+        "sources status",
+        "sources documents",
         "session bundle",
     }
 )

@@ -40,7 +40,6 @@ from sibyl_cli.config_cmd import app as config_app
 from sibyl_cli.connect import setup_cmd
 from sibyl_cli.context import app as context_app
 from sibyl_cli.continuity import app as continuity_app
-from sibyl_cli.crawl import app as crawl_app
 from sibyl_cli.debug import app as debug_app
 from sibyl_cli.docker import app as docker_app
 from sibyl_cli.docker import down as down_cmd
@@ -79,6 +78,7 @@ from sibyl_cli.root_group import (
 )
 from sibyl_cli.session import app as session_app
 from sibyl_cli.skill import app as skill_app
+from sibyl_cli.sources import app as sources_app
 from sibyl_cli.state import set_context_override
 from sibyl_cli.synthesis import app as synthesis_app
 from sibyl_cli.task import app as task_app
@@ -131,7 +131,7 @@ app.command("publish", rich_help_panel=AGENTS)(publish)
 app.add_typer(artifact_app, name="artifact", rich_help_panel=AGENTS)
 app.add_typer(ingest_app, name="ingest", rich_help_panel=SOURCES)
 app.add_typer(docs_app, name="docs", rich_help_panel=SOURCES)
-app.add_typer(crawl_app, name="crawl", rich_help_panel=SOURCES)
+app.add_typer(sources_app, name="sources", rich_help_panel=SOURCES)
 app.add_typer(synthesis_app, name="synthesis", rich_help_panel=SOURCES)
 app.add_typer(export_app, name="export", rich_help_panel=SOURCES)
 app.add_typer(explore_app, name="explore", rich_help_panel=SOURCES)

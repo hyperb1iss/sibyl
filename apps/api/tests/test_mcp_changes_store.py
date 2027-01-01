@@ -241,27 +241,6 @@ async def test_what_a_correction_needs_is_asked_for(world: SimpleNamespace, use:
     assert memory.revision == 1
 
 
-async def test_what_a_crawl_needs_is_asked_for(world: SimpleNamespace, use: Use) -> None:
-    for asked, said in (
-        ({"action": "crawl"}, "`crawl` needs `url`."),
-        ({"action": "sync"}, "`sync` needs `source_id`."),
-        ({"action": "refresh", "url": "https://example.com"}, "`refresh` takes nothing else, "),
-    ):
-        assert said in await refused(use("ada", "crawl_docs", **asked))
-
-
-CRAWL = {
-    "url": "https://example.com/docs",
-    "depth": 2,
-    "max_pages": 9,
-    "patterns": ["/api/*"],
-    "exclude": ["/old/*"],
-    "name": "Docs",
-    "description": "How it works.",
-    "generate_embeddings": False,
-}
-
-
 @pytest.mark.parametrize(
     ("tool", "asked", "stored_name", "entity_id", "data"),
     [
@@ -335,26 +314,6 @@ CRAWL = {
                 "expected_revision": 3,
                 "idempotency_key": "once",
             },
-        ),
-        (
-            "crawl_docs",
-            {"action": "crawl", **CRAWL, "idempotency_key": "once"},
-            "crawl",
-            None,
-            {**CRAWL, "idempotency_key": "once"},
-        ),
-        ("crawl_docs", {"action": "sync", "source_id": "docs"}, "sync", "docs", {}),
-        (
-            "crawl_docs",
-            {
-                "action": "link_graph",
-                "source_id": "docs",
-                "max_chunks": 9,
-                "create_new_entities": False,
-            },
-            "link_graph",
-            "docs",
-            {"max_chunks": 9, "create_new_entities": False},
         ),
     ],
 )

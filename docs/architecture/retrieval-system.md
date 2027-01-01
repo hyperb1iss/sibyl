@@ -33,10 +33,10 @@ No step uses a language model. An embedding model is used once, to turn the ques
 
 There are two ways in, and they share steps 3, 5, and 7:
 
-| Entry point                                              | Searches                                 | Returns                    |
-| -------------------------------------------------------- | ---------------------------------------- | -------------------------- |
-| `POST /api/context/pack`, MCP `context`, `sibyl context` | Graph and raw memory                     | A context pack in sections |
-| `POST /api/search`, MCP `search`                         | Graph, raw memory, and crawled documents | A flat, ranked list        |
+| Entry point                                              | Searches                             | Returns                    |
+| -------------------------------------------------------- | ------------------------------------ | -------------------------- |
+| `POST /api/context/pack`, MCP `context`, `sibyl context` | Graph and raw memory                 | A context pack in sections |
+| `POST /api/search`, MCP `search`                         | Graph, raw memory, and documentation | A flat, ranked list        |
 
 ## What Is Searched
 
@@ -46,18 +46,18 @@ traversal, the vector search, and the full-text search:
 - **Graph memory.** Entities and the relationships between them.
 - **Raw memory.** The original text of each capture and imported document. Entities refer back to
   the raw memories they came from.
-- **Crawled documents.** Pages from [crawled sources](../guide/sources.md), split into chunks.
+- **Documentation.** The documents of [sources](../guide/sources.md), split into chunks.
 
 ### Where It Is Stored
 
 Every organization has its own SurrealDB namespace for its graph, named `org_<uuid_hex>`. Raw
-memories, crawled documents, and accounts are in two namespaces that all organizations share.
+memories, documentation, and accounts are in two namespaces that all organizations share.
 
 ```
 SurrealDB
 ├── ns: org_a1b2c3d4...   ← organization A: entities, relationships
 ├── ns: org_e5f67890...   ← organization B: entities, relationships
-├── ns: sibyl_content     ← raw memories and crawled documents, scoped by organization_id
+├── ns: sibyl_content     ← raw memories and documentation, scoped by organization_id
 └── ns: sibyl_auth        ← accounts and permissions, scoped by organization_id
 ```
 
@@ -130,7 +130,7 @@ Vector search uses an HNSW index, an approximate nearest-neighbor index, built w
 ### For a Search
 
 `/api/search` runs three searches and merges their results by position: graph, raw memory, and
-crawled documents.
+documentation.
 
 The graph part is `hybrid_search`, in
 [`retrieval/hybrid.py`](https://github.com/hyperb1iss/sibyl/blob/main/packages/python/sibyl-core/src/sibyl_core/retrieval/hybrid.py).
@@ -281,7 +281,7 @@ These are the defaults for graph memory:
 | Write timeout       | 20 seconds                  |
 
 The provider can be OpenAI, Gemini, Amazon Bedrock, or a local model. The model's own default is
-1536 dimensions. Sibyl asks for 1024 to keep the vector index smaller. Crawled documents have
+1536 dimensions. Sibyl asks for 1024 to keep the vector index smaller. Documentation has
 [separate settings](../deployment/environment.md#embeddings).
 
 ::: tip No language model does not mean no API calls

@@ -1,18 +1,17 @@
-"""Document ingestion pipeline - crawl, chunk, embed, store, integrate.
+"""Document ingestion pipeline - read, chunk, embed, store, integrate.
 
 Orchestrates the full ingestion flow:
-1. Crawl documentation source
+1. Read the Markdown files of a folder
 2. Store raw documents
 3. Chunk documents into retrievable segments
 4. Generate embeddings
 5. Store chunks with embeddings
 6. Extract entities and link to knowledge graph (Graph-RAG integration)
-
-Supports both single-document and bulk source ingestion.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -30,7 +29,6 @@ from sibyl.crawler.graph_integration import (
     remove_documents_from_graph,
 )
 from sibyl.crawler.local import LocalFileCrawler
-from sibyl.crawler.service import CrawlerService
 from sibyl.persistence.content_common import (
     ContentConflictError,
     CrawledDocumentRecord,
@@ -52,7 +50,6 @@ from sibyl.persistence.content_runtime import (
 from sibyl_core.embeddings.provenance import provider_error_fields
 from sibyl_core.models.entities import Entity, EntityType
 from sibyl_core.models.memory_scope import MemoryScope
-from sibyl_core.models.sources import SourceType
 
 if TYPE_CHECKING:
     from sibyl_core.services.graph import EntityManager
@@ -86,6 +83,8 @@ class IngestionStats:
     entities_extracted: int = 0
     entities_linked: int = 0
     errors: int = 0
+    # Why reading ended before the last file, in words for people.
+    stopped: str | None = None
     duration_seconds: float = 0.0
 
     def __str__(self) -> str:
@@ -104,7 +103,7 @@ class IngestionStats:
 class IngestionPipeline:
     """Full document ingestion pipeline.
 
-    Coordinates crawling, chunking, embedding, storage, and graph integration.
+    Coordinates reading, chunking, embedding, storage, and graph integration.
     Handles batching and error recovery.
     """
 
@@ -132,7 +131,6 @@ class IngestionPipeline:
         self.embedding_batch_size = embedding_batch_size
         self.integrate_with_graph = integrate_with_graph
 
-        self._crawler: CrawlerService | None = None
         self._embedder: EmbeddingService | None = None
         self._graph_integration: GraphIntegrationService | None = None
         self._entity_manager: EntityManager | None = None
@@ -140,9 +138,6 @@ class IngestionPipeline:
 
     async def start(self) -> None:
         """Start pipeline services."""
-        self._crawler = CrawlerService()
-        await self._crawler.start()
-
         if self.generate_embeddings:
             self._embedder = EmbeddingService(batch_size=self.embedding_batch_size)
 
@@ -166,49 +161,29 @@ class IngestionPipeline:
 
         log.info("Ingestion pipeline started")
 
-    async def stop(self) -> None:
-        """Stop pipeline services."""
-        if self._crawler:
-            await self._crawler.stop()
-            self._crawler = None
-
-        log.info("Ingestion pipeline stopped")
-
-    async def __aenter__(self) -> IngestionPipeline:
-        """Async context manager entry."""
-        await self.start()
-        return self
-
-    async def __aexit__(self, *args: object) -> None:
-        """Async context manager exit."""
-        await self.stop()
-
     async def ingest_source(
         self,
         source: CrawlSourceRecord,
         *,
-        max_pages: int = 100,
-        max_depth: int = 3,
         on_progress: ProgressCallback | None = None,
+        time_limit: float | None = None,
     ) -> IngestionStats:
-        """Ingest a full documentation source.
+        """Ingest a folder of Markdown.
 
-        Crawls all pages, chunks content, generates embeddings,
+        Reads all files, chunks content, generates embeddings,
         and stores everything in the database.
 
         Args:
-            source: CrawlSource to ingest
-            max_pages: Maximum pages to crawl
-            max_depth: Maximum link depth
+            source: CrawlSource of a folder
             on_progress: Optional callback called after each document with (stats, chunks_created)
+            time_limit: Seconds after which no further file is read. What was read
+                stays, and reading the source again goes on with the missing files.
 
         Returns:
             IngestionStats with results
         """
-        if not self._crawler:
-            raise RuntimeError("Pipeline not started. Use 'async with' or call start()")
-
         start_time = datetime.now(UTC)
+        started = time.monotonic()
         stats = IngestionStats(
             source_id=source.id,
             source_name=source.name,
@@ -218,37 +193,26 @@ class IngestionPipeline:
             "Starting source ingestion",
             source=source.name,
             url=source.url,
-            max_pages=max_pages,
         )
 
         try:
-            # Select crawler and method based on source type
-            if source.source_type == SourceType.LOCAL:
-                # Local files don't need llms.txt discovery
-                crawler: CrawlerService | LocalFileCrawler = LocalFileCrawler()
-                doc_stream = crawler.crawl_source(
-                    source,
-                    max_pages=max_pages,
-                    max_depth=max_depth,
-                )
-            else:
-                # Web sources use discovery (probes for llms.txt first)
-                if not self._crawler:
-                    raise RuntimeError("Web crawler not started")
-                doc_stream = self._crawler.crawl_with_discovery(
-                    source,
-                    max_pages=max_pages,
-                    max_depth=max_depth,
-                )
+            async for doc in LocalFileCrawler().crawl_source(source):
+                # Never in the middle of a file: one that is stored without its
+                # parts is skipped the next time, and no search would find it.
+                if time_limit is not None and time.monotonic() - started > time_limit:
+                    stats.stopped = (
+                        "Reading took too long and stopped. Read the folder again to go on "
+                        "with the files that are missing."
+                    )
+                    log.warning("Stopped reading: out of time", source=source.name)
+                    break
 
-            # Crawl and process documents
-            async for doc in doc_stream:
                 stats.documents_crawled += 1
                 chunks_before = stats.chunks_created
 
                 try:
                     # Store document and create chunks
-                    await self._process_document(doc, stats, source.source_type)
+                    await self._process_document(doc, stats)
                     stats.documents_stored += 1
 
                     # Report progress after each successful document
@@ -273,6 +237,7 @@ class IngestionPipeline:
 
         except Exception as e:
             log.error("Source ingestion failed", source=source.name, error=str(e))  # noqa: TRY400
+            stats.stopped = str(e)
             stats.errors += 1
 
         # Auto-tag source based on crawled documents
@@ -344,10 +309,10 @@ class IngestionPipeline:
             return None
 
     async def _update_source_tags(self, source: CrawlSourceRecord) -> None:
-        """Update source with auto-detected tags and favicon.
+        """Update source with auto-detected tags.
 
         Fetches all documents for the source, extracts tags using heuristics,
-        fetches favicon, and updates the CrawlSource record.
+        and updates the CrawlSource record.
         """
         from sibyl.crawler.tagger import aggregate_source_tags
 
@@ -361,28 +326,17 @@ class IngestionPipeline:
                 # Extract and aggregate tags
                 tags, categories = aggregate_source_tags(list(documents))
 
-                # Fetch favicon (only for web sources)
-                favicon_url = None
-                if self._crawler and source.url.startswith("http"):
-                    try:
-                        favicon_url = await self._crawler.fetch_favicon(source.url)
-                    except Exception as e:
-                        log.debug("Failed to fetch favicon", source=source.name, error=str(e))
-
                 # Update source in database
                 db_source = await get_crawl_source_by_id(session, source_id=source.id)
                 if db_source:
                     db_source.tags = tags
                     db_source.categories = categories
-                    if favicon_url:
-                        db_source.favicon_url = favicon_url
                     await save_crawl_source_record(session, source=db_source)
                     log.info(
                         "Auto-detected source metadata",
                         source=source.name,
                         tags=tags[:10],
                         categories=categories,
-                        favicon=bool(favicon_url),
                     )
 
         except Exception as e:
@@ -392,14 +346,12 @@ class IngestionPipeline:
         self,
         document: CrawledDocumentRecord,
         stats: IngestionStats,
-        source_type: SourceType | None = None,
     ) -> None:
         """Process a single document - store, chunk, embed, integrate with graph.
 
         Args:
             document: Document to process
             stats: Stats to update
-            source_type: Type of source (LOCAL creates guidance entities)
         """
         db_chunks: list[DocumentChunkRecord] = []
         saved_chunks: list[DocumentChunkRecord] = []
@@ -530,9 +482,7 @@ class IngestionPipeline:
                     error=str(e),
                 )
 
-        # Create guidance entity for local sources
-        if source_type == SourceType.LOCAL:
-            await self._create_guidance_entity(stored_document)
+        await self._create_guidance_entity(stored_document)
 
         if await self._cleared_after_delete(stored_document):
             return
@@ -569,34 +519,3 @@ class IngestionPipeline:
         await remove_documents_from_graph(self.organization_id, [document.id])
         log.info("Document was deleted while it was read", url=document.url)
         return True
-
-    async def ingest_url(
-        self,
-        url: str,
-        source: CrawlSourceRecord,
-    ) -> CrawledDocumentRecord | None:
-        """Ingest a single URL.
-
-        Args:
-            url: URL to crawl
-            source: Parent source
-
-        Returns:
-            Created document or None if failed
-        """
-        if not self._crawler:
-            raise RuntimeError("Pipeline not started")
-
-        result = await self._crawler.crawl_page(url)
-        if not result.success:
-            log.warning("Failed to crawl URL", url=url, error=result.error_message)
-            return None
-
-        # Create document
-        doc = self._crawler.result_to_document(result, source)
-
-        # Store and process
-        stats = IngestionStats(source_id=source.id, source_name=source.name)
-        await self._process_document(doc, stats, source.source_type)
-
-        return doc

@@ -60,7 +60,6 @@ from sibyl.mcp_tools.boundary import SibylMCPServer
 from sibyl.mcp_tools.changes import (
     _CORRECTION_NEEDS,
     _EPIC_CHANGES,
-    _SOURCE_CHANGES,
     _TASK_CHANGES,
 )
 from sibyl.mcp_tools.registration import register_tools
@@ -135,8 +134,8 @@ NOT_MADE_UP = {
 }
 # What the server knows about itself, which is the same for everybody.
 THE_SERVER_ITSELF = {"GET /ingestion/import-adapters"}
-# Tools that answer with counts, jobs and the IDs that they were asked about.
-COUNTING_TOOLS = {"cite", "crawl_docs"}
+# Tools that answer with counts and the IDs that they were asked about.
+COUNTING_TOOLS = {"cite"}
 # What reading a memory or an entry counts on it.
 READ_COUNTS = {"last_recalled_at", "last_used_at", "retrieval_count"}
 # Everything else that a viewer's requests write: who they are and where they are
@@ -419,6 +418,8 @@ def values(app: SimpleNamespace, about: str, project: str) -> dict[str, Any]:
         "document_id": app.page,
         **dict.fromkeys(("url", "source_url", "evidence_url"), link_to),
         "rag.url": app.page_url,
+        "sources.url": "file:///srv/manual-1",
+        "sources.source_type": "local",
         # Where it goes.
         **dict.fromkeys(("memory_scope", "target_memory_scope", "promote_to_scope"), scope),
         "target_scope": scope,
@@ -651,8 +652,6 @@ def fitting(app: SimpleNamespace, operation: Operation, request: Request) -> Req
         fits = changes.get(action, ("", frozenset()))[1] | {"task_id"}
     elif operation.name == "MCP correct_memory":
         fits = {"memory_id", "reason", *_CORRECTION_NEEDS.get(action, ())}
-    elif operation.name == "MCP crawl_docs":
-        fits = _SOURCE_CHANGES[action]
     else:
         return request
     kept = {"action", "idempotency_key", *fits}
@@ -880,7 +879,7 @@ async def write_everywhere(app: SimpleNamespace) -> None:
     app.artifact = made["artifact_id"]
 
     app.page_url = "https://example.test/manual/1"
-    made = await ask(app, free, "POST", "/sources", name=TEXT, url="https://example.test/manual")
+    made = await ask(app, free, "POST", "/sources", name=TEXT, url="file:///srv/manual")
     app.manual = made["id"]
     page = await surreal_content.save_crawled_document_record(
         None,

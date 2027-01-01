@@ -187,8 +187,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
         source_id: str,
         *,
         organization_id: str | None = None,
-        max_pages: int = 100,
-        max_depth: int = 3,
         generate_embeddings: bool = True,
     ) -> dict[str, object]:
         calls.append(
@@ -197,8 +195,6 @@ async def test_local_queue_broker_executes_local_jobs_and_reports_health() -> No
                 (source_id,),
                 {
                     "organization_id": organization_id,
-                    "max_pages": max_pages,
-                    "max_depth": max_depth,
                     "generate_embeddings": generate_embeddings,
                     "ctx_has_start_time": "start_time" in ctx,
                 },
@@ -369,9 +365,8 @@ async def test_local_queue_broker_runs_required_work_before_derived_projection()
     release_running = asyncio.Event()
     calls: list[str] = []
 
-    async def sync_source(
-        _ctx: dict[str, object],
-        source_id: str,
+    async def crawl_source(
+        _ctx: dict[str, object], source_id: str, **_: object
     ) -> dict[str, object]:
         running_started.set()
         await release_running.wait()
@@ -425,7 +420,7 @@ async def test_local_queue_broker_runs_required_work_before_derived_projection()
 
     broker = LocalQueueBroker(
         functions={
-            "sync_source": sync_source,
+            "crawl_source": crawl_source,
             "project_memory_batch": project_memory_batch,
             "backfill_entity_embeddings": backfill_entity_embeddings,
             "extract_memory_entities": extract_memory_entities,
@@ -435,7 +430,7 @@ async def test_local_queue_broker_runs_required_work_before_derived_projection()
     )
 
     await broker.startup()
-    running_job_id = await broker.enqueue_sync("running")
+    running_job_id = await broker.enqueue_crawl("running")
     await running_started.wait()
     projection_job_id = await broker.enqueue_memory_projection(
         [{"id": "session_projection"}],
@@ -694,26 +689,23 @@ async def test_local_queue_broker_retries_failed_embedding_job() -> None:
 async def test_local_queue_broker_cancels_queued_jobs_and_best_effort_running_jobs() -> None:
     release = asyncio.Event()
 
-    async def sync_source(
-        _ctx: dict[str, object],
-        source_id: str,
-        *,
-        _organization_id: str | None = None,
+    async def crawl_source(
+        _ctx: dict[str, object], source_id: str, **_: object
     ) -> dict[str, object]:
         await release.wait()
         return {"source_id": source_id, "ok": True}
 
     broker = LocalQueueBroker(
-        functions={"sync_source": sync_source},
+        functions={"crawl_source": crawl_source},
         max_concurrency=1,
         result_ttl_seconds=60,
     )
 
     await broker.startup()
 
-    running_job_id = await broker.enqueue_sync("source_running")
+    running_job_id = await broker.enqueue_crawl("source_running")
     await _wait_for_job_status(broker, running_job_id, JobStatus.IN_PROGRESS)
-    queued_job_id = await broker.enqueue_sync("source_queued")
+    queued_job_id = await broker.enqueue_crawl("source_queued")
 
     assert await broker.cancel_job(queued_job_id) is True
     queued_info = await broker.get_job_status(queued_job_id)
@@ -725,7 +717,7 @@ async def test_local_queue_broker_cancels_queued_jobs_and_best_effort_running_jo
     assert running_info.error == "cancelled"
 
     release.set()
-    next_job_id = await broker.enqueue_sync("source_after_cancel")
+    next_job_id = await broker.enqueue_crawl("source_after_cancel")
     next_info = await _wait_for_job_status(broker, next_job_id, JobStatus.COMPLETE)
     assert next_info.result == {"source_id": "source_after_cancel", "ok": True}
 
@@ -738,11 +730,8 @@ async def test_local_queue_broker_shutdown_drains_jobs_before_stopping() -> None
     running_started = asyncio.Event()
     calls: list[str] = []
 
-    async def sync_source(
-        _ctx: dict[str, object],
-        source_id: str,
-        *,
-        _organization_id: str | None = None,
+    async def crawl_source(
+        _ctx: dict[str, object], source_id: str, **_: object
     ) -> dict[str, object]:
         calls.append(source_id)
         if source_id == "source_running":
@@ -751,7 +740,7 @@ async def test_local_queue_broker_shutdown_drains_jobs_before_stopping() -> None
         return {"source_id": source_id, "ok": True}
 
     broker = LocalQueueBroker(
-        functions={"sync_source": sync_source},
+        functions={"crawl_source": crawl_source},
         max_concurrency=1,
         result_ttl_seconds=60,
         shutdown_grace_seconds=1.0,
@@ -759,9 +748,9 @@ async def test_local_queue_broker_shutdown_drains_jobs_before_stopping() -> None
 
     await broker.startup()
 
-    running_job_id = await broker.enqueue_sync("source_running")
+    running_job_id = await broker.enqueue_crawl("source_running")
     await running_started.wait()
-    queued_job_id = await broker.enqueue_sync("source_queued")
+    queued_job_id = await broker.enqueue_crawl("source_queued")
 
     shutdown_task = asyncio.create_task(broker.shutdown())
     await asyncio.sleep(0.02)
@@ -782,17 +771,14 @@ async def test_local_queue_broker_shutdown_drains_jobs_before_stopping() -> None
 async def test_local_queue_broker_shutdown_cancels_after_grace_expires() -> None:
     release = asyncio.Event()
 
-    async def sync_source(
-        _ctx: dict[str, object],
-        source_id: str,
-        *,
-        _organization_id: str | None = None,
+    async def crawl_source(
+        _ctx: dict[str, object], source_id: str, **_: object
     ) -> dict[str, object]:
         await release.wait()
         return {"source_id": source_id, "ok": True}
 
     broker = LocalQueueBroker(
-        functions={"sync_source": sync_source},
+        functions={"crawl_source": crawl_source},
         max_concurrency=1,
         result_ttl_seconds=60,
         shutdown_grace_seconds=0.01,
@@ -800,9 +786,9 @@ async def test_local_queue_broker_shutdown_cancels_after_grace_expires() -> None
 
     await broker.startup()
 
-    running_job_id = await broker.enqueue_sync("source_running")
+    running_job_id = await broker.enqueue_crawl("source_running")
     await _wait_for_job_status(broker, running_job_id, JobStatus.IN_PROGRESS)
-    queued_job_id = await broker.enqueue_sync("source_queued")
+    queued_job_id = await broker.enqueue_crawl("source_queued")
 
     await broker.shutdown()
 

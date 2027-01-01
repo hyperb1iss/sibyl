@@ -29,7 +29,7 @@ const STEPS: Step[] = [
   },
   {
     title: 'add your first source',
-    description: 'Point Sibyl at your docs, a wiki or a website.',
+    description: 'Point Sibyl at a folder of docs or notes.',
     fill: 'bg-fill-coral',
     href: '/sources',
   },

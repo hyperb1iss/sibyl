@@ -143,16 +143,10 @@ class RedisQueueBroker:
         source_id: str | UUID,
         *,
         organization_id: str | None = None,
-        max_pages: int = 100,
-        max_depth: int | None = None,
         generate_embeddings: bool = True,
     ) -> str:
         """Enqueue a crawl job for a source."""
-        job_kwargs: dict[str, Any] = {
-            "max_pages": max_pages,
-            "max_depth": max_depth,
-            "generate_embeddings": generate_embeddings,
-        }
+        job_kwargs: dict[str, Any] = {"generate_embeddings": generate_embeddings}
         if organization_id is not None:
             job_kwargs["organization_id"] = organization_id
 
@@ -172,34 +166,7 @@ class RedisQueueBroker:
             "Enqueued crawl job",
             job_id=result.job_id,
             source_id=str(source_id),
-            max_pages=max_pages,
         )
-        return result.job_id
-
-    async def enqueue_sync(
-        self,
-        source_id: str | UUID,
-        *,
-        organization_id: str | None = None,
-    ) -> str:
-        """Enqueue a source sync job."""
-        job_kwargs: dict[str, Any] = {}
-        if organization_id is not None:
-            job_kwargs["organization_id"] = organization_id
-
-        job_id = f"sync:{source_id}"
-        result = await self._enqueue_unique(
-            "sync_source",
-            str(source_id),
-            job_id=job_id,
-            **job_kwargs,
-        )
-
-        if not result.created:
-            log.info("Sync job already exists", job_id=job_id, source_id=str(source_id))
-            return result.job_id
-
-        log.info("Enqueued sync job", job_id=result.job_id, source_id=str(source_id))
         return result.job_id
 
     async def enqueue_create_entity(

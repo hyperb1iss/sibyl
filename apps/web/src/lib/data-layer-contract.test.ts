@@ -139,7 +139,6 @@ const HOOK_EXPORTS = [
   'useUpdateProjectMemberRole',
   'useUpdateProjectSettings',
   'useUpdateSettings',
-  'useUpdateSource',
   'useValidateApiKeys',
   'useWebSocketStatus',
 ] as const;
