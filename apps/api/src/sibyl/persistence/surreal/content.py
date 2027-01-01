@@ -1603,6 +1603,23 @@ async def list_document_chunks(
     return sorted(chunks, key=lambda chunk: chunk.chunk_index)
 
 
+async def document_has_first_chunk(
+    _session: object,
+    *,
+    document_id: UUID,
+    organization_id: UUID | str,
+) -> bool:
+    async with surreal_content_client() as client:
+        row = await _select_one(
+            client,
+            "SELECT uuid FROM document_chunks WHERE document_id = $document_id "
+            "AND organization_id = $organization_id AND chunk_index = 0 LIMIT 1;",
+            document_id=str(document_id),
+            organization_id=str(organization_id),
+        )
+    return row is not None
+
+
 def _source_document_filter_clause(
     *,
     source_id: UUID,
@@ -2730,6 +2747,7 @@ async def save_document_chunks(
     *,
     chunks: list[DocumentChunk],
 ) -> list[DocumentChunk]:
+    """Save the chunks one after the other, in the order given."""
     async with surreal_content_client() as client:
         missing_scope_ids = sorted(
             {

@@ -43,7 +43,6 @@ from sibyl.crawler.embedder import embed_query_with_metadata, get_embedding_serv
 from sibyl.persistence.content_runtime import (
     get_content_read_session,
     get_crawled_document_for_org,
-    get_document_by_url_for_org,
     get_org_crawl_source,
     hybrid_search_chunks,
     list_rag_source_documents_page as list_source_documents_page,
@@ -401,55 +400,6 @@ async def get_full_page(
         if source is None:
             raise HTTPException(status_code=404, detail=f"Document not found: {document_id}")
         source_name = source.name
-
-    return FullPageResponse(
-        document_id=str(doc.id),
-        source_id=str(doc.source_id),
-        source_name=source_name,
-        url=doc.url,
-        title=doc.title,
-        content=doc.content,
-        raw_content=doc.raw_content if len(doc.raw_content) < 100000 else None,
-        word_count=doc.word_count,
-        token_count=doc.token_count,
-        has_code=doc.has_code,
-        headings=doc.headings or [],
-        code_languages=doc.code_languages or [],
-        links=doc.links or [],
-        crawled_at=doc.crawled_at,
-    )
-
-
-@router.get("/pages/by-url")
-async def get_page_by_url(
-    url: str,
-    auth: AuthContext = Depends(get_auth_context),
-) -> FullPageResponse:
-    """Get full page content by URL.
-
-    Document's source must belong to the user's organization.
-    """
-    if not auth.organization_id:
-        raise NoOrgContextError("access this resource")
-
-    organization_uuid = UUID(auth.organization_id)
-
-    async with get_content_read_session() as session:
-        doc = await get_document_by_url_for_org(
-            session,
-            url=url,
-            organization_id=organization_uuid,
-        )
-
-        if not doc:
-            raise HTTPException(status_code=404, detail=f"Document not found for URL: {url}")
-
-        source = await get_org_crawl_source(
-            session,
-            source_id=doc.source_id,
-            organization_id=organization_uuid,
-        )
-        source_name = source.name if source else "Unknown"
 
     return FullPageResponse(
         document_id=str(doc.id),

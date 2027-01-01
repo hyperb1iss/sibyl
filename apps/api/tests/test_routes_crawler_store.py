@@ -6,6 +6,7 @@ server.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
@@ -16,13 +17,15 @@ from uuid import UUID, uuid4
 import pytest
 
 from sibyl.api.event_types import WSEvent
-from sibyl.api.routes import crawler as crawler_routes
+from sibyl.api.routes import admin, crawler as crawler_routes
+from sibyl.coordination.broker import JobInfo, JobStatus
 from sibyl.crawler import local, pipeline as crawler_pipeline
 from sibyl.crawler.chunker import Chunk
 from sibyl.crawler.graph_integration import GraphIntegrationService, IntegrationStats
 from sibyl.crawler.pipeline import IngestionPipeline, IngestionStats
 from sibyl.jobs import crawl as crawl_jobs
 from sibyl.persistence.content_common import (
+    READ_AGAIN,
     CrawledDocumentRecord,
     CrawlSourceRecord,
     DocumentChunkRecord,
@@ -501,6 +504,66 @@ async def test_a_folder_that_takes_too_long_is_finished_by_reading_it_again(
     # Nothing is new in it now, and it keeps its counts.
     third = await read_folder(world, source.id)
     assert (third["document_count"], third["chunk_count"]) == (5, 10)
+
+
+@pytest.mark.parametrize(
+    ("found_by", "chunks_saved"), [("restart", 0), ("cancel", 1), ("sync", 0), ("sync job", 1)]
+)
+async def test_a_folder_that_was_cut_off_says_so_and_can_be_finished(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    reads_folders: Path,
+    found_by: str,
+    chunks_saved: int,
+) -> None:
+    gone = JobInfo(job_id="crawl:gone", function="crawl_source", status=JobStatus.NOT_FOUND)
+    broker = SimpleNamespace(
+        get_job_status=AsyncMock(return_value=gone), cancel_job=AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr("sibyl.coordination.broker.get_broker", lambda: broker)
+    source = await add_folder(world, url=f"file://{reads_folders}")
+    await surreal_content.save_crawl_source_record(
+        None, source=replace(source, current_job_id="crawl:gone")
+    )
+    save = crawler_pipeline.save_document_chunks
+    files = count(1)
+
+    async def dies_in_the_third_file(
+        session: object, *, chunks: list[DocumentChunkRecord]
+    ) -> list[DocumentChunkRecord]:
+        if next(files) < 3:
+            return await save(session, chunks=chunks)
+        await save(session, chunks=chunks[:chunks_saved])
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(crawler_pipeline, "save_document_chunks", dies_in_the_third_file)
+        with pytest.raises(asyncio.CancelledError):
+            await crawl_jobs.crawl_source({}, str(source.id), generate_embeddings=False)
+    half_read = await surreal_content.list_source_documents(None, source_id=source.id)
+    assert len(half_read) == 3
+
+    async with client_for(world, world.ada) as client:
+        if found_by == "restart":
+            assert (await admin.recover_stuck_sources())["partial"] == 1
+        elif found_by == "sync job":
+            await crawl_jobs.sync_source({}, str(source.id), organization_id=world.id)
+        else:
+            answer = await client.post(f"/api/sources/{source.id}/{found_by}")
+            assert answer.status_code == 200, answer.text
+        found = (await client.get(f"/api/sources/{source.id}")).json()
+
+    assert (found["crawl_status"], found["document_count"]) == (CrawlStatus.PARTIAL, 3)
+    assert found["last_error"] == f"Reading did not finish. {READ_AGAIN}"
+
+    finished = await read_folder(world, source.id)
+    assert (finished["crawl_status"], finished["last_error"]) == (CrawlStatus.COMPLETED, None)
+    documents = await surreal_content.list_source_documents(None, source_id=source.id)
+    assert len(documents) == 5
+    assert {document.id for document in half_read} < {document.id for document in documents}
+    for document in documents:
+        chunks = await surreal_content.list_document_chunks(None, document_id=document.id)
+        assert [chunk.chunk_index for chunk in chunks] == [0, 1], document.url
 
 
 @pytest.mark.parametrize(

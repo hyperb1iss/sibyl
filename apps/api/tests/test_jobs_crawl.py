@@ -11,6 +11,7 @@ import pytest
 import sibyl.jobs.crawl as crawl_jobs
 from sibyl.api.event_types import WSEvent
 from sibyl.jobs.worker import WorkerSettings
+from sibyl.persistence.content_common import READ_AGAIN
 from sibyl_core.models import CrawlStatus, SourceType
 
 
@@ -129,7 +130,7 @@ async def test_sync_source_uses_runtime_counts() -> None:
     reset_row = _make_source()
     reset_row.id = source.id
     reset_row.organization_id = source.organization_id
-    reset_row.crawl_status = CrawlStatus.COMPLETED
+    reset_row.crawl_status = CrawlStatus.PARTIAL
     reset_row.current_job_id = None
     reset_row.last_crawled_at = now
     reset_row.document_count = 3
@@ -166,8 +167,8 @@ async def test_sync_source_uses_runtime_counts() -> None:
         None,
         source_id=source.id,
         expected_job_id="job-123",
-        crawl_status=CrawlStatus.COMPLETED,
-        last_error=None,
+        crawl_status=CrawlStatus.PARTIAL,
+        last_error=f"Reading did not finish. {READ_AGAIN}",
         document_count=3,
         chunk_count=7,
         crawled_at=now,
@@ -177,9 +178,9 @@ async def test_sync_source_uses_runtime_counts() -> None:
         result,
         org_id=str(source.organization_id),
     )
-    assert result["status"] == "completed"
+    assert result["status"] == "partial"
     assert result["changes"] == {
-        "status": "in_progress -> completed",
+        "status": "in_progress -> partial",
         "document_count": "0 -> 3",
         "chunk_count": "0 -> 7",
     }

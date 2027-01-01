@@ -1346,7 +1346,7 @@ async def recover_stuck_sources() -> dict[str, Any]:
         live job (``still_running``)
     """
     recovered = 0
-    completed = 0
+    partial = 0
     reset_to_pending = 0
     still_running = 0
 
@@ -1364,7 +1364,7 @@ async def recover_stuck_sources() -> dict[str, Any]:
                 log.info("No stuck sources found during startup recovery")
                 return {
                     "recovered": 0,
-                    "completed": 0,
+                    "partial": 0,
                     "reset_to_pending": 0,
                     "still_running": 0,
                 }
@@ -1409,8 +1409,8 @@ async def recover_stuck_sources() -> dict[str, Any]:
                     log.info("Source changed during startup recovery", source_name=source.name)
                     continue
 
-                if new_status == CrawlStatus.COMPLETED:
-                    completed += 1
+                if new_status == CrawlStatus.PARTIAL:
+                    partial += 1
                 elif new_status == CrawlStatus.PENDING:
                     reset_to_pending += 1
                 log.warning(
@@ -1425,7 +1425,7 @@ async def recover_stuck_sources() -> dict[str, Any]:
         log.info(
             "Startup recovery complete",
             recovered=recovered,
-            completed=completed,
+            partial=partial,
             reset_to_pending=reset_to_pending,
             still_running=still_running,
         )
@@ -1434,7 +1434,7 @@ async def recover_stuck_sources() -> dict[str, Any]:
 
     return {
         "recovered": recovered,
-        "completed": completed,
+        "partial": partial,
         "reset_to_pending": reset_to_pending,
         "still_running": still_running,
     }

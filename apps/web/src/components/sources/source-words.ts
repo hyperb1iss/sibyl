@@ -34,7 +34,7 @@ export function sourceState(
   let state = STATE_OF[status ?? 'pending'];
   // Nothing reads a website, whatever an old backup says about it.
   if (state === 'reading' && !isFolder(type)) state = 'waiting';
-  // Stopping a second read puts a source back to pending with its pages intact.
+  // Version 1.11 put a source back to pending when its reading was stopped, with its pages.
   return state === 'waiting' && pages > 0 ? 'partial' : state;
 }
 
