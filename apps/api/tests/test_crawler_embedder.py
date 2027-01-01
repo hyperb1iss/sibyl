@@ -63,7 +63,7 @@ async def test_gemini_embed_text_formats_query_prompt(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(embedder_module, "get_settings_service", lambda: service)
     _use_as_environment(monkeypatch, service)
-    monkeypatch.setattr(embedder_module.genai, "Client", lambda api_key: fake_client)
+    monkeypatch.setattr(embedder_module, "gemini_embedding_client", lambda _key: fake_client)
 
     embedding = await EmbeddingService().embed_text("find vector search docs")
 
@@ -102,7 +102,7 @@ async def test_gemini_embed_chunks_formats_document_titles(
 
     monkeypatch.setattr(embedder_module, "get_settings_service", lambda: service)
     _use_as_environment(monkeypatch, service)
-    monkeypatch.setattr(embedder_module.genai, "Client", lambda api_key: fake_client)
+    monkeypatch.setattr(embedder_module, "gemini_embedding_client", lambda _key: fake_client)
 
     chunks = [
         Chunk(
@@ -207,7 +207,7 @@ async def test_chunk_vectors_come_back_with_the_model_that_made_them(
     )
     monkeypatch.setattr(embedder_module, "get_settings_service", lambda: service)
     _use_as_environment(monkeypatch, service)
-    monkeypatch.setattr(embedder_module.genai, "Client", lambda api_key: fake_client)
+    monkeypatch.setattr(embedder_module, "gemini_embedding_client", lambda _key: fake_client)
 
     embeddings, metadata = await EmbeddingService().embed_chunks_with_metadata(
         [Chunk(content="Chunk body")]
