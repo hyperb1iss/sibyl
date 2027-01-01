@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import structlog
-from google import genai
 from google.genai import types
 
 from sibyl.services.settings import get_settings_service
@@ -19,6 +18,7 @@ from sibyl_core.embeddings.gemini import (
     format_gemini_embedding_text,
 )
 from sibyl_core.embeddings.provenance import document_chunk_embedding_metadata
+from sibyl_core.embeddings.providers import gemini_embedding_client, openai_embedding_client
 
 if TYPE_CHECKING:
     from sibyl.crawler.chunker import Chunk
@@ -116,10 +116,8 @@ class EmbeddingService:
                         "Gemini API key not configured (set via UI or SIBYL_GEMINI_API_KEY)"
                     )
 
-                self._client = genai.Client(api_key=api_key)
+                self._client = gemini_embedding_client(api_key)
                 return self._client
-
-            from openai import AsyncOpenAI
 
             api_key = await service.get_openai_key()
             if not api_key:
@@ -127,7 +125,7 @@ class EmbeddingService:
                     "OpenAI API key not configured (set via UI or SIBYL_OPENAI_API_KEY)"
                 )
 
-            self._client = AsyncOpenAI(api_key=api_key)
+            self._client = openai_embedding_client(api_key)
 
         return self._client
 

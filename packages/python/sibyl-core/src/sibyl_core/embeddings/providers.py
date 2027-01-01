@@ -33,6 +33,13 @@ type EmbeddingInputKind = Literal["query", "document"]
 type EmbeddingProviderName = Literal["openai", "gemini", "local", "bedrock"]
 type _ConfiguredProviderCacheKey = tuple[EmbeddingProviderName, str, int, str]
 
+#: How long one request may wait for its answer. Left to themselves, OpenAI's
+#: client waits ten minutes and Gemini's for ever, and a job waits with them.
+EMBEDDING_TIMEOUT_SECONDS = 60.0
+#: How long OpenAI may take to accept a connection, which is its client's own
+#: default. A search waits for this before it falls back to words.
+_OPENAI_CONNECT_TIMEOUT_SECONDS = 5.0
+
 _OPENAI_EMBEDDING_INPUT_MAX_TOKENS = 6000
 _OPENAI_EMBEDDING_REQUEST_MAX_TOKENS = 240_000
 _OPENAI_EMBEDDING_REQUEST_MAX_ITEMS = 2000
@@ -131,6 +138,23 @@ class DeterministicEmbeddingProvider:
         ]
 
 
+def openai_embedding_client(api_key: str | None) -> Any:
+    from openai import AsyncOpenAI, Timeout
+
+    # A bare number would stand for the connection too.
+    timeout = Timeout(EMBEDDING_TIMEOUT_SECONDS, connect=_OPENAI_CONNECT_TIMEOUT_SECONDS)
+    return AsyncOpenAI(api_key=api_key or None, timeout=timeout)
+
+
+def gemini_embedding_client(api_key: str | None) -> Any:
+    from google import genai
+    from google.genai import types
+
+    # It counts in milliseconds.
+    options = types.HttpOptions(timeout=int(EMBEDDING_TIMEOUT_SECONDS * 1000))
+    return genai.Client(api_key=api_key, http_options=options)
+
+
 class OpenAIEmbeddingProvider:
     def __init__(
         self,
@@ -140,11 +164,7 @@ class OpenAIEmbeddingProvider:
         client: Any | None = None,
     ) -> None:
         self._metadata = replace(metadata, input_kind_sensitive=False)
-        if client is None:
-            from openai import AsyncOpenAI
-
-            client = AsyncOpenAI(api_key=api_key or None)
-        self._client = client
+        self._client = client or openai_embedding_client(api_key)
         self._usage_lock = threading.Lock()
         self._usage: dict[str, int | float] = {
             "requests": 0,
@@ -237,11 +257,7 @@ class GeminiEmbeddingProvider:
         client: Any | None = None,
     ) -> None:
         self._metadata = metadata
-        if client is None:
-            from google import genai
-
-            client = genai.Client(api_key=api_key)
-        self._client = client
+        self._client = client or gemini_embedding_client(api_key)
 
     @property
     def metadata(self) -> EmbeddingMetadata:
