@@ -6,6 +6,7 @@ server.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
@@ -505,9 +506,15 @@ async def test_a_folder_that_takes_too_long_is_finished_by_reading_it_again(
     assert (third["document_count"], third["chunk_count"]) == (5, 10)
 
 
-@pytest.mark.parametrize("found_by", ["restart", "cancel", "sync", "sync job"])
-async def test_a_folder_that_was_cut_off_says_that_files_are_missing(
-    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, reads_folders: Path, found_by: str
+@pytest.mark.parametrize(
+    ("found_by", "chunks_saved"), [("restart", 0), ("cancel", 1), ("sync", 0), ("sync job", 1)]
+)
+async def test_a_folder_that_was_cut_off_says_so_and_can_be_finished(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    reads_folders: Path,
+    found_by: str,
+    chunks_saved: int,
 ) -> None:
     gone = JobInfo(job_id="crawl:gone", function="crawl_source", status=JobStatus.NOT_FOUND)
     broker = SimpleNamespace(
@@ -515,22 +522,26 @@ async def test_a_folder_that_was_cut_off_says_that_files_are_missing(
     )
     monkeypatch.setattr("sibyl.coordination.broker.get_broker", lambda: broker)
     source = await add_folder(world, url=f"file://{reads_folders}")
-    with monkeypatch.context() as patch:
-        clock = count()
-        patch.setattr(crawler_pipeline, "time", SimpleNamespace(monotonic=lambda: next(clock)))
-        patch.setattr(crawl_jobs, "READ_TIME_LIMIT_SECONDS", 2)
-        await read_folder(world, source.id)
-    # The server died in the middle of it.
-    half_read = await surreal_content.get_crawl_source_by_id(None, source_id=source.id)
     await surreal_content.save_crawl_source_record(
-        None,
-        source=replace(
-            half_read,
-            crawl_status=CrawlStatus.IN_PROGRESS,
-            current_job_id="crawl:gone",
-            last_error=None,
-        ),
+        None, source=replace(source, current_job_id="crawl:gone")
     )
+    save = crawler_pipeline.save_document_chunks
+    files = count(1)
+
+    async def dies_in_the_third_file(
+        session: object, *, chunks: list[DocumentChunkRecord]
+    ) -> list[DocumentChunkRecord]:
+        if next(files) < 3:
+            return await save(session, chunks=chunks)
+        await save(session, chunks=chunks[:chunks_saved])
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(crawler_pipeline, "save_document_chunks", dies_in_the_third_file)
+        with pytest.raises(asyncio.CancelledError):
+            await crawl_jobs.crawl_source({}, str(source.id), generate_embeddings=False)
+    half_read = await surreal_content.list_source_documents(None, source_id=source.id)
+    assert len(half_read) == 3
 
     async with client_for(world, world.ada) as client:
         if found_by == "restart":
@@ -542,12 +553,17 @@ async def test_a_folder_that_was_cut_off_says_that_files_are_missing(
             assert answer.status_code == 200, answer.text
         found = (await client.get(f"/api/sources/{source.id}")).json()
 
-    assert (found["crawl_status"], found["document_count"]) == (CrawlStatus.PARTIAL, 2)
+    assert (found["crawl_status"], found["document_count"]) == (CrawlStatus.PARTIAL, 3)
     assert found["last_error"] == f"Reading did not finish. {READ_AGAIN}"
 
     finished = await read_folder(world, source.id)
     assert (finished["crawl_status"], finished["last_error"]) == (CrawlStatus.COMPLETED, None)
-    assert finished["document_count"] == 5
+    documents = await surreal_content.list_source_documents(None, source_id=source.id)
+    assert len(documents) == 5
+    assert {document.id for document in half_read} < {document.id for document in documents}
+    for document in documents:
+        chunks = await surreal_content.list_document_chunks(None, document_id=document.id)
+        assert [chunk.chunk_index for chunk in chunks] == [0, 1], document.url
 
 
 @pytest.mark.parametrize(

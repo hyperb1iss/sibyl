@@ -22,7 +22,7 @@ async def test_fully_surreal_mode_skips_legacy_postgres_bootstrap(
     broker = SimpleNamespace(startup=AsyncMock(), shutdown=AsyncMock())
     scheduler = SimpleNamespace(startup=AsyncMock(), shutdown=AsyncMock())
     recover_stuck_sources = AsyncMock(
-        return_value={"recovered": 0, "completed": 0, "reset_to_pending": 0}
+        return_value={"recovered": 0, "partial": 0, "reset_to_pending": 0}
     )
     startup_events: list[str] = []
 

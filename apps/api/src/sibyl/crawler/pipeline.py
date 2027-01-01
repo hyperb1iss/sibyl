@@ -39,6 +39,7 @@ from sibyl.persistence.content_common import (
 from sibyl.persistence.content_runtime import (
     delete_crawled_document_record,
     delete_document_chunks_for_document,
+    document_has_first_chunk,
     get_content_read_session,
     get_crawl_source_by_id,
     get_crawled_document_for_org,
@@ -198,8 +199,6 @@ class IngestionPipeline:
 
         try:
             async for doc in LocalFileCrawler().crawl_source(source):
-                # Never in the middle of a file: one that is stored without its
-                # parts is skipped the next time, and no search would find it.
                 if time_limit is not None and time.monotonic() - started > time_limit:
                     stats.stopped = f"Reading took too long and stopped. {READ_AGAIN}"
                     log.warning("Stopped reading: out of time", source=source.name)
@@ -370,28 +369,41 @@ class IngestionPipeline:
                 source_id=source.id,
             )
             if existing is not None:
-                log.debug("Document already exists, skipping", url=document.url)
-                return
-
-            try:
-                stored_document = await save_crawled_document_record(session, document=document)
-            except ContentConflictError as exc:
-                if session is not None and hasattr(session, "rollback"):
-                    await cast("_RollbackSession", session).rollback()
-                existing = await get_document_by_url_for_org(
+                # The first chunk is saved last, so a document that has it is whole.
+                if await document_has_first_chunk(
                     session,
-                    url=document.url,
+                    document_id=existing.id,
                     organization_id=source.organization_id,
-                    source_id=source.id,
+                ):
+                    log.debug("Document already exists, skipping", url=document.url)
+                    return
+                # A file was cut off here. Its chunks start over.
+                await delete_document_chunks_for_document(
+                    session,
+                    document_id=existing.id,
+                    organization_id=source.organization_id,
                 )
-                if existing is None:
-                    raise
-                log.debug(
-                    "Document inserted by concurrent crawl, skipping",
-                    url=document.url,
-                    error=str(exc),
-                )
-                return
+                stored_document = existing
+            else:
+                try:
+                    stored_document = await save_crawled_document_record(session, document=document)
+                except ContentConflictError as exc:
+                    if session is not None and hasattr(session, "rollback"):
+                        await cast("_RollbackSession", session).rollback()
+                    existing = await get_document_by_url_for_org(
+                        session,
+                        url=document.url,
+                        organization_id=source.organization_id,
+                        source_id=source.id,
+                    )
+                    if existing is None:
+                        raise
+                    log.debug(
+                        "Document inserted by concurrent crawl, skipping",
+                        url=document.url,
+                        error=str(exc),
+                    )
+                    return
 
             chunks = self._chunker.chunk_document(
                 stored_document,
@@ -447,7 +459,9 @@ class IngestionPipeline:
                 )
                 db_chunks.append(db_chunk)
 
-            saved_chunks = await save_document_chunks(session, chunks=db_chunks)
+            saved_chunks = await save_document_chunks(
+                session, chunks=[*db_chunks[1:], db_chunks[0]]
+            )
 
         # Graph integration: extract entities and link to knowledge graph
         if self._graph_integration and saved_chunks:
