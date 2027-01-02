@@ -27,7 +27,6 @@ def test_content_runtime_exports_neutral_runtime_surface() -> None:
         "HybridSearchRow",
         "RAGSearchRow",
         "RawCaptureRecord",
-        "utcnow_naive",
     ]
 
 

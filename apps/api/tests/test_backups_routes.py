@@ -346,7 +346,7 @@ async def test_list_backups_uses_runtime_helper(monkeypatch: pytest.MonkeyPatch)
         relationship_count=5,
         duration_seconds=1.2,
         triggered_by="manual",
-        created_at=datetime.now(UTC).replace(tzinfo=None),
+        created_at=datetime.now(UTC),
         started_at=None,
         completed_at=None,
         error=None,

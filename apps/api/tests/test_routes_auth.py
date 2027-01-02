@@ -1011,7 +1011,7 @@ async def test_device_verify_get_uses_active_session_helper(
         return_value=SimpleNamespace(
             client_name="sibyl-cli",
             scope="mcp",
-            expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=10),
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
             status="pending",
         )
     )
@@ -1039,7 +1039,7 @@ async def test_device_verify_get_offers_oidc_provider_login(
         return_value=SimpleNamespace(
             client_name="sibyl-cli",
             scope="mcp",
-            expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=10),
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
             status="pending",
         )
     )
@@ -1275,7 +1275,7 @@ async def test_an_api_key_does_not_identify_the_device_approval_user(
         return_value=SimpleNamespace(
             client_name="sibyl-cli",
             scope="mcp",
-            expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=10),
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
             status="pending",
         )
     )
@@ -1336,7 +1336,7 @@ async def test_revoked_session_does_not_identify_device_approval_user(
         return_value=SimpleNamespace(
             client_name="sibyl-cli",
             scope="mcp",
-            expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=10),
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
             status="pending",
         )
     )

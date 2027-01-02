@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -15,8 +16,10 @@ from starlette.websockets import WebSocketDisconnect
 
 from sibyl.api.routes.logs import _validate_owner_websocket, router
 from sibyl.mcp_tools.context import McpContext
+from sibyl.persistence.operations_runtime import require_global_admin
 from sibyl.server import create_mcp_server
 from sibyl_core.auth import AuthContext, AuthOrganization, AuthUser, OrganizationRole
+from sibyl_core.logging import LogBuffer, capture_processor
 
 
 class TestValidateOwnerWebsocket:
@@ -198,6 +201,19 @@ class TestLogStreamRoute:
             pass
 
         assert exc_info.value.code == 1008
+
+
+def test_an_entry_says_which_zone_its_time_is_in() -> None:
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[require_global_admin] = lambda: None
+    buffer = LogBuffer()
+
+    with patch.object(LogBuffer, "get", return_value=buffer), TestClient(app) as client:
+        capture_processor(None, "info", {"event": "ready"})
+        [entry] = client.get("/logs").json()
+
+    assert datetime.fromisoformat(entry["timestamp"]).tzinfo is not None
 
 
 class TestMcpLogsTool:

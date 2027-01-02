@@ -472,8 +472,8 @@ async def test_api_idempotency_record_round_trips_through_surreal(
 def test_raw_capture_record_preserves_first_class_lifecycle_fields() -> None:
     org_id = uuid4()
     user_id = uuid4()
-    captured_at = datetime(2026, 5, 30, 12, 0, tzinfo=UTC).replace(tzinfo=None)
-    deleted_at = datetime(2026, 5, 31, 12, 0, tzinfo=UTC).replace(tzinfo=None)
+    captured_at = datetime(2026, 5, 30, 12, 0, tzinfo=UTC)
+    deleted_at = datetime(2026, 5, 31, 12, 0, tzinfo=UTC)
     purge_after = deleted_at + timedelta(days=30)
     capture = RawCaptureRecord(
         organization_id=org_id,
@@ -610,7 +610,7 @@ async def test_soft_delete_private_raw_captures_marks_purge_window(
 ) -> None:
     user_id = uuid4()
     capture_id = uuid4()
-    purge_after = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=30)
+    purge_after = datetime.now(UTC) + timedelta(days=30)
     client = _SequencedContentClient(
         [
             [
@@ -654,7 +654,7 @@ async def test_soft_delete_private_raw_captures_marks_purge_window(
 async def test_purge_due_deleted_raw_captures_deletes_due_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     client = _SequencedContentClient([[{"uuid": str(uuid4())}, {"uuid": str(uuid4())}], []])
 
     @asynccontextmanager
@@ -1049,7 +1049,7 @@ async def test_surreal_content_allows_same_document_url_across_sources(
 async def test_content_schema_migration_rejects_duplicate_source_urls() -> None:
     client = SurrealContentClient(url="memory://")
     org_id = str(uuid4())
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     try:
         await client.execute_query(
             "CREATE schema_version:content CONTENT $record;",
@@ -1083,7 +1083,7 @@ async def test_content_schema_migration_rejects_duplicate_source_urls() -> None:
 async def test_content_schema_migration_rejects_duplicate_document_urls() -> None:
     client = SurrealContentClient(url="memory://")
     source_id = str(uuid4())
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     try:
         await client.execute_query(
             "CREATE schema_version:content CONTENT $record;",
@@ -1121,7 +1121,7 @@ async def test_content_schema_migration_rejects_duplicate_document_urls() -> Non
 @pytest.mark.asyncio
 async def test_content_schema_migration_rejects_orphan_documents() -> None:
     client = SurrealContentClient(url="memory://")
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     try:
         await client.execute_query(
             "CREATE schema_version:content CONTENT $record;",
@@ -1159,7 +1159,7 @@ async def test_content_schema_migration_rejects_orphan_documents() -> None:
 @pytest.mark.asyncio
 async def test_content_schema_migration_rejects_orphan_chunks() -> None:
     client = SurrealContentClient(url="memory://")
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     try:
         await client.execute_query(
             "CREATE schema_version:content CONTENT $record;",
@@ -1195,7 +1195,7 @@ async def test_content_schema_migration_rejects_orphan_chunks() -> None:
 @pytest.mark.asyncio
 async def test_content_schema_migration_rejects_orphan_chunks_after_parent_check_batches() -> None:
     client = SurrealContentClient(url="memory://")
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     source_id = "source-good"
     try:
         await client.execute_query(
@@ -1280,7 +1280,7 @@ async def test_content_schema_migration_defines_child_scope_fields_without_backf
     source_id = str(uuid4())
     document_id = str(uuid4())
     chunk_id = str(uuid4())
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     try:
         await _define_the_other_tables(client)
         await client.execute_query(
@@ -1354,7 +1354,7 @@ async def test_content_schema_migration_defines_child_scope_fields_without_backf
 @pytest.mark.asyncio
 async def test_content_schema_migration_rejects_invalid_enum_values() -> None:
     client = SurrealContentClient(url="memory://")
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     try:
         await client.execute_query(
             "CREATE schema_version:content CONTENT $record;",
@@ -1392,7 +1392,7 @@ async def test_content_schema_migration_rejects_invalid_enum_values() -> None:
 @pytest.mark.asyncio
 async def test_content_schema_migration_normalizes_legacy_enum_values() -> None:
     client = SurrealContentClient(url="memory://")
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     source_id = str(uuid4())
     capture_id = str(uuid4())
     organization_id = str(uuid4())
@@ -1496,8 +1496,8 @@ async def test_content_schema_migration_normalizes_legacy_enum_values() -> None:
 @pytest.mark.asyncio
 async def test_content_schema_migration_backfills_legacy_raw_capture_defaults() -> None:
     client = SurrealContentClient(url="memory://")
-    now = datetime.now(UTC).replace(tzinfo=None)
-    created_at = datetime(2026, 4, 15, 18, 53, 1, tzinfo=UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
+    created_at = datetime(2026, 4, 15, 18, 53, 1, tzinfo=UTC)
     capture_id = str(uuid4())
     organization_id = str(uuid4())
     try:

@@ -1237,7 +1237,7 @@ async def device_verify_get(request: Request) -> Response:
     pending: dict[str, object] | None = None
     if user_code:
         req = await get_device_request_by_user_code(user_code)
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = datetime.now(UTC)
         # Security: Use same error for invalid and expired to prevent code enumeration
         if req is None or req.expires_at <= now or req.status != "pending":
             return _render_device_verify_page(

@@ -4,13 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field as dataclass_field
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-
-def _utcnow_naive() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+from sibyl_core.backends.surreal.records import utcnow
 
 
 @dataclass(slots=True)
@@ -22,8 +20,8 @@ class BackupSettingsRecord:
     include_graph: bool = True
     last_backup_at: datetime | None = None
     last_backup_id: str | None = None
-    created_at: datetime = dataclass_field(default_factory=_utcnow_naive)
-    updated_at: datetime = dataclass_field(default_factory=_utcnow_naive)
+    created_at: datetime = dataclass_field(default_factory=utcnow)
+    updated_at: datetime = dataclass_field(default_factory=utcnow)
 
 
 class BackupStatus(StrEnum):
@@ -53,8 +51,8 @@ class BackupRecord:
     error: str | None = None
     triggered_by: str | None = None
     created_by_user_id: UUID | None = None
-    created_at: datetime = dataclass_field(default_factory=_utcnow_naive)
-    updated_at: datetime = dataclass_field(default_factory=_utcnow_naive)
+    created_at: datetime = dataclass_field(default_factory=utcnow)
+    updated_at: datetime = dataclass_field(default_factory=utcnow)
 
 
 @dataclass(frozen=True, slots=True)

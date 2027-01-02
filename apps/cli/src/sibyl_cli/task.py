@@ -29,6 +29,7 @@ from sibyl_cli.common import (
     format_status,
     handle_client_error,
     info,
+    local_time,
     notice,
     pagination_hint,
     print_json,
@@ -1419,7 +1420,7 @@ def list_notes(
             for note in notes:
                 author_type = note.get("author_type", "user")
                 author_name = note.get("author_name", "")
-                created_at = note.get("created_at", "")[:19].replace("T", " ")
+                created_at = local_time(note.get("created_at", "")).replace("T", " ")
 
                 # Icon based on author type
                 icon = "🤖" if author_type == "agent" else "👤"

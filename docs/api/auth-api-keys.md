@@ -127,7 +127,7 @@ Organization owners and admins can call it, signed in or with a key that has no 
   "scopes": ["api:write"],
   "project_ids": ["project_ff36e7926972"],
   "memory_space_ids": [],
-  "expires_at": "2027-03-23T07:17:45.654515",
+  "expires_at": "2027-03-23T07:17:45.654515Z",
   "api_key": "sk_live_Cfe5iuXR..."
 }
 ```
@@ -155,10 +155,10 @@ Returns your own keys. Anyone signed in can call it.
       "scopes": ["api:write"],
       "project_ids": ["project_ff36e7926972"],
       "memory_space_ids": [],
-      "expires_at": "2027-03-23T07:17:45.654515",
+      "expires_at": "2027-03-23T07:17:45.654515Z",
       "revoked_at": null,
-      "last_used_at": "2026-12-23T09:02:11.180326",
-      "created_at": "2026-12-23T07:17:45.683212"
+      "last_used_at": "2026-12-23T09:02:11.180326Z",
+      "created_at": "2026-12-23T07:17:45.683212Z"
     }
   ]
 }

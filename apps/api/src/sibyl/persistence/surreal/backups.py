@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -32,12 +32,6 @@ from sibyl_core.backends.surreal.records import (
     query_error as _query_error,
     utcnow as _utcnow,
 )
-
-
-def _normalize_datetime(value: datetime | None) -> datetime | None:
-    if value is None or value.tzinfo is None:
-        return value
-    return value.astimezone(UTC).replace(tzinfo=None)
 
 
 async def _execute_query(query: str, **params: object) -> list[dict[str, object]]:
@@ -397,9 +391,9 @@ async def update_backup_record(
     if relationship_count is not None:
         backup.relationship_count = relationship_count
     if started_at is not None:
-        backup.started_at = _normalize_datetime(started_at)
+        backup.started_at = _coerce_datetime(started_at)
     if completed_at is not None:
-        backup.completed_at = _normalize_datetime(completed_at)
+        backup.completed_at = _coerce_datetime(completed_at)
     if duration_seconds is not None:
         backup.duration_seconds = duration_seconds
     if error is not None:

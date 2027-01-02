@@ -14,6 +14,7 @@ import threading
 from collections.abc import Awaitable, Callable, Generator, Mapping
 from concurrent.futures import Future
 from contextlib import contextmanager
+from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -280,6 +281,14 @@ def info(message: str) -> None:
 def hint(message: str) -> None:
     """Print a hint message."""
     console.print(f"[{ELECTRIC_YELLOW}]Hint:[/{ELECTRIC_YELLOW}] {message}")
+
+
+def local_time(value: object) -> str:
+    """A time from the server to the second, on the reader's own clock."""
+    try:
+        return f"{datetime.fromisoformat(str(value)).astimezone():%Y-%m-%dT%H:%M:%S}"
+    except ValueError:
+        return str(value)
 
 
 def format_write_age(seconds: float) -> str:

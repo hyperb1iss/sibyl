@@ -19,7 +19,6 @@ from sibyl.jobs.memory_extraction import enqueue_memory_extraction_batches
 from sibyl.persistence.content_common import (
     CrawledDocumentRecord,
     DocumentChunkRecord,
-    utcnow_naive,
 )
 from sibyl.persistence.content_runtime import (
     delete_document_chunks_for_document,
@@ -259,7 +258,7 @@ async def _promote_one(
 
 
 def _document_from_raw_memory(memory: RawMemory) -> CrawledDocumentRecord:
-    now = utcnow_naive()
+    now = datetime.now(UTC)
     document_id = UUID(memory.id)
     organization_id = UUID(memory.organization_id)
     raw_content = memory.raw_content or ""

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
 import typer
 
-from sibyl_cli.logs import _stream_logs
+from sibyl_cli.logs import _print_entry, _stream_logs
 
 
 class _FakeConnectionClosed(Exception):
@@ -96,3 +97,23 @@ def test_stream_logs_exits_nonzero_when_the_connection_drops(
     assert "Connection closed" in out
     # The broad handler below must not relabel the clean exit.
     assert "WebSocket error" not in out
+
+
+@pytest.mark.parametrize(
+    ("sent", "shown"),
+    [
+        ("2026-04-13T12:00:07.145121+00:00", "2026-04-13T05:00:07"),
+        # An earlier server sent its own clock without saying so.
+        ("2026-04-13T12:00:07.145121", "2026-04-13T12:00:07"),
+    ],
+)
+def test_a_log_entry_shows_the_readers_clock(
+    sent: str, shown: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with monkeypatch.context() as in_seattle:
+        in_seattle.setenv("TZ", "America/Los_Angeles")
+        time.tzset()
+        _print_entry({"timestamp": sent, "service": "api", "level": "info", "event": "ready"})
+    time.tzset()
+
+    assert capsys.readouterr().out.startswith(f"{shown} api")

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -124,7 +124,7 @@ async def test_replace_record_preserves_full_record_when_surreal_returns_id_only
 
 def test_auth_user_namespace_defaults_missing_optional_profile_fields() -> None:
     user_id = uuid4()
-    created_at = datetime.now(UTC).replace(tzinfo=None)
+    created_at = datetime.now(UTC)
 
     user = surreal_auth_runtime._auth_user_namespace(
         {
@@ -153,7 +153,7 @@ def test_device_request_namespace_defaults_missing_optional_fields() -> None:
             "uuid": str(uuid4()),
             "user_code": "ABCD-1234",
             "device_code_hash": "hash",
-            "created_at": datetime.now(UTC).replace(tzinfo=None),
+            "created_at": datetime.now(UTC),
             "expires_at": datetime.now(UTC) + timedelta(minutes=5),
         }
     )
@@ -289,11 +289,11 @@ def test_assigning_a_seam_back_leaves_nothing_for_a_delete_to_undo(
 def test_coerce_datetime_normalizes_aware_datetime_instances() -> None:
     aware = datetime(2026, 4, 23, 16, 0, tzinfo=UTC)
 
-    actual = surreal_auth_runtime._coerce_datetime(aware)
+    actual = surreal_auth_runtime._coerce_datetime(aware.astimezone(timezone(timedelta(hours=-8))))
 
-    assert actual == aware.replace(tzinfo=None)
+    assert actual == aware
     assert actual is not None
-    assert actual.tzinfo is None
+    assert actual.tzinfo is UTC
 
 
 def test_surreal_session_repository_accepts_aware_expiry_datetimes() -> None:
@@ -849,7 +849,7 @@ async def test_request_user_deletion_schedules_private_memory_purge(
     session = _auth_session(organization_id=uuid4())
     user_id = session.user_id
     organization_id = session.organization_id
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     user_record = {
         "uuid": str(user_id),
         "email": "nova@example.com",
@@ -1425,7 +1425,7 @@ async def test_revoke_session_uses_single_conditional_update() -> None:
     session_record = {
         "uuid": str(session_id),
         "user_id": str(user_id),
-        "revoked_at": datetime.now(UTC).replace(tzinfo=None),
+        "revoked_at": datetime.now(UTC),
     }
     client = _RecordingAuthClient([session_record])
     repo = surreal_auth_runtime.SurrealSessionRepository(client)
@@ -1480,8 +1480,8 @@ async def test_list_user_sessions_filters_active_rows_in_surreal(
                 "user_id": str(user_id),
                 "token_hash": "hash",
                 "expires_at": datetime.now(UTC) + timedelta(minutes=5),
-                "last_active_at": datetime.now(UTC).replace(tzinfo=None),
-                "created_at": datetime.now(UTC).replace(tzinfo=None),
+                "last_active_at": datetime.now(UTC),
+                "created_at": datetime.now(UTC),
                 "revoked_at": None,
             }
         ]
@@ -1522,8 +1522,8 @@ async def test_list_user_sessions_defaults_missing_device_metadata(
                 "user_id": str(user_id),
                 "token_hash": "hash",
                 "expires_at": datetime.now(UTC) + timedelta(minutes=5),
-                "last_active_at": datetime.now(UTC).replace(tzinfo=None),
-                "created_at": datetime.now(UTC).replace(tzinfo=None),
+                "last_active_at": datetime.now(UTC),
+                "created_at": datetime.now(UTC),
                 "revoked_at": None,
             }
         ]
@@ -1685,7 +1685,7 @@ async def test_patch_auth_user_writes_only_the_given_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user_id = uuid4()
-    created_at = datetime.now(UTC).replace(tzinfo=None)
+    created_at = datetime.now(UTC)
     user_record = {
         "uuid": str(user_id),
         "email": "bliss@example.com",
@@ -1730,7 +1730,7 @@ async def test_request_password_reset_batches_user_and_token_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user_id = uuid4()
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     user_record = {
         "uuid": str(user_id),
         "email": "bliss@example.com",
@@ -1892,7 +1892,7 @@ async def test_confirm_password_reset_spends_the_link_with_the_new_password(
 ) -> None:
     user_id = uuid4()
     token_id = uuid4()
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     token_record = {
         "uuid": str(token_id),
         "user_id": str(user_id),
@@ -2893,7 +2893,7 @@ async def test_start_device_authorization_uses_shared_device_code_primitives(
 async def test_approve_device_authorization_batches_user_and_request_lookup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    now = datetime(2026, 4, 23, 16, 0, tzinfo=UTC).replace(tzinfo=None)
+    now = datetime(2026, 4, 23, 16, 0, tzinfo=UTC)
     user_id = uuid4()
     organization_id = uuid4()
     device_request_id = uuid4()

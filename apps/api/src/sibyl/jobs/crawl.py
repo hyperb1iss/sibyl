@@ -14,7 +14,6 @@ from sibyl.coordination.broker import live_crawl_job_id
 from sibyl.persistence.content_common import (
     CrawlSourceRecord,
     state_of_unfinished_crawl,
-    utcnow_naive,
 )
 from sibyl.persistence.content_runtime import (
     get_content_read_session,
@@ -24,6 +23,7 @@ from sibyl.persistence.content_runtime import (
     save_crawl_source_record,
     update_crawl_source_counts,
 )
+from sibyl_core.backends.surreal.records import utcnow
 from sibyl_core.models import CrawlStatus, SourceType
 from sibyl_core.observability import elapsed_ms, telemetry_registry
 
@@ -149,7 +149,7 @@ async def crawl_source(
                 db_source.crawl_status = status
                 db_source.last_error = stats.stopped[:1000] if stats.stopped else None
                 db_source.current_job_id = None  # Clear job ID on completion
-                db_source.last_crawled_at = utcnow_naive()
+                db_source.last_crawled_at = utcnow()
                 # The stats only know this run, which skips files from earlier ones.
                 (
                     db_source.document_count,
@@ -284,7 +284,7 @@ async def sync_source(
                 last_error=last_error,
                 document_count=doc_count,
                 chunk_count=chunk_count,
-                crawled_at=utcnow_naive() if doc_count else None,
+                crawled_at=utcnow() if doc_count else None,
             )
             if synced is None:
                 log.info("Sync skipped: a crawl claimed the source", source_id=source_id)

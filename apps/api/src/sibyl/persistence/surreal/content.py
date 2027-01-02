@@ -419,7 +419,7 @@ def _source_record(source: CrawlSource) -> SurrealRecord:
 
 
 def _source_from_record(record: Mapping[str, object]) -> CrawlSource:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = _utcnow()
     return CrawlSource(
         id=_coerce_uuid(record.get("uuid"), field_name="crawl_sources.uuid"),
         organization_id=_coerce_uuid(
@@ -450,7 +450,7 @@ def _source_from_record(record: Mapping[str, object]) -> CrawlSource:
 
 
 def _document_from_record(record: Mapping[str, object]) -> CrawledDocument:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = _utcnow()
     return CrawledDocument(
         id=_coerce_uuid(record.get("uuid"), field_name="crawled_documents.uuid"),
         source_id=_coerce_uuid_or_str(
@@ -510,7 +510,7 @@ def _document_record(document: CrawledDocument) -> SurrealRecord:
 
 
 def _chunk_from_record(record: Mapping[str, object]) -> DocumentChunk:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = _utcnow()
     return DocumentChunk(
         id=_coerce_uuid(record.get("uuid"), field_name="document_chunks.uuid"),
         document_id=_coerce_uuid(
@@ -566,7 +566,7 @@ def _chunk_record(chunk: DocumentChunk) -> SurrealRecord:
 
 
 def _raw_capture_from_record(record: Mapping[str, object]) -> RawCaptureRecord:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = _utcnow()
     metadata = normalize_memory_quality_metadata(
         _coerce_dict(record.get("metadata") or record.get("metadata_"))
     )
@@ -669,7 +669,7 @@ def _raw_capture_record(capture: RawCaptureRecord) -> SurrealRecord:
 
 
 def _api_idempotency_from_record(record: Mapping[str, object]) -> ApiIdempotencyRecord:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = _utcnow()
     return ApiIdempotencyRecord(
         id=_coerce_uuid(record.get("uuid"), field_name="api_idempotency_records.uuid"),
         organization_id=_coerce_uuid(

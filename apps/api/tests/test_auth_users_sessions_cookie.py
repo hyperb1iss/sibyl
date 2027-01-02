@@ -17,11 +17,11 @@ async def test_list_sessions_marks_current_from_sibyl_access_token_cookie() -> N
         user_id=user_id,
         organization_id=None,
         token_hash="the hash of a newer token",
-        expires_at=(datetime.now(UTC) + timedelta(hours=1)).replace(tzinfo=None),
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
         revoked_at=None,
         user_agent=None,
         ip_address=None,
-        created_at=datetime.now(UTC).replace(tzinfo=None),
+        created_at=datetime.now(UTC),
         last_active_at=None,
     )
 

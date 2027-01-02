@@ -22,6 +22,7 @@ from sibyl_cli.common import (
     error,
     handle_client_error,
     info,
+    local_time,
     print_json,
     run_async,
 )
@@ -498,7 +499,7 @@ def status(
                 elif errors:
                     console.print(f"  [bold]Recent Errors ({len(errors)}):[/bold]")
                     for err in errors[-5:]:  # Show last 5
-                        ts = err.get("timestamp", "")[:19]
+                        ts = local_time(err.get("timestamp", ""))
                         event = err.get("event", "unknown")
                         console.print(f"    [{ERROR_RED}]{ts}[/{ERROR_RED}] {escape(str(event))}")
                     console.print()

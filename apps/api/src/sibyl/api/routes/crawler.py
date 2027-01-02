@@ -73,10 +73,6 @@ from sibyl_core.models import CrawlStatus, SourceType
 log = structlog.get_logger()
 
 
-def _utcnow_naive() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
-
-
 def _enum_value(value: object) -> str:
     enum_value = getattr(value, "value", None)
     return str(enum_value if enum_value is not None else value)
@@ -706,7 +702,7 @@ async def sync_source(
                 last_error=last_error,
                 document_count=actual_doc_count,
                 chunk_count=actual_chunk_count,
-                crawled_at=_utcnow_naive() if actual_doc_count else None,
+                crawled_at=datetime.now(UTC) if actual_doc_count else None,
             )
             if synced is None:
                 raise HTTPException(
