@@ -19,8 +19,8 @@ def _auth() -> SimpleNamespace:
             bio="hello",
             timezone="UTC",
             avatar_url="https://example.com/avatar.png",
-            email_verified_at=datetime.now(UTC).replace(tzinfo=None),
-            created_at=datetime.now(UTC).replace(tzinfo=None),
+            email_verified_at=datetime.now(UTC),
+            created_at=datetime.now(UTC),
             preferences={},
         ),
         organization=None,
@@ -74,7 +74,7 @@ async def test_get_profile_uses_auth_context_user() -> None:
 
 @pytest.mark.asyncio
 async def test_get_profile_accepts_normalized_auth_user() -> None:
-    created_at = datetime.now(UTC).replace(tzinfo=None)
+    created_at = datetime.now(UTC)
     auth = SimpleNamespace(
         user=AuthUser(
             id=uuid4(),
@@ -136,8 +136,8 @@ async def test_list_sessions_uses_runtime_helper(monkeypatch: pytest.MonkeyPatch
         id=uuid4(),
         user_agent="Firefox",
         ip_address="127.0.0.1",
-        created_at=datetime.now(UTC).replace(tzinfo=None),
-        expires_at=datetime.now(UTC).replace(tzinfo=None),
+        created_at=datetime.now(UTC),
+        expires_at=datetime.now(UTC),
         last_active_at=None,
         token_hash="token-hash",
     )
@@ -178,7 +178,7 @@ async def test_delete_current_user_schedules_deletion(
 ) -> None:
     auth = _auth()
     auth.organization = SimpleNamespace(id=uuid4())
-    purge_after = datetime.now(UTC).replace(tzinfo=None)
+    purge_after = datetime.now(UTC)
     request_deletion = AsyncMock(
         return_value=SimpleNamespace(
             purge_after=purge_after,

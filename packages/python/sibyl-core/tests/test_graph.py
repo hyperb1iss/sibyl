@@ -1531,7 +1531,7 @@ async def test_a_usage_stamp_landing_mid_heal_survives_the_snapshot_fold() -> No
         manager = EntityManager(client, group_id=client.group_id)
 
         stale_recall = "2026-01-09T08:00:00+00:00"
-        fresh_recall = datetime(2026, 8, 13, 12, 0, tzinfo=UTC).replace(tzinfo=None)
+        fresh_recall = datetime(2026, 8, 13, 12, 0, tzinfo=UTC)
 
         await manager.create_direct(
             Entity(

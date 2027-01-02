@@ -648,7 +648,7 @@ def fields_of(schema: Any, models: dict[str, Any], seen: tuple[str, ...] = ()) -
         return
     if (name := str(schema.get("$ref", "")).rpartition("/")[2]) and name not in seen:
         yield from fields_of(models[name], models, (*seen, name))
-    for key in ("anyOf", "allOf", "oneOf", "items"):
+    for key in ("anyOf", "allOf", "oneOf", "items", "additionalProperties"):
         yield from fields_of(schema.get(key), models, seen)
     for name, part in schema.get("properties", {}).items():
         yield name

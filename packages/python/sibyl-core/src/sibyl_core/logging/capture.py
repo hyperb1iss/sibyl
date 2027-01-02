@@ -26,7 +26,7 @@ import contextlib
 import threading
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
@@ -209,7 +209,7 @@ def capture_processor(
 
     # Create and capture the entry
     entry = LogEntry(
-        timestamp=datetime.now(),
+        timestamp=datetime.now(UTC),
         service=str(service),
         level=method_name,
         event=str(event_dict.get("event", "")),

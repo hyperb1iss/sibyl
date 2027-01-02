@@ -216,13 +216,13 @@ async def test_record_memory_usage_recomputes_stamps_from_unique_events() -> Non
     assert raw_stamp["retrieval_count"] == 1
     assert raw_stamp["citation_count"] == 1
     assert raw_stamp["misled_count"] == 1
-    assert raw_stamp["last_recalled_at"] == base.replace(tzinfo=None)
-    assert raw_stamp["last_used_at"] == (base + timedelta(minutes=5)).replace(tzinfo=None)
+    assert raw_stamp["last_recalled_at"] == base
+    assert raw_stamp["last_used_at"] == (base + timedelta(minutes=5))
     graph_stamp = graph_client.entity_stamps["entity-a"]
     assert graph_stamp["retrieval_count"] == 1
     assert graph_stamp["citation_count"] == 0
     assert graph_stamp["misled_count"] == 0
-    assert graph_stamp["last_recalled_at"] == (base + timedelta(minutes=1)).replace(tzinfo=None)
+    assert graph_stamp["last_recalled_at"] == (base + timedelta(minutes=1))
 
 
 @pytest.mark.asyncio
@@ -364,7 +364,7 @@ async def test_record_memory_usage_persists_events_and_stamps_surreal_records() 
             };
             """,
             organization_id=organization_id,
-            base=base.replace(tzinfo=None),
+            base=base,
         )
         manager = EntityManager(graph_client, group_id=organization_id)
         await manager.create_direct(
@@ -481,8 +481,8 @@ async def test_record_memory_usage_persists_events_and_stamps_surreal_records() 
                         title="Usage target rewritten",
                         raw_content="usage integration target rewritten",
                         metadata={"fresh": True},
-                        captured_at=base.replace(tzinfo=None),
-                        created_at=base.replace(tzinfo=None),
+                        captured_at=base,
+                        created_at=base,
                     )
                 )
             ],
@@ -536,40 +536,28 @@ async def test_record_memory_usage_persists_events_and_stamps_surreal_records() 
         assert raw_rows[0]["retrieval_count"] == 1
         assert raw_rows[0]["citation_count"] == 1
         assert raw_rows[0]["misled_count"] == 1
-        assert coerce_datetime(raw_rows[0]["last_recalled_at"]) == base.replace(tzinfo=None)
-        assert coerce_datetime(raw_rows[0]["last_used_at"]) == (
-            base + timedelta(minutes=5)
-        ).replace(tzinfo=None)
+        assert coerce_datetime(raw_rows[0]["last_recalled_at"]) == base
+        assert coerce_datetime(raw_rows[0]["last_used_at"]) == (base + timedelta(minutes=5))
         raw_metadata = cast("dict[str, object]", raw_rows[0]["metadata"])
         assert raw_metadata["fresh"] is True
         assert raw_metadata["retrieval_count"] == 1
         assert raw_metadata["citation_count"] == 1
         assert raw_metadata["misled_count"] == 1
-        assert coerce_datetime(raw_metadata["last_recalled_at"]) == base.replace(tzinfo=None)
-        assert coerce_datetime(raw_metadata["last_used_at"]) == (
-            base + timedelta(minutes=5)
-        ).replace(tzinfo=None)
+        assert coerce_datetime(raw_metadata["last_recalled_at"]) == base
+        assert coerce_datetime(raw_metadata["last_used_at"]) == (base + timedelta(minutes=5))
 
         assert entity_rows[0]["retrieval_count"] == 1
         assert entity_rows[0]["citation_count"] == 1
         assert entity_rows[0]["misled_count"] == 1
-        assert coerce_datetime(entity_rows[0]["last_recalled_at"]) == (
-            base + timedelta(minutes=1)
-        ).replace(tzinfo=None)
-        assert coerce_datetime(entity_rows[0]["last_used_at"]) == (
-            base + timedelta(minutes=6)
-        ).replace(tzinfo=None)
+        assert coerce_datetime(entity_rows[0]["last_recalled_at"]) == (base + timedelta(minutes=1))
+        assert coerce_datetime(entity_rows[0]["last_used_at"]) == (base + timedelta(minutes=6))
         attributes = cast("dict[str, object]", entity_rows[0]["attributes"])
         assert attributes["status"] == "done"
         assert attributes["retrieval_count"] == 1
         assert attributes["citation_count"] == 1
         assert attributes["misled_count"] == 1
-        assert coerce_datetime(attributes["last_recalled_at"]) == (
-            base + timedelta(minutes=1)
-        ).replace(tzinfo=None)
-        assert coerce_datetime(attributes["last_used_at"]) == (base + timedelta(minutes=6)).replace(
-            tzinfo=None
-        )
+        assert coerce_datetime(attributes["last_recalled_at"]) == (base + timedelta(minutes=1))
+        assert coerce_datetime(attributes["last_used_at"]) == (base + timedelta(minutes=6))
     finally:
         await content_client.close()
         await graph_client.close()
@@ -579,7 +567,7 @@ async def test_record_memory_usage_persists_events_and_stamps_surreal_records() 
 async def test_graph_entity_stamp_update_is_monotonic() -> None:
     organization_id = "org-usage-monotonic"
     graph_client = SurrealGraphClient(group_id=organization_id, url="memory://")
-    base = datetime(2026, 7, 3, 12, 0, tzinfo=UTC).replace(tzinfo=None)
+    base = datetime(2026, 7, 3, 12, 0, tzinfo=UTC)
 
     try:
         await prepare_graph_schema(graph_client)
@@ -649,7 +637,7 @@ async def test_graph_entity_stamp_update_is_monotonic() -> None:
 async def test_raw_capture_stamp_update_is_monotonic() -> None:
     organization_id = "org-usage-raw-monotonic"
     content_client = SurrealContentClient(url="memory://")
-    base = datetime(2026, 7, 3, 12, 0, tzinfo=UTC).replace(tzinfo=None)
+    base = datetime(2026, 7, 3, 12, 0, tzinfo=UTC)
 
     try:
         await bootstrap_content_schema(content_client, reset=True)
@@ -749,7 +737,7 @@ async def test_graph_entity_stamp_leaves_revision_alone() -> None:
     """
     organization_id = "org-usage-revision"
     graph_client = SurrealGraphClient(group_id=organization_id, url="memory://")
-    base = datetime(2026, 8, 13, 12, 0, tzinfo=UTC).replace(tzinfo=None)
+    base = datetime(2026, 8, 13, 12, 0, tzinfo=UTC)
 
     try:
         await prepare_graph_schema(graph_client)
@@ -804,7 +792,7 @@ async def test_raw_capture_stamp_leaves_revision_alone() -> None:
     """
     organization_id = "org-usage-raw-revision"
     content_client = SurrealContentClient(url="memory://")
-    base = datetime(2026, 8, 13, 12, 0, tzinfo=UTC).replace(tzinfo=None)
+    base = datetime(2026, 8, 13, 12, 0, tzinfo=UTC)
 
     try:
         await bootstrap_content_schema(content_client, reset=True)

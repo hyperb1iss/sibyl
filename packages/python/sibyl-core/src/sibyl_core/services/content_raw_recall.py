@@ -451,9 +451,13 @@ async def _recall_raw_memory_lexical(
             and models.raw_memory_matches_as_of(memory, as_of)
         ):
             scored.append(memory)
-    return sorted(scored, key=lambda memory: (-memory.score, memory.captured_at or datetime.min))[
-        :limit
-    ]
+    return sorted(
+        scored,
+        key=lambda memory: (
+            -memory.score,
+            memory.captured_at or datetime.min.replace(tzinfo=UTC),
+        ),
+    )[:limit]
 
 
 async def _recall_raw_memory_fulltext(

@@ -17,13 +17,12 @@ type SurrealRecord = dict[str, object]
 
 
 def utcnow() -> datetime:
-    """Return the current UTC time as a tz-naive datetime.
+    """Return the current time in UTC, with its zone.
 
-    SurrealDB columns in this codebase store naive UTC; mixing a tz-aware
-    ``now()`` with values read back would raise on comparison, so the tzinfo
-    is dropped deliberately.
+    Times read back have their zone too, and Python refuses to compare a time
+    that has one with a time that has none.
     """
-    return datetime.now(UTC).replace(tzinfo=None)
+    return datetime.now(UTC)
 
 
 def normalize_record(record: object) -> SurrealRecord | None:
@@ -118,19 +117,18 @@ def coerce_uuid(value: object | None, *, field_name: str) -> UUID:
 
 
 def coerce_datetime(value: object | None) -> datetime | None:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        if value.tzinfo is not None:
-            return value.astimezone(UTC).replace(tzinfo=None)
-        return value
+    """Read a stored time in UTC, with its zone.
+
+    A stored time without one is UTC, as the SDK sends it. The zone stays on:
+    an answer without it is read as local time by a browser.
+    """
     if isinstance(value, str):
-        normalized = value.replace("Z", "+00:00")
-        parsed = datetime.fromisoformat(normalized)
-        if parsed.tzinfo is not None:
-            return parsed.astimezone(UTC).replace(tzinfo=None)
-        return parsed
-    return None
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 __all__ = [

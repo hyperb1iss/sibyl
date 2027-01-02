@@ -70,7 +70,7 @@ export function textAfterTitle(title: string, text: string): string | null {
   return rest.trim() || null;
 }
 
-/** Some endpoints send UTC times without saying so; a browser would read them as local. */
+/** An older stored text may have a UTC time without a zone; a browser would read it as local. */
 export function utcTime(iso: string): string {
   return /(z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`;
 }

@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from sibyl_core.ai.bedrock import arn_model_id, remove_geo_prefix
+from sibyl_core.backends.surreal.records import coerce_datetime
 from sibyl_core.embeddings import content as content_embeddings
 from sibyl_core.embeddings.providers import (
     DeterministicEmbeddingProvider,
@@ -437,18 +438,6 @@ def coerce_bool(value: object | None, *, default: bool = False) -> bool:
     return default
 
 
-def coerce_datetime(value: object | None) -> datetime | None:
-    if value is None or isinstance(value, datetime):
-        return value
-    if isinstance(value, str):
-        normalized = value.replace("Z", "+00:00")
-        parsed = datetime.fromisoformat(normalized)
-        if parsed.tzinfo is not None:
-            return parsed.astimezone(UTC).replace(tzinfo=None)
-        return parsed
-    return None
-
-
 def coerce_dict(value: object | None) -> dict[str, object]:
     if not isinstance(value, dict):
         return {}
@@ -639,7 +628,7 @@ def validate_raw_memory_scope(memory_scope: MemoryScope, scope_key: str | None) 
 
 
 def utcnow() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+    return datetime.now(UTC)
 
 
 def source_from_record(record: Mapping[str, object]) -> ContentSource:

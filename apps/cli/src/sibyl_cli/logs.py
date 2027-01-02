@@ -22,6 +22,7 @@ from sibyl_cli.common import (
     error,
     handle_client_error,
     info,
+    local_time,
     print_json,
     run_async,
 )
@@ -65,7 +66,7 @@ def _format_service(service: str) -> str:
 
 def _print_entry(entry: dict) -> None:
     """Print a single log entry with formatting."""
-    timestamp = entry.get("timestamp", "")[:19]  # Trim to seconds
+    timestamp = local_time(entry.get("timestamp", ""))
     service = entry.get("service", "unknown")
     level = entry.get("level", "info")
     event = entry.get("event", "")

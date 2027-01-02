@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from uuid import UUID
 
 import pytest
@@ -19,9 +19,8 @@ from sibyl_core.backends.surreal.records import (
 )
 
 
-def test_utcnow_is_naive_utc() -> None:
-    now = utcnow()
-    assert now.tzinfo is None
+def test_utcnow_has_its_zone() -> None:
+    assert utcnow().tzinfo is UTC
 
 
 def test_normalize_record_strips_id_and_rejects_envelopes() -> None:
@@ -78,8 +77,25 @@ def test_coerce_uuid_accepts_uuid_and_str() -> None:
         coerce_uuid(None, field_name="x")
 
 
-def test_coerce_datetime_normalizes_to_naive_utc() -> None:
-    aware = datetime(2026, 5, 28, 12, 0, tzinfo=UTC)
-    assert coerce_datetime(aware) == datetime(2026, 5, 28, 12, 0)
-    assert coerce_datetime("2026-05-28T12:00:00Z") == datetime(2026, 5, 28, 12, 0)
+@pytest.mark.parametrize(
+    "stored",
+    [
+        datetime(2026, 5, 28, 12, 0, tzinfo=UTC),
+        datetime(2026, 5, 28, 5, 0, tzinfo=timezone(timedelta(hours=-7))),
+        "2026-05-28T12:00:00Z",
+        "2026-05-28T05:00:00-07:00",
+        # Without a zone it is UTC, which is how the SDK sends it.
+        datetime(2026, 5, 28, 12, 0),
+        "2026-05-28T12:00:00",
+    ],
+)
+def test_coerce_datetime_answers_in_utc_with_its_zone(stored: datetime | str) -> None:
+    read = coerce_datetime(stored)
+
+    assert read == datetime(2026, 5, 28, 12, 0, tzinfo=UTC)
+    assert read is not None
+    assert read.isoformat().endswith("+00:00")
+
+
+def test_coerce_datetime_passes_over_what_is_not_a_time() -> None:
     assert coerce_datetime(None) is None

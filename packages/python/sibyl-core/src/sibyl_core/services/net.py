@@ -1139,10 +1139,9 @@ def _mark_from_row(row: Mapping[str, object]) -> NetCursor | None:
 
 def _as_utc(value: object) -> datetime | None:
     try:
-        naive = coerce_datetime(value)
+        return coerce_datetime(value)
     except ValueError:
         return None
-    return naive.replace(tzinfo=UTC) if naive is not None else None
 
 
 def _sort_instant(value: datetime | None) -> datetime:

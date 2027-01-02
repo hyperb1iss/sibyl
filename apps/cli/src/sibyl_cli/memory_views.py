@@ -14,6 +14,7 @@ from sibyl_cli.common import (
     create_table,
     error,
     info,
+    local_time,
     notice,
     print_mutation_receipt,
     success,
@@ -452,7 +453,7 @@ def print_memory_audit_events(events: list[object]) -> None:
             continue
         event = cast("dict[str, object]", item)
         created_at = str(event.get("created_at") or "")
-        timestamp = created_at.replace("T", " ")[:19]
+        timestamp = local_time(created_at).replace("T", " ")
         scope = str(event.get("memory_scope") or "")
         scope_key = str(event.get("scope_key") or "")
         if scope_key:
@@ -607,12 +608,12 @@ def print_reflection_dream_enqueue(data: dict[str, object], *, dry_run: bool) ->
 def _job_time(job: dict[str, object]) -> str:
     for key in ("finish_time", "start_time", "enqueue_time"):
         if value := job.get(key):
-            return str(value).replace("T", " ")[:19]
+            return local_time(value).replace("T", " ")
     return ""
 
 
 def _event_time(event: dict[str, object]) -> str:
-    return str(event.get("created_at") or "").replace("T", " ")[:19]
+    return local_time(event.get("created_at") or "").replace("T", " ")
 
 
 def _dream_action_label(value: object) -> str:

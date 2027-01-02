@@ -158,10 +158,10 @@ async def assert_one_receipt_per_purged_capture(world: SimpleNamespace) -> None:
         assert details["policy_allowed"] is True
         assert details["policy_reason"] == "retention_window_elapsed"
         instants = {key: datetime.fromisoformat(value) for key, value in details["details"].items()}
-        assert instants["purge_after"].replace(tzinfo=None) == world.window_closed
-        deleted_at = instants["deleted_at"].replace(tzinfo=None)
+        assert instants["purge_after"] == world.window_closed
+        deleted_at = instants["deleted_at"]
         assert world.requested <= deleted_at <= world.scheduled
-        assert instants["purged_at"].replace(tzinfo=None) >= world.scheduled
+        assert instants["purged_at"] >= world.scheduled
 
 
 async def test_purge_deletes_due_captures_and_audits_each_one(world: SimpleNamespace) -> None:

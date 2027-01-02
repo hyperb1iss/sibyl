@@ -103,7 +103,7 @@ Anyone who can open the project can call it. For everybody else the project does
       },
       "role": "project_owner",
       "is_owner": true,
-      "created_at": "2026-12-23T07:17:45.212605"
+      "created_at": "2026-12-23T07:17:45.212605Z"
     }
   ],
   "can_manage": true

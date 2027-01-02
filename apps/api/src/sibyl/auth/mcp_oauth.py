@@ -214,11 +214,6 @@ def _create_refresh_token(
     return _jwt_encode(payload), expires_at
 
 
-def _utcnow() -> datetime:
-    # Auth storage compares naive UTC datetimes.
-    return datetime.now(UTC).replace(tzinfo=None)
-
-
 class SibylAuthorizationCode(AuthorizationCode):
     user_id: str
     organization_id: str | None = None
@@ -228,7 +223,7 @@ class SibylAuthorizationCode(AuthorizationCode):
         return cls(
             code=code,
             client_id=record.client_id,
-            expires_at=record.expires_at.replace(tzinfo=UTC).timestamp(),
+            expires_at=record.expires_at.timestamp(),
             scopes=record.scopes or [OAUTH_SCOPE],
             code_challenge=record.code_challenge,
             redirect_uri=AnyUrl(record.redirect_uri),
@@ -316,7 +311,7 @@ class SibylMcpOAuthProvider(
             redirect_uri=str(params.redirect_uri),
             redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
             resource=params.resource,
-            expires_at=_utcnow() + AUTHORIZATION_REQUEST_TTL,
+            expires_at=datetime.now(UTC) + AUTHORIZATION_REQUEST_TTL,
         )
         issuer = str(config_module.settings.server_url).rstrip("/")
         return _add_query_params(f"{issuer}/_oauth/login", {"req": request_id})
@@ -574,7 +569,7 @@ class SibylMcpOAuthProvider(
             user_id=user_id,
             session_id=session_id,
             organization_id=organization_id,
-            code_expires_at=_utcnow() + AUTHORIZATION_CODE_TTL,
+            code_expires_at=datetime.now(UTC) + AUTHORIZATION_CODE_TTL,
             require_authenticated=require_authenticated,
         )
         if issued is None:
@@ -858,7 +853,7 @@ class SibylMcpOAuthProvider(
         if not await self._authorizations.mark_authenticated(
             request_id,
             user_id=user.id,
-            authenticated_expires_at=_utcnow() + AUTHENTICATED_LOGIN_TTL,
+            authenticated_expires_at=datetime.now(UTC) + AUTHENTICATED_LOGIN_TTL,
         ):
             return HTMLResponse(_INVALID_LOGIN_REQUEST_HTML, status_code=400)
 
@@ -873,7 +868,7 @@ class SibylMcpOAuthProvider(
 
         The request id travels in URLs, so alone it must not open the picker.
         """
-        approved_by = pending.authenticated_user(now=_utcnow())
+        approved_by = pending.authenticated_user(now=datetime.now(UTC))
         user = await self._session_user(request) if approved_by is not None else None
         return approved_by if user is not None and user.id == approved_by else None
 

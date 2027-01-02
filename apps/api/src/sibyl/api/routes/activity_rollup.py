@@ -130,8 +130,8 @@ def resolve_window(label: str, *, now: datetime) -> Window:
 def utc(value: object) -> datetime | None:
     """Read a stored instant as an aware UTC datetime.
 
-    The content plane decodes naive UTC, the graph decodes aware values, and
-    work-item metadata keeps ISO text; all three compare in one window here.
+    Records have their zone, and work-item metadata keeps ISO text that may
+    have none; both compare in one window here.
     """
     if hasattr(value, "dt") and isinstance(getattr(value, "dt", None), str):
         value = value.dt

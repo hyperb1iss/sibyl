@@ -16,7 +16,7 @@ no loop runs inside the database.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sibyl_core.auth.handles import RESERVED_HANDLES, handle_base, pick_handle
 from sibyl_core.backends.surreal.records import coerce_datetime, normalize_records
@@ -29,10 +29,14 @@ _SET_HANDLE = "UPDATE organization_members SET handle = $handle WHERE uuid = $uu
 
 def _joined(row: dict[str, object]) -> tuple[str, datetime, str]:
     try:
-        joined = coerce_datetime(row.get("created_at")) or datetime.min
+        joined = coerce_datetime(row.get("created_at"))
     except ValueError:
-        joined = datetime.min
-    return (str(row.get("organization_id") or ""), joined, str(row.get("uuid") or ""))
+        joined = None
+    return (
+        str(row.get("organization_id") or ""),
+        joined or datetime.min.replace(tzinfo=UTC),
+        str(row.get("uuid") or ""),
+    )
 
 
 async def backfill_member_handles(

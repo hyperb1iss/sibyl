@@ -121,7 +121,7 @@ RETURN $targets.map(|$t| {
 });
 """
 
-_BASE = datetime(2026, 9, 1, 12, 0, tzinfo=UTC).replace(tzinfo=None)
+_BASE = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
 _ITEMS = [f"item-{index:03d}" for index in range(40)]
 _FOREIGN = "item-foreign"
 _SEEDED = [*_ITEMS, _FOREIGN]
@@ -508,6 +508,6 @@ async def test_graph_stamps_across_a_dst_fold_match_the_per_stamp_loop(
     )
     set_stored = _comparable(normalize_records(await set_client.execute_query(read)), "attributes")
     assert set_stored == loop_stored
-    after = _AFTER_FALL_BACK.astimezone(UTC).replace(tzinfo=None)
+    after = _AFTER_FALL_BACK.astimezone(UTC)
     assert loop_stored[0]["last_recalled_at"] == after
     assert loop_stored[0]["attributes.last_used_at"] == after

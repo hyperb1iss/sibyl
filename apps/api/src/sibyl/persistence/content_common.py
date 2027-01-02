@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import UUID, uuid4
 
+from sibyl_core.backends.surreal.records import utcnow
 from sibyl_core.models import ChunkType, CrawlStatus, SourceType
 
 type ContentSession = object
@@ -20,10 +21,6 @@ class ContentConflictError(RuntimeError):
 
 class SourceAlreadyExistsError(ValueError):
     """Raised when an org already has a source for the requested URL."""
-
-
-def utcnow_naive() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
 
 
 @dataclass(slots=True)
@@ -48,8 +45,8 @@ class CrawlSourceRecord:
     tags: list[str] = field(default_factory=list)
     categories: list[str] = field(default_factory=list)
     favicon_url: str | None = None
-    created_at: datetime = field(default_factory=utcnow_naive)
-    updated_at: datetime = field(default_factory=utcnow_naive)
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
 
 
 READ_AGAIN = "Read the folder again to go on with the files that are missing."
@@ -101,10 +98,10 @@ class CrawledDocumentRecord:
     headings: list[str] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
     code_languages: list[str] = field(default_factory=list)
-    crawled_at: datetime = field(default_factory=utcnow_naive)
+    crawled_at: datetime = field(default_factory=utcnow)
     http_status: int | None = None
-    created_at: datetime = field(default_factory=utcnow_naive)
-    updated_at: datetime = field(default_factory=utcnow_naive)
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
 
 
 @dataclass(slots=True)
@@ -130,8 +127,8 @@ class DocumentChunkRecord:
     has_entities: bool = False
     entity_ids: list[str] = field(default_factory=list)
     snippet: str | None = None
-    created_at: datetime = field(default_factory=utcnow_naive)
-    updated_at: datetime = field(default_factory=utcnow_naive)
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
 
 
 type RAGSearchRow = tuple[DocumentChunkRecord, CrawledDocumentRecord, str, UUID, float]
@@ -190,11 +187,11 @@ class RawCaptureRecord:
     provenance: dict[str, object] = field(default_factory=dict)
     capture_surface: str | None = None
     created_by_user_id: UUID | None = None
-    captured_at: datetime = field(default_factory=utcnow_naive)
+    captured_at: datetime = field(default_factory=utcnow)
     deleted_at: datetime | None = None
     purge_after: datetime | None = None
     id: UUID = field(default_factory=uuid4)
-    created_at: datetime = field(default_factory=utcnow_naive)
+    created_at: datetime = field(default_factory=utcnow)
     # Read, never stored: the text that took this one's place was deleted or redacted.
     taken_back: bool = False
 
@@ -210,7 +207,7 @@ class ApiIdempotencyRecord:
     response_status_code: int
     response_body: dict[str, object]
     id: UUID = field(default_factory=uuid4)
-    created_at: datetime = field(default_factory=utcnow_naive)
+    created_at: datetime = field(default_factory=utcnow)
 
 
 @dataclass(frozen=True)
@@ -246,5 +243,4 @@ __all__ = [
     "HybridSearchRow",
     "RAGSearchRow",
     "RawCaptureRecord",
-    "utcnow_naive",
 ]
