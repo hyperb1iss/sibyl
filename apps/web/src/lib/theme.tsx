@@ -1,6 +1,7 @@
 'use client';
 
 import { type ReactNode, useEffect, useSyncExternalStore } from 'react';
+import { isModifierChord } from '@/lib/keyboard';
 
 export type Theme = 'neon' | 'dawn';
 export type ThemePreference = Theme | 'system';
@@ -72,6 +73,20 @@ export function useTheme() {
   );
   const theme = useSyncExternalStore<Theme>(subscribe, readTheme, () => 'neon');
   return { theme, preference, setPreference, toggleTheme };
+}
+
+/** Cmd/Ctrl + Shift + L cycles the theme, wherever the focus is. */
+export function useThemeShortcut() {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isModifierChord(event) && event.shiftKey && event.key.toLowerCase() === 'l') {
+        event.preventDefault();
+        toggleTheme();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 }
 
 /** Keeps `data-theme` on the document in step with the preference. */

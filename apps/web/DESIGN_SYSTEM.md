@@ -91,7 +91,7 @@ running text use normal case. Headings inherit their color, so they work on a fi
 ## Hexagons
 
 `hex` clips an element to a pointy-top hexagon. Give it a width and it works out its height. Inside
-a flex row it also needs `self-start` or `shrink-0`, or the row stretches it.
+a flex row it also needs `shrink-0`, and `h-fit` so that the row can place it but not stretch it.
 
 A hexagon marks a memory, a person, a project or where a task stands. Do not scatter them as
 decoration, and do not nest outlined ones: rings inside rings read as an eye.
@@ -99,8 +99,8 @@ decoration, and do not nest outlined ones: rings inside rings read as an eye.
 ## Icons
 
 Every row in a list starts with a hexagon that has an icon on it, from
-[`src/components/ui/kind-hex.tsx`](src/components/ui/kind-hex.tsx). It says what the thing is, so the
-row does not have to spell it out.
+[`src/components/ui/kind-hex.tsx`](src/components/ui/kind-hex.tsx). It says what the thing is, so
+the row does not have to spell it out.
 
 ```tsx
 <KindHex type={memory.entity_type} />        // decision, gotcha, how-to
@@ -132,6 +132,16 @@ row does not have to spell it out.
 
 A row is `bg-sc-bg-elevated`, turns `bg-sc-bg-surface` on hover, and is one link or button.
 Selected, it takes the fill of its kind, or magenta when it has none.
+
+## The sidebar
+
+Everything in it hangs on one line, 32px from the left. The logo's hexagon, the icons and the avatar
+are centered on it, and names start at 56px. It is also the middle of the folded sidebar, so nothing
+moves sideways when it folds. The menu behind your name has the width and the columns of the
+sidebar.
+
+A place you go to for work is a row at the top. What is about you or the app (settings, theme, sign
+out) is in the menu, and your row turns magenta while you are in settings.
 
 ## Interaction
 

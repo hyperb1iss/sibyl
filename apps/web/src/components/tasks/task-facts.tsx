@@ -104,7 +104,7 @@ export function TaskFacts({
             values={words('assignees')}
             onSave={value => onSave('assignees', value)}
             addLabel="add someone"
-            mark={name => <NamedAvatar name={name} className="self-center!" />}
+            mark={name => <NamedAvatar name={name} className="self-center" />}
           />
         </Fact>
         <Fact label="due">

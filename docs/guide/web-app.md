@@ -28,6 +28,9 @@ time.
 | **sources**  | Folders of documentation that Sibyl has read                                       |
 | **settings** | Your account, organizations and teams, and the server for people who look after it |
 
+Open **settings** from the menu behind your name, at the foot of the sidebar. The theme and signing
+out are there too.
+
 The project menu at the top limits most pages to the projects you choose. The search box beside it
 is on every page.
 

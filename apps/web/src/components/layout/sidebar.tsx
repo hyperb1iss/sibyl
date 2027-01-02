@@ -3,13 +3,13 @@
 import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect } from 'react';
+import { type ReactNode, type Ref, useCallback, useEffect, useRef } from 'react';
 import { SibylLogo, SibylMark } from '@/components/brand/sibyl-logo';
-import { NavArrowLeft, X } from '@/components/ui/icons';
-import { ThemeToggleCompact } from '@/components/ui/theme-toggle';
+import { SidebarCollapse, SidebarExpand, X } from '@/components/ui/icons';
 import { Tooltip } from '@/components/ui/tooltip';
-import { isInArea, NAVIGATION_AREAS, SETTINGS_AREA } from '@/lib/constants/navigation';
+import { isInArea, NAVIGATION_AREAS } from '@/lib/constants/navigation';
 import { isEditableTarget, isModifierChord } from '@/lib/keyboard';
+import { useThemeShortcut } from '@/lib/theme';
 import { useMobileNav } from './mobile-nav-context';
 import { NavLink } from './nav-link';
 import {
@@ -20,22 +20,70 @@ import {
 import { useNavCounts } from './use-nav-counts';
 import { UserMenu } from './user-menu';
 
+const ICON_BUTTON =
+  'flex size-11 items-center justify-center text-sc-fg-muted -outline-offset-3 transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary';
+
+function CollapseToggle({
+  collapsed,
+  onToggle,
+  ref,
+}: {
+  collapsed: boolean;
+  /** `byKey` when a key pressed the button, and not a pointer. */
+  onToggle: (byKey: boolean) => void;
+  ref: Ref<HTMLButtonElement>;
+}) {
+  const Icon = collapsed ? SidebarExpand : SidebarCollapse;
+  const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  return (
+    <Tooltip content={`${label} (⌘B)`} side="right">
+      <button
+        ref={ref}
+        type="button"
+        // A click without a pointer comes from the keyboard.
+        onClick={event => onToggle(event.detail === 0)}
+        aria-label={label}
+        aria-expanded={!collapsed}
+        aria-controls="app-sidebar"
+        className={ICON_BUTTON}
+      >
+        <Icon width={20} height={20} strokeWidth={1.9} />
+      </button>
+    </Tooltip>
+  );
+}
+
 interface SidebarContentProps {
   collapsed?: boolean;
   onNavClick?: () => void;
-  onToggleCollapse?: () => void;
+  /** What stands at the end of the logo's row: fold on a desktop, close on a phone. */
+  topAction?: ReactNode;
+  /** What stands above the account when the rail is too narrow for a top action. */
+  footAction?: ReactNode;
 }
 
-function SidebarContent({ collapsed = false, onNavClick, onToggleCollapse }: SidebarContentProps) {
+/**
+ * Everything hangs on one line, 32px from the left: the logo's hexagon, the
+ * icons and the avatar are centered on it, and names start at 56px. It is also
+ * the middle of the folded rail, so nothing moves sideways when it folds.
+ */
+function SidebarContent({
+  collapsed = false,
+  onNavClick,
+  topAction,
+  footAction,
+}: SidebarContentProps) {
   const pathname = usePathname();
   const counts = useNavCounts();
 
   return (
     <>
-      <div className={`flex h-23 shrink-0 items-center ${collapsed ? 'justify-center' : 'px-5.5'}`}>
+      <div className="flex h-23 shrink-0 items-start justify-between pt-6 pl-4.25">
         <Link href="/" onClick={onNavClick} aria-label="Sibyl home" className="block">
-          {collapsed ? <SibylMark className="h-9" /> : <SibylLogo className="h-11" />}
+          {/* The mark is as tall as the hexagon inside the full logo. */}
+          {collapsed ? <SibylMark className="h-[33.6px]" /> : <SibylLogo className="h-11" />}
         </Link>
+        {topAction && <div className="-mt-1.25 mr-2.5">{topAction}</div>}
       </div>
 
       <nav aria-label="Main navigation" className="flex-1 overflow-y-auto overflow-x-hidden">
@@ -54,41 +102,8 @@ function SidebarContent({ collapsed = false, onNavClick, onToggleCollapse }: Sid
         ))}
       </nav>
 
-      <div className="shrink-0 pb-3">
-        <div className={`flex pb-1 ${collapsed ? 'flex-col items-center' : 'px-3'}`}>
-          <ThemeToggleCompact />
-          {onToggleCollapse && (
-            <Tooltip
-              content={collapsed ? 'Expand sidebar (⌘B)' : 'Collapse sidebar (⌘B)'}
-              side="right"
-            >
-              <button
-                type="button"
-                onClick={onToggleCollapse}
-                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                aria-expanded={!collapsed}
-                aria-controls="app-sidebar"
-                className="flex size-11 items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
-              >
-                <NavArrowLeft
-                  width={20}
-                  height={20}
-                  className={`transition-transform duration-200 ${collapsed ? 'rotate-180' : ''}`}
-                />
-              </button>
-            </Tooltip>
-          )}
-        </div>
-        <NavLink
-          href={SETTINGS_AREA.href}
-          icon={SETTINGS_AREA.icon}
-          isActive={isInArea(pathname, SETTINGS_AREA)}
-          collapsed={collapsed}
-          preserveProjectsContext={false}
-          onClick={onNavClick}
-        >
-          {SETTINGS_AREA.name}
-        </NavLink>
+      <div className="shrink-0">
+        {footAction && <div className="flex justify-center">{footAction}</div>}
         <UserMenu collapsed={collapsed} onNavigate={onNavClick} />
       </div>
     </>
@@ -99,6 +114,26 @@ export function Sidebar() {
   const { isOpen, close } = useMobileNav();
   const { collapsed, toggle, animate: animateWidth } = useSidebarCollapsed();
   const width = useMotionValue(SIDEBAR_EXPANDED_WIDTH);
+
+  // Folding puts another button in the place of this one. Whoever is on it with
+  // the keyboard stays on it, also when they fold with a shortcut.
+  const foldButton = useRef<HTMLButtonElement>(null);
+  const keepFocus = useRef(false);
+  const fold = useCallback(
+    (byKey: boolean) => {
+      keepFocus.current = byKey && document.activeElement === foldButton.current;
+      toggle();
+    },
+    [toggle]
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the button changes places.
+  useEffect(() => {
+    if (keepFocus.current) foldButton.current?.focus();
+    keepFocus.current = false;
+  }, [collapsed]);
+  const foldToggle = <CollapseToggle ref={foldButton} collapsed={collapsed} onToggle={fold} />;
+
+  useThemeShortcut();
 
   // Drive the rail width through a motion value rather than the declarative
   // animate prop: state-driven re-animation of the prop did not fire under
@@ -134,7 +169,7 @@ export function Sidebar() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isModifierChord(event) && !event.shiftKey && event.key.toLowerCase() === 'b') {
         event.preventDefault();
-        toggle();
+        fold(true);
         return;
       }
       if (
@@ -145,12 +180,12 @@ export function Sidebar() {
         !isEditableTarget(event.target)
       ) {
         event.preventDefault();
-        toggle();
+        fold(true);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [toggle]);
+  }, [fold]);
 
   return (
     <>
@@ -163,7 +198,11 @@ export function Sidebar() {
         className="hidden shrink-0 flex-col overflow-hidden bg-sc-bg-base md:flex"
       >
         <div data-sidebar-content="" className="flex min-h-0 flex-1 flex-col">
-          <SidebarContent collapsed={collapsed} onToggleCollapse={toggle} />
+          <SidebarContent
+            collapsed={collapsed}
+            topAction={collapsed ? undefined : foldToggle}
+            footAction={collapsed ? foldToggle : undefined}
+          />
         </div>
       </motion.aside>
 
@@ -190,17 +229,19 @@ export function Sidebar() {
               transition={{ duration: 0.18, ease: 'easeOut' }}
               className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-sc-bg-base md:hidden"
             >
-              {/* Close button */}
-              <button
-                type="button"
-                onClick={close}
-                className="absolute top-6 right-3 flex size-11 items-center justify-center text-sc-fg-muted transition-colors duration-100 hover:bg-sc-bg-surface hover:text-sc-fg-primary"
-                aria-label="Close navigation"
-              >
-                <X width={20} height={20} />
-              </button>
-
-              <SidebarContent onNavClick={close} />
+              <SidebarContent
+                onNavClick={close}
+                topAction={
+                  <button
+                    type="button"
+                    onClick={close}
+                    aria-label="Close navigation"
+                    className={ICON_BUTTON}
+                  >
+                    <X width={20} height={20} strokeWidth={1.9} />
+                  </button>
+                }
+              />
             </motion.aside>
           </>
         )}

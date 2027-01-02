@@ -82,7 +82,6 @@ function EventRow({ event, person }: { event: AdminAuditEvent; person?: Person }
           seed={event.user_id ?? name}
           avatarUrl={person?.avatarUrl}
           muted={!person}
-          className="self-center!"
         />
         <span className="min-w-0 flex-1 text-lg leading-snug wrap-anywhere">
           <span className="font-semibold">{name}</span>{' '}

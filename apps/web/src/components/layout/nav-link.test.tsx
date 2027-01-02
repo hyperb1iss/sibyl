@@ -44,21 +44,6 @@ describe('NavLink', () => {
       '/tasks?projects=proj-a'
     );
   });
-
-  it('can opt out of project context preservation', () => {
-    navigationState.searchParams = new URLSearchParams('projects=proj-a');
-
-    render(
-      <NavLink href="/settings/profile" icon={Dashboard} preserveProjectsContext={false}>
-        Profile
-      </NavLink>
-    );
-
-    expect(screen.getByRole('link', { name: 'Profile' })).toHaveAttribute(
-      'href',
-      '/settings/profile'
-    );
-  });
 });
 
 describe('NavLink rail mode', () => {

@@ -7,7 +7,7 @@ import { DialogOverlay } from '@/components/ui/dialog';
 import { type IconComponent, Plus, Search, X } from '@/components/ui/icons';
 import { KindHex } from '@/components/ui/kind-hex';
 import { Spinner } from '@/components/ui/spinner';
-import { THEME_OPTIONS } from '@/components/ui/theme-toggle';
+import { THEME_OPTIONS } from '@/components/ui/theme-options';
 import type { SearchResult } from '@/lib/api/search';
 import { NAVIGATION, withProjectsContext } from '@/lib/constants/navigation';
 import { useSearch } from '@/lib/hooks/search';
