@@ -1,0 +1,515 @@
+{
+  "projects": {
+    "Orders": "Checkout, fulfilment and everything after the buy button.",
+    "Billing": "Invoices, refunds and the ledger behind them.",
+    "Storefront": "The shop people see.",
+    "Accounts": "Sign-in, sessions and permissions.",
+    "Mobile": "The iOS and Android apps.",
+    "Warehouse": "Stock, picking and the scanners.",
+    "Search": "Ranking, synonyms and the index.",
+    "Notifications": "Email, push and quiet hours.",
+    "Data platform": "Pipelines, tables and dashboards.",
+    "Design system": "Components every app shares."
+  },
+  "memories": {
+    "Orders": [
+      [
+        "decision",
+        "Ship the orders migration in two phases",
+        "Backfill first, add the constraint after. One pass locks orders for about a minute."
+      ],
+      [
+        "error_pattern",
+        "Adding NOT NULL locks the orders table",
+        "Postgres scans every row before it accepts the constraint. Validate it separately."
+      ],
+      [
+        "procedure",
+        "Backfill orders in batches of 5,000",
+        "Sleep between batches and watch replica lag. Stop if it passes ten seconds."
+      ],
+      [
+        "pattern",
+        "Every order change writes an event",
+        "The event row is the record. The orders row is only the latest state."
+      ],
+      [
+        "error_pattern",
+        "Duplicate webhooks create duplicate shipments",
+        "The carrier retries after two seconds. Key each delivery on its event id."
+      ],
+      [
+        "claim",
+        "The connection pool must match the worker count",
+        "Workers wait forever once the pool is smaller than the number of them."
+      ],
+      [
+        "decision",
+        "Order numbers never encode the date",
+        "Support reads them aloud, and customers guessed volume from the old ones."
+      ],
+      [
+        "procedure",
+        "Replay a stuck fulfilment",
+        "Requeue from the last event. Never edit the order by hand."
+      ],
+      [
+        "idea",
+        "Let customers merge two open orders",
+        "Would remove about a fifth of address-change tickets."
+      ],
+      [
+        "claim",
+        "A minute of locked orders costs forty checkouts",
+        "Measured during the March release."
+      ],
+      [
+        "pattern",
+        "Size every pool from one setting",
+        "Billing workers hit the same wall as the order workers."
+      ]
+    ],
+    "Billing": [
+      [
+        "error_pattern",
+        "Billing API dates are local time",
+        "They carry no offset, so a refund near midnight lands on the wrong day."
+      ],
+      ["decision", "Store money as integer cents", "Floats drifted by a cent on split refunds."],
+      [
+        "pattern",
+        "Refunds are new ledger entries",
+        "Nothing in the ledger is ever updated or deleted."
+      ],
+      [
+        "procedure",
+        "Close the month",
+        "Freeze entries, reconcile the provider report, then post the summary."
+      ],
+      [
+        "claim",
+        "The provider rate limit is per key",
+        "Two workers sharing one key are throttled as one client."
+      ],
+      [
+        "error_pattern",
+        "Tax rounds per line, not per invoice",
+        "Rounding the total disagrees with the tax provider by a cent or two."
+      ],
+      ["decision", "Retry failed cards for nine days", "Most recoveries happen in the first week."],
+      [
+        "idea",
+        "Show the next invoice before it is charged",
+        "Surprise charges are the top reason for disputes."
+      ],
+      [
+        "error_pattern",
+        "Late refunds reopen a closed month",
+        "The refund date is local, and the close runs on UTC."
+      ],
+      [
+        "decision",
+        "Charge when the parcel ships",
+        "Merging or cancelling an open order then never needs a refund."
+      ]
+    ],
+    "Storefront": [
+      [
+        "decision",
+        "Prices render on the server",
+        "The client flashed the wrong currency for a moment on first load."
+      ],
+      [
+        "error_pattern",
+        "Search results jump when images load",
+        "Reserve the image box from the stored size."
+      ],
+      ["pattern", "Filters live in the URL", "A shared link opens the same results."],
+      [
+        "procedure",
+        "Roll back a bad storefront deploy",
+        "Promote the last good build, then purge the product pages."
+      ],
+      ["claim", "Half of carts start on a product page", "The homepage is not where people shop."],
+      [
+        "error_pattern",
+        "The date test fails after midnight UTC",
+        "It compares a local date with a server date. Freeze the clock in the test."
+      ],
+      [
+        "decision",
+        "One cart per person, on every device",
+        "Merge the guest cart in on sign-in and keep the larger quantity."
+      ],
+      ["idea", "Keep recently viewed items on the device", "No account needed, nothing to store."],
+      [
+        "procedure",
+        "Freeze time before testing anything dated",
+        "Billing, promotions and the storefront all break near midnight."
+      ]
+    ],
+    "Accounts": [
+      [
+        "error_pattern",
+        "Refresh tokens fail silently when Redis expires them",
+        "The token service swallows WRONGTYPE. Regenerate the token."
+      ],
+      ["decision", "Access tokens last 15 minutes", "Refresh tokens rotate on every use."],
+      [
+        "procedure",
+        "Rotate the signing key",
+        "Publish the new key, wait one token lifetime, then retire the old one."
+      ],
+      [
+        "pattern",
+        "Permissions are checked where data is read",
+        "Hiding a button is not a permission."
+      ],
+      [
+        "error_pattern",
+        "Sign-in loops when the clock drifts",
+        "A skewed host issues tokens that are not valid yet."
+      ],
+      [
+        "claim",
+        "Most lockouts are password managers",
+        "They submit the old password twice before the person notices."
+      ],
+      [
+        "decision",
+        "Service accounts belong to a team",
+        "Nobody's deploy should break when someone leaves."
+      ],
+      [
+        "error_pattern",
+        "Guest carts vanish when a session refresh fails",
+        "The merge runs on sign-in, and the failed refresh looks like a sign-out."
+      ],
+      [
+        "decision",
+        "Backfills run as a team account",
+        "The nightly job stopped when its owner changed teams."
+      ]
+    ],
+    "Mobile": [
+      [
+        "decision",
+        "The app works offline first",
+        "Writes queue on the device and sync when they can."
+      ],
+      [
+        "error_pattern",
+        "Background sync stops in low power mode",
+        "The system drops the job. Sync again on the next open."
+      ],
+      [
+        "pattern",
+        "Screens never call the network",
+        "They read the local store, and the sync engine fills it."
+      ],
+      [
+        "procedure",
+        "Ship a mobile release",
+        "Freeze on Monday, test on Tuesday, roll out over three days."
+      ],
+      [
+        "claim",
+        "Push permission lands after the first order",
+        "Asking on launch halves the yes rate."
+      ],
+      [
+        "decision",
+        "Support the last three OS versions",
+        "That covers all but a sliver of active devices."
+      ],
+      [
+        "idea",
+        "Track a delivery on the lock screen",
+        "People open the app nine times while they wait."
+      ],
+      [
+        "pattern",
+        "Offline orders carry their own event id",
+        "The server drops the repeat when the device syncs twice."
+      ],
+      [
+        "error_pattern",
+        "A skewed phone clock breaks sign-in",
+        "Same cause as the drifting hosts. Trust the server time."
+      ]
+    ],
+    "Warehouse": [
+      [
+        "error_pattern",
+        "Stock sync closes the day too early",
+        "Stores that close after midnight UTC lose their last hour of sales."
+      ],
+      [
+        "decision",
+        "Scanners keep working without a network",
+        "They store every scan and send it once they are back."
+      ],
+      [
+        "procedure",
+        "Split an order across two warehouses",
+        "Charge shipping once, then create one parcel for each warehouse."
+      ],
+      [
+        "claim",
+        "A picker walks nine kilometres a shift",
+        "Sorting the list by aisle saved two of them."
+      ]
+    ],
+    "Search": [
+      [
+        "error_pattern",
+        "Rebuilding the index in place drops results",
+        "For about forty seconds half the shop is missing. Build a second index and swap."
+      ],
+      [
+        "decision",
+        "Synonyms come from what people typed",
+        "The hand-written list missed most of them."
+      ],
+      [
+        "pattern",
+        "Measure ranking on last week's queries",
+        "Twenty people agreeing in a room is not a result."
+      ]
+    ],
+    "Notifications": [
+      [
+        "rule",
+        "Quiet hours follow the person's own time zone",
+        "Never the server's, and never the store's."
+      ],
+      [
+        "error_pattern",
+        "A retried push arrives twice",
+        "Give every push a key, and let the device drop the repeat."
+      ],
+      [
+        "decision",
+        "One email a day for everything that can wait",
+        "Opens went up when the count went down."
+      ]
+    ],
+    "Data platform": [
+      [
+        "procedure",
+        "Reload one day of a table",
+        "Delete the partition, run the job for that date, and compare the counts."
+      ],
+      [
+        "error_pattern",
+        "Dashboards disagree around midnight",
+        "One reads store time and the other UTC."
+      ],
+      ["rule", "Every table names its owner", "Nobody can fix a table that belongs to nobody."]
+    ],
+    "Design system": [
+      [
+        "decision",
+        "Spacing comes in steps of four",
+        "Anything in between turned out to be a mistake."
+      ],
+      ["pattern", "A component owns its empty state", "Otherwise every app invents another one."],
+      ["idea", "Check contrast when a color is added", "Finding it in review is too late."]
+    ]
+  },
+  "tasks": {
+    "Orders": [
+      ["Backfill order totals in batches", "doing", "high"],
+      ["Add the order total constraint", "blocked", "high"],
+      ["Requeue stuck fulfilments from the admin", "todo", "medium"],
+      ["Drop the old shipments table", "done", "medium"],
+      ["Alert when replica lag passes ten seconds", "review", "high"]
+    ],
+    "Billing": [
+      ["Send billing dates with an offset", "doing", "high"],
+      ["Reconcile split refunds nightly", "todo", "medium"],
+      ["Preview the next invoice", "backlog", "low"],
+      ["Give each worker its own provider key", "done", "high"]
+    ],
+    "Storefront": [
+      ["Reserve image space in search results", "review", "medium"],
+      ["Freeze the clock in the date tests", "done", "low"],
+      ["Merge guest carts on sign-in", "doing", "medium"],
+      ["Remember filters in shared links", "done", "medium"]
+    ],
+    "Accounts": [
+      ["Regenerate refresh tokens Redis dropped", "done", "high"],
+      ["Move deploy keys to team accounts", "todo", "medium"],
+      ["Warn when a host clock drifts", "todo", "low"],
+      ["Rotate the signing key for winter", "doing", "medium"]
+    ],
+    "Mobile": [
+      ["Sync again when low power mode ends", "review", "medium"],
+      ["Ask for push after the first order", "todo", "medium"],
+      ["Delivery tracking on the lock screen", "backlog", "medium"],
+      ["Drop support for the oldest OS version", "done", "low"]
+    ]
+  },
+  "more_tasks": {
+    "verbs": [
+      "Backfill",
+      "Split",
+      "Replace",
+      "Instrument",
+      "Retire",
+      "Harden",
+      "Batch",
+      "Move",
+      "Document",
+      "Speed up",
+      "Untangle",
+      "Verify"
+    ],
+    "things": [
+      "the order export so a retry cannot send a customer the same file twice",
+      "the refund worker's queue away from invoice rendering",
+      "the address lookup cache, which keeps entries after a move",
+      "the stock sync for stores that close before midnight",
+      "the nightly price import and report which rows it skipped",
+      "session cleanup on hosts whose clocks have drifted",
+      "the image pipeline's resize step for very tall photos",
+      "the search index rebuild so it can run while people shop",
+      "push delivery during quiet hours in each person's own time zone",
+      "the picking list for orders that ship from two warehouses",
+      "the tax provider client and its retry rules",
+      "the shared date picker's keyboard support"
+    ],
+    "statuses": {
+      "blocked": 5,
+      "review": 12,
+      "doing": 38,
+      "todo": 45,
+      "backlog": 8,
+      "done": 36
+    }
+  },
+  "sources": [
+    ["API guidelines", "/srv/api-notes", 64, 2],
+    ["Architecture decisions", "/srv/decisions", 27, 20],
+    ["Warehouse handbook", "/srv/handbook", 41, 26],
+    ["Operations runbooks", "/srv/runbooks", 18, 50],
+    ["Design tokens", "/srv/design", null, null]
+  ],
+  "earlier": [
+    [
+      "ada",
+      "say",
+      "#reviews",
+      "gh:acme/shop#58",
+      "rebased on main and the fixture fix is in. can you take another look?"
+    ],
+    [
+      "grace",
+      "say",
+      "#reviews",
+      "gh:acme/shop#58",
+      "looks right. the migration still locks orders for about a minute, though."
+    ],
+    [
+      "ada",
+      "say",
+      "#reviews",
+      "gh:acme/shop#58",
+      "splitting it in two then. backfill first, constraint after."
+    ],
+    [
+      "grace",
+      "say",
+      "#reviews",
+      "gh:acme/shop#58",
+      "that works. i'll watch replica lag while the backfill runs."
+    ],
+    [
+      "ada",
+      "decide",
+      "#reviews",
+      "gh:acme/shop#58",
+      "Ship the orders migration in two phases: backfill first, then add the constraint."
+    ]
+  ],
+  "now": [
+    [
+      "ada",
+      "say",
+      "#reviews",
+      "gh:acme/shop#64",
+      "retry the order export without sending a customer the same file twice. first cut is up."
+    ],
+    [
+      "grace",
+      "save",
+      "Search",
+      "decision",
+      "Rank in-stock products above exact name matches",
+      "People bounced off exact matches they could not buy."
+    ],
+    [
+      "grace",
+      "say",
+      "#search",
+      "gh:acme/search#19",
+      "search results jump when stock changes mid-page. i can reproduce it with two tabs."
+    ],
+    [
+      "grace",
+      "say",
+      "#reviews",
+      "gh:acme/shop#64",
+      "reading it. does the file name carry the attempt number?"
+    ],
+    [
+      "ada",
+      "save",
+      "Orders",
+      "error_pattern",
+      "A retried export reuses the first file name",
+      "The second upload silently replaced the first, so the customer got one file with both days in it."
+    ],
+    [
+      "ada",
+      "say",
+      "#reviews",
+      "gh:acme/shop#64",
+      "it does now. added the attempt to the name and a test that uploads twice."
+    ],
+    ["ada", "finish", "Orders", "Name every export by order day and attempt."],
+    [
+      "ada",
+      "say",
+      "#search",
+      "gh:acme/search#19",
+      "that is the cursor. it holds the rank, not the product. switching it to the product id."
+    ]
+  ],
+  "map": {
+    "sizes": {
+      "Storefront": 230,
+      "Orders": 150,
+      "Billing": 85,
+      "Accounts": 60,
+      "Mobile": 50,
+      "Search": 34,
+      "Warehouse": 26,
+      "Data platform": 18,
+      "Notifications": 12,
+      "Design system": 8
+    },
+    "kinds": {
+      "decision": 14,
+      "error_pattern": 18,
+      "procedure": 13,
+      "pattern": 8,
+      "claim": 8,
+      "rule": 6,
+      "note": 12,
+      "plan": 5,
+      "idea": 5,
+      "episode": 11
+    }
+  }
+}
