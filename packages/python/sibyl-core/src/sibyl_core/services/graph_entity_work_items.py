@@ -613,8 +613,13 @@ class _EntityWorkItemManager(_EntitySearchManager):
         exact_window: bool = False,
         exclude_private_memory: bool = False,
         private_memory_owner: str | None = None,
+        exclude_types: Collection[EntityType] = (),
     ) -> list[Entity]:
-        """List every type newest-first; the keyword contract matches list_by_type."""
+        """List every type newest-first; the keyword contract matches list_by_type.
+
+        ``exclude_types`` leaves kinds out inside the statement, so they take
+        no room in the window.
+        """
         if limit <= 0:
             return []
         target_count = max(int(offset), 0) + max(int(limit), 1) if not include_archived else limit
@@ -629,6 +634,9 @@ class _EntityWorkItemManager(_EntitySearchManager):
             where_clauses.append(
                 "string::lowercase(<string>(status ?? attributes.status ?? '')) != 'archived'"
             )
+        if exclude_types:
+            where_clauses.append("entity_type NOT IN $exclude_types")
+            query_params["exclude_types"] = sorted(kind.value for kind in exclude_types)
         where_clauses.extend(
             _private_memory_clauses(
                 exclude_private_memory=exclude_private_memory,

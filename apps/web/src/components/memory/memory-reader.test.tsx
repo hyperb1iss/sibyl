@@ -112,15 +112,11 @@ describe('MemoryReader', () => {
     expect(refetch).toHaveBeenCalled();
   });
 
-  it('looks further back when the newest things are all work, then says so', () => {
-    const task = { id: 't1', entity_type: 'task', name: 'Work', metadata: {} };
-    hooks.useEntity.mockReturnValue({ data: undefined });
-    hooks.useEntities.mockReturnValue({ data: { entities: [task], total: 2 } });
+  it('asks for memories only, so tasks take no place in the list', () => {
     render(<MemoryReader />);
 
-    const sizes = hooks.useEntities.mock.calls.map(([params]) => params.page_size);
-    expect([...new Set(sizes)].slice(-3)).toEqual([50, 100, 200]);
-    expect(screen.getByText(/your memories are further back/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'browse the rest' })).toBeInTheDocument();
+    const [asked] = hooks.useEntities.mock.lastCall ?? [];
+    expect(asked.exclude_types).toContain('task');
+    expect(asked.exclude_types).toContain('project');
   });
 });

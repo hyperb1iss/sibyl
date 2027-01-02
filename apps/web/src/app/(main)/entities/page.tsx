@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { BrowseSkeleton } from '@/components/entities/browse-skeleton';
 import type { EntitySortField, SortOrder } from '@/lib/api';
 import { fetchEntities, fetchStats } from '@/lib/api-server';
+import { WORK_TYPES } from '@/lib/constants/entities';
 import { projectIdsFrom } from '@/lib/projects-param';
 import { BROWSE_PAGE_SIZE } from './browse-page-size';
 import { EntitiesContent } from './entities-content';
@@ -45,6 +46,7 @@ export default async function EntitiesPage({ searchParams }: PageProps) {
   const [entities, stats] = await Promise.all([
     fetchEntities({
       entity_type: typeFilter,
+      exclude_types: typeFilter ? undefined : WORK_TYPES,
       search: search || undefined,
       project_ids: projectIds,
       page,

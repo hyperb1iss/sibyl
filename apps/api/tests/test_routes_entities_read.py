@@ -920,3 +920,43 @@ async def test_an_epic_reads_back_whatever_its_title_length(
     runtime.active_token["value"] = token
     explored = await runtime.mcp.call_tool("explore", {"mode": "list", "types": ["epic"]})
     assert [row["name"] for row in explored.structured_content["entities"]] == [title]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sort_by", ["updated_at", "created_at"])
+async def test_a_page_without_tasks_is_full_of_memories(public_membership_runtime, sort_by):
+    """Tasks saved last must not take the places of memories on a page."""
+    runtime = public_membership_runtime
+    runtime.app.include_router(entities.router, prefix="/api")
+    graph = await get_surreal_graph_runtime(runtime.org)
+    kinds = [EntityType.DECISION, EntityType.PATTERN, *[EntityType.TASK] * 3]
+    for minute, kind in enumerate(kinds):
+        saved = datetime(2031, 1, 1, 0, minute, tzinfo=UTC)
+        await graph.entity_manager.create_direct(
+            Entity(
+                id=f"{kind.value}-{minute}",
+                entity_type=kind,
+                name=f"{kind.value} {minute}",
+                created_by=runtime.owner,
+                created_at=saved,
+                updated_at=saved,
+            )
+        )
+    token = create_access_token(user_id=UUID(runtime.owner), organization_id=UUID(runtime.org))
+
+    async with httpx.AsyncClient(
+        base_url=runtime.base, headers={"Authorization": f"Bearer {token}"}
+    ) as client:
+        asked = {"exclude_types": ["task", "project"], "page_size": 1, "sort_by": sort_by}
+        pages = [
+            (await client.get("/api/entities", params={**asked, "page": page})).json()
+            for page in (1, 2)
+        ]
+        assert [[row["id"] for row in page["entities"]] for page in pages] == [
+            ["pattern-1"],
+            ["decision-0"],
+        ]
+        assert pages[0]["has_more"] is True
+
+        both = await client.get("/api/entities", params={**asked, "entity_type": "task"})
+        assert both.status_code == 422, both.text

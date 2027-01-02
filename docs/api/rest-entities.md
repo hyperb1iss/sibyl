@@ -39,17 +39,18 @@ it with any role on the project. See
 GET /api/entities
 ```
 
-| Parameter     | Type    | Default      | Description                                                              |
-| ------------- | ------- | ------------ | ------------------------------------------------------------------------ |
-| `entity_type` | string  | -            | One [type](#entity-types)                                                |
-| `project_ids` | string  | -            | Repeat it for several. `__unassigned__` finds entities without a project |
-| `language`    | string  | -            | Programming language                                                     |
-| `category`    | string  | -            |                                                                          |
-| `search`      | string  | -            | Text in the name or description                                          |
-| `page`        | integer | 1            |                                                                          |
-| `page_size`   | integer | 50           | 1 to 200                                                                 |
-| `sort_by`     | string  | `updated_at` | `name`, `created_at`, `updated_at`, or `entity_type`                     |
-| `sort_order`  | string  | `desc`       | `asc` or `desc`                                                          |
+| Parameter       | Type    | Default      | Description                                                              |
+| --------------- | ------- | ------------ | ------------------------------------------------------------------------ |
+| `entity_type`   | string  | -            | One [type](#entity-types)                                                |
+| `exclude_types` | string  | -            | Types to leave out. Repeat it for several. Not with `entity_type`        |
+| `project_ids`   | string  | -            | Repeat it for several. `__unassigned__` finds entities without a project |
+| `language`      | string  | -            | Programming language                                                     |
+| `category`      | string  | -            |                                                                          |
+| `search`        | string  | -            | Text in the name or description                                          |
+| `page`          | integer | 1            |                                                                          |
+| `page_size`     | integer | 50           | 1 to 200                                                                 |
+| `sort_by`       | string  | `updated_at` | `name`, `created_at`, `updated_at`, or `entity_type`                     |
+| `sort_order`    | string  | `desc`       | `asc` or `desc`                                                          |
 
 **Response** (`200`):
 

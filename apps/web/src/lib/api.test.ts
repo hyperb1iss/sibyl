@@ -585,7 +585,7 @@ describe('query param builders', () => {
 
     const { api } = await import('./api');
     await api.entities.list({
-      entity_type: 'task',
+      exclude_types: ['task', 'project'],
       project_ids: ['p1', 'p2'],
       sort_by: 'created_at',
       sort_order: 'desc',
@@ -595,7 +595,7 @@ describe('query param builders', () => {
     const [url] = fetchMock.mock.calls[0];
     const query = new URL(String(url), 'http://localhost').searchParams;
     expect(query.getAll('project_ids')).toEqual(['p1', 'p2']);
-    expect(query.get('entity_type')).toBe('task');
+    expect(query.getAll('exclude_types')).toEqual(['task', 'project']);
     expect(query.get('sort_by')).toBe('created_at');
     expect(query.get('sort_order')).toBe('desc');
     expect(query.get('page')).toBe('2');

@@ -44,11 +44,19 @@ export const ENTITY_TYPES = [
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
 /** Records of the work itself, as opposed to what was learned doing it. */
-const WORK_TYPES = new Set(['task', 'project', 'epic', 'milestone', 'team', 'plan', 'session']);
+export const WORK_TYPES: readonly string[] = [
+  'task',
+  'project',
+  'epic',
+  'milestone',
+  'team',
+  'plan',
+  'session',
+];
 
 /** Whether a kind is something learned: a decision, a gotcha, a how-to. */
 export function isMemoryType(type: string): boolean {
-  return !WORK_TYPES.has(type);
+  return !WORK_TYPES.includes(type);
 }
 
 /** How many memories a set of per-kind counts holds. */

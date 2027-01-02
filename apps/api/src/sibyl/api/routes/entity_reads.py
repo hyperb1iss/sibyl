@@ -65,6 +65,7 @@ def should_fallback_to_document_entity(entity_id: str) -> bool:
 async def _list_all_entities_paginated(
     entity_manager: Any,
     *,
+    exclude_types: list[EntityType] | None = None,
     batch_size: int | None = None,
 ) -> list[Any]:
     batch_size = LIST_ALL_PAGE_SIZE if batch_size is None else batch_size
@@ -74,6 +75,8 @@ async def _list_all_entities_paginated(
         "include_archived": True,
         **policy.lightweight_entity_list_kwargs(entity_manager),
     }
+    if exclude_types:
+        list_kwargs["exclude_types"] = exclude_types
     batch = await entity_manager.list_all(**list_kwargs)
     return [entity for entity in batch if not policy.entity_is_archived(entity)]
 
@@ -133,6 +136,7 @@ async def _list_entities_bounded(
     *,
     organization_id: str,
     entity_type: EntityType | None,
+    exclude_types: list[EntityType] | None,
     page: int,
     page_size: int,
     project_ids: list[str] | None,
@@ -171,6 +175,8 @@ async def _list_entities_bounded(
                 list_kwargs["project_id"] = single_project_id
             batch = await entity_manager.list_by_type(entity_type, **list_kwargs)
         else:
+            if exclude_types:
+                list_kwargs["exclude_types"] = exclude_types
             batch = await entity_manager.list_all(**list_kwargs)
         if not batch:
             exhausted = True
@@ -373,6 +379,10 @@ async def list_entities(
     org: AuthOrganization = Depends(get_current_organization),
     ctx: AuthContext = Depends(get_auth_context),
     entity_type: EntityType | None = Query(default=None, description="Filter by entity type"),
+    exclude_types: Annotated[
+        list[EntityType] | None,
+        Query(description="Leave these entity types out (not with entity_type)"),
+    ] = None,
     language: str | None = Query(default=None, description="Filter by programming language"),
     category: str | None = Query(default=None, description="Filter by category"),
     search: str | None = Query(default=None, description="Search in name and description"),
@@ -390,6 +400,9 @@ async def list_entities(
     ),
 ) -> EntityListResponse:
     """List entities with optional filters and pagination."""
+    if entity_type and exclude_types:
+        raise HTTPException(status_code=422, detail="Use entity_type or exclude_types, not both.")
+
     group_id = str(org.id)
     log.debug(
         "Listing entities with filters",
@@ -433,6 +446,7 @@ async def list_entities(
             entity_manager,
             organization_id=group_id,
             entity_type=entity_type,
+            exclude_types=exclude_types,
             page=page,
             page_size=page_size,
             project_ids=project_ids,
@@ -449,7 +463,9 @@ async def list_entities(
                 project_id=single_project_id,
             )
         else:
-            all_entities = await _list_all_entities_paginated(entity_manager)
+            all_entities = await _list_all_entities_paginated(
+                entity_manager, exclude_types=exclude_types
+            )
 
         matching = [
             entity

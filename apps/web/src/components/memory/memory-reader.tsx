@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useCaptureMemory } from '@/components/layout/capture-memory-context';
 import { RelativeTime } from '@/components/net/net-primitives';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,7 @@ import { ErrorState } from '@/components/ui/empty-state';
 import { KindHex } from '@/components/ui/kind-hex';
 import type { Entity } from '@/lib/api';
 import { failureReason } from '@/lib/api/failure-reason';
-import { entityHref, getEntityFill, getEntityLabel, isMemoryType } from '@/lib/constants/entities';
+import { entityHref, getEntityFill, getEntityLabel, WORK_TYPES } from '@/lib/constants/entities';
 import { useEntities, useEntity, useProjects } from '@/lib/hooks';
 import { useTeamActivity } from '@/lib/hooks/activity';
 import { useFollowPick } from '@/lib/hooks/follow-pick';
@@ -84,6 +84,7 @@ export function MemoryReader() {
   const { openCaptureMemory } = useCaptureMemory();
   const projectIds = useProjectFilters();
   const { data, isLoading, isPlaceholderData, error } = useEntities({
+    exclude_types: WORK_TYPES,
     project_ids: projectIds,
     page_size: pageSize,
     sort_by: 'created_at',
@@ -92,10 +93,7 @@ export function MemoryReader() {
   const { data: projectsData } = useProjects();
   const { data: activity } = useTeamActivity({ window: '30d', projectIds });
 
-  const memories = useMemo(
-    () => (data?.entities ?? []).filter(entity => isMemoryType(entity.entity_type)),
-    [data]
-  );
+  const memories = data?.entities ?? [];
   const projectNames = useMemo(
     () => new Map((projectsData?.entities ?? []).map(project => [project.id, project.name])),
     [projectsData]
@@ -115,13 +113,7 @@ export function MemoryReader() {
 
   const topRef = useFollowPick(pickedId, 'memory-');
 
-  // The list comes with tasks and projects mixed in. When those fill a whole
-  // page, look further back instead of showing an empty list.
   const older = data !== undefined && data.total > data.entities.length;
-  const lookingFurther = older && memories.length === 0 && pageSize < PAGE_MAX;
-  useEffect(() => {
-    if (lookingFurther && !isPlaceholderData) setPageSize(Math.min(pageSize * 2, PAGE_MAX));
-  }, [lookingFurther, isPlaceholderData, pageSize]);
 
   const hrefFor = (id: string | null) => {
     const params = new URLSearchParams(searchParams);
@@ -138,7 +130,7 @@ export function MemoryReader() {
 
   if (isLoading) return <MemoryReaderSkeleton />;
 
-  if (memories.length === 0 && !pickedId && !older) {
+  if (memories.length === 0 && !pickedId) {
     return (
       <div className="bg-sc-bg-elevated px-6.5 py-12">
         <h1 className="text-title">nothing saved here yet.</h1>
@@ -225,11 +217,7 @@ export function MemoryReader() {
           </MemoryArticle>
         ) : (
           <div className="flex min-h-full items-center bg-sc-bg-elevated px-6.5 py-12 text-lg text-sc-fg-muted">
-            {!selectedId && !lookingFurther
-              ? 'the newest things here are all tasks and projects. your memories are further back.'
-              : openError
-                ? "That memory isn't here any more."
-                : 'opening it…'}
+            {openError ? "That memory isn't here any more." : 'opening it…'}
           </div>
         )}
       </div>
