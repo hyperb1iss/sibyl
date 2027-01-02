@@ -57,7 +57,10 @@ export const TaskCard = memo(function TaskCard({
             {projectName}
           </button>
         )}
-        {assignees.length > 0 && <span className="min-w-0 truncate">{assignees.join(', ')}</span>}
+        {/* The project name gives way first: a short name cut to one letter says nothing. */}
+        {assignees.length > 0 && (
+          <span className="max-w-1/2 shrink-0 truncate">{assignees.join(', ')}</span>
+        )}
         {open && dueDate && (
           <span className={`shrink-0 ${late ? 'font-bold text-sc-red' : ''}`}>
             {late ? dayLabel(dueDate) : `due ${dayLabel(dueDate)}`}

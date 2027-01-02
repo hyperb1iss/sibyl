@@ -1389,25 +1389,18 @@ tasks:
       - .github/workflows/nightly-regression.yml
       - pyproject.toml
 
-  showcase-seed:
-    command: uv run python -m tools.showcase.seed
-    inputs:
-      - tools/showcase/**/*.py
-      - tools/baselines/common.py
-      - apps/api/src/**/*.py
-      - packages/python/sibyl-core/src/**/*.py
-      - pyproject.toml
-      - apps/api/pyproject.toml
-      - packages/python/sibyl-core/pyproject.toml
-    outputs:
-      - .moon/cache/showcase-runtime-manifest.json
+  showcase:
+    command: uv run python -m tools.showcase.pictures
     options:
       cache: false
+      runInCI: false
 
   showcase-test:
     command: uv run pytest tools/tests/test_showcase.py -v
     inputs:
-      - tools/showcase/**/*.py
+      - tools/showcase/**/*
+      - docs/SCREENSHOTS.md
+      - docs/public/screenshots/*
       - tools/tests/conftest.py
       - tools/tests/test_showcase.py
       - pyproject.toml
