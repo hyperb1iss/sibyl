@@ -29,7 +29,7 @@ import {
 } from '@/components/ui/select';
 import type { EntityListResponse, EntitySortField, SortOrder, StatsResponse } from '@/lib/api';
 import { failureReason } from '@/lib/api/failure-reason';
-import { countMemories, getEntityLabel, isMemoryType } from '@/lib/constants/entities';
+import { countMemories, getEntityLabel, WORK_TYPES } from '@/lib/constants/entities';
 import { useEntities, useStats } from '@/lib/hooks';
 import { useProjectFilters } from '@/lib/project-context';
 import { readStorage, writeStorage } from '@/lib/storage';
@@ -145,6 +145,7 @@ export function EntitiesContent({
   const { data, isLoading, error } = useEntities(
     {
       entity_type: typeFilter,
+      exclude_types: typeFilter ? undefined : WORK_TYPES,
       search: search || undefined,
       project_ids: projectIds,
       page,
@@ -165,16 +166,15 @@ export function EntitiesContent({
   );
 
   // The API can repeat a row across its sources.
-  const found = useMemo(
+  const rows = useMemo(
     () => [...new Map((data?.entities ?? []).map(item => [item.id, item])).values()],
     [data]
   );
-  const rows = typeFilter ? found : found.filter(item => isMemoryType(item.entity_type));
   const hasMore = data?.has_more ?? false;
   const scoped = Boolean(projectIds);
   const memoryTotal = counts ? countMemories(counts) : undefined;
   const nothingSaved =
-    !error && !isLoading && !typeFilter && !search && page === 1 && !hasMore && found.length === 0;
+    !error && !isLoading && !typeFilter && !search && page === 1 && !hasMore && rows.length === 0;
 
   const headline = browseHeadline({
     kind,
@@ -257,13 +257,11 @@ export function EntitiesContent({
       ) : rows.length === 0 ? (
         <div className="bg-sc-bg-elevated px-6.5 py-10">
           <p className="text-2xl font-bold font-wide">
-            {found.length > 0
-              ? 'only tasks and projects on this page.'
-              : page > 1
-                ? 'nothing this far back.'
-                : search
-                  ? 'nothing matches that.'
-                  : `no ${kind ? pluralKind(kind) : 'memories'} here yet.`}
+            {page > 1
+              ? 'nothing this far back.'
+              : search
+                ? 'nothing matches that.'
+                : `no ${kind ? pluralKind(kind) : 'memories'} here yet.`}
           </p>
           {(search || typeFilter) && (
             <Button variant="secondary" className="mt-4" onClick={showEverything}>

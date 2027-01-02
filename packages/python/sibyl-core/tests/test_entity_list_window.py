@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
-from sibyl_core.models.entities import EntityType
+from sibyl_core.models.entities import Entity, EntityType
+from sibyl_core.services.graph import SurrealGraphClient
 from sibyl_core.services.graph_entities import EntityManager
+from sibyl_core.services.graph_runtime import prepare_graph_schema
 
 GROUP_ID = "org-list"
 
@@ -83,3 +86,29 @@ async def test_list_all_without_scope_kwargs_keeps_the_plain_statement() -> None
     assert "memory_scope" not in query
     assert "archived" not in query
     assert params == {"group_id": GROUP_ID, "limit": 5, "offset": 0}
+
+
+@pytest.mark.asyncio
+async def test_a_window_without_some_kinds_is_full_of_the_others() -> None:
+    client = SurrealGraphClient(group_id=GROUP_ID, url="memory://")
+    try:
+        await prepare_graph_schema(client)
+        manager = EntityManager(client, group_id=GROUP_ID)
+        kinds = [EntityType.DECISION, EntityType.NOTE, EntityType.TASK, EntityType.PROJECT]
+        for minute, kind in enumerate(kinds):
+            saved = datetime(2027, 1, 1, 0, minute, tzinfo=UTC)
+            entity = Entity(
+                id=kind.value, name=kind.value, entity_type=kind, created_at=saved, updated_at=saved
+            )
+            await manager.create_direct(entity, generate_embedding=False)
+
+        for archived in (True, False):
+            found = await manager.list_all(
+                limit=2,
+                include_archived=archived,
+                exact_window=not archived,
+                exclude_types=[EntityType.TASK, EntityType.PROJECT],
+            )
+            assert [entity.id for entity in found] == ["note", "decision"]
+    finally:
+        await client.close()

@@ -83,6 +83,8 @@ export const entitiesApi = {
   list: (
     params?: {
       entity_type?: string;
+      /** Kinds to leave out. Not with entity_type. */
+      exclude_types?: readonly string[];
       language?: string;
       category?: string;
       search?: string;
@@ -96,6 +98,7 @@ export const entitiesApi = {
   ) => {
     const searchParams = new URLSearchParams();
     if (params?.entity_type) searchParams.set('entity_type', params.entity_type);
+    for (const kind of params?.exclude_types ?? []) searchParams.append('exclude_types', kind);
     if (params?.language) searchParams.set('language', params.language);
     if (params?.category) searchParams.set('category', params.category);
     if (params?.search) searchParams.set('search', params.search);

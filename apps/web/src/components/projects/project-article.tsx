@@ -10,7 +10,7 @@ import { TaskGroups, TaskRowsSkeleton } from '@/components/tasks/task-rows';
 import { HEAD_ACTION, HeadIcon, WorkHead } from '@/components/tasks/work-head';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EditPencil, ExternalLink, FolderKanban, STATUS_ICONS } from '@/components/ui/icons';
-import { isMemoryType } from '@/lib/constants/entities';
+import { WORK_TYPES } from '@/lib/constants/entities';
 import { withProjectsContext } from '@/lib/constants/navigation';
 import { TASK_STATUS_CONFIG } from '@/lib/constants/tasks';
 import {
@@ -100,12 +100,13 @@ export function ProjectArticle({ item, onDeleted }: { item: ProjectItem; onDelet
   const update = useUpdateEntity();
   const remove = useDeleteEntity();
   const { data: saved } = useEntities({
+    exclude_types: WORK_TYPES,
     project_ids: [project.id],
     page_size: 50,
     sort_by: 'created_at',
     sort_order: 'desc',
   });
-  const memories = (saved?.entities ?? []).filter(entity => isMemoryType(entity.entity_type));
+  const memories = saved?.entities ?? [];
   const state = projectState(item);
   const fill = TASK_STATUS_CONFIG[state.status].bgClass;
   const repo = project.metadata.repository_url as string | undefined;

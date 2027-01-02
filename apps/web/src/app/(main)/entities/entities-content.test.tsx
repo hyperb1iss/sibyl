@@ -53,4 +53,23 @@ describe('EntitiesContent', () => {
     // The address named no project, but this browser remembers one.
     expect(startsFrom([], ['p1'])).toBeUndefined();
   });
+
+  it('asks for memories only, until somebody picks a kind', () => {
+    const askedWith = (typeFilter?: string) => {
+      render(
+        <EntitiesContent
+          initialProjectIds={[]}
+          typeFilter={typeFilter}
+          search=""
+          page={1}
+          sortBy="updated_at"
+          sortOrder="desc"
+        />
+      );
+      return hooks.useEntities.mock.lastCall?.[0];
+    };
+
+    expect(askedWith().exclude_types).toContain('task');
+    expect(askedWith('task')).toMatchObject({ entity_type: 'task', exclude_types: undefined });
+  });
 });
